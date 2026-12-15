@@ -5,6 +5,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.search.entity-retrieval.core :as entity-retrieval]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -46,21 +47,21 @@
 
 (mr/def ::osi-ai-context
   "A OsiAiContext as selected from the app DB: every column of `:osi_ai_context`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:optional [:entity_local_id :entity_id :ai_context :created_at :updated_at]
-    :non-nil  [:entity_type :id]}))
+   {:optional         [:entity_local_id :entity_id :ai_context :created_at :updated_at]
+    :optional-not-nil [:entity_type :id]}))
 
 (mr/def ::osi-ai-context.update
   "What an update (or insert) of a OsiAiContext accepts: every column of `:osi_ai_context` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:optional [:entity_local_id :entity_id :ai_context :created_at :updated_at]
-    :non-nil  [:entity_type]}))
+   {:optional         [:entity_local_id :entity_id :ai_context :created_at :updated_at]
+    :optional-not-nil [:entity_type]}))
 
 (mr/def ::osi-ai-context.create
   "What creating an OsiAiContext takes: its entity and its `ai_context`, and for an import its entity id."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:entity_type :entity_local_id]
     :optional [:entity_id :ai_context]}))
@@ -75,7 +76,7 @@
 (mr/def ::external-osi-ai-context
   "An OsiAiContext as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc properties :entity_local_id [:or :string ::lib.schema.id/table])
     {:required [:entity_type :entity_local_id :ai_context]
      :optional [:entity_id :serdes/meta]})])

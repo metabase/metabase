@@ -2,7 +2,7 @@
   "Malli schemas for the revisions module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -26,7 +26,7 @@
 
 (mr/def ::revision.update
   "A Revision by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:model :model_id :user_id :timestamp :object :is_reversion :is_creation :message :most_recent
@@ -35,7 +35,7 @@
 (mr/def ::revision.create
   "What a caller gives to create a Revision: the columns of an update without the `:id` and the columns set when a
   Revision is stored, the entity it records, its editor, and the stored state of the entity."
-  (models.schema/map-of
+  (mu/map-of
    (assoc properties
           :model    :string
           :model_id ms/PositiveInt)

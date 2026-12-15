@@ -6,6 +6,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -86,22 +87,22 @@
 
 (mr/def ::channel
   "A Channel as selected from the app DB: every column of `:channel`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id :name :type :created_at :updated_at]
-    :optional [:description :details]
-    :non-nil  [:active]}))
+   {:required         [:id :name :type :created_at :updated_at]
+    :optional         [:description :details]
+    :optional-not-nil [:active]}))
 
 (mr/def ::channel.update
   "What an update of a Channel takes: its `:id` and the columns to change, every column of `:channel`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:name :description :type :details :active :created_at :updated_at]}))
 
 (mr/def ::channel.create
   "What a caller gives to create a Channel."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:name :type]
     :optional [:description :details :active]}))
@@ -154,20 +155,20 @@
 
 (mr/def ::channel-template
   "A ChannelTemplate as selected from the app DB: every column of `:channel_template`."
-  (models.schema/map-of
+  (mu/map-of
    channel-template-properties
    {:required [:id]
     :optional [:name :channel_type :details :created_at :updated_at]}))
 
 (mr/def ::channel-template.update
   "What an update (or insert) of a ChannelTemplate accepts: every column of `:channel_template` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    channel-template-properties
    {:optional [:name :channel_type :details :created_at :updated_at]}))
 
 (mr/def ::channel-template.create
   "What a caller gives to create a ChannelTemplate."
-  (models.schema/map-of
+  (mu/map-of
    channel-template-properties
    {:required [:channel_type]
     :optional [:name :details]}))
@@ -175,7 +176,7 @@
 (mr/def ::external-channel
   "A Channel as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :type :details :active]
      :optional [:description :serdes/meta]})])

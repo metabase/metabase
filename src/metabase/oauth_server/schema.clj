@@ -2,7 +2,7 @@
   "Malli schemas for the oauth-server module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -24,7 +24,7 @@
 
 (mr/def ::oauth-access-token.update
   "What an update of an OAuthAccessToken takes: its `:id` and every other column of `:oauth_access_token`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    oauth-access-token-properties
    {:required [:id]
     :optional [:token :user_id :client_id :scope :expiry :resource :revoked_at :created_at]}))
@@ -32,11 +32,11 @@
 (mr/def ::oauth-access-token.create
   "What saving an OAuthAccessToken takes: its hashed token, its user, client, scope and expiry, and the resources it
   grants."
-  (models.schema/map-of
+  (mu/map-of
    (assoc oauth-access-token-properties :resource [:sequential :string])
-   {:required [:token :client_id :scope :expiry]
-    :optional [:user_id]
-    :non-nil  [:resource]}))
+   {:required         [:token :client_id :scope :expiry]
+    :optional         [:user_id]
+    :optional-not-nil [:resource]}))
 
 (mr/def ::oauth-authorization-code
   "A OAuthAuthorizationCode as selected from the app DB: every column of `:oauth_authorization_code`."
@@ -60,7 +60,7 @@
 (mr/def ::oauth-authorization-code.update
   "What an update of an OAuthAuthorizationCode takes: its `:id` and every other column of `:oauth_authorization_code`,
   all optional."
-  (models.schema/map-of
+  (mu/map-of
    oauth-authorization-code-properties
    {:required [:id]
     :optional [:code :user_id :client_id :redirect_uri :scope :nonce :expiry :code_challenge
@@ -69,11 +69,11 @@
 (mr/def ::oauth-authorization-code.create
   "What saving an OAuthAuthorizationCode takes: its hashed code, its user, client, redirect URI, scope, nonce and
   expiry, and the optional PKCE challenge and resources."
-  (models.schema/map-of
+  (mu/map-of
    (assoc oauth-authorization-code-properties :resource [:sequential :string])
-   {:required [:code :user_id :client_id :scope :expiry]
-    :optional [:redirect_uri :nonce]
-    :non-nil  [:code_challenge :code_challenge_method :resource]}))
+   {:required         [:code :user_id :client_id :scope :expiry]
+    :optional         [:redirect_uri :nonce]
+    :optional-not-nil [:code_challenge :code_challenge_method :resource]}))
 
 (def ^:private oauth-client-properties
   "The schema of each property of an OauthClient."
@@ -98,7 +98,7 @@
 
 (mr/def ::oauth-client
   "A OAuthClient as selected from the app DB: every column of `:oauth_client`."
-  (models.schema/map-of
+  (mu/map-of
    oauth-client-properties
    {:required [:id]
     :optional [:client_id :client_secret_hash :redirect_uris :grant_types :response_types :scopes
@@ -107,7 +107,7 @@
 
 (mr/def ::oauth-client.update
   "What an update of an OAuthClient takes: its `:id` and every other column of `:oauth_client`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    oauth-client-properties
    {:required [:id]
     :optional [:client_id :client_secret_hash :redirect_uris :grant_types :response_types :scopes
@@ -117,7 +117,7 @@
 (mr/def ::oauth-client.create
   "What registering an OAuthClient takes: the columns of an update without the `:id` and the timestamps, and its client
   id and registration type."
-  (models.schema/map-of
+  (mu/map-of
    oauth-client-properties
    {:required [:client_id :registration_type]
     :optional [:client_secret_hash :redirect_uris :grant_types :response_types :scopes :token_endpoint_auth_method
@@ -138,7 +138,7 @@
 
 (mr/def ::oauth-client-event.update
   "What an update of an OAuthClientEvent takes: its `:id` and every other column of `:oauth_client_event`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    oauth-client-event-properties
    {:required [:id]
     :optional [:oauth_client_id :user_id :event_type :created_at]}))
@@ -162,7 +162,7 @@
 (mr/def ::oauth-refresh-token.update
   "What an update of an OAuthRefreshToken takes: its `:id` and every other column of `:oauth_refresh_token`, all
   optional."
-  (models.schema/map-of
+  (mu/map-of
    oauth-refresh-token-properties
    {:required [:id]
     :optional [:token :user_id :client_id :scope :resource :expiry :revoked_at :created_at]}))
@@ -170,11 +170,11 @@
 (mr/def ::oauth-refresh-token.create
   "What saving an OAuthRefreshToken takes: its hashed token, its user, client and scope, and the optional expiry and
   resources."
-  (models.schema/map-of
+  (mu/map-of
    (assoc oauth-refresh-token-properties :resource [:sequential :string])
-   {:required [:token :client_id :scope]
-    :optional [:user_id]
-    :non-nil  [:resource :expiry]}))
+   {:required         [:token :client_id :scope]
+    :optional         [:user_id]
+    :optional-not-nil [:resource :expiry]}))
 
 (mr/def :event/mcp-jwt-token-issued
   "The JWT bearer grant issued an MCP access token to the user with `:user-id`, granting `:scope`."

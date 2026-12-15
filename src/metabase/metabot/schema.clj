@@ -9,6 +9,7 @@
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.models.schema :as models.schema]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -275,7 +276,7 @@
 
 (mr/def ::ai-usage-log
   "A AiUsageLog as selected from the app DB: every column of `:ai_usage_log`."
-  (models.schema/map-of
+  (mu/map-of
    ai-usage-log-properties
    {:required [:id]
     :optional [:created_at :source :model :provider :model_name :prompt_tokens :completion_tokens :total_tokens
@@ -284,7 +285,7 @@
 
 (mr/def ::ai-usage-log.update
   "What an update (or insert) of a AiUsageLog accepts: every column of `:ai_usage_log` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    ai-usage-log-properties
    {:optional [:created_at :source :model :provider :model_name :prompt_tokens :completion_tokens :total_tokens
                :user_id :tenant_id :conversation_id :profile_id :request_id :ai_proxied :cache_creation_tokens
@@ -292,7 +293,7 @@
 
 (mr/def ::ai-usage-log.create
   "What recording an AiUsageLog takes: the source, model and token counts of one LLM call, and who it was made for."
-  (models.schema/map-of
+  (mu/map-of
    ai-usage-log-properties
    {:optional [:source :model :provider :model_name :prompt_tokens :completion_tokens :total_tokens :user_id
                :tenant_id :conversation_id :profile_id :request_id :ai_proxied :cache_creation_tokens
@@ -317,7 +318,7 @@
 
 (mr/def ::metabot.update
   "What an update of a Metabot takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-properties
    {:required [:id]
     :optional [:name :description :entity_id :created_at :updated_at :use_verified_content :collection_id]}))
@@ -325,7 +326,7 @@
 (mr/def ::metabot.create
   "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
   only verified content."
-  (models.schema/map-of
+  (mu/map-of
    metabot-properties
    {:required [:name]
     :optional [:description :entity_id :use_verified_content :collection_id]}))
@@ -348,7 +349,7 @@
 
 (mr/def ::metabot-conversation
   "A MetabotConversation as selected from the app DB: every column of `:metabot_conversation`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-conversation-properties
    {:required [:id]
     :optional [:created_at :user_id :title :ip_address :slack_team_id :slack_channel_id :slack_thread_ts
@@ -356,7 +357,7 @@
 
 (mr/def ::metabot-conversation.update
   "What an update (or insert) of a MetabotConversation accepts: every column of `:metabot_conversation` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-conversation-properties
    {:optional [:created_at :user_id :title :ip_address :slack_team_id :slack_channel_id :slack_thread_ts
                :embedding_hostname :embedding_path :user_agent :sanitized_user_agent :forked_from_conversation_id]}))
@@ -364,7 +365,7 @@
 (mr/def ::metabot-conversation.create
   "What creating a MetabotConversation takes: its client-generated id, its user, and the conversation it was forked
   from."
-  (models.schema/map-of
+  (mu/map-of
    metabot-conversation-properties
    {:required [:user_id :id]
     :optional [:forked_from_conversation_id]}))
@@ -382,14 +383,14 @@
 
 (mr/def ::metabot-feedback
   "A MetabotFeedback as selected from the app DB: every column of `:metabot_feedback`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-feedback-properties
    {:required [:id]
     :optional [:message_id :positive :issue_type :freeform_feedback :created_at :updated_at :user_id]}))
 
 (mr/def ::metabot-feedback.update
   "What an update (or insert) of a MetabotFeedback accepts: every column of `:metabot_feedback` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-feedback-properties
    {:optional [:message_id :positive :issue_type :freeform_feedback :created_at :updated_at :user_id]}))
 
@@ -446,7 +447,7 @@
 
 (mr/def ::metabot-message
   "A MetabotMessage as selected from the app DB: every column of `:metabot_message`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-message-properties
    {:required [:id]
     :optional [:created_at :profile_id :role :data :usage :total_tokens :conversation_id :slack_msg_id :channel_id
@@ -471,7 +472,7 @@
 (mr/def ::metabot-message.create
   "What creating a MetabotMessage takes: its conversation and role, and any of its other columns but its timestamps
   and deletion."
-  (models.schema/map-of
+  (mu/map-of
    metabot-message-properties
    {:required [:role :conversation_id]
     :optional [:profile_id :data :usage :total_tokens :slack_msg_id :channel_id :user_id :ai_proxied :external_id
@@ -496,14 +497,14 @@
 (mr/def ::metabot-prompt-snapshot.create
   "What storing a MetabotPromptSnapshot takes. `:hash` is the SHA-256 of the row's plain text. The text is in
   `:encrypted_content` for the custom instructions, and in `:content` for the other kinds."
-  (models.schema/map-of
+  (mu/map-of
    metabot-prompt-snapshot-properties
    {:required [:kind :hash :created_at]
     :optional [:content :encrypted_content]}))
 
 (mr/def ::metabot-prompt-snapshot
   "A MetabotPromptSnapshot as selected from the app DB: every column of `:metabot_prompt_snapshot`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-prompt-snapshot-properties
    {:required [:kind :hash :created_at :id]
     :optional [:content :encrypted_content]}))
@@ -527,16 +528,16 @@
 (mr/def ::metabot-prompt.update
   "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional.
   The write function sets `:model` and ignores one given here."
-  (models.schema/map-of
+  (mu/map-of
    metabot-prompt-properties
-   {:required [:id]
-    :optional [:model :entity_id :prompt :created_at :updated_at :metabot_id]
-    :non-nil  [:card_id]}))
+   {:required         [:id]
+    :optional         [:model :entity_id :prompt :created_at :updated_at :metabot_id]
+    :optional-not-nil [:card_id]}))
 
 (mr/def ::metabot-prompt.create
   "What creating a MetabotPrompt takes: its Metabot, its Card and its text, and for an import its entity id and model. Its
   model follows the type of its Card."
-  (models.schema/map-of
+  (mu/map-of
    metabot-prompt-properties
    {:required [:card_id :prompt :metabot_id]
     :optional [:model :entity_id]}))
@@ -554,14 +555,14 @@
 
 (mr/def ::metabot-source-feedback
   "A MetabotSourceFeedback as selected from the app DB: every column of `:metabot_source_feedback`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-source-feedback-properties
    {:required [:id]
     :optional [:message_id :user_id :source_id :source_type :positive :created_at :updated_at]}))
 
 (mr/def ::metabot-source-feedback.update
   "What an update (or insert) of a MetabotSourceFeedback accepts: every column of `:metabot_source_feedback` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-source-feedback-properties
    {:optional [:message_id :user_id :source_id :source_type :positive :created_at :updated_at]}))
 
@@ -574,20 +575,20 @@
 
 (mr/def ::metabot-used-table
   "A MetabotUsedTable as selected from the app DB: every column of `:metabot_used_table`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-used-table-properties
    {:required [:id]
     :optional [:message_id :table_id :created_at]}))
 
 (mr/def ::metabot-used-table.update
   "What an update (or insert) of a MetabotUsedTable accepts: every column of `:metabot_used_table` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    metabot-used-table-properties
    {:optional [:message_id :table_id :created_at]}))
 
 (mr/def ::metabot-used-table.create
   "What recording a MetabotUsedTable takes: the message that used the table, and the table."
-  (models.schema/map-of
+  (mu/map-of
    metabot-used-table-properties
    {:required [:message_id :table_id]}))
 
@@ -621,7 +622,7 @@
 
 (mr/def ::metabot-llm-call
   "A MetabotLlmCall as selected from the app DB: every column of `:metabot_llm_call`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-llm-call-properties
    {:required [:id :status :attempt :started_at]
     :optional [:finished_at :error_class :error_status :retry_delay_ms :finish_reason :usage_log_id :message_id
@@ -629,7 +630,7 @@
 
 (mr/def ::metabot-llm-call.create
   "What recording a MetabotLlmCall takes: its attempt number, start time and status, and any of its other columns."
-  (models.schema/map-of
+  (mu/map-of
    metabot-llm-call-properties
    {:required [:status :attempt :started_at]
     :optional [:finished_at :error_class :error_status :retry_delay_ms :finish_reason :usage_log_id :message_id
@@ -637,11 +638,11 @@
 
 (mr/def ::metabot-llm-call.update
   "What an update of a MetabotLlmCall takes: its `:id` and the columns that the end of the attempt sets."
-  (models.schema/map-of
+  (mu/map-of
    metabot-llm-call-properties
-   {:required [:id]
-    :optional [:finished_at :error_class :error_status :retry_delay_ms :finish_reason :usage_log_id]
-    :non-nil  [:status]}))
+   {:required         [:id]
+    :optional         [:finished_at :error_class :error_status :retry_delay_ms :finish_reason :usage_log_id]
+    :optional-not-nil [:status]}))
 
 (mr/def ::metabot-tool-call.status
   "The state of a tool call. `running` from its submit until it ends; `skipped` when a stream error came before it
@@ -666,7 +667,7 @@
 
 (mr/def ::metabot-tool-call
   "A MetabotToolCall as selected from the app DB: every column of `:metabot_tool_call`."
-  (models.schema/map-of
+  (mu/map-of
    metabot-tool-call-properties
    {:required [:id :status :tool_call_id :tool_name :created_at]
     :optional [:started_at :finished_at :error_class :output :trace_id :llm_call_id :message_id :input]}))
@@ -674,23 +675,23 @@
 (mr/def ::metabot-tool-call.create
   "What recording a MetabotToolCall takes: the provider's id of the call, the tool, the submit time and the status,
   and any of its other columns."
-  (models.schema/map-of
+  (mu/map-of
    metabot-tool-call-properties
    {:required [:status :tool_call_id :tool_name :created_at]
     :optional [:started_at :finished_at :error_class :output :trace_id :llm_call_id :message_id :input]}))
 
 (mr/def ::metabot-tool-call.update
   "What an update of a MetabotToolCall takes: its `:id` and the columns that the end of the call sets."
-  (models.schema/map-of
+  (mu/map-of
    metabot-tool-call-properties
-   {:required [:id]
-    :optional [:started_at :finished_at :error_class :output :trace_id]
-    :non-nil  [:status]}))
+   {:required         [:id]
+    :optional         [:started_at :finished_at :error_class :output :trace_id]
+    :optional-not-nil [:status]}))
 
 (mr/def ::external-metabot
   "A Metabot as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     metabot-properties
     {:required [:name :entity_id :use_verified_content]
      :optional [:description :collection_id :serdes/meta :prompts]})])
@@ -698,7 +699,7 @@
 (mr/def ::external-metabot-prompt
   "A MetabotPrompt as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     metabot-prompt-properties
     {:required [:model :card_id :prompt]
      :optional [:entity_id :serdes/meta]})])

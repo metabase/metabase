@@ -3,7 +3,6 @@
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
-   [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -108,18 +107,18 @@
 
 (mr/def ::user
   "A User as selected from the app DB: every column of `:core_user` that the model selects by default, plus `:common_name` added by the model's after-select hook."
-  (models.schema/map-of
+  (mu/map-of
    user-properties
-   {:required [:id]
-    :optional [:email :first_name :last_name :password :password_salt :date_joined :last_login :is_superuser
-               :is_active :reset_token :reset_triggered :is_qbnewb :login_attributes :updated_at :sso_source
-               :locale :is_datasetnewb :settings :type :entity_id :deactivated_at :tenant_id :jwt_attributes
-               :deactivated_with_tenant :is_data_analyst :common_name :attributes]
-    :non-nil  [:user_group_memberships]}))
+   {:required         [:id]
+    :optional         [:email :first_name :last_name :password :password_salt :date_joined :last_login :is_superuser
+                       :is_active :reset_token :reset_triggered :is_qbnewb :login_attributes :updated_at :sso_source
+                       :locale :is_datasetnewb :settings :type :entity_id :deactivated_at :tenant_id :jwt_attributes
+                       :deactivated_with_tenant :is_data_analyst :common_name :attributes]
+    :optional-not-nil [:user_group_memberships]}))
 
 (mr/def ::user.update
   "What an update (or insert) of a User accepts: every column of `:core_user` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    user-properties
    {:optional [:email :first_name :last_name :password :password_salt :date_joined :last_login :is_superuser
                :is_active :reset_token :reset_triggered :is_qbnewb :login_attributes :updated_at :sso_source
@@ -135,7 +134,7 @@
 
 (mr/def ::user.create
   "What a caller gives to create a User: its email and any other column of `:core_user` except `id`."
-  (models.schema/map-of
+  (mu/map-of
    user-properties
    {:required [:email]
     :optional [:first_name :last_name :password :password_salt :date_joined :last_login :is_superuser :is_active
@@ -192,7 +191,7 @@
 (mr/def ::user-parameter-value.update
   "What an update of a UserParameterValue takes: its `:id` and every other column of `:user_parameter_value`, all
   optional."
-  (models.schema/map-of
+  (mu/map-of
    user-parameter-value-properties
    {:required [:id]
     :optional [:user_id :parameter_id :value :dashboard_id]}))

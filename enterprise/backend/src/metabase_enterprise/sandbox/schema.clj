@@ -4,8 +4,8 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.models.interface :as mi]
-   [metabase.models.schema :as models.schema]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]))
@@ -49,21 +49,21 @@
 
 (mr/def ::sandbox
   "A Sandbox as selected from the app DB: every column of `:sandboxes`, plus `:table` some callers hydrate onto it."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:group_id :table_id :card_id :attribute_remappings :table]}))
 
 (mr/def ::sandbox.update
   "What an update of a Sandbox takes: its `:id` and the columns to set."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:group_id :table_id :card_id :attribute_remappings]}))
 
 (mr/def ::sandbox.create
   "What creating a Sandbox takes: the columns of an update without the `:id`, and its group and Table."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:group_id :table_id]
     :optional [:card_id :attribute_remappings]}))

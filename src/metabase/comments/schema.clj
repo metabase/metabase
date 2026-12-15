@@ -4,7 +4,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.literal :as lib.schema.literal]
-   [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -78,7 +77,7 @@
 
 (mr/def ::comment
   "A Comment as selected from the app DB: every column of `:comment`."
-  (models.schema/map-of
+  (mu/map-of
    comment-properties
    {:required [:id]
     :optional [:target_type :target_id :creator_id :content :child_target_id :parent_comment_id :context
@@ -86,7 +85,7 @@
 
 (mr/def ::comment.update
   "A Comment by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    comment-properties
    {:required [:id]
     :optional [:target_type :target_id :creator_id :content :child_target_id :parent_comment_id :context
@@ -95,7 +94,7 @@
 (mr/def ::comment.create
   "What a caller gives to create a Comment: the columns of an update without the `:id`, and the target, creator and
   content."
-  (models.schema/map-of
+  (mu/map-of
    comment-properties
    {:required [:target_type :target_id :creator_id :content]
     :optional [:child_target_id :parent_comment_id :context]}))
@@ -110,7 +109,7 @@
 
 (mr/def ::comment-reaction
   "A CommentReaction as selected from the app DB: every column of `:comment_reaction`."
-  (models.schema/map-of
+  (mu/map-of
    comment-reaction-properties
    {:required [:id]
     :optional [:comment_id :user_id :emoji :created_at]}))
@@ -136,7 +135,7 @@
 
 (mr/def ::comment-reaction.update
   "A CommentReaction by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    comment-reaction-properties
    {:required [:id]
     :optional [:comment_id :user_id :emoji :created_at]}))
@@ -144,6 +143,6 @@
 (mr/def ::comment-reaction.create
   "What a caller gives to create a CommentReaction: the columns of an update without the `:id`, and the comment, user and
   emoji."
-  (models.schema/map-of
+  (mu/map-of
    comment-reaction-properties
    {:required [:comment_id :user_id :emoji]}))

@@ -2,8 +2,8 @@
   (:require
    [metabase.documents.schema :as documents.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
    [metabase.queries.schema :as queries.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -100,7 +100,7 @@
 
 (mr/def ::analysis-finding-error
   "A AnalysisFindingError as selected from the app DB: every column of `:analysis_finding_error`."
-  (models.schema/map-of
+  (mu/map-of
    analysis-finding-error-properties
    {:required [:id]
     :optional [:analyzed_entity_type :analyzed_entity_id :error_type :error_detail :source_entity_type
@@ -108,7 +108,7 @@
 
 (mr/def ::analysis-finding-error.update
   "What an update (or insert) of a AnalysisFindingError accepts: every column of `:analysis_finding_error` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    analysis-finding-error-properties
    {:optional [:analyzed_entity_type :analyzed_entity_id :error_type :error_detail :source_entity_type
                :source_entity_id]}))
@@ -123,13 +123,13 @@
 
 (mr/def ::dependency
   "A Dependency as selected from the app DB: every column of `:dependency`."
-  (models.schema/map-of
+  (mu/map-of
    dependency-properties
    {:required [:id]
     :optional [:from_entity_type :from_entity_id :to_entity_type :to_entity_id]}))
 
 (mr/def ::dependency.update
   "What an update (or insert) of a Dependency accepts: every column of `:dependency` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    dependency-properties
    {:optional [:from_entity_type :from_entity_id :to_entity_type :to_entity_id]}))

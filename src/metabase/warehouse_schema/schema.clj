@@ -6,6 +6,7 @@
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.schema]))
@@ -43,29 +44,29 @@
   "A Dimension as selected from the app DB: every column of `:dimension`."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
-   (models.schema/map-of
+   (mu/map-of
     dimension-properties
-    {:required [:id]
-     :optional [:field_id :name :human_readable_field_id :created_at :updated_at :entity_id :field
-                :human_readable_field]
-     :non-nil  [:type]})])
+    {:required         [:id]
+     :optional         [:field_id :name :human_readable_field_id :created_at :updated_at :entity_id :field
+                        :human_readable_field]
+     :optional-not-nil [:type]})])
 
 (mr/def ::dimension.update
   "What an update of a Dimension takes: its `:id` and the columns of `:dimension` to change, each optional; an
   external Dimension names the Field its human-readable values come from."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
-   (models.schema/map-of
+   (mu/map-of
     dimension-properties
-    {:required [:id]
-     :optional [:field_id :name :human_readable_field_id :created_at :updated_at :entity_id]
-     :non-nil  [:type]})])
+    {:required         [:id]
+     :optional         [:field_id :name :human_readable_field_id :created_at :updated_at :entity_id]
+     :optional-not-nil [:type]})])
 
 (mr/def ::dimension.create
   "What a caller gives to create a Dimension: the columns of an update without the `:id`, and its Field and type."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
-   (models.schema/map-of
+   (mu/map-of
     dimension-properties
     {:required [:field_id :type]
      :optional [:name :human_readable_field_id :created_at :updated_at :entity_id]})])
@@ -125,7 +126,7 @@
 
 (mr/def ::field
   "A Field as selected from the app DB: every column of `:metabase_field`."
-  (models.schema/map-of
+  (mu/map-of
    field-properties
    {:required [:id]
     :optional [:created_at :updated_at :name :base_type :semantic_type :active :description :preview_display
@@ -139,7 +140,7 @@
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    field-properties
    {:required [:id]
     :optional [:created_at :updated_at :name :base_type :semantic_type :active :description :preview_display
@@ -152,7 +153,7 @@
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
-  (models.schema/map-of
+  (mu/map-of
    field-properties
    {:required [:name :table_id]
     :optional [:created_at :updated_at :base_type :semantic_type :active :description :preview_display :position
@@ -196,33 +197,34 @@
 
 (mr/def ::field-user-settings
   "A FieldUserSettings as selected from the app DB: every column of `:metabase_field_user_settings`."
-  (models.schema/map-of
+  (mu/map-of
    field-user-settings-properties
-   {:optional [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
-               :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
-               :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path :field]
-    :non-nil  [:id :description_set :semantic_type_set :fk_target_field_id_set]}))
+   {:optional         [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
+                       :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
+                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path
+                       :field]
+    :optional-not-nil [:id :description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-user-settings.update
   "What an update of a FieldUserSettings takes: its `:id` and the columns of `:metabase_field_user_settings` to
   change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    field-user-settings-properties
-   {:required [:id]
-    :optional [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
-               :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
-               :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
-    :non-nil  [:description_set :semantic_type_set :fk_target_field_id_set]}))
+   {:required         [:id]
+    :optional         [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
+                       :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
+                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
+    :optional-not-nil [:description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-user-settings.create
   "What a caller gives to create a FieldUserSettings: the columns of an update without the `:id`, and its Field."
-  (models.schema/map-of
+  (mu/map-of
    field-user-settings-properties
-   {:required [:field_id]
-    :optional [:created_at :updated_at :semantic_type :description :display_name :visibility_type
-               :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
-               :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
-    :non-nil  [:description_set :semantic_type_set :fk_target_field_id_set]}))
+   {:required         [:field_id]
+    :optional         [:created_at :updated_at :semantic_type :description :display_name :visibility_type
+                       :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
+                       :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
+    :optional-not-nil [:description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-values.human-readable-values
   [:sequential [:maybe ms/NonBlankString]])
@@ -258,7 +260,7 @@
   "A FieldValues as selected from the app DB: every column of `:metabase_fieldvalues`."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
-   (models.schema/map-of
+   (mu/map-of
     field-values-properties
     {:required [:id]
      :optional [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
@@ -280,7 +282,7 @@
   optional; human-readable values, when given with the values, cover each of them."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
-   (models.schema/map-of
+   (mu/map-of
     field-values-properties
     {:required [:id]
      :optional [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
@@ -290,7 +292,7 @@
   "What a caller gives to create a FieldValues: the columns of an update without the `:id`, and its Field."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
-   (models.schema/map-of
+   (mu/map-of
     field-values-properties
     {:required [:field_id]
      :optional [:created_at :updated_at :values :human_readable_values :has_more_values :type :hash_key
@@ -327,33 +329,33 @@
 
 (mr/def ::table-user-settings
   "A TableUserSettings as selected from the app DB: every column of `:metabase_table_user_settings`."
-  (models.schema/map-of
+  (mu/map-of
    table-user-settings-properties
-   {:optional [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
-               :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
-               :show_in_getting_started :data_authority :is_published :collection_id :table :collection]
-    :non-nil  [:id :description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
+   {:optional         [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
+                       :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
+                       :show_in_getting_started :data_authority :is_published :collection_id :table :collection]
+    :optional-not-nil [:id :description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
 
 (mr/def ::table-user-settings.update
   "What an update of a TableUserSettings takes: its `:id` and the columns of `:metabase_table_user_settings` to
   change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    table-user-settings-properties
-   {:required [:id]
-    :optional [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
-               :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
-               :show_in_getting_started :data_authority :is_published :collection_id]
-    :non-nil  [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
+   {:required         [:id]
+    :optional         [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
+                       :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
+                       :show_in_getting_started :data_authority :is_published :collection_id]
+    :optional-not-nil [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
 
 (mr/def ::table-user-settings.create
   "What a caller gives to create a TableUserSettings: the columns of an update without the `:id`, and its Table."
-  (models.schema/map-of
+  (mu/map-of
    table-user-settings-properties
-   {:required [:table_id]
-    :optional [:created_at :updated_at :display_name :description :entity_type :caveats :points_of_interest
-               :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
-               :data_authority :is_published :collection_id]
-    :non-nil  [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
+   {:required         [:table_id]
+    :optional         [:created_at :updated_at :display_name :description :entity_type :caveats :points_of_interest
+                       :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
+                       :data_authority :is_published :collection_id]
+    :optional-not-nil [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
 
 (def ^:private table-properties
   "The schema of each property of a Table, with the keys that hydration and serialization add."
@@ -403,7 +405,7 @@
 
 (mr/def ::table
   "A Table as selected from the app DB: every column of `:metabase_table`."
-  (models.schema/map-of
+  (mu/map-of
    table-properties
    {:required [:id]
     :optional [:created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
@@ -415,7 +417,7 @@
 
 (mr/def ::table.update
   "What an update of a Table takes: its `:id` and the columns of `:metabase_table` to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    table-properties
    {:required [:id]
     :optional [:created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
@@ -426,7 +428,7 @@
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
-  (models.schema/map-of
+  (mu/map-of
    table-properties
    {:required [:name :db_id]
     :optional [:created_at :updated_at :description :entity_type :active :display_name :schema :points_of_interest
@@ -440,7 +442,7 @@
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
     [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
-    (models.schema/map-of
+    (mu/map-of
      dimension-properties
      {:required [:name :type :entity_id :field_id]
       :optional [:human_readable_field_id :serdes/meta]})]])
@@ -450,7 +452,7 @@
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
     [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
-    (models.schema/map-of
+    (mu/map-of
      dimension-properties
      {:required [:name :type :entity_id]
       :optional [:field_id :human_readable_field_id :serdes/meta]})]])
@@ -458,7 +460,7 @@
 (mr/def ::external-field
   "A Field as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc field-properties :dimensions [:sequential [:ref ::external-nested-dimension]])
     {:required [:name :base_type :active :preview_display :table_id :database_type :database_required
                 :json_unfolding :database_is_auto_increment :position :database_position :visibility_type]
@@ -470,7 +472,7 @@
 (mr/def ::external-field-user-settings
   "A FieldUserSettings as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     field-user-settings-properties
     {:required [:field_id :description_set :semantic_type_set :fk_target_field_id_set]
      :optional [:semantic_type :description :display_name :visibility_type :fk_target_field_id :has_field_values
@@ -482,7 +484,7 @@
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
     [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
-    (models.schema/map-of
+    (mu/map-of
      field-values-properties
      {:required [:field_id :has_more_values :human_readable_values :type]
       :optional [:values :hash_key :serdes/meta]})]])
@@ -490,7 +492,7 @@
 (mr/def ::external-table-user-settings
   "A TableUserSettings as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     table-user-settings-properties
     {:required [:table_id :description_set :data_layer_set :data_source_set]
      :optional [:display_name :description :entity_type :caveats :points_of_interest :data_layer :data_source
@@ -500,7 +502,7 @@
 (mr/def ::external-table
   "A Table as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc table-properties
            :deactivated_at ::models.schema/external-date
            :archived_at    ::models.schema/external-date)

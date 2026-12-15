@@ -2,7 +2,7 @@
   "Malli schemas for support access grant API request and response bodies."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -75,7 +75,7 @@
 (mr/def ::support-access-grant-log.update
   "What an update of a SupportAccessGrantLog takes: its `:id` and every other column of `:support_access_grant_log`,
   all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:user_id :ticket_number :notes :grant_start_timestamp :grant_end_timestamp :revoked_at
@@ -83,7 +83,7 @@
 
 (mr/def ::support-access-grant-log.create
   "What creating a SupportAccessGrantLog takes: its creator, ticket number, notes, and the window it grants access for."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:user_id :grant_start_timestamp :grant_end_timestamp]
     :optional [:ticket_number :notes]}))

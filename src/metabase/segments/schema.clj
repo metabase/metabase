@@ -6,6 +6,7 @@
    [metabase.models.schema :as models.schema]
    [metabase.users.schema]
    [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]))
@@ -55,7 +56,7 @@
 (mr/def ::segment
   "A Segment as selected from the app DB: every column of `:segment`, plus `:creator` and `:table` some callers
   hydrate onto it."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at
@@ -64,14 +65,14 @@
 (mr/def ::segment.create
   "What a caller gives to create a Segment, whose table follows its definition: its name and definition, and the other
   columns but those the product sets."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:name :definition]
     :optional [:creator_id :description :archived :points_of_interest :caveats :show_in_getting_started :entity_id]}))
 
 (mr/def ::segment.update
   "What an update of a segment takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at
@@ -79,7 +80,7 @@
 
 (mr/def ::segment.revision
   "A Segment as a Revision stores it: its tracked columns."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:name :description :definition :archived :table_id :caveats :points_of_interest
                :show_in_getting_started]}))
@@ -88,7 +89,7 @@
   "A Segment as serialization writes it, with portable references in place of ids, whose definition an import checks
   against [[::segment.definition]] once its references resolve."
   [:schema {:registry (assoc lib-be.schema/external-registry ::segment.definition ::lib-be.schema/maybe-legacy-query)}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :definition :creator_id :entity_id :archived :show_in_getting_started]
      :optional [:description :points_of_interest :caveats :serdes/meta]})])

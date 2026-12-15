@@ -27,7 +27,7 @@
 
 (mr/def ::python-library.update
   "What an update of a PythonLibrary takes: its `:id` and the columns to change, every column of `:python_library`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:path :source :created_at :updated_at :entity_id :is_default]}))
@@ -38,7 +38,7 @@
 
 (mr/def ::python-library.create
   "What creating a PythonLibrary takes: its path and source, and the entity id and default flag of a built-in one."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:path :source]
     :optional [:entity_id :is_default]}))
@@ -46,7 +46,7 @@
 (mr/def ::external-python-library
   "A PythonLibrary as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:path :source :entity_id]
      :optional [:serdes/meta]})])

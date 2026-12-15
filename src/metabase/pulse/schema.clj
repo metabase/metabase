@@ -2,9 +2,9 @@
   "Malli schemas for the pulse module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -59,7 +59,7 @@
   optional, a dashboard subscription leaving the alert columns and the collection position nil when it holds them all."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-dashboard-subscription}}]
-   (models.schema/map-of
+   (mu/map-of
     pulse-properties
     {:required [:id]
      :optional [:creator_id :name :created_at :updated_at :skip_if_empty :alert_condition :alert_first_only
@@ -88,16 +88,16 @@
 
 (mr/def ::pulse-card.update
   "What an update of a PulseCard takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    pulse-card-properties
-   {:required [:id]
-    :optional [:pulse_id :card_id :include_csv :include_xls :dashboard_card_id :entity_id :format_rows
-               :pivot_results]
-    :non-nil  [:position]}))
+   {:required         [:id]
+    :optional         [:pulse_id :card_id :include_csv :include_xls :dashboard_card_id :entity_id :format_rows
+                       :pivot_results]
+    :optional-not-nil [:position]}))
 
 (mr/def ::pulse-card.create
   "What a caller gives to create a PulseCard."
-  (models.schema/map-of
+  (mu/map-of
    (assoc pulse-card-properties :dashboard_card_id ::lib.schema.id/dashcard)
    {:required [:pulse_id :card_id :position]
     :optional [:include_csv :include_xls :dashboard_card_id :format_rows :pivot_results]}))
@@ -201,12 +201,12 @@
   type when it holds every schedule column."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-schedule}}]
-   (models.schema/map-of
+   (mu/map-of
     pulse-channel-properties
-    {:required [:id]
-     :optional [:pulse_id :details :schedule_hour :schedule_day :created_at :updated_at :schedule_frame :enabled
-                :entity_id :channel_id]
-     :non-nil  [:channel_type :schedule_type]})])
+    {:required         [:id]
+     :optional         [:pulse_id :details :schedule_hour :schedule_day :created_at :updated_at :schedule_frame :enabled
+                        :entity_id :channel_id]
+     :optional-not-nil [:channel_type :schedule_type]})])
 
 (mr/def ::pulse-channel-recipient
   "A PulseChannelRecipient as selected from the app DB: every column of `:pulse_channel_recipient`."
@@ -220,14 +220,14 @@
 
 (mr/def ::pulse-channel-recipient.update
   "What an update of a PulseChannelRecipient takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    pulse-channel-recipient-properties
    {:required [:id]
     :optional [:pulse_channel_id :user_id]}))
 
 (mr/def ::pulse-channel-recipient.create
   "What a caller gives to create a PulseChannelRecipient."
-  (models.schema/map-of
+  (mu/map-of
    pulse-channel-recipient-properties
    {:required [:pulse_channel_id :user_id]}))
 
@@ -241,7 +241,7 @@
 
 (mr/def ::pulse-channel.create
   "What a caller gives to create a PulseChannel together with its recipients."
-  (models.schema/map-of
+  (mu/map-of
    (assoc pulse-channel-properties
           :id             :int
           :channel_type   [:or :keyword :string]
@@ -249,6 +249,6 @@
           :schedule_hour  :int
           :schedule_day   :string
           :schedule_frame [:or :keyword :string])
-   {:required [:pulse_id :enabled]
-    :optional [:schedule_hour :schedule_day :schedule_frame :entity_id :channel_id :recipients]
-    :non-nil  [:id :channel_type :details :schedule_type :created_at :updated_at]}))
+   {:required         [:pulse_id :enabled]
+    :optional         [:schedule_hour :schedule_day :schedule_frame :entity_id :channel_id :recipients]
+    :optional-not-nil [:id :channel_type :details :schedule_type :created_at :updated_at]}))

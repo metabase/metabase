@@ -3,6 +3,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -129,13 +130,13 @@
 
 (mr/def ::collection
   "A Collection as selected from the app DB: every column of `:collection`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:name :description :archived :location :personal_owner_id :slug :namespace :authority_level
-               :entity_id :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced
-               :is_personal :effective_location]
-    :non-nil  [:can_write :is_library_root :effective_ancestors]}))
+   {:required         [:id]
+    :optional         [:name :description :archived :location :personal_owner_id :slug :namespace :authority_level
+                       :entity_id :created_at :type :is_sample :archive_operation_id :archived_directly
+                       :is_remote_synced :is_personal :effective_location]
+    :optional-not-nil [:can_write :is_library_root :effective_ancestors]}))
 
 (mr/def ::root-collection
   "The placeholder for the Root Collection, which has no row, as `metabase.collections.models.collection.root` builds it."
@@ -184,7 +185,7 @@
 
 (mr/def ::collection.update
   "A Collection by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:name :description :archived :location :personal_owner_id :slug :namespace :authority_level
@@ -192,7 +193,7 @@
 
 (mr/def ::collection.create
   "What a caller gives to create a Collection: the columns of an update without the `:id`, and a name."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:name]
     :optional [:description :archived :location :personal_owner_id :slug :namespace :authority_level :entity_id
@@ -201,7 +202,7 @@
 (mr/def ::external-collection
   "A Collection as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :archived :entity_id :is_sample :is_remote_synced]
      :optional [:description :personal_owner_id :slug :namespace :authority_level :type :archive_operation_id

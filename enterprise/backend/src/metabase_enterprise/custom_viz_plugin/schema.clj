@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -46,17 +47,17 @@
 
 (mr/def ::custom-viz-plugin.update
   "What an update of a custom viz plugin takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:display_name :status :error_message :bundle :bundle_hash :created_at :updated_at :enabled :icon
-               :manifest :metabase_version :dev_bundle_url]
-    :non-nil  [:identifier]}))
+   {:required         [:id]
+    :optional         [:display_name :status :error_message :bundle :bundle_hash :created_at :updated_at :enabled :icon
+                       :manifest :metabase_version :dev_bundle_url]
+    :optional-not-nil [:identifier]}))
 
 (mr/def ::custom-viz-plugin.create
   "What creating a CustomVizPlugin takes: the columns of an update without the `:id` and the timestamps, and its
   identifier."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:identifier]
     :optional [:display_name :status :error_message :bundle :bundle_hash :enabled :icon :manifest
@@ -70,8 +71,8 @@
   "A CustomVizPlugin as serialization writes it, with portable references in place of ids, the paths of its bundle
   files, and those files as resources."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
-    {:required [:identifier]
-     :optional [:serdes/meta :serdes/resources]
-     :non-nil  [:files]})])
+    {:required         [:identifier]
+     :optional         [:serdes/meta :serdes/resources]
+     :optional-not-nil [:files]})])

@@ -2,6 +2,7 @@
   "Malli schemas for the settings module."
   (:require
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
 (def ^:private properties
@@ -13,19 +14,19 @@
 
 (mr/def ::setting
   "A Setting as selected from the app DB: every column of `:setting`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:key :value :value_with_aad]}))
 
 (mr/def ::setting.update
   "What an update (or insert) of a Setting accepts: every column of `:setting` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:key :value :value_with_aad]}))
 
 (mr/def ::external-setting
   "A Setting as serialization writes it: its key, and its value as a string."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:key]
     :optional [:value :serdes/meta]}))

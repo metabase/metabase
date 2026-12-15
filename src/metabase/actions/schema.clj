@@ -12,6 +12,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -175,34 +176,35 @@
 (mr/def ::action
   "An Action as it should appear when we `SELECT` it from the app DB, with the columns of its QueryAction or
   ImplicitAction."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-               :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id :legacy_query
-               :table_id :creator :collection :model]
-    :non-nil  [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind :can_write]}))
+   {:required         [:id]
+    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
+                       :legacy_query :table_id :creator :collection :model]
+    :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind
+                       :can_write]}))
 
 (mr/def ::action.update
   "An Action by its `id` with the columns to change: those of the Action and those of its QueryAction or
   ImplicitAction, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-               :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id :legacy_query
-               :table_id]
-    :non-nil  [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
+   {:required         [:id]
+    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
+                       :legacy_query :table_id]
+    :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
 
 (mr/def ::action.create
   "What a caller gives to create an Action: the columns of an update without the `:id`, and the name and type."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:name :type]
-    :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-               :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id :legacy_query
-               :table_id]
-    :non-nil  [:archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
+   {:required         [:name :type]
+    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
+                       :legacy_query :table_id]
+    :optional-not-nil [:archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
 
 (mr/def ::action.executable
   "An Action that can be executed: one selected from the app DB, or an ad-hoc one built without saving it."
@@ -211,12 +213,12 @@
 (mr/def ::action.create-request
   "Schema for the REST API body that creates an Action, without the columns the server populates."
   [:and
-   (models.schema/map-of
+   (mu/map-of
     request-properties
-    {:required [:name :type]
-     :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-                :table_id]
-     :non-nil  [:archived :archived_directly :dataset_query :kind]})
+    {:required         [:name :type]
+     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                        :table_id]
+     :optional-not-nil [:archived :archived_directly :dataset_query :kind]})
    [:fn {:error/message "a query action needs a query"
          :error/path    [:dataset_query]}
     (fn [{action-type :type, query :dataset_query}]
@@ -228,48 +230,48 @@
 
 (mr/def ::action.update-request
   "Schema for the REST API body that updates an Action, without the columns the server populates."
-  (models.schema/map-of
+  (mu/map-of
    request-properties
-   {:optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-               :table_id]
-    :non-nil  [:id :name :type :archived :archived_directly :dataset_query :kind]}))
+   {:optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :table_id]
+    :optional-not-nil [:id :name :type :archived :archived_directly :dataset_query :kind]}))
 
 (mr/def ::query-action
   "A QueryAction as selected from the app DB: every column of `:query_action`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:action_id :database_id :dataset_query]
     :optional [:legacy_query]}))
 
 (mr/def ::query-action.update
   "A QueryAction by the id of its Action with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:action_id]
-    :optional [:database_id :legacy_query]
-    :non-nil  [:dataset_query]}))
+   {:required         [:action_id]
+    :optional         [:database_id :legacy_query]
+    :optional-not-nil [:dataset_query]}))
 
 (mr/def ::query-action.create
   "What a caller gives to create a QueryAction: the columns of an update, and the query."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:action_id :dataset_query]
     :optional [:database_id :legacy_query]}))
 
 (mr/def ::implicit-action
   "An ImplicitAction as selected from the app DB: every column of `:implicit_action`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:action_id :kind]
     :optional [:table_id]}))
 
 (mr/def ::implicit-action.update
   "An ImplicitAction by the id of its Action with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:action_id]
-    :optional [:table_id]
-    :non-nil  [:kind]}))
+   {:required         [:action_id]
+    :optional         [:table_id]
+    :optional-not-nil [:kind]}))
 
 (mr/def ::implicit-action.create
   "What a caller gives to create an ImplicitAction: the columns of an update."
@@ -297,7 +299,7 @@
 (mr/def ::external-action
   "An Action as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :type :archived :archived_directly :entity_id]
      :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
@@ -306,7 +308,7 @@
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:database_id :dataset_query]
      :optional [:serdes/meta]})])
@@ -314,7 +316,7 @@
 (mr/def ::external-implicit-action
   "An ImplicitAction as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:kind]
      :optional [:table_id :serdes/meta]})])

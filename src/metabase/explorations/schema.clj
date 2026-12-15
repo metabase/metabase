@@ -6,8 +6,8 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.metrics.core :as metrics]
-   [metabase.models.schema :as models.schema]
    [metabase.query-permissions.core :as query-perms]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -27,7 +27,7 @@
 
 (mr/def ::exploration.update
   "An Exploration by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-properties
    {:required [:id]
     :optional [:name :description :creator_id :collection_id :archived :archived_directly :collection_position
@@ -35,7 +35,7 @@
 
 (mr/def ::exploration.create
   "What a caller gives to create an Exploration: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-properties
    {:optional [:name :description :creator_id :collection_id :archived :archived_directly :collection_position
                :entity_id :created_at :updated_at]}))
@@ -46,7 +46,7 @@
 
 (mr/def ::exploration.revision
   "An Exploration as a Revision stores it: its tracked columns."
-  (models.schema/map-of
+  (mu/map-of
    exploration-properties
    {:optional [:name :description :collection_id :archived]}))
 
@@ -94,14 +94,14 @@
 
 (mr/def ::exploration-block.update
   "An ExplorationBlock by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-block-properties
    {:required [:id]
     :optional [:exploration_thread_id :metrics :dimensions :position :created_at :updated_at]}))
 
 (mr/def ::exploration-block.create
   "What a caller gives to create an ExplorationBlock: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-block-properties
    {:optional [:exploration_thread_id :metrics :dimensions :position :created_at :updated_at]}))
 
@@ -125,7 +125,7 @@
 
 (mr/def ::exploration-page.update
   "An ExplorationPage by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-page-properties
    {:required [:id]
     :optional [:entity_id :exploration_block_id :card_id :dimension_id :query_type :position :starred :hidden
@@ -133,7 +133,7 @@
 
 (mr/def ::exploration-page.create
   "What a caller gives to create an ExplorationPage: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-page-properties
    {:optional [:entity_id :exploration_block_id :card_id :dimension_id :query_type :position :starred :hidden
                :created_at :updated_at]}))
@@ -191,7 +191,7 @@
 
 (mr/def ::exploration-query-result.update
   "An ExplorationQueryResult by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-query-result-properties
    {:required [:id]
     :optional [:exploration_query_id :stored_result_id :created_at :interestingness_score
@@ -199,7 +199,7 @@
 
 (mr/def ::exploration-query-result.create
   "What a caller gives to create an ExplorationQueryResult: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-query-result-properties
    {:optional [:exploration_query_id :stored_result_id :created_at :interestingness_score
                :contextual_interestingness_score :chart_stats :metric_description :chart_description]}))
@@ -291,7 +291,7 @@
 
 (mr/def ::exploration-thread.update
   "An ExplorationThread by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-thread-properties
    {:required [:id]
     :optional [:exploration_id :name :prompt :position :source_page_id :started_at :entity_id :created_at
@@ -300,7 +300,7 @@
 
 (mr/def ::exploration-thread.create
   "What a caller gives to create an ExplorationThread: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-thread-properties
    {:optional [:exploration_id :name :prompt :position :source_page_id :started_at :entity_id :created_at
                :updated_at :completed_at :analysis_started_at :query_plan_started_at :query_plan_transcript
@@ -338,7 +338,7 @@
 
 (mr/def ::exploration-query.update
   "An ExplorationQuery by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-query-properties
    {:required [:id]
     :optional [:exploration_thread_id :page_id :name :card_id :database_id :segment_id :dimension_id :query_type
@@ -347,7 +347,7 @@
 
 (mr/def ::exploration-query.create
   "What a caller gives to create an ExplorationQuery: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-query-properties
    {:optional [:exploration_thread_id :page_id :name :card_id :database_id :segment_id :dimension_id :query_type
                :display :visualization_settings :dataset_query :params :position :status :error_message
@@ -368,14 +368,14 @@
 
 (mr/def ::exploration-thread-timeline.update
   "An ExplorationThreadTimeline by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    exploration-thread-timeline-properties
    {:required [:id]
     :optional [:exploration_thread_id :timeline_id :position :created_at :updated_at]}))
 
 (mr/def ::exploration-thread-timeline.create
   "What a caller gives to create an ExplorationThreadTimeline: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    exploration-thread-timeline-properties
    {:optional [:exploration_thread_id :timeline_id :position :created_at :updated_at]}))
 

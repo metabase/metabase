@@ -211,3 +211,21 @@
   an `[:or ...]`."
   [message-fn]
   (never {:decode/api (core/fn [_] (throw (ex-info (message-fn) {:status-code 400})))}))
+
+(metabase.util.malli/defn map-of
+  "A closed `:map` schema of the entries of `properties`, the map from each property of a model to its schema. The
+  `required` ones can't be nil, the `optional` ones can be missing or nil, and the `optional-not-nil` ones can be
+  missing but not nil."
+  [properties :- :map
+   {:keys [required optional optional-not-nil]}
+   :- [:map {:closed true}
+       [:required         {:optional true} [:sequential :keyword]]
+       [:optional         {:optional true} [:sequential :keyword]]
+       [:optional-not-nil {:optional true} [:sequential :keyword]]]]
+  (let [schema (core/fn [k]
+                 (or (get properties k)
+                     (throw (ex-info (str "No such property: " k) {:key k}))))]
+    (-> [:map {:closed true}]
+        (into (for [k required] [k (schema k)]))
+        (into (for [k optional-not-nil] [k {:optional true} (schema k)]))
+        (into (for [k optional] [k {:optional true} [:maybe (schema k)]])))))

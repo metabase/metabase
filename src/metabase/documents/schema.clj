@@ -66,34 +66,34 @@
 (mr/def ::document
   "A Document as selected from the app DB: every column of `:document`, plus `:creator` and `:collection` some
   callers hydrate onto it."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:optional [:document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
-               :collection_position :public_uuid :made_public_by_id :exploration_id :is_placeholder :created_at
-               :updated_at :last_viewed_at :view_count :public_uuid_prefix :creator :collection]
-    :non-nil  [:id :name :can_write :can_delete :can_restore :is_remote_synced]}))
+   {:optional         [:document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
+                       :collection_position :public_uuid :made_public_by_id :exploration_id :is_placeholder :created_at
+                       :updated_at :last_viewed_at :view_count :public_uuid_prefix :creator :collection]
+    :optional-not-nil [:id :name :can_write :can_delete :can_restore :is_remote_synced]}))
 
 (mr/def ::document.revision
   "A Document as a Revision stores it: its tracked columns."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:optional [:document :content_type :archived :archived_directly :exploration_id :is_placeholder]
-    :non-nil  [:name]}))
+   {:optional         [:document :content_type :archived :archived_directly :exploration_id :is_placeholder]
+    :optional-not-nil [:name]}))
 
 (mr/def ::document.update
   "A Document by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
-               :collection_position :public_uuid :made_public_by_id :exploration_id :is_placeholder :created_at
-               :updated_at :last_viewed_at :view_count :public_uuid_prefix]
-    :non-nil  [:name]}))
+   {:required         [:id]
+    :optional         [:document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
+                       :collection_position :public_uuid :made_public_by_id :exploration_id :is_placeholder :created_at
+                       :updated_at :last_viewed_at :view_count :public_uuid_prefix]
+    :optional-not-nil [:name]}))
 
 (mr/def ::document.create
   "What creating a Document takes: the columns of an update without the `:id` and the columns the product sets, as the
   public uuid prefix, which follows from the public uuid, and the name."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:name]
     :optional [:document :content_type :creator_id :collection_id :archived :archived_directly :entity_id
@@ -115,7 +115,7 @@
 (mr/def ::external-document
   "A Document as serialization writes it, with portable references in place of ids."
   [:schema {:registry external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :creator_id :archived :archived_directly :entity_id :content_type]
      :optional [:document :collection_id :collection_position :serdes/meta]})])

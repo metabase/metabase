@@ -2,7 +2,7 @@
   "Malli schemas for the task-history module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -210,18 +210,18 @@
 
 (mr/def ::task-history
   "A TaskHistory as selected from the app DB: every column of `:task_history`."
-  (models.schema/map-of
+  (mu/map-of
    task-history-properties
-   {:required [:id]
-    :optional [:task :db_id :started_at :ended_at :duration :task_details :run_id :logs]
-    :non-nil  [:status]}))
+   {:required         [:id]
+    :optional         [:task :db_id :started_at :ended_at :duration :task_details :run_id :logs]
+    :optional-not-nil [:status]}))
 
 (mr/def ::task-history.update
   "What an update (or insert) of a TaskHistory accepts: every column of `:task_history` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    task-history-properties
-   {:optional [:task :db_id :started_at :ended_at :duration :task_details :run_id :logs]
-    :non-nil  [:status]}))
+   {:optional         [:task :db_id :started_at :ended_at :duration :task_details :run_id :logs]
+    :optional-not-nil [:status]}))
 
 (def ^:private task-run-properties
   "The schema of each property of a TaskRun."
@@ -238,22 +238,24 @@
 
 (mr/def ::task-run
   "A TaskRun as selected from the app DB: every column of `:task_run`."
-  (models.schema/map-of
+  (mu/map-of
    task-run-properties
-   {:required [:id]
-    :optional [:run_type :entity_type :entity_id :started_at :ended_at :process_uuid :updated_at :notification_id]
-    :non-nil  [:status]}))
+   {:required         [:id]
+    :optional         [:run_type :entity_type :entity_id :started_at :ended_at :process_uuid :updated_at
+                       :notification_id]
+    :optional-not-nil [:status]}))
 
 (mr/def ::task-run.update
   "What an update (or insert) of a TaskRun accepts: every column of `:task_run` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    task-run-properties
-   {:optional [:run_type :entity_type :entity_id :started_at :ended_at :process_uuid :updated_at :notification_id]
-    :non-nil  [:status]}))
+   {:optional         [:run_type :entity_type :entity_id :started_at :ended_at :process_uuid :updated_at
+                       :notification_id]
+    :optional-not-nil [:status]}))
 
 (mr/def ::task-run.create
   "What starting a TaskRun takes: the kind of run, the entity it runs for, and the notification it runs for, if any."
-  (models.schema/map-of
+  (mu/map-of
    (assoc task-run-properties
           :run_type    [:enum :subscription :alert :sync :fingerprint]
           :entity_type [:enum :database :card :dashboard])

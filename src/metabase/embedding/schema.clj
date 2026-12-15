@@ -4,6 +4,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -24,7 +25,7 @@
 
 (mr/def ::embedding-theme.update
   "What an update of an embedding theme takes: its `:id` and the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:entity_id :name :settings :is_default :created_at :updated_at]}))
@@ -32,11 +33,11 @@
 (mr/def ::embedding-theme.create
   "What a caller gives to create an EmbeddingTheme: the columns of an update without the `:id` and the columns the product
   sets, and its name and settings, and for an import its entity id."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:name :settings]
-    :optional [:entity_id]
-    :non-nil  [:is_default]}))
+   {:required         [:name :settings]
+    :optional         [:entity_id]
+    :optional-not-nil [:is_default]}))
 
 (mr/def ::embedding-theme
   "An EmbeddingTheme as selected from the app DB: every column of `:embedding_theme`."
@@ -66,7 +67,7 @@
 (mr/def ::external-embedding-theme
   "An EmbeddingTheme as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:entity_id :name :settings]
      :optional [:serdes/meta]})])

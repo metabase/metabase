@@ -2,7 +2,7 @@
   "Malli schemas for the view-log module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -35,7 +35,7 @@
 
 (mr/def ::view-log.update
   "A ViewLog by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:user_id :model :model_id :timestamp :metadata :has_access :context :embedding_client
@@ -44,7 +44,7 @@
 
 (mr/def ::view-log.create
   "What a caller gives to create a ViewLog: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:user_id :model :model_id :timestamp :metadata :has_access :context :embedding_client
                :embedding_sdk_version :auth_method :tenant_id :embedding_hostname :embedding_path :user_agent

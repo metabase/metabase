@@ -3,6 +3,7 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -35,29 +36,29 @@
 
 (mr/def ::timeline
   "A Timeline as selected from the app DB: every column of `:timeline`."
-  (models.schema/map-of
+  (mu/map-of
    timeline-properties
-   {:required [:id]
-    :optional [:description :collection_id :archived :archived_directly :creator_id :default :entity_id
-               :created_at :updated_at :collection]
-    :non-nil  [:name :icon]}))
+   {:required         [:id]
+    :optional         [:description :collection_id :archived :archived_directly :creator_id :default :entity_id
+                       :created_at :updated_at :collection]
+    :optional-not-nil [:name :icon]}))
 
 (mr/def ::timeline.update
   "A Timeline by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    timeline-properties
-   {:required [:id]
-    :optional [:description :collection_id :archived :archived_directly :creator_id :default :entity_id
-               :created_at :updated_at]
-    :non-nil  [:name :icon]}))
+   {:required         [:id]
+    :optional         [:description :collection_id :archived :archived_directly :creator_id :default :entity_id
+                       :created_at :updated_at]
+    :optional-not-nil [:name :icon]}))
 
 (mr/def ::timeline.create
   "What a caller gives to create a Timeline: the columns of an update without the `:id`, and the name."
-  (models.schema/map-of
+  (mu/map-of
    timeline-properties
-   {:required [:name]
-    :optional [:description :collection_id :archived :archived_directly :creator_id :default :entity_id]
-    :non-nil  [:icon]}))
+   {:required         [:name]
+    :optional         [:description :collection_id :archived :archived_directly :creator_id :default :entity_id]
+    :optional-not-nil [:icon]}))
 
 (def ^:private timeline-event-properties
   "The schema of each property of a TimelineEvent, with the keys that hydration and serialization add."
@@ -78,33 +79,33 @@
 
 (mr/def ::timeline-event
   "A TimelineEvent as selected from the app DB: every column of `:timeline_event`."
-  (models.schema/map-of
+  (mu/map-of
    timeline-event-properties
-   {:required [:id]
-    :optional [:description :timezone :archived :creator_id :entity_id :created_at :updated_at]
-    :non-nil  [:timeline_id :name :timestamp :time_matters :icon]}))
+   {:required         [:id]
+    :optional         [:description :timezone :archived :creator_id :entity_id :created_at :updated_at]
+    :optional-not-nil [:timeline_id :name :timestamp :time_matters :icon]}))
 
 (mr/def ::timeline-event.update
   "A TimelineEvent by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    timeline-event-properties
-   {:required [:id]
-    :optional [:description :timezone :archived :creator_id :entity_id :created_at :updated_at]
-    :non-nil  [:timeline_id :name :timestamp :time_matters :icon]}))
+   {:required         [:id]
+    :optional         [:description :timezone :archived :creator_id :entity_id :created_at :updated_at]
+    :optional-not-nil [:timeline_id :name :timestamp :time_matters :icon]}))
 
 (mr/def ::timeline-event.create
   "What a caller gives to create a TimelineEvent: the columns of an update without the `:id`, and the timeline, name and
   timestamp."
-  (models.schema/map-of
+  (mu/map-of
    timeline-event-properties
-   {:required [:timeline_id :name :timestamp]
-    :optional [:description :timezone :archived :creator_id :entity_id]
-    :non-nil  [:time_matters :icon]}))
+   {:required         [:timeline_id :name :timestamp]
+    :optional         [:description :timezone :archived :creator_id :entity_id]
+    :optional-not-nil [:time_matters :icon]}))
 
 (mr/def ::external-timeline
   "A Timeline as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     timeline-properties
     {:required [:name :archived :archived_directly :creator_id :default :entity_id :icon]
      :optional [:description :collection_id :serdes/meta :events]})])
@@ -112,8 +113,8 @@
 (mr/def ::external-timeline-event
   "A TimelineEvent as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc timeline-event-properties :timestamp ::models.schema/external-date)
-    {:required [:name :timestamp :time_matters :timezone :archived :creator_id]
-     :optional [:description :entity_id :serdes/meta]
-     :non-nil  [:icon]})])
+    {:required         [:name :timestamp :time_matters :timezone :archived :creator_id]
+     :optional         [:description :entity_id :serdes/meta]
+     :optional-not-nil [:icon]})])

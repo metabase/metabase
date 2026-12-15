@@ -12,6 +12,7 @@
    [metabase.parameters.schema :as parameters.schema]
    [metabase.queries.schema :as queries.schema]
    [metabase.timeline.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -104,41 +105,41 @@
 (mr/def ::dashboard
   "A Dashboard as selected from the app DB: every column of `:report_dashboard` (see `::dashboard.update`) plus
   `:id` and the keys some callers hydrate onto it."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-properties
-   {:required [:id]
-    :optional [:created_at :updated_at :description :creator_id :parameters :points_of_interest :caveats
-               :show_in_getting_started :public_uuid :made_public_by_id :enable_embedding :embedding_params
-               :archived :position :collection_id :collection_position :cache_ttl :entity_id
-               :initially_published_at :view_count :archived_directly :last_viewed_at :embedding_type
-               :public_uuid_prefix :moderation_status :resolved-params :dashcards :tabs
-               :collection_authority_level :param_fields :collection :last_used_param_values :creator
-               :last-edit-info]
-    :non-nil  [:name :auto_apply_filters :width :can_write :can_restore :can_delete :can_set_cache_policy
-               :is_remote_synced :moderation_reviews]}))
+   {:required         [:id]
+    :optional         [:created_at :updated_at :description :creator_id :parameters :points_of_interest :caveats
+                       :show_in_getting_started :public_uuid :made_public_by_id :enable_embedding :embedding_params
+                       :archived :position :collection_id :collection_position :cache_ttl :entity_id
+                       :initially_published_at :view_count :archived_directly :last_viewed_at :embedding_type
+                       :public_uuid_prefix :moderation_status :resolved-params :dashcards :tabs
+                       :collection_authority_level :param_fields :collection :last_used_param_values :creator
+                       :last-edit-info]
+    :optional-not-nil [:name :auto_apply_filters :width :can_write :can_restore :can_delete :can_set_cache_policy
+                       :is_remote_synced :moderation_reviews]}))
 
 (mr/def ::dashboard.update
   "What an update of a Dashboard takes: its `:id` and every other column of `:report_dashboard`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-properties
-   {:required [:id]
-    :optional [:created_at :updated_at :description :creator_id :parameters :points_of_interest :caveats
-               :show_in_getting_started :public_uuid :made_public_by_id :enable_embedding :embedding_params
-               :archived :position :collection_id :collection_position :cache_ttl :entity_id
-               :initially_published_at :view_count :archived_directly :last_viewed_at :embedding_type
-               :public_uuid_prefix]
-    :non-nil  [:name :auto_apply_filters :width]}))
+   {:required         [:id]
+    :optional         [:created_at :updated_at :description :creator_id :parameters :points_of_interest :caveats
+                       :show_in_getting_started :public_uuid :made_public_by_id :enable_embedding :embedding_params
+                       :archived :position :collection_id :collection_position :cache_ttl :entity_id
+                       :initially_published_at :view_count :archived_directly :last_viewed_at :embedding_type
+                       :public_uuid_prefix]
+    :optional-not-nil [:name :auto_apply_filters :width]}))
 
 (mr/def ::dashboard.create
   "What creating a Dashboard takes: the columns of an update without the `:id` and the columns that follow from the others,
   as the public uuid prefix, and the name."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-properties
-   {:required [:name]
-    :optional [:description :creator_id :parameters :points_of_interest :caveats :show_in_getting_started
-               :public_uuid :made_public_by_id :enable_embedding :embedding_params :archived :position
-               :collection_id :collection_position :cache_ttl :entity_id :archived_directly :embedding_type]
-    :non-nil  [:auto_apply_filters :width]}))
+   {:required         [:name]
+    :optional         [:description :creator_id :parameters :points_of_interest :caveats :show_in_getting_started
+                       :public_uuid :made_public_by_id :enable_embedding :embedding_params :archived :position
+                       :collection_id :collection_position :cache_ttl :entity_id :archived_directly :embedding_type]
+    :optional-not-nil [:auto_apply_filters :width]}))
 
 (mr/def ::dashboard-card.parameter-mapping
   "One entry of the `:parameter_mappings` column of a DashboardCard, decoded."
@@ -179,7 +180,7 @@
 (mr/def ::dashboard-card
   "A DashboardCard as selected from the app DB: every column of `:report_dashboardcard`, plus the keys some callers
   hydrate onto it."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-card-properties
    {:required [:id]
     :optional [:created_at :updated_at :size_x :size_y :row :col :card_id :dashboard_id :parameter_mappings
@@ -188,7 +189,7 @@
 
 (mr/def ::dashboard-card.update
   "What an update of a DashboardCard accepts: its `:id` and every other column of `:report_dashboardcard`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-card-properties
    {:required [:id]
     :optional [:created_at :updated_at :size_x :size_y :row :col :card_id :dashboard_id :parameter_mappings
@@ -208,16 +209,16 @@
 
 (mr/def ::dashboard-card-series.update
   "What an update of a DashboardCardSeries takes: its `:id` and every other column of `:dashboardcard_series`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-card-series-properties
-   {:required [:id]
-    :optional [:dashboardcard_id :card_id]
-    :non-nil  [:position]}))
+   {:required         [:id]
+    :optional         [:dashboardcard_id :card_id]
+    :optional-not-nil [:position]}))
 
 (mr/def ::dashboard-card-series.create
   "What creating a DashboardCardSeries takes: the columns of an update without the `:id`, and the DashboardCard, Card and
   position."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-card-series-properties
    {:required [:dashboardcard_id :card_id :position]}))
 
@@ -238,11 +239,11 @@
 
 (mr/def ::dashboard-tab.update
   "What an update of a DashboardTab takes: its `:id` and every other column of `:dashboard_tab`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-tab-properties
-   {:required [:id]
-    :optional [:dashboard_id :entity_id :created_at :updated_at]
-    :non-nil  [:name :position]}))
+   {:required         [:id]
+    :optional         [:dashboard_id :entity_id :created_at :updated_at]
+    :optional-not-nil [:name :position]}))
 
 (mr/def ::dashcard.revision
   "A DashboardCard as a Revision stores it among the cards of a Dashboard: its tracked columns, its `:id` and the ids of
@@ -261,10 +262,10 @@
 
 (mr/def ::dashboard-tab.revision
   "A DashboardTab as a Revision stores it among the tabs of a Dashboard: its tracked columns and its `:id`."
-  (models.schema/map-of
+  (mu/map-of
    (assoc dashboard-tab-properties :id ::lib.schema.id/dashboard-tab)
-   {:optional [:dashboard_id]
-    :non-nil  [:id :name :position]}))
+   {:optional         [:dashboard_id]
+    :optional-not-nil [:id :name :position]}))
 
 (mr/def ::dashboard.revision
   "A Dashboard as a Revision stores it: its tracked columns, its cards and its tabs. A snapshot recorded before tabs
@@ -285,7 +286,7 @@
 (mr/def ::external-dashboard
   "A Dashboard as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc dashboard-properties
            :dashcards [:sequential [:ref ::external-dashboard-card]]
            :tabs      [:sequential [:ref ::external-dashboard-tab]])
@@ -296,7 +297,7 @@
 
 (mr/def ::dashboard-tab.create
   "What creating a DashboardTab takes: the columns of an update without the `:id`, and the Dashboard, name and position."
-  (models.schema/map-of
+  (mu/map-of
    dashboard-tab-properties
    {:required [:dashboard_id :name :position]
     :optional [:entity_id]}))
@@ -304,7 +305,7 @@
 (mr/def ::external-dashboard-tab
   "A DashboardTab as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     dashboard-tab-properties
     {:required [:name :position :entity_id]
      :optional [:serdes/meta]})])
@@ -312,7 +313,7 @@
 (mr/def ::external-dashboard-card
   "A DashboardCard as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc dashboard-card-properties :series [:sequential [:ref ::external-dashboard-card-series]])
     {:required [:size_x :size_y :row :col :parameter_mappings :visualization_settings :inline_parameters]
      :optional [:card_id :entity_id :action_id :dashboard_tab_id :series :serdes/meta]})])
@@ -320,7 +321,7 @@
 (mr/def ::external-dashboard-card-series
   "A DashboardCardSeries as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     dashboard-card-series-properties
     {:required [:card_id :position]
      :optional [:serdes/meta]})])
