@@ -366,11 +366,12 @@
     {:namespaces [metabase-enterprise.data-apps.checks-test
                   metabase-enterprise.database-routing.search-test
                   metabase-enterprise.metabot.tools.semantic-search-test
-                  metabase-enterprise.transforms.api-test
+                  metabase-enterprise.remote-sync.api-test
+                  metabase-enterprise.transforms.api-drivers-test
                   metabase.documents.search-test
                   metabase.metabot.tools.search-test
                   metabase.search.api-test
-                  metabase.transforms-rest.api.transform-test]}
+                  metabase.transforms-rest.api.transform-drivers-test]}
     metabase.search.test-util/with-appdb-search-if-available-otherwise-legacy
     {:namespaces [metabase-enterprise.data-apps.search-test
                   metabase-enterprise.tenants.search-test
@@ -378,6 +379,7 @@
                   metabase.mcp.v2.tools.search-test
                   metabase.search.api-test
                   metabase.search.filter-test
+                  metabase.search.options-test
                   metabase.search.query-count-test]}}}
 
   :discouraged-var
