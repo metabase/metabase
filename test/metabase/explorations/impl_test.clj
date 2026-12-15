@@ -482,6 +482,20 @@
           (finally
             (t2/update! :model/Field :id tax-field-id {:visibility_type :normal})))))))
 
+(deftest catalog-metrics-leaves-out-orphaned-dimensions-test
+  (testing "the catalog leaves out a curated dimension whose column is gone, and lists the others"
+    (mt/with-temp [:model/Card {metric-id :id} {:name          "Orders count"
+                                                :type          :metric
+                                                :dataset_query (count-metric-query :orders)}]
+      (metrics.tu/store-default-dimensions! metric-id)
+      (let [[orphan & others] (metrics.tu/curated-dimensions metric-id)]
+        (metrics.tu/store-curated-dimensions! metric-id (into [(assoc orphan :column "NO_SUCH_COLUMN")] others))
+        (is (= (set (map :id others))
+               (into #{}
+                     (comp (mapcat :dimensions) (map :id))
+                     (mt/with-test-user :crowberto
+                       (#'explorations.impl/catalog-metrics {:metric-ids [metric-id]})))))))))
+
 ;;; ------------------------------------------ exploration-data ------------------------------------------
 
 (def ^:private threshold-source {:source 3})

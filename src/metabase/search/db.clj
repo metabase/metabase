@@ -1,4 +1,4 @@
-(ns metabase.search.db
+(ns ^{:instrument/args true} metabase.search.db
   "Application database queries for the search module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (connection and transaction handling still use `toucan2.core`)."
   (:require
