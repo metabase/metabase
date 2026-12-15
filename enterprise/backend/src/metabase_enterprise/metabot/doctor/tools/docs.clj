@@ -171,8 +171,8 @@
   (handle [_ {:keys [query]} _ctx]
     (if (doctor.docs/available?)
       (let [hits (doctor.docs/search query)]
-        ;; `queries-text` reads the hits of each query, to cut them and to mark the hits that an earlier query listed.
-        (assoc (doctor.common/tool-output (str hits-header "\n\n" (query-block query hits #{})))
+        ;; `compose` reads the hits of each query, to cut them and to mark the hits that an earlier query listed.
+        (assoc (doctor.common/tool-output (queries-text [{:item {:query query}, :structured-output hits}]))
                :structured-output (vec hits)))
       (doctor.common/tool-output no-docs)))
 
@@ -188,7 +188,7 @@
                          [:queries [:sequential {:min 1, :max max-queries} query-arg]]]))
 
   (batched-args [_ {:keys [queries]}]
-    (mapv (fn [query] {:query query}) (distinct (map str/trim queries))))
+    (into [] (comp (map str/trim) (distinct) (map (fn [query] {:query query}))) queries))
 
   (compose [_ entries _ctx]
     ;; The availability is the same for each query, so the call says once that the docs are not available.
@@ -230,7 +230,7 @@
                          [:paths [:sequential {:min 1, :max max-read-paths} path-arg]]]))
 
   (batched-args [_ {:keys [paths]}]
-    (mapv (fn [path] {:path path}) (distinct (map str/trim paths))))
+    (into [] (comp (map str/trim) (distinct) (map (fn [path] {:path path}))) paths))
 
   (compose [_ entries _ctx]
     ;; The availability is the same for each path, so the call says once that the docs are not available.

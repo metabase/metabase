@@ -55,7 +55,7 @@
       (with-open [fs (u.files/nio-fs zip-path)]
         (is (= "hi" (read-hello fs)))))))
 
-(deftest overlapping-readers-of-a-jar-resource-test
+(deftest ^:parallel overlapping-readers-of-a-jar-resource-test
   (testing "each reader of a jar resource gets its own filesystem, so the first to close does not close the other's"
     (mt/with-temp-file [jar-path "files test resource.jar"]
       (with-open [zos (ZipOutputStream. (FileOutputStream. ^String jar-path))]

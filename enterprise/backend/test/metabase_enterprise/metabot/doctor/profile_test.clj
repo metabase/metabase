@@ -128,7 +128,7 @@
       (is (not-any? #{:troubleshoot-db-connection :troubleshoot-sync-scan}
                     (map :id (skills/skills-for-profile {:name :internal} ["database_status"])))))))
 
-(deftest doctor-skill-docs-pages-test
+(deftest ^:parallel doctor-skill-docs-pages-test
   (testing "each docs page that a doctor skill lists is a page of the docs, and each `#anchor` is a section of it"
     (let [pages (for [skill   (skills/all-skills)
                       :when   (= [:doctor] (:profiles skill))
