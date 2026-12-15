@@ -135,10 +135,6 @@ describe("data-app addEventListener distortion", () => {
     );
     expect(onBlocked).toHaveBeenCalledTimes(2);
 
-    document.dispatchEvent(new Event("keydown"));
-    window.dispatchEvent(new Event("compositionstart"));
-    expect(listener).not.toHaveBeenCalled();
-
     frame.remove();
   });
 

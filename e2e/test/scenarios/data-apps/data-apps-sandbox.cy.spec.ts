@@ -37,6 +37,7 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "websocket",
       "sendbeacon",
       "link-click",
+      "clipboard-read",
       "clipboardchange-listener",
     ];
 
