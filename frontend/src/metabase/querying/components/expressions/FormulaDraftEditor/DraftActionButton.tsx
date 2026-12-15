@@ -2,7 +2,7 @@ import { t } from "ttag";
 
 import { Button } from "metabase/ui";
 
-import type { ExpressionDraftAction } from "./use-expression-draft";
+import type { ExpressionDraftAction } from "../../../notebook/components/ExpressionStep/InlineExpressionEditor/use-expression-draft";
 
 const ACTION_MIN_WIDTH = 64;
 

@@ -14,7 +14,7 @@ import {
 } from "@codemirror/view";
 import { useMemo } from "react";
 
-import S from "./InlineExpressionEditor.module.css";
+import S from "./FormulaDraftEditor.module.css";
 
 class EqualsSignWidget extends WidgetType {
   toDOM() {

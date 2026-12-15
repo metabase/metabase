@@ -2,9 +2,10 @@ import { Suspense, lazy } from "react";
 
 import { Box } from "metabase/ui";
 
-import { EditorFrame } from "./EditorFrame";
+import { EditorFrame } from "../../../../components/expressions/FormulaDraftEditor/EditorFrame";
+import S from "../../../../components/expressions/FormulaDraftEditor/FormulaDraftEditor.module.css";
+
 import type { InlineExpressionEditorProps } from "./InlineExpressionEditor";
-import S from "./InlineExpressionEditor.module.css";
 
 // The editor carries CodeMirror and the expression extensions, which no route needs on first paint.
 const LazyInlineExpressionEditor = lazy(() =>

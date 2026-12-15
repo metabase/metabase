@@ -28,6 +28,17 @@ import { useFunctionHover } from "../../../../components/expressions/Editor/Func
 import { SuggestionPopover } from "../../../../components/expressions/Editor/SuggestionPopover";
 import { useCustomTooltip } from "../../../../components/expressions/Editor/custom-tooltip";
 import { useExtensions } from "../../../../components/expressions/Editor/extensions";
+import { DraftActionButton } from "../../../../components/expressions/FormulaDraftEditor/DraftActionButton";
+import { EditorFrame } from "../../../../components/expressions/FormulaDraftEditor/EditorFrame";
+import { ErrorBar } from "../../../../components/expressions/FormulaDraftEditor/ErrorBar";
+import { ExpressionListButton } from "../../../../components/expressions/FormulaDraftEditor/ExpressionListButton";
+import S from "../../../../components/expressions/FormulaDraftEditor/FormulaDraftEditor.module.css";
+import {
+  type ErrorRange,
+  setErrorRange,
+  useInlineEditorExtensions,
+} from "../../../../components/expressions/FormulaDraftEditor/extensions";
+import { useExpressionList } from "../../../../components/expressions/FormulaDraftEditor/use-expression-list";
 import type { NotebookStepDraftPreview } from "../../../types";
 import {
   type NotebookEditorTarget,
@@ -35,21 +46,10 @@ import {
 } from "../../NotebookEditorProvider";
 
 import { AiPrompt } from "./AiPrompt";
-import { DraftActionButton } from "./DraftActionButton";
-import { EditorFrame } from "./EditorFrame";
-import { ErrorBar } from "./ErrorBar";
-import { ExpressionListButton } from "./ExpressionListButton";
-import S from "./InlineExpressionEditor.module.css";
 import { ModeSwitch } from "./ModeSwitch";
 import { StopGenerationButton } from "./StopGenerationButton";
-import {
-  type ErrorRange,
-  setErrorRange,
-  useInlineEditorExtensions,
-} from "./extensions";
 import { useAskAi } from "./use-ask-ai";
 import { useExpressionDraft } from "./use-expression-draft";
-import { useExpressionList } from "./use-expression-list";
 import { useGenerationFocus } from "./use-generation-focus";
 
 const BASIC_SETUP = {
