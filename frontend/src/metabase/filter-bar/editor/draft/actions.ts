@@ -1,11 +1,12 @@
 import type { Editor, Range } from "@tiptap/core";
+import type { Transaction } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
 import { getContext } from "../context";
-import { getTreeIndexAt, placePill } from "../document";
-import { getPillToken } from "../nodes/nodes";
+import { getTreeIndexAt, insertAtTree, placePill } from "../document";
+import { getEditedPill, getPillToken, pillContent } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
 
 import {
@@ -13,12 +14,12 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { abandonDraft } from "./plugins/lifecycle";
 import {
   findDraftAt,
   findDraftStartingAt,
   getCompleteParts,
   getDraftRange,
+  isEmptyDraft,
   readDraft,
 } from "./read";
 import type {
@@ -39,11 +40,11 @@ export const commitFilter = <F>(
   placePill(editor, range, token, targetTree);
 };
 
-export const commitDraft = (editor: Editor, draft: DraftPos) => {
-  const adapter = getContext(editor).getAdapter();
+/** The pill the draft describes, or null when it isn't complete or valid yet */
+const getDraftPill = <F>(editor: Editor, draft: DraftPos) => {
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
-    return false;
+    return null;
   }
   const { column, targetTree, operator, values } = parts;
   const hasValues = match(operator.valueKind)
@@ -53,13 +54,64 @@ export const commitDraft = (editor: Editor, draft: DraftPos) => {
       () => values.length === 2 && values.every((value) => value !== ""),
     )
     .otherwise(() => values.length > 0);
+  const adapter = getContext<F>(editor).getAdapter().tree(targetTree);
   const filter = hasValues
-    ? adapter.tree(targetTree).toFilter({ column, operator, values })
+    ? adapter.toFilter({ column, operator, values })
     : null;
-  if (filter) {
-    commitFilter(editor, getDraftRange(draft), filter, targetTree);
+  if (!filter) {
+    return null;
+  }
+  return { token: pillToken(filter, adapter.toPill(filter)), targetTree };
+};
+
+export const commitDraft = (editor: Editor, draft: DraftPos) => {
+  if (!getCompleteParts(readDraft(draft))) {
+    return false;
+  }
+  const pill = getDraftPill(editor, draft);
+  if (pill) {
+    placePill(editor, getDraftRange(draft), pill.token, pill.targetTree);
   }
   return true;
+};
+
+type RemoveDraftMode = "rollback" | "commit";
+
+/**
+ * Removes the draft. A pill being edited takes the draft's filter on "commit"
+ * when it's valid, and goes back to how it was otherwise.
+ */
+export const removeDraft = (
+  editor: Editor,
+  transaction: Transaction,
+  draft: DraftPos,
+  mode: RemoveDraftMode,
+) => {
+  const range = getDraftRange(draft);
+  const editedPill = getEditedPill(draft.node);
+  if (!editedPill || isEmptyDraft(draft.node)) {
+    return transaction.delete(range.from, range.to);
+  }
+  const { schema } = transaction.doc.type;
+  const draftPill = mode === "commit" ? getDraftPill(editor, draft) : null;
+  if (!draftPill) {
+    return transaction.replaceWith(
+      range.from,
+      range.to,
+      schema.nodeFromJSON(pillContent(editedPill)),
+    );
+  }
+  const node = schema.nodeFromJSON(pillContent(draftPill.token));
+  insertAtTree(transaction, range, node, draftPill.targetTree);
+  return transaction;
+};
+
+/** Removes the draft at the caret, as `removeDraft` does */
+export const removeDraftAtCaret = (editor: Editor, mode: RemoveDraftMode) => {
+  const draft = findDraftAt(editor.state.selection.$from);
+  if (draft) {
+    editor.view.dispatch(removeDraft(editor, editor.state.tr, draft, mode));
+  }
 };
 
 export const pickColumn = (
@@ -110,7 +162,9 @@ export const pickExternalEditor = <F>(
   const { tr } = editor.state;
   const draft = findDraftStartingAt(tr.doc, range.from);
   editor.view.dispatch(
-    draft ? abandonDraft(tr, draft) : tr.delete(range.from, range.to),
+    draft
+      ? removeDraft(editor, tr, draft, "rollback")
+      : tr.delete(range.from, range.to),
   );
   // the deletion can also remove `then`s left at the end of the document
   const pos = Math.min(range.from, editor.state.doc.content.size);

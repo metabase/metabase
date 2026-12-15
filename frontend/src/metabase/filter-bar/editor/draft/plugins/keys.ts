@@ -3,6 +3,7 @@ import type { ResolvedPos } from "@tiptap/pm/model";
 import { type EditorState, Plugin, TextSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
+import { removeDraft } from "../actions";
 import { placeDraftInput } from "../layout";
 import {
   findDraftAt,
@@ -14,8 +15,6 @@ import {
   readDraft,
 } from "../read";
 import type { DraftPos, DraftState, DraftStep } from "../types";
-
-import { abandonDraft } from "./lifecycle";
 
 /** Puts the edited part back and focuses the last part instead */
 export const finishPartEdit = (editor: Editor, draft: DraftPos) => {
@@ -110,7 +109,7 @@ const keepRangeAnd = (editor: Editor) => {
   return Boolean(caret?.isAtEnd && !caret.isLast);
 };
 
-const removeDraftAtCaret = (editor: Editor) => {
+const escapeDraft = (editor: Editor) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (!draft) {
     return false;
@@ -118,7 +117,7 @@ const removeDraftAtCaret = (editor: Editor) => {
   if (finishPartEdit(editor, draft)) {
     return true;
   }
-  const transaction = abandonDraft(editor.state.tr, draft);
+  const transaction = removeDraft(editor, editor.state.tr, draft, "rollback");
   const caret = transaction.mapping.map(getDraftRange(draft).to);
   editor.view.dispatch(
     transaction.setSelection(TextSelection.create(transaction.doc, caret)),
@@ -193,7 +192,7 @@ export const createDraftKeys = () =>
     name: "draftKeys",
     priority: 1100,
     addKeyboardShortcuts: () => ({
-      Escape: ({ editor }) => removeDraftAtCaret(editor),
+      Escape: ({ editor }) => escapeDraft(editor),
       Backspace: ({ editor }) => removeLastPart(editor),
       Delete: ({ editor }) => keepRangeAnd(editor),
       Tab: ({ editor }) => tabToPart(editor, false),

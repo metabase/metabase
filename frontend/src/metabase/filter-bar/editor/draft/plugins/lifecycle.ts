@@ -1,39 +1,24 @@
-import { Extension, findChildren } from "@tiptap/core";
+import { type Editor, Extension, findChildren } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 import { Plugin, type Transaction } from "@tiptap/pm/state";
 
-import { getDraftPart, getEditedPill, pillContent } from "../../nodes/nodes";
-import { type DraftNode, isDraftNode } from "../../nodes/types";
-import { findDraftAt, getDraftRange, hasParts } from "../read";
+import { isDraftNode } from "../../nodes/types";
+import { removeDraft } from "../actions";
+import { findDraftAt, isEmptyDraft } from "../read";
 import type { DraftPos } from "../types";
-
-/** Restores the previous pill for draft, or if empty, removes draft node altogether */
-export const abandonDraft = (transaction: Transaction, draft: DraftPos) => {
-  const range = getDraftRange(draft);
-  const pill = getEditedPill(draft.node);
-  if (!pill || isEmptyDraft(draft.node)) {
-    return transaction.delete(range.from, range.to);
-  }
-  return transaction.replaceWith(
-    range.from,
-    range.to,
-    transaction.doc.type.schema.nodeFromJSON(pillContent(pill)),
-  );
-};
-
 
 const getAllDrafts = (doc: PmNode): DraftPos[] =>
   findChildren(doc, isDraftNode).flatMap(({ node, pos }) =>
     isDraftNode(node) ? [{ node, pos }] : [],
   );
 
-const removeLeftoverDrafts = (transaction: Transaction) => {
+const removeLeftoverDrafts = (editor: Editor, transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
   const drafts = getAllDrafts(transaction.doc).filter(
     ({ node }) => node !== caretDraft?.node || isEmptyDraft(node),
   );
   drafts.reverse().forEach((draft) => {
-    abandonDraft(transaction, draft);
+    removeDraft(editor, transaction, draft, "commit");
   });
   return transaction;
 };
@@ -46,14 +31,18 @@ export const createDraftLifecycle = () =>
   Extension.create({
     name: "draftLifecycle",
     priority: 1100,
-    addProseMirrorPlugins: () => [
-      new Plugin({
-        appendTransaction: (transactions, _, state) => {
-          const isChanged = transactions.some(
-            ({ docChanged, selectionSet }) => docChanged || selectionSet,
-          );
-          return isChanged ? removeLeftoverDrafts(state.tr) : null;
-        },
-      }),
-    ],
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          appendTransaction: (transactions, _, state) => {
+            const isChanged = transactions.some(
+              ({ docChanged, selectionSet }) => docChanged || selectionSet,
+            );
+            return isChanged
+              ? removeLeftoverDrafts(this.editor, state.tr)
+              : null;
+          },
+        }),
+      ];
+    },
   });

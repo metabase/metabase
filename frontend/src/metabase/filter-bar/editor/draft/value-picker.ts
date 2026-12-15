@@ -2,7 +2,6 @@ import type { Editor } from "@tiptap/core";
 
 import { commitDraft } from "./actions";
 import { placeDraftInput, setDraftValues } from "./layout";
-import { abandonDraft } from "./plugins/lifecycle";
 import { findDraftAt, getCaretInput, readDraft } from "./read";
 import type { ValuePickerInfo } from "./types";
 
@@ -27,13 +26,6 @@ export const readValuePickerInfo = (editor: Editor): ValuePickerInfo | null => {
 export const hasFocusedValuePicker = (editor: Editor) => {
   const info = readValuePickerInfo(editor);
   return info?.parts.operator.valueKind === "picker";
-};
-
-export const abandonPickerDraft = (editor: Editor) => {
-  const draft = findDraftAt(editor.state.selection.$from);
-  if (draft) {
-    editor.view.dispatch(abandonDraft(editor.state.tr, draft));
-  }
 };
 
 /** Takes the draft from its values back to the operator, as Shift-Tab does */
