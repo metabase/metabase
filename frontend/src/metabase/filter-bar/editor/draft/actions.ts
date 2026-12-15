@@ -1,5 +1,5 @@
 import type { Editor, Range } from "@tiptap/core";
-import type { Transaction } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
@@ -40,8 +40,15 @@ export const commitFilter = <F>(
   placePill(editor, range, token, targetTree);
 };
 
-/** The pill the draft describes, or null when it isn't complete or valid yet */
-const getDraftPill = <F>(editor: Editor, draft: DraftPos) => {
+/**
+ * Puts the draft's pill in place of the draft, when the draft is a complete and
+ * valid filter. Returns the position after the pill, or null otherwise.
+ */
+const insertDraftPill = <F>(
+  editor: Editor,
+  transaction: Transaction,
+  draft: DraftPos,
+) => {
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
     return null;
@@ -61,16 +68,20 @@ const getDraftPill = <F>(editor: Editor, draft: DraftPos) => {
   if (!filter) {
     return null;
   }
-  return { token: pillToken(filter, adapter.toPill(filter)), targetTree };
+  const token = pillToken(filter, adapter.toPill(filter));
+  const node = transaction.doc.type.schema.nodeFromJSON(pillContent(token));
+  const pos = insertAtTree(transaction, getDraftRange(draft), node, targetTree);
+  return pos + node.nodeSize;
 };
 
 export const commitDraft = (editor: Editor, draft: DraftPos) => {
   if (!getCompleteParts(readDraft(draft))) {
     return false;
   }
-  const pill = getDraftPill(editor, draft);
-  if (pill) {
-    placePill(editor, getDraftRange(draft), pill.token, pill.targetTree);
+  const { tr } = editor.state;
+  const end = insertDraftPill(editor, tr, draft);
+  if (end !== null) {
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end)));
   }
   return true;
 };
@@ -78,8 +89,9 @@ export const commitDraft = (editor: Editor, draft: DraftPos) => {
 type RemoveDraftMode = "rollback" | "commit";
 
 /**
- * Removes the draft. On "commit", a valid draft becomes its pill. Otherwise a
- * pill being edited goes back to how it was, and a new filter goes away.
+ * Exits the draft state. In commit mode, a valid draft becomes a pill.
+ * In rollback mode, the old pill version is restored (if available).
+ * If neither is possible, the draft is deleted completely.
  */
 export const removeDraft = (
   editor: Editor,
@@ -87,14 +99,12 @@ export const removeDraft = (
   draft: DraftPos,
   mode: RemoveDraftMode,
 ) => {
-  const range = getDraftRange(draft);
-  const { schema } = transaction.doc.type;
-  const draftPill = mode === "commit" ? getDraftPill(editor, draft) : null;
-  if (draftPill) {
-    const node = schema.nodeFromJSON(pillContent(draftPill.token));
-    insertAtTree(transaction, range, node, draftPill.targetTree);
+  const isCommitted =
+    mode === "commit" && insertDraftPill(editor, transaction, draft) !== null;
+  if (isCommitted) {
     return transaction;
   }
+  const range = getDraftRange(draft);
   const editedPill = getEditedPill(draft.node);
   if (!editedPill || isEmptyDraft(draft.node)) {
     return transaction.delete(range.from, range.to);
@@ -102,7 +112,7 @@ export const removeDraft = (
   return transaction.replaceWith(
     range.from,
     range.to,
-    schema.nodeFromJSON(pillContent(editedPill)),
+    transaction.doc.type.schema.nodeFromJSON(pillContent(editedPill)),
   );
 };
 
