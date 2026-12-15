@@ -111,10 +111,10 @@
    [:run_id {:optional true}
     [:maybe [:int {:min 1, :description "Only the rows of this run."}]]]
    [:run_type {:optional true}
-    [:maybe [:enum {:description "Only the rows of runs of this type."} "alert" "subscription" "sync" "fingerprint"]]]
+    [:maybe (into [:enum {:description "Only the rows of runs of this type."}] (sort (map name task-history/run-types)))]]
    [:entity_type {:optional true}
-    [:maybe [:enum {:description "Only the rows of runs for this kind of entity. A card is a question."}
-             "card" "dashboard" "database"]]]
+    [:maybe (into [:enum {:description "Only the rows of runs for this kind of entity. A card is a question."}]
+                  (sort (map name task-history/entity-types)))]]
    [:entity_id {:optional true}
     [:maybe [:int {:min 1, :description "Only the rows of runs for the entity with this id. Give entity_type too."}]]]
    [:notification_id {:optional true}

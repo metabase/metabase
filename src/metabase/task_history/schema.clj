@@ -193,28 +193,41 @@
    [:failed_count       nat-int?]
    [:newest_failed_at   [:maybe ms/TemporalInstant]]])
 
+(def run-types
+  "The kinds of work that a TaskRun groups."
+  #{:subscription :alert :sync :fingerprint})
+
+(def entity-types
+  "The kinds of entity that a TaskRun runs for."
+  #{:database :card :dashboard})
+
 (mr/def ::task-run.run-type
   "The kind of work that a TaskRun groups."
-  [:enum :subscription :alert :sync :fingerprint])
+  (into [:enum] (sort run-types)))
 
 (mr/def ::task-run.entity-type
   "The kind of entity that a TaskRun runs for."
-  [:enum :database :card :dashboard])
+  (into [:enum] (sort entity-types)))
 
 (mr/def ::task-history.filters
   "What a read of TaskHistory rows narrows to. Each filter is optional, and the rows match all filters that are given.
   `:since` and `:until` bound the start time: `:since` included, `:until` excluded. The run filters match the TaskRun of
-  a row, so a row with no run matches none of them."
-  [:map {:closed true}
-   [:tasks           {:optional true} [:maybe [:set ms/NonBlankString]]]
-   [:status          {:optional true} [:maybe ::task-history.status]]
-   [:since           {:optional true} [:maybe ms/TemporalInstant]]
-   [:until           {:optional true} [:maybe ms/TemporalInstant]]
-   [:run-id          {:optional true} [:maybe ms/PositiveInt]]
-   [:run-type        {:optional true} [:maybe ::task-run.run-type]]
-   [:entity-type     {:optional true} [:maybe ::task-run.entity-type]]
-   [:entity-id       {:optional true} [:maybe ms/PositiveInt]]
-   [:notification-id {:optional true} [:maybe ms/PositiveInt]]])
+  a row, so a row with no run matches none of them. `:notification-id` needs `:run-type` `:alert` or `:subscription`,
+  as alert ids come from the notification table and subscription ids from the pulse table, so one id can name both."
+  [:and
+   [:map {:closed true}
+    [:tasks           {:optional true} [:maybe [:set ms/NonBlankString]]]
+    [:status          {:optional true} [:maybe ::task-history.status]]
+    [:since           {:optional true} [:maybe ms/TemporalInstant]]
+    [:until           {:optional true} [:maybe ms/TemporalInstant]]
+    [:run-id          {:optional true} [:maybe ms/PositiveInt]]
+    [:run-type        {:optional true} [:maybe ::task-run.run-type]]
+    [:entity-type     {:optional true} [:maybe ::task-run.entity-type]]
+    [:entity-id       {:optional true} [:maybe ms/PositiveInt]]
+    [:notification-id {:optional true} [:maybe ms/PositiveInt]]]
+   [:fn {:error/message ":notification-id needs :run-type :alert or :subscription"}
+    (fn [{:keys [notification-id run-type]}]
+      (or (nil? notification-id) (contains? #{:alert :subscription} run-type)))]])
 
 (mr/def ::task-run.status
   [:enum {:decode/normalize keyword} :started :success :failed :abandoned])

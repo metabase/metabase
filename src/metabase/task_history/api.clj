@@ -9,6 +9,7 @@
    [metabase.task-history.db :as task-history.db]
    [metabase.task-history.models.task-history :as task-history]
    [metabase.task-history.models.task-run :as task-run]
+   [metabase.task-history.schema :as task-history.schema]
    [metabase.task.core :as task]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
@@ -67,8 +68,8 @@
 
 (mr/def ::RunFilterParams
   [:map {:closed true}
-   [:run-type    {:optional true} (into [:enum] (map name task-run/run-types))]
-   [:entity-type {:optional true} (into [:enum] (map name task-run/entity-types))]
+   [:run-type    {:optional true} (into [:enum] (map name task-history.schema/run-types))]
+   [:entity-type {:optional true} (into [:enum] (map name task-history.schema/entity-types))]
    [:entity-id   {:optional true} ms/PositiveInt]
    [:status      {:optional true} [:enum "started" "success" "failed" "abandoned"]]
    [:started-at  {:optional true} ms/NonBlankString]])
@@ -85,8 +86,8 @@
 (mr/def ::TaskRun
   [:map
    [:id          ms/PositiveInt]
-   [:run_type    (into [:enum] task-run/run-types)]
-   [:entity_type (into [:enum] task-run/entity-types)]
+   [:run_type    (into [:enum] task-history.schema/run-types)]
+   [:entity_type (into [:enum] task-history.schema/entity-types)]
    [:entity_id   ms/PositiveInt]
    [:started_at  :any]
    [:ended_at    [:maybe :any]]
@@ -122,7 +123,7 @@
 
 (mr/def ::RunEntity
   [:map
-   [:entity_type (into [:enum] task-run/entity-types)]
+   [:entity_type (into [:enum] task-history.schema/entity-types)]
    [:entity_id   ms/PositiveInt]
    [:entity_name {:optional true} [:maybe :string]]])
 
@@ -205,7 +206,7 @@
   "Get distinct entities that have task runs for a given run type. Used for populating entity filter picker."
   [_
    params :- [:map {:closed true}
-              [:run-type   (into [:enum] (map name task-run/run-types))]
+              [:run-type   (into [:enum] (map name task-history.schema/run-types))]
               [:started-at ms/NonBlankString]]]
   (perms/check-has-application-permission :monitoring)
   (let [[start end] (timestamp-range (:started-at params))]

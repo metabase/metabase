@@ -305,7 +305,8 @@
                    :model/TaskRun     {run-id :id}   {:run_type :alert :entity_type :card :entity_id card-id
                                                       :notification_id 42 :status :success :started_at (ago 5)}
                    :model/TaskRun     {gone-run :id} {:run_type :subscription :entity_type :dashboard
-                                                      :entity_id Integer/MAX_VALUE :status :success :started_at (ago 5)}
+                                                      :entity_id Integer/MAX_VALUE :notification_id 42 :status :success
+                                                      :started_at (ago 5)}
                    :model/TaskHistory {send-id :id}  {:task "notification-send" :status :success :run_id run-id
                                                       :started_at (ago 4) :ended_at (ago 4)}
                    :model/TaskHistory {failed-id :id} {:task "channel-send" :status :failed :run_id run-id
@@ -339,7 +340,11 @@
           (is (= [failed-id send-id old-id] (ids {:run-id run-id})))
           (is (= [gone-id] (ids {:run-type :subscription})))
           (is (= [failed-id send-id old-id] (ids {:entity-type :card :entity-id card-id})))
-          (is (= [failed-id send-id old-id] (ids {:notification-id 42}))))
+          (is (= [failed-id send-id old-id] (ids {:notification-id 42 :run-type :alert})))
+          (is (= [gone-id] (ids {:notification-id 42 :run-type :subscription}))))
+        (testing "a notification id with no alert or subscription run type is refused, as it can name both"
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42})))
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42 :run-type :sync}))))
         (testing "with no filter it reads the rows of every task"
           (is (= #{send-id failed-id no-run-id gone-id other-id old-id} (set (ids {})))))
         (testing "it reads at most `limit` rows, and counts all matches"

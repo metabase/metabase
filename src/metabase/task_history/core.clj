@@ -3,6 +3,7 @@
    [metabase.task-history.db]
    [metabase.task-history.models.task-history]
    [metabase.task-history.models.task-run]
+   [metabase.task-history.schema]
    [potemkin :as p]))
 
 (comment metabase.task-history.db/keep-me
@@ -23,4 +24,7 @@
   end-run-work!
   track-run-work!
   with-restored-run-id
-  with-task-run])
+  with-task-run]
+ [metabase.task-history.schema
+  entity-types
+  run-types])

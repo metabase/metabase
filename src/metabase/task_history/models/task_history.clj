@@ -114,6 +114,9 @@
   sure that the user may read task history."
   [filters :- ::task-history.schema/task-history.filters
    limit   :- ms/PositiveInt]
+  ;; `mu/defn` does not check its arguments in prod, and a `:notification-id` with no `:run-type` mixes alert and
+  ;; subscription sends
+  (mu/validate-throw ::task-history.schema/task-history.filters filters)
   (update (task-history.db/task-histories-matching filters limit) :rows #(vec (task-run/with-entity-names %))))
 
 (defn unique-tasks
