@@ -1,12 +1,10 @@
 import { type Editor, findChildren } from "@tiptap/core";
 
+import type { ExtensionContext } from "./editor/context";
 import { documentToTokens } from "./editor/document";
 import { insertPillDraft } from "./editor/draft/layout";
 import { findDraftAt } from "./editor/draft/read";
-import {
-  type ExtensionContext,
-  createEditorExtensions,
-} from "./editor/extensions";
+import { createEditorExtensions } from "./editor/extensions";
 import { isDraftNode } from "./editor/nodes/types";
 import {
   type PillToken,

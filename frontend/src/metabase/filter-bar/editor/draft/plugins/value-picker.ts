@@ -2,8 +2,8 @@ import { type Editor, Extension, findChildren } from "@tiptap/core";
 import { type EditorState, Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
+import { getExtensionContext } from "../../context";
 import { isValueNode } from "../../nodes/types";
-import { getExtensionContext } from "../../plugins/context";
 import { findDraftAt, getInputs, readDraft } from "../read";
 import { hasFocusedValuePicker, readValuePickerInfo } from "../value-picker";
 

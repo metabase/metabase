@@ -3,10 +3,10 @@ import { match } from "ts-pattern";
 
 import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
+import { getExtensionContext } from "../context";
 import { getTreeIndexAt, placePill } from "../document";
 import { getPillToken } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
-import { getExtensionContext } from "../plugins/context";
 
 import {
   insertDraftWithColumn,

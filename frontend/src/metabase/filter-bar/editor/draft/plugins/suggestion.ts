@@ -3,8 +3,8 @@ import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
 import { match } from "ts-pattern";
 
 import { insertBoolOp } from "../../commands";
+import { getExtensionContext } from "../../context";
 import { getTreeIndexAt } from "../../document";
-import { getExtensionContext } from "../../plugins/context";
 import {
   commitFilter,
   pickColumn,

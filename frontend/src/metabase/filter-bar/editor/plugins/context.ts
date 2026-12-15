@@ -2,7 +2,7 @@ import { type Editor, Extension } from "@tiptap/core";
 
 import { checkNotNull } from "metabase/utils/types";
 
-import type { ExtensionContext } from "../extensions";
+import type { ExtensionContext } from "../context";
 
 const NAME = "filterBarExtensionContext";
 
