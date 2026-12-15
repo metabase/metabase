@@ -21,8 +21,9 @@ summary: Changes to the Metabase driver interface, listed by release.
   returns a HoneySQL form for a standalone interval literal used as a `:range` window-frame offset. Default is the
   SQL-standard `INTERVAL '<n>' <unit>`.
 
-- New driver feature `:set-operations/union` covers both `UNION` and `UNION ALL`. Defaults to `true` for every `:sql`
-  driver.
+- Two new driver features gate SQL set-operation compilation:
+  - `:set-operations/union-all` — `UNION ALL`; defaults to `true` for every `:sql` driver.
+  - `:set-operations/union` — distinct `UNION`; defaults to `true` for every `:sql` driver.
 
 - `metabase.driver.sql.query-processor/set-operation-honeysql-op` `[driver op]` -- new multimethod returning the
   HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op`. The default returns `op` unchanged.
