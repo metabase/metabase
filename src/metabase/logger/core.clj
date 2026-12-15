@@ -1,7 +1,7 @@
 (ns metabase.logger.core
-  "Configures the logger system for Metabase. Sets up an in-memory logger in a ring buffer for showing in the UI. Other
-  logging options are set in [[metabase.core.bootstrap]]: the context locator for log4j2 and ensuring log4j2 is the
-  logger that clojure.tools.logging uses."
+  "Configures the logger system for Metabase. Keeps the recent log events in an in-memory buffer, which the Logs page
+  and other readers of [[messages]] show. Other logging options are set in [[metabase.core.bootstrap]]: the context
+  locator for log4j2 and ensuring log4j2 is the logger that clojure.tools.logging uses."
   (:require
    [clojure.string :as str]
    ;; this ns wires tools.logging to log4j2 and reads *logger-factory*; util.log sits on top of it
@@ -28,8 +28,8 @@
   2500)
 
 (def ^:private ^:const max-log-chars
-  "How many characters of messages and exception lines the buffer keeps at most, over all its events. When a new event
-  goes over this limit, the oldest events go out first. The limit counts characters, not bytes."
+  "How many characters of messages and exception lines the buffer keeps at most, over all its events. The limit counts
+  characters, not bytes."
   4000000)
 
 (def ^:private ^:const max-message-length
