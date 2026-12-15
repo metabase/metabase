@@ -1,7 +1,6 @@
 (ns metabase.metabot.tools.metadata
   "Metadata tool wrappers."
   (:require
-   [clojure.string :as str]
    [medley.core :as m]
    [metabase.metabot.curation :as curation]
    [metabase.metabot.scope :as scope]
@@ -147,18 +146,6 @@
   (str "<result>\n" data "\n</result>\n"
        "<instructions>\n" instruction-text "\n</instructions>"))
 
-(defn- format-answer-sources-output
-  [{:keys [metrics models]}]
-  (let [content (str (when (seq metrics)
-                       (str "<metrics>\n"
-                            (str/join "\n" (map llm-shape/metric->xml metrics))
-                            "\n</metrics>\n"))
-                     (when (seq models)
-                       (str "<metabase-models>\n"
-                            (str/join "\n" (map llm-shape/model->xml models))
-                            "\n</metabase-models>")))]
-    (format-with-instructions content instructions/answer-sources-instructions)))
-
 (defn- format-field-metadata-output
   ;; NOTE: keep in sync with the :field-metadata branch of metabase.metabot.tools.resources/format-content
   [{:keys [field_id value_metadata portable_fk reference reference_name source_table table_reference]}]
@@ -170,41 +157,6 @@
   "Add :output to a tool result that has :structured-output, using the given format-fn."
   [result format-fn]
   (m/assoc-some result :output (some-> result :structured-output format-fn)))
-
-(tools/defrecoverable unknown-metabot!
-  "The call does not identify a Metabot."
-  {:payload [:map {:closed true}]}
-  [_]
-  {:message "No Metabot was provided for this call."
-   :recovery [{:text "Ask the user to reopen the document and try again." :uses #{}}]})
-
-(defrecord ListAvailableDataSourcesTool []
-  tools/Tool
-  (declaration [_]
-    {:name "list_available_data_sources"
-     :description "List all data sources (metrics and models) available to the metabot instance."
-     :scope scope/agent-metadata-read
-     :args [:map {:closed true}]})
-  (handle [_ _args {:keys [metabot]}]
-    (when-not (:id metabot)
-      (unknown-metabot! {}))
-    (add-output
-     (cond-> (entity-details-tools/answer-sources {:metabot metabot
-                                                   :with-field-values? false
-                                                   :with-measures? true
-                                                   :with-segments? true})
-       ;; under curated-only a card's details omit its definition, as read_resource's do
-       (shared/curated-only?)
-       (update :structured-output
-               (fn [so]
-                 (-> so
-                     (update :metrics (fn [rows] (mapv #(dissoc % :query_json) rows)))
-                     (update :models (fn [rows] (mapv #(dissoc % :query_json) rows)))))))
-     format-answer-sources-output)))
-
-(def list-available-data-sources-tool
-  "The `list_available_data_sources` tool."
-  (->ListAvailableDataSourcesTool))
 
 (defrecord ListAvailableFieldsTool []
   tools/Tool

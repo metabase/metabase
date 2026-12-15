@@ -263,6 +263,22 @@
             r))
         results))
 
+(def ^:private card-types
+  "The search result types that are cards."
+  #{"metric" "model" "question"})
+
+(defn- remove-destination-database-cards
+  "Remove the card results on a routed destination database. `read_resource` refuses these cards, and so does the
+  query processor, so a result on one is a dead end."
+  [results]
+  (let [card?        (comp card-types :type)
+        db-ids       (into #{} (comp (filter card?) (keep :database_id)) results)
+        destinations (when (seq db-ids)
+                       (metabot.db/destination-database-ids db-ids))]
+    (if (seq destinations)
+      (into [] (remove #(and (card? %) (contains? destinations (:database_id %)))) results)
+      results)))
+
 (defn- remove-unreadable-transforms
   "Remove transforms from search results that the user cannot read.
   This filters out transforms where the user doesn't have access to the source tables/database."
@@ -430,12 +446,16 @@
               (throw e))))
         (vec results)))))
 
+(def ^:private confined-profile-ids
+  "The profiles whose searches stay inside the Metabot's collection."
+  #{"nlq" "document-generate-content"})
+
 (defn- confined-collection-id
-  "The collection that a search for `metabot` must stay inside, or nil. A confined metabot (embedded, or
-  the nlq profile) may only search inside its own collection."
+  "The collection that a search for `metabot` must stay inside, or nil. A confined metabot (embedded, or one of
+  [[confined-profile-ids]]) may only search inside its own collection. `profile-id` is a keyword or a string."
   [metabot profile-id]
   (when (or (= (:entity_id metabot) metabot.config/embedded-metabot-id)
-            (= profile-id "nlq"))
+            (contains? confined-profile-ids (some-> profile-id name)))
     (:collection_id metabot)))
 
 (def max-queries-per-list
@@ -624,6 +644,7 @@
                           #(->> data
                                 mark-synced-collections
                                 (map postprocess-search-result)
+                                remove-destination-database-cards
                                 enrich-with-collection-descriptions
                                 enrich-with-database-engines
                                 enrich-with-portable-entity-ids
@@ -729,7 +750,7 @@
   `read_resource`); `\"card\"` is accepted and normalized to `\"question\"`.
   Returns records carrying `:portable_entity_id`, `:database_name`, fully-qualified names, metric/measure/
   segment base tables, etc. — everything the LLM needs to build a query without an extra round-trip.
-  Refs whose entity no longer exists are dropped."
+  Refs whose entity no longer exists are dropped, and so are cards on a routed destination database."
   [refs]
   (let [by-model  (group-by (comp ref-model->entity-type :model) refs)
         table-ids (distinct (map :id (get by-model "table")))
@@ -738,6 +759,7 @@
     (->> (concat (table-refs->results table-ids)
                  (card-refs->results (distinct card-refs))
                  (measure-segment-refs->results (distinct ms-refs)))
+         remove-destination-database-cards
          enrich-with-collection-descriptions
          enrich-with-database-engines
          enrich-with-portable-entity-ids
@@ -1093,3 +1115,22 @@
    (str "Find NLQ-queryable data sources by topic, or find dashboards and documents as save destinations.\n\n"
         result-rules)
    nlq-search-schema ["metric" "measure" "segment" "model" "question" "table"] {:profile-id "nlq"}))
+
+(def ^:private document-entity-types
+  "The entity types the document search tool accepts."
+  (sorted-set "metric" "model"))
+
+(def ^:private document-search-schema
+  [:map {:closed true}
+   [:semantic_queries {:optional true :feature :semantic-search} semantic-queries-schema]
+   [:keyword_queries {:optional true} keyword-queries-schema]
+   [:entity_types {:optional true} (apply entity-types-schema document-entity-types)]
+   [:limit {:optional true} limit-schema]])
+
+(def document-search-tool
+  "The `search` tool of the document profile. It finds metrics and models in the Metabot's collection, or
+  in the whole instance when the Metabot has no collection."
+  (->SearchTool
+   (str "Find the metrics and models to chart, by topic. Results are ranked by relevance. Read the columns of a hit "
+        "with `read_resource` on its `uri`, then chart it.")
+   document-search-schema document-entity-types {:profile-id "document-generate-content"}))

@@ -13,12 +13,6 @@
        "or what they asked for needs it saved. "
        "Say that it is saved only after a tool result says so."))
 
-(def answer-sources-instructions
-  "Instructions for LLM when processing available answer sources (metrics and models)."
-  "These are the available metrics and models for answering questions.
-Use this information to understand what data sources are available.
-Reference items using: [name](metabase://type/id)")
-
 (defn query-created-instructions-for
   "Generate instructions for a newly created SQL query, embedding the query ID
    in the link template.
