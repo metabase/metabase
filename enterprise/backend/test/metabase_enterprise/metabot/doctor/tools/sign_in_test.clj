@@ -250,7 +250,8 @@
   (testing "a provider with no name shows as it is stored, and one that is not a sign-in method does not show"
     (is (re-find #"Sign-in methods: okta \(added [^,]+, last used never\)$"
                  (#'doctor.sign-in/sign-in-method-line [{:provider "okta" :created_at (t/offset-date-time)}
-                                                        {:provider "totp" :created_at (t/offset-date-time)}])))))
+                                                        {:provider "totp" :created_at (t/offset-date-time)}]
+                                                       false)))))
 
 (deftest user-status-slack-account-test
   (mt/with-temp [:model/User {user-id :id} {:first_name "Swift" :last_name "Alpine" :email "swift.alpine@example.com"}
