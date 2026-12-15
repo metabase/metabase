@@ -31,8 +31,6 @@ const BLOCKED_PROBES: Probe[] = [
   },
 ];
 
-// Overlay libraries listen for keys on the app's own document and window, and
-// their key handlers click, submit forms and use constructed stylesheets.
 const ALLOWED_PROBES: Probe[] = [
   {
     id: "keydown-listener",

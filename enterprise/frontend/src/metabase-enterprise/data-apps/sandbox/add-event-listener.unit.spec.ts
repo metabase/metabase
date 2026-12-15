@@ -1,8 +1,6 @@
 import { APP_DOCUMENT_EVENT_TYPES } from "./add-event-listener";
 import { setupDistortion } from "./test-utils";
 
-// Written out, not derived from `APP_DOCUMENT_EVENT_TYPES`, so that adding one
-// of these to the allowed set fails the tests.
 const STILL_BLOCKED_EVENT_TYPES = [
   "keypress",
   "beforeinput",
@@ -40,11 +38,10 @@ function appendFrame() {
     throw new Error("Expected the frame to have a window and a document");
   }
 
-  // A jsdom frame's window carries the full set of globals, as a browser's does.
+  // A jsdom frame's window carries the full set of globals.
   const frameRealm = frameWindow as Window & typeof globalThis;
 
-  // Except `fetch`, which jsdom lacks and the test setup adds to the top window
-  // only. The sandbox wraps the window's `fetch`, so give the frame one.
+  // jsdom lacks `fetch`, and the test setup adds it to the top window only.
   frameRealm.fetch = window.fetch;
 
   return { frame, frameRealm, frameDocument };
@@ -101,9 +98,6 @@ describe("data-app addEventListener distortion", () => {
     let reads = 0;
     const type = { toString: () => (reads++ === 0 ? "keydown" : "paste") };
 
-    // A type whose string changes between reads must not pass the check as
-    // `keydown` and register as `paste`. A guest can pass any value as the
-    // type, so call the distortion without its `string` parameter type.
     Reflect.apply(addEventListener, document, [type, listener]);
 
     document.dispatchEvent(new Event("paste"));
@@ -120,7 +114,6 @@ describe("data-app addEventListener distortion", () => {
     const { addEventListener, onBlocked } = setup({ realm: frameRealm });
     const listener = jest.fn<void, [Event]>();
 
-    // The app's own document is the frame's.
     expect(() =>
       addEventListener.call(frameDocument, "keydown", () => {}),
     ).not.toThrow();

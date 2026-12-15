@@ -39,8 +39,6 @@ describe("scenarios > data apps > sandbox", { tags: ["@external"] }, () => {
       "link-click",
     ];
 
-    // Listeners that overlay libraries add to the app's own document and
-    // window, and the calls their key handlers make.
     const ALLOWED_PROBE_IDS = [
       "keydown-listener",
       "composition-listener",

@@ -5,10 +5,7 @@ import {
   GLOBAL_BLOCKED_EVENT_TYPES,
 } from "metabase/utils/scripts-sandbox/distortions-event";
 
-/**
- * Event types a data app may listen for on its own `document` and `window`,
- * which UI libraries such as Radix use for Escape, arrow keys and IME input.
- */
+// UI libraries such as Radix use these for Escape, arrow keys and IME input.
 export const APP_DOCUMENT_EVENT_TYPES = new Set([
   "keydown",
   "keyup",
@@ -19,11 +16,6 @@ export const APP_DOCUMENT_EVENT_TYPES = new Set([
 
 const NODE_TYPE_GETTER = getter(Node.prototype, "nodeType");
 
-/**
- * Whether `value`'s `window` property is itself, as a window's is. The guest
- * can give its own object such a property, and that object is then treated as
- * a window.
- */
 export function isWindow(value: object): boolean {
   try {
     const ownWindow: unknown = Reflect.get(value, "window");
@@ -34,8 +26,6 @@ export function isWindow(value: object): boolean {
   }
 }
 
-// A document answers the native `nodeType` getter with `DOCUMENT_NODE`, which
-// the guest can't fake.
 function isDocumentOrWindow(target: unknown): boolean {
   if (typeof target !== "object" || target === null) {
     return false;
@@ -55,22 +45,12 @@ function isDocumentOrWindow(target: unknown): boolean {
 type AddEventListener = typeof ADD_EVENT_LISTENER;
 
 type AddEventListenerDistortionOpts = {
-  /** The data app's own window, whose document is the app's iframe document. */
   realm: Window;
-  /** The shared sandbox distortion this one falls back to. */
   shared: (value: object) => object;
-  /** Reports a blocked call, as the shared distortion does. */
   reportBlocked: (message: string) => void;
   errorPrefix: string;
 };
 
-/**
- * Data-app `addEventListener` distortion, or null when `value` isn't
- * `addEventListener`. On the app's own `document` and `window`, it lets a
- * guest listen for [[APP_DOCUMENT_EVENT_TYPES]]. On any other document or
- * window, such as Metabase's page around the app, it blocks every type in the
- * shared blocklist. Everything else goes to the shared distortion.
- */
 export function makeAddEventListenerDistortion(
   value: object,
   { realm, shared, reportBlocked, errorPrefix }: AddEventListenerDistortionOpts,
@@ -79,8 +59,7 @@ export function makeAddEventListenerDistortion(
     return null;
   }
 
-  // A distortion callback is typed `object -> object` (the membrane erases the
-  // call signature), so restore the signature of the ref it stands in for.
+  // The membrane types a distortion as `object -> object`.
   const sharedAddEventListener = shared(value) as AddEventListener;
   const appDocument = realm.document;
 
@@ -90,7 +69,6 @@ export function makeAddEventListenerDistortion(
     listener: EventListenerOrEventListenerObject | null,
     options?: boolean | AddEventListenerOptions,
   ) {
-    // Read once, so the check and the registration see the same type.
     const eventType = coerceToString(type);
     const isAppDocumentOrWindow = this === appDocument || this === realm;
 

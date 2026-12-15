@@ -25,12 +25,7 @@ const REALM_CREATING_CTOR_NAMES = [
  * allows `fetch` to the analytics proxy and the app's `allowed_hosts`. `XMLHttpRequest` is
  * never allowlisted (it can't opt out of following a redirect to the instance), so
  * `blockHostRealmXhr` hard-blocks it. No per-plugin DOM scoping like custom-viz: a
- * data app is a full-page route owned by one bundle, with no sibling DOM. For the
- * same reason, a data app may listen for key and composition events on its own
- * `document` and `window` (`makeAddEventListenerDistortion`). It may also call
- * some APIs that the shared callback blocks, such as `click()` and
- * `requestSubmit()` (`makeUnblockedApiDistortion`, which gives the reason for
- * each).
+ * data app is a full-page route owned by one bundle, with no sibling DOM.
  */
 export function makeDistortionCallback(
   label: string,
