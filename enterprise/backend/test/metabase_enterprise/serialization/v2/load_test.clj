@@ -1731,7 +1731,28 @@
               (is (= (:required_filter_set_at table)
                      (t2/select-one-fn :required_filter_set_at :model/Table :id (:id table))))
               (is (= (:required_filter_set_at settings)
-                     (t2/select-one-fn :required_filter_set_at :model/TableUserSettings :table_id (:id table)))))))))))
+                     (t2/select-one-fn :required_filter_set_at :model/TableUserSettings :table_id (:id table)))))
+            (testing "an import of the Table alone sets the time of the rule when it changes the field"
+              (let [other-id (:id (ts/create! :model/Field :name "updated_at" :table_id (:id table)
+                                              :base_type :type/DateTime))
+                    _        (t2/update! :model/Table :id (:id table) {:required_filter_field_id other-id
+                                                                       :required_filter_set_at   old-time})
+                    before   (t/minus (t/offset-date-time) (t/seconds 1))]
+                (serdes.load/load-metabase!
+                 (ts/ingestion-in-memory (remove #(= "TableUserSettings" (-> % :serdes/meta last :model)) @serialized)))
+                (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)}
+                        (t2/select-one :model/Table :id (:id table))))))
+            (testing "an import that clears the field clears the time of the rule"
+              (let [cleared (mapv #(cond-> %
+                                     (#{"Table" "TableUserSettings"} (-> % :serdes/meta last :model))
+                                     (assoc :required_filter_field_id nil :required_filter_default nil))
+                                  @serialized)]
+                (serdes.load/load-metabase! (ts/ingestion-in-memory cleared))
+                (is (=? {:required_filter_field_id nil :required_filter_set_at nil}
+                        (t2/select-one :model/Table :id (:id table))))
+                (let [row (t2/select-one :model/TableUserSettings :table_id (:id table))]
+                  (is (some? row))
+                  (is (=? {:required_filter_field_id nil :required_filter_set_at nil} row)))))))))))
 
 (deftest included-timeline-with-missing-collection-fails-import-test
   (testing "a question cannot import before its included timeline's dependencies, even if the timeline exists locally"
