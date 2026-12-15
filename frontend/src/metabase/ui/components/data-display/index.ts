@@ -10,4 +10,5 @@ export * from "./KeyboardShortcut";
 export * from "./SortableHeaderPill";
 export * from "./Stepper";
 export * from "./Timeline";
+export * from "./Table";
 export * from "./TreeTable";

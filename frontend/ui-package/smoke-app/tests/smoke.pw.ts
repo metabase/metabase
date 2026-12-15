@@ -75,8 +75,60 @@ const isOnTop = (locator: Locator) =>
     return top != null && el.contains(top);
   });
 
+test("@release labeled segments show separate tooltip text on hover and keyboard focus", async ({
+  page,
+}) => {
+  await page.goto("/?table-and-segments");
+  const radio = page.getByRole("radio", {
+    name: "False positive",
+    exact: true,
+  });
+  const help = page.getByRole("tooltip", {
+    name: "This alert was not a threat",
+  });
+  await page.getByText("False positive", { exact: true }).hover();
+  await expect(help).toBeVisible();
+  await expect(radio).toHaveAccessibleDescription(
+    "This alert was not a threat",
+  );
+  await help.hover();
+  await expect(help).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+  await page.getByRole("button", { name: "Highlight rows" }).hover();
+  await expect(help).toBeHidden();
+  await page.getByRole("radio", { name: "No verdict" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(radio).toBeFocused();
+  await expect(radio).toBeChecked();
+  await expect(help).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeHidden();
+});
+
 for (const scheme of SCHEMES) {
   test.describe(`${scheme} scheme`, () => {
+    test(`@release Table uses themed borders and opt-in hover (${scheme})`, async ({
+      page,
+    }) => {
+      await page.goto(`/?scheme=${scheme}&table-and-segments`);
+      const table = page.getByRole("table", { name: "Incidents" });
+      await expect(
+        table.getByRole("columnheader", { name: "Incident" }),
+      ).toBeVisible();
+      const row = table.getByRole("row", { name: "Export alert" });
+      const border = await resolveColorVar(page, "--mb-color-border-neutral");
+      await expect(row).toHaveCSS("border-bottom-color", border);
+      await row.hover();
+      await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await page.getByRole("button", { name: "Highlight rows" }).click();
+      await row.hover();
+      const hover = await resolveColorVar(
+        page,
+        "--mb-color-background_surface-hover",
+      );
+      await expect(row).toHaveCSS("background-color", hover);
+    });
     test(`@release Button uses the theme colors and font (${scheme})`, async ({
       page,
     }) => {
