@@ -189,6 +189,27 @@
    ;; Dropping the probe row keeps `(last rows)` a real page boundary.
    (page (execute! serialized-query (inc row-limit) context options) row-limit)))
 
+(defn execute-question-page!
+  "Run a saved question with values for its own template tags. Returns and throws as [[execute-page!]].
+   The card runner applies the stored targets and types and checks the user's access to the question."
+  [card parameters row-limit context options]
+  (let [run #(qp/process-query-for-card
+              card :api
+              :parameters  parameters
+              :context     context
+              :constraints (row-constraints (inc row-limit))
+              :middleware  {:process-viz-settings?              false
+                            :skip-result-metadata-persistence? true}
+              ;; As for dashboard cards, read grouped rows even when the visualization is a pivot.
+              :make-run    (fn [_run-card-query _export-format]
+                             (fn [query info]
+                               (-> query
+                                   (update :info merge info (run-link options))
+                                   (lib/update-query-stage -1 dissoc :pivot)
+                                   qp/userland-query
+                                   (qp/process-query nil)))))]
+    (page (run-bounded! run options) row-limit)))
+
 (defn- absolute-parameter-stages
   "`query` with each parameter target's negative `:stage-number` counted from the first stage instead, so the target
    keeps its stage when stages are appended. Models and metrics target their last stage as `-1`, and temporal-unit
