@@ -28,10 +28,6 @@
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
-(def default-icon
-  "The default icon for Timeline and TimelineEvents."
-  "star")
-
 (defn valid-timezone?
   "Whether `timezone` names a time zone."
   [timezone]
@@ -57,15 +53,15 @@
   ;; We used to have a "balloons" icon but we removed it.
   ;; Use the default icon instead. (metabase#34586, metabase#35129)
   (update timeline-event :icon (fn [icon]
-                                 (if (= icon "balloons") default-icon icon))))
+                                 (if (= icon "balloons") timeline.schema/default-icon icon))))
 
 ;;; ------------------------------------------------------ Hooks -------------------------------------------------------
 
 (t2/define-before-insert :model/TimelineEvent
   [row]
   (cond-> row
-    (and (nil? (:icon row)) (:timeline_id row)) (assoc :icon (timeline.db/icon-clause (:timeline_id row) default-icon))
-    (and (nil? (:icon row)) (nil? (:timeline_id row))) (assoc :icon default-icon)))
+    (and (nil? (:icon row)) (:timeline_id row)) (assoc :icon (timeline.db/icon-clause (:timeline_id row) timeline.schema/default-icon))
+    (and (nil? (:icon row)) (nil? (:timeline_id row))) (assoc :icon timeline.schema/default-icon)))
 
 (t2/define-before-update :model/TimelineEvent
   [event]
@@ -204,7 +200,6 @@
    :transform {:timeline_id serialization/import-only-transform
                :creator_id serialization/user-transform
                :timestamp  serialization/date-transform}
-   :defaults  {:archived false}
    :insert!   create-timeline-events!
    :update!   #(do (update-timeline-events! % {:writer :import}) %)
    :delete!   delete-timeline-events!})

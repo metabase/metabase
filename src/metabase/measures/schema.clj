@@ -1,7 +1,6 @@
 (ns metabase.measures.schema
   (:require
    [clojure.string :as str]
-   [malli.util :as mut]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
@@ -44,50 +43,62 @@
 (mr/def ::measure.name
   ms/NonBlankString)
 
-(mr/def ::measure.update
-  "What an update of a measure takes: its `:id` and the columns to change, each optional."
+(mr/def ::measure.row
+  "Every column of a Measure, with its default if it has one. The schemas of a Measure select theirs from it and say
+  which they require."
   [:map {:closed true}
-   [:id ::lib.schema.id/measure]
-   [:table_id           {:optional true} [:maybe ::lib.schema.id/table]]
-   [:creator_id         {:optional true} [:maybe ::lib.schema.id/user]]
-   [:name               {:optional true} [:maybe ::measure.name]]
-   [:description        {:optional true} [:maybe :string]]
-   [:archived           {:optional true} [:maybe :boolean]]
-   [:definition         {:optional true} [:maybe ::measure.definition]]
-   [:created_at         {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at         {:optional true} [:maybe [:or ms/TemporalInstant [:= :updated_at]]]]
-   [:entity_id          {:optional true} [:maybe :string]]
-   [:dimensions         {:optional true} [:maybe [:sequential ::measure.dimension]]]
-   [:dimension_mappings {:optional true} [:maybe [:sequential ::measure.dimension-mapping]]]])
+   [:id                 ::lib.schema.id/measure]
+   [:table_id           [:maybe ::lib.schema.id/table]]
+   [:creator_id         ::lib.schema.id/user]
+   [:name               ::measure.name]
+   [:description        [:maybe :string]]
+   [:archived           [:boolean {:default false}]]
+   [:definition         ::measure.definition]
+   [:created_at         [:maybe ms/TemporalInstant]]
+   [:updated_at         [:maybe [:or ms/TemporalInstant [:= :updated_at]]]]
+   [:entity_id          :string]
+   [:dimensions         [:maybe [:sequential ::measure.dimension]]]
+   [:dimension_mappings [:maybe [:sequential ::measure.dimension-mapping]]]])
 
 (mr/def ::measure
   "A Measure as selected from the app DB: every column of `:measure`, plus `:creator` and `:table` some callers
   hydrate onto it."
   [:merge
-   ::measure.update
+   [:require-only ::measure.row [:id]]
    [:map {:closed true}
-    [:id                 ms/PositiveInt]
-    [:creator            {:optional true} [:maybe :metabase.users.schema/user]]
-    [:table              {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])
+    [:creator {:optional true} [:maybe :metabase.users.schema/user]]
+    [:table   {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])
+
+(mr/def ::measure.update
+  "What an update of a measure takes: its `:id` and the columns to change, each optional."
+  [:partial
+   [:select-keys ::measure.row
+    [:id :table_id :creator_id :name :description :archived :definition :created_at :updated_at :entity_id
+     :dimensions :dimension_mappings]]
+   [:id]])
 
 (mr/def ::measure.revision
   "A Measure as a Revision stores it: its tracked columns."
-  [:select-keys ::measure.update [:name :description :definition :archived :table_id]])
+  [:partial
+   [:select-keys ::measure.row
+    [:name :description :definition :archived :table_id]]
+   []])
 
 (mr/def ::measure.create
   "What a caller gives to create a Measure, whose table follows its definition: the columns of an update without the
   `:id` and the columns the product sets, and its name and definition."
-  [:merge
-   (reduce mut/dissoc ::measure.update [:id :table_id :created_at :updated_at :dimensions :dimension_mappings])
-   [:map {:closed true}
-    [:name       ::measure.name]
-    [:definition ::measure.definition]]])
+  [:partial
+   [:select-keys ::measure.row
+    [:creator_id :name :description :archived :definition :entity_id]]
+   [:name :definition]])
 
 (mr/def ::external-measure
   "A Measure as serialization writes it, with portable references in place of ids, whose definition an import checks
   against [[::measure.definition]] once its references resolve."
   [:schema {:registry (assoc lib-be.schema/external-registry ::measure.definition ::lib-be.schema/maybe-legacy-query)}
    [:merge
-    [:select-keys ::measure [:name :archived :description :entity_id :creator_id :definition]]
+    [:require-only
+     [:select-keys ::measure.row [:name :archived :description :entity_id :creator_id :definition]]
+     [:entity_id :name :definition :creator_id :archived]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
