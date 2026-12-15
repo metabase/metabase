@@ -11,7 +11,6 @@
   channel the email addresses and group names of its recipients, its Slack channel or its webhook channel.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.channel.core :as channel]
@@ -23,12 +22,10 @@
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.util :as u]
    [metabase.util.cron :as u.cron]
-   [metabase.util.malli :as mu]
    [metabase.util.quoting :as quoting]
    [metabase.util.string :as u.str])
   (:import
-   (java.net URL URLDecoder)
-   (java.nio.charset StandardCharsets)))
+   (java.net URL)))
 
 (set! *warn-on-reflection* true)
 
@@ -79,19 +76,10 @@
            "(channel.settings/slack-configured?)\". The send stops there, so its channels after the Slack one get "
            "nothing either.")])))
 
-(defn- parse-url
-  "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
-  `java.net.URI` refuses, such as one with an underscore, is read here too."
-  ^URL [url]
-  (try
-    (some-> url io/as-url)
-    (catch Exception _
-      nil)))
-
 (defn- url-origin
   "The scheme, host and port of `url`, without its user info, path and query, which can hold a token."
   [url]
-  (let [url (parse-url url)]
+  (let [^URL url (doctor.common/parse-url url)]
     (if (seq (some-> url .getHost))
       (str (.getProtocol url) "://" (.getHost url) (when (pos? (.getPort url)) (str ":" (.getPort url))))
       "not a valid URL")))
@@ -158,58 +146,18 @@
   "The `notification_channels` tool."
   (->NotificationChannelsTool))
 
-;;; ----------------------------------------------------- Secrets ------------------------------------------------------
-
-(defn- url-secrets
-  "The parts of a webhook `url` that the doctor replaces in error texts: the URL and its user info. The host
-  stays, as `notification_channels` also shows it."
-  [url]
-  (cons url (when-let [user-info (some-> (parse-url url) .getUserInfo)]
-              [user-info (URLDecoder/decode user-info StandardCharsets/UTF_8)])))
-
-(defn- auth-info-values
-  "The strings and the numbers, as text, anywhere in the webhook `auth-info`. The API stores only string values, but
-  a webhook saved by an older version can hold a number or a nested map."
-  [auth-info]
-  (for [value (tree-seq coll? #(if (map? %) (vals %) (seq %)) auth-info)
-        :when (or (string? value) (number? value))]
-    (str value)))
-
-(mu/defn secret-values :- [:vector :string]
-  "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
-  those of the custom SMTP server of Metabase Cloud, the Slack app token, and the [[url-secrets]] and the
-  [[auth-info-values]] of each webhook of `channels`. It keeps only strings. The SMTP host is not one of them, as
-  `notification_channels` shows it."
-  [channels :- [:sequential :map]]
-  (filterv
-   string?
-   (concat
-    [(channel.settings/email-smtp-username) (channel.settings/email-smtp-password)
-     (channel.settings/email-smtp-username-override) (channel.settings/email-smtp-password-override)
-     (channel.settings/unobfuscated-slack-app-token)]
-    (for [{channel-type :type :keys [details]} channels
-          :when (= :channel/http channel-type)
-          value (concat (url-secrets (:url details))
-                        (when (map? (:auth-info details)) (auth-info-values (:auth-info details))))]
-      value))))
+;;; --------------------------------------------- alerts_and_subscriptions ---------------------------------------------
 
 (defn- channel-label
   "A channel by its type, and for a webhook by its name and id."
-  [webhook-names channel-type channel-id]
-  (let [channel-type (some-> channel-type u/qualified-name)]
-    (case channel-type
-      "channel/email" "email"
-      "channel/slack" "Slack"
-      "channel/http"  (if channel-id
-                        (str "webhook " (quoted-name (get webhook-names channel-id "unknown"))
-                             " (channel id " channel-id ")")
-                        "webhook with no channel id recorded")
-      (or channel-type "unknown channel"))))
-
-(defn- n-of
-  "`n` and `word`, in the plural when `n` is not 1."
-  [n word]
-  (str n " " (u/format-plural n word)))
+  [channel-type channel-id channel-name]
+  (case channel-type
+    :channel/email "email"
+    :channel/slack "Slack"
+    :channel/http  (if channel-id
+                     (str "webhook " (quoted-name (or channel-name "unknown")) " (channel id " channel-id ")")
+                     "webhook with no channel id recorded")
+    (u/qualified-name channel-type)))
 
 (def ^:private max-listed
   "The most subscriptions, and the most alerts, that `alerts_and_subscriptions` lists."
@@ -270,7 +218,8 @@
   [webhook-names {:keys [channel_type channel_id enabled details recipients] :as channel}]
   (case channel_type
     :slack (channel-line "Slack" enabled (subscription-cron-text channel) (slack-text (some-> (:channel details) vector)))
-    :http  (channel-line (channel-label webhook-names :channel/http channel_id) enabled (subscription-cron-text channel))
+    :http  (channel-line (channel-label :channel/http channel_id (get webhook-names channel_id)) enabled
+                         (subscription-cron-text channel))
     (channel-line (name channel_type) enabled (subscription-cron-text channel)
                   (recipients-text (keep :email recipients) nil))))
 
@@ -298,12 +247,12 @@
         raw-values  (keep (comp :value :details) (:notification-recipient/raw-value by-type))
         groups      (keep (comp :name :permissions_group) (:notification-recipient/group by-type))
         deactivated (count (remove :user users))]
-    (channel-line (channel-label {(:id channel) (:name channel)} channel_type (:id channel))
+    (channel-line (channel-label channel_type (:id channel) (:name channel))
                   active
                   (case channel_type
                     :channel/email (str (recipients-text (concat (keep (comp :email :user) users) raw-values) groups)
                                         (when (pos? deactivated)
-                                          (str "; " (n-of deactivated "deactivated user") ", who "
+                                          (str "; " deactivated " " (u/format-plural deactivated "deactivated user") ", who "
                                                (u/format-plural deactivated "gets" "get") " nothing")))
                     :channel/slack (slack-text raw-values)
                     nil))))
@@ -342,7 +291,7 @@
 (defn- alerts-and-subscriptions
   "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
   [query]
-  (let [query         (some-> query str/trim not-empty)
+  (let [query         (u/trimmed-string query)
         subscriptions (cond->> (concat (models.pulse/retrieve-pulses {:archived? false})
                                        (models.pulse/retrieve-pulses {:archived? true}))
                         query (filter #(matches? query [(:id %) (:dashboard_id %)] [(:name %)])))

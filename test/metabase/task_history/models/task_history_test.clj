@@ -6,6 +6,7 @@
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.task-history.models.task-history :as task-history]
+   [metabase.task-history.models.task-run :as task-run]
    [metabase.task-history.schema :as task-history.schema]
    [metabase.task-history.task.task-history-cleanup :as task-history-cleanup]
    [metabase.test :as mt]
@@ -368,9 +369,9 @@
                                                              :ended_at   (t/offset-date-time)})
                              e)))
             counted (fn [thunk] (events.tu/statement-count! #(doall (thunk))))]
-        (counted #(task-history/with-entity-names (take 1 rows)))
-        (is (= (counted #(task-history/with-entity-names (take 2 rows)))
-               (counted #(task-history/with-entity-names rows))))
+        (counted #(task-run/with-entity-names (take 1 rows)))
+        (is (= (counted #(task-run/with-entity-names (take 2 rows)))
+               (counted #(task-run/with-entity-names rows))))
         (counted #(:rows (task-history/matching-rows {:since since} 1)))
         (is (= (counted #(:rows (task-history/matching-rows {:since since} 2)))
                (counted #(:rows (task-history/matching-rows {:since since} 6)))))))))

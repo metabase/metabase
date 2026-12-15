@@ -62,3 +62,21 @@
     (is (= "connect to hoo..." (redact "connect to hoo..." ["hooks.example.com"]))))
   (testing "a text that is not cut keeps the start of a value"
     (is (= "connect to hooks.exa" (redact "connect to hooks.exa" ["hooks.example.com"])))))
+
+(deftest ^:parallel url-secrets-test
+  (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"
+    (is (= ["http://u:p%40ss@alert_receiver:9000/hook" "u:p%40ss" "u:p@ss"]
+           (#'doctor.common/url-secrets "http://u:p%40ss@alert_receiver:9000/hook"))))
+  (testing "a URL with a bad escape, which the webhook send also refuses, is the only secret"
+    (is (= ["http://u:p%zz@hooks.example.com"]
+           (#'doctor.common/url-secrets "http://u:p%zz@hooks.example.com"))))
+  (testing "a URL with no user info is the only secret"
+    (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.common/url-secrets "https://hooks.example.com/T0K3N")))))
+
+(deftest ^:parallel auth-info-values-test
+  (testing "the strings and the numbers of a webhook auth info are secrets, also in a nested map or a list"
+    (is (= #{"Bearer s3cret" "987654321" "n3sted-s3cret" "l1st-s3cret"}
+           (set (#'doctor.common/auth-info-values {"Authorization" "Bearer s3cret"
+                                                   "token"         987654321
+                                                   "creds"         {"secret" "n3sted-s3cret" "on" true}
+                                                   "keys"          ["l1st-s3cret" nil]}))))))

@@ -191,6 +191,14 @@
    [:failed_count       nat-int?]
    [:newest_failed_at   [:maybe ms/TemporalInstant]]])
 
+(mr/def ::task-run.run-type
+  "The kind of work that a TaskRun groups."
+  [:enum :subscription :alert :sync :fingerprint])
+
+(mr/def ::task-run.entity-type
+  "The kind of entity that a TaskRun runs for."
+  [:enum :database :card :dashboard])
+
 (mr/def ::task-history.filters
   "What a read of TaskHistory rows narrows to. Each filter is optional, and the rows match all filters that are given.
   `:since` and `:until` bound the start time: `:since` included, `:until` excluded. The run filters match the TaskRun of
@@ -201,8 +209,8 @@
    [:since           {:optional true} [:maybe ms/TemporalInstant]]
    [:until           {:optional true} [:maybe ms/TemporalInstant]]
    [:run-id          {:optional true} [:maybe ms/PositiveInt]]
-   [:run-type        {:optional true} [:maybe [:enum :subscription :alert :sync :fingerprint]]]
-   [:entity-type     {:optional true} [:maybe [:enum :database :card :dashboard]]]
+   [:run-type        {:optional true} [:maybe ::task-run.run-type]]
+   [:entity-type     {:optional true} [:maybe ::task-run.entity-type]]
    [:entity-id       {:optional true} [:maybe ms/PositiveInt]]
    [:notification-id {:optional true} [:maybe ms/PositiveInt]]])
 
@@ -252,7 +260,7 @@
 (mr/def ::task-run.create
   "What starting a TaskRun takes: the kind of run, the entity it runs for, and the notification it runs for, if any."
   [:map {:closed true}
-   [:run_type                         [:enum :subscription :alert :sync :fingerprint]]
-   [:entity_type                      [:enum :database :card :dashboard]]
+   [:run_type                         ::task-run.run-type]
+   [:entity_type                      ::task-run.entity-type]
    [:entity_id                        ms/PositiveInt]
    [:notification_id {:optional true} [:maybe ms/PositiveInt]]])
