@@ -541,7 +541,8 @@ describe("draft", () => {
       expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
 
-    it("puts the pill back when the caret leaves", () => {
+    // TEST_ADAPTER makes no filters, so no draft here can be committed
+    it("puts the pill back when the caret leaves a draft that is not a valid filter", () => {
       const { editor } = editA();
       editor.commands.setTextSelection(editor.state.doc.content.size);
       expect(findDraft(editor)).toBeNull();
@@ -556,8 +557,9 @@ describe("draft", () => {
       expect(getTokensByTree(editor)).toEqual([[AND, B]]);
     });
 
-    it("puts the pill back on Escape", () => {
+    it("puts the pill back on Escape, even when changed", () => {
       const { editor } = editA();
+      type(editor, "x");
       press(editor, "Escape");
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);

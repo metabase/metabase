@@ -140,11 +140,11 @@ const setupPill = (filter: MockFilter) => {
 };
 
 describe("draft actions", () => {
-  describe("leaving an edited pill", () => {
-    const filter = mockFilter("subtotal", ">", "10");
-
-    it("commits the changed filter", () => {
-      const { editor } = setupPill(filter);
+  // the rest of leaving a draft is in draft.unit.spec.ts; these need an
+  // adapter that makes filters
+  describe("leaving the draft", () => {
+    it("commits a changed pill", () => {
+      const { editor } = setupPill(mockFilter("subtotal", ">", "10"));
       editPill(editor, 0);
       type(editor, "0");
       editor.commands.setTextSelection(0);
@@ -154,31 +154,15 @@ describe("draft actions", () => {
       ]);
     });
 
-    it("puts the pill back when the draft is not a valid filter", () => {
-      const { editor } = setupPill(filter);
-      editPill(editor, 0);
-      editor.commands.deleteRange(getInputRange(getCaretDraft(editor)));
+    it("commits a new filter", () => {
+      const { editor } = setup(SUBTOTAL, GREATER);
+      type(editor, "10");
       editor.commands.setTextSelection(0);
-      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", ">", "10"))],
+      ]);
     });
-
-    it("puts the pill back on Escape, even when changed", () => {
-      const { editor } = setupPill(filter);
-      editPill(editor, 0);
-      type(editor, "0");
-      press(editor, "Escape");
-      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
-    });
-  });
-
-  it("commits a new filter when the caret leaves it", () => {
-    const { editor } = setup(SUBTOTAL, GREATER);
-    type(editor, "10");
-    editor.commands.setTextSelection(0);
-    expect(findDraft(editor)).toBeNull();
-    expect(getTokensByTree(editor)).toEqual([
-      [mockPill(mockFilter("subtotal", ">", "10"))],
-    ]);
   });
 
   describe("commitDraft", () => {

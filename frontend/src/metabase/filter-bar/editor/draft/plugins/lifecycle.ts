@@ -12,7 +12,7 @@ const getAllDrafts = (doc: PmNode): DraftPos[] =>
     isDraftNode(node) ? [{ node, pos }] : [],
   );
 
-const removeLeftoverDrafts = (editor: Editor, transaction: Transaction) => {
+const exitLeftoverDrafts = (editor: Editor, transaction: Transaction) => {
   const caretDraft = findDraftAt(transaction.selection.$from);
   const drafts = getAllDrafts(transaction.doc).filter(
     ({ node }) => node !== caretDraft?.node || isEmptyDraft(node),
@@ -23,10 +23,7 @@ const removeLeftoverDrafts = (editor: Editor, transaction: Transaction) => {
   return transaction;
 };
 
-/**
- * A Draft is the filter being typed: text in the Bar, framed. It lives while the
- * caret is in it: leaving it or emptying it removes it.
- */
+/** Exits drafts after caret leaves them (and removes empty drafts) */
 export const createDraftLifecycle = () =>
   Extension.create({
     name: "draftLifecycle",
@@ -38,9 +35,7 @@ export const createDraftLifecycle = () =>
             const isChanged = transactions.some(
               ({ docChanged, selectionSet }) => docChanged || selectionSet,
             );
-            return isChanged
-              ? removeLeftoverDrafts(this.editor, state.tr)
-              : null;
+            return isChanged ? exitLeftoverDrafts(this.editor, state.tr) : null;
           },
         }),
       ];

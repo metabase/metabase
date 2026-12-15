@@ -61,14 +61,14 @@ const insertDraftPill = <F>(
       () => values.length === 2 && values.every((value) => value !== ""),
     )
     .otherwise(() => values.length > 0);
-  const adapter = getContext<F>(editor).getAdapter().tree(targetTree);
+  const treeAdapter = getContext<F>(editor).getAdapter().tree(targetTree);
   const filter = hasValues
-    ? adapter.toFilter({ column, operator, values })
+    ? treeAdapter.toFilter({ column, operator, values })
     : null;
   if (!filter) {
     return null;
   }
-  const token = pillToken(filter, adapter.toPill(filter));
+  const token = pillToken(filter, treeAdapter.toPill(filter));
   const node = transaction.doc.type.schema.nodeFromJSON(pillContent(token));
   const pos = insertAtTree(transaction, getDraftRange(draft), node, targetTree);
   return pos + node.nodeSize;

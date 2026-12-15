@@ -7,6 +7,7 @@ import {
   editPillAt,
   findDraft,
   getCaretDraft,
+  getTokensByTree,
   pill,
 } from "../../test-utils";
 import { tokensToContent } from "../document";
@@ -34,6 +35,7 @@ describe("blank click", () => {
     const { editor, draft, clickAt } = setup();
     clickAt(draft.pos + draft.node.nodeSize - 1);
     expect(findDraft(editor)).toBeNull();
+    expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     expect(editor.state.selection.from).toBe(3);
   });
 
@@ -41,6 +43,7 @@ describe("blank click", () => {
     const { editor, draft, clickAt } = setup();
     clickAt(draft.pos + 1);
     expect(findDraft(editor)).toBeNull();
+    expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     expect(editor.state.selection.from).toBe(2);
   });
 });
