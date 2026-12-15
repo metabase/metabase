@@ -7,13 +7,7 @@ import * as Lib from "metabase-lib";
 import { createQueryAdapter } from "./adapter";
 import { queryToTrees } from "./query-to-trees";
 import { treesToQuery } from "./trees-to-query";
-
-const isSameQuery = (left: Lib.Query, right: Lib.Query) =>
-  left === right ||
-  Lib.areQueriesEqual(
-    Lib.toJsQuery(Lib.dropEmptyStages(left)),
-    Lib.toJsQuery(Lib.dropEmptyStages(right)),
-  );
+import { isSameQuery } from "./utils";
 
 type UseQueryFilterBarProps = {
   query: Lib.Query;

@@ -13,7 +13,10 @@ import {
 } from "metabase/querying/common/components/FieldValuePicker/utils";
 import { getFieldOptions } from "metabase/querying/common/utils";
 import { Center, Ellipsified, Loader } from "metabase/ui";
+import * as Lib from "metabase-lib";
 import type { FieldId, FieldValue } from "metabase-types/api";
+
+import { useValueCounts } from "../stats/use-value-counts";
 
 import { CheckboxValueList } from "./CheckboxValueList";
 
@@ -23,6 +26,8 @@ const PickerMessage = ({ children }: { children: string }) => (
   <Ellipsified
     h={PICKER_MESSAGE_HEIGHT}
     lh={PICKER_MESSAGE_HEIGHT}
+    w={0}
+    miw="100%"
     fz="md"
     c="text-secondary"
     px="lg"
@@ -52,10 +57,12 @@ const FreeTextMessage = ({
 const SEARCH_LIMIT = 100;
 const SEARCH_DELAY_MS = 250;
 
-type FieldValuesListProps = ValuePickerProps & {
+type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
   canListValues: boolean;
   canSearchValues: boolean;
+  baseQuery: Lib.Query;
+  stageIndex: number;
 };
 
 type FieldValuesState = {
@@ -115,7 +122,7 @@ const useFieldValues = ({
 };
 
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, onChange } = props;
+  const { parts, query, keys, baseQuery, stageIndex, onChange } = props;
   const {
     values,
     isLoading,
@@ -124,6 +131,12 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     canSelectAll,
     shouldShowSearchPrompt,
   } = useFieldValues(props);
+  const column = parts.column.value;
+  const counts = useValueCounts({
+    query: baseQuery,
+    stageIndex,
+    column: canSelectAll && Lib.isColumnMetadata(column) ? column : null,
+  });
 
   if (isLoading) {
     return <PickerLoader />;
@@ -142,6 +155,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
       query={query}
       keys={keys}
       allowSelectAll={canSelectAll}
+      counts={counts}
       emptyMessage={<FreeTextMessage query={query} />}
       onChange={(newValues) =>
         onChange({ values: newValues, shouldCommit: false })

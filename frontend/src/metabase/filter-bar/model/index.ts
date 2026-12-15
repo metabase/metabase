@@ -4,7 +4,13 @@ export {
   tokensToTrees,
   type ParseError,
 } from "./tokens-to-tree";
-export { type FilterTree, type FilterTrees, isEmptyTree } from "./tree";
+export {
+  type FilterTree,
+  type FilterTrees,
+  emptyTree,
+  isEmptyTree,
+  removeFilter,
+} from "./tree";
 export {
   type BoolOpToken,
   type ConnectorToken,

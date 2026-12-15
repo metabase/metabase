@@ -27,6 +27,12 @@ const treeToClauses = (tree: FilterTree<Lib.FilterClause>) => {
   return trees.map(treeToClause).filter((clause) => clause !== null);
 };
 
+export const replaceStageFilters = (
+  query: Lib.Query,
+  stageIndex: number,
+  tree: FilterTree<Lib.FilterClause>,
+): Lib.Query => replaceFilters(query, stageIndex, treeToClauses(tree));
+
 export const treesToQuery = (
   query: Lib.Query,
   stageIndexes: number[],
@@ -36,8 +42,11 @@ export const treesToQuery = (
   // The position is not the stage index: for stageIndexes [1] the tree at 0 holds the filters of stage 1.
   // It can return fewer trees than it got, e.g. none after Clear. A stage without a tree has no filters.
   const nextQuery = stageIndexes.reduce((query, stageIndex, index) => {
-    const tree = trees.at(index) ?? emptyTree();
-    return replaceFilters(query, stageIndex, treeToClauses(tree));
+    return replaceStageFilters(
+      query,
+      stageIndex,
+      trees.at(index) ?? emptyTree(),
+    );
   }, query);
   return Lib.dropEmptyStages(nextQuery);
 };

@@ -68,7 +68,7 @@ const renderMockExternalEditor = ({
 
 const PICKER_COLUMN = "status";
 
-type MockValuePickerProps = ValuePickerProps & {
+type MockValuePickerProps = ValuePickerProps<MockFilter> & {
   onKeyDown: KeyHandler;
 };
 
@@ -83,7 +83,7 @@ const MockFocusedValuePicker = ({
   parts,
   onChange,
   onBack,
-}: ValuePickerProps) => {
+}: ValuePickerProps<MockFilter>) => {
   const [text, setText] = useState(parts.values.map(String).join(""));
   return (
     <>
@@ -113,7 +113,7 @@ const EDITOR_COLUMN: FilterColumn = {
 };
 
 const createAdapter = (
-  renderValuePicker: (props: ValuePickerProps) => ReactNode,
+  renderValuePicker: (props: ValuePickerProps<MockFilter>) => ReactNode,
 ): FilterBarAdapter<MockFilter> => ({
   tree: (treeIndex) => {
     const mockTreeAdapter = MOCK_ADAPTER.tree(treeIndex);
@@ -157,16 +157,18 @@ const setup = async ({
   onPickerKeyDown = () => false,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Trees]>();
-  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps]>((props) => {
-    switch (props.parts.column.value) {
-      case PICKER_COLUMN:
-        return <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />;
-      case FOCUSED_PICKER_COLUMN:
-        return <MockFocusedValuePicker {...props} />;
-      default:
-        return null;
-    }
-  });
+  const renderValuePicker = jest.fn<ReactNode, [ValuePickerProps<MockFilter>]>(
+    (props) => {
+      switch (props.parts.column.value) {
+        case PICKER_COLUMN:
+          return <MockValuePicker {...props} onKeyDown={onPickerKeyDown} />;
+        case FOCUSED_PICKER_COLUMN:
+          return <MockFocusedValuePicker {...props} />;
+        default:
+          return null;
+      }
+    },
+  );
   const ref = createRef<FilterBarHandle<MockFilter>>();
   renderWithProviders(
     <FilterBar
@@ -774,6 +776,77 @@ describe("FilterBar", () => {
       expect(renderValuePicker.mock.lastCall?.[0]).toMatchObject({
         query: "pe",
       });
+    });
+
+    it("passes the other filters of an edited pill", async () => {
+      const filter = mockFilter(PICKER_COLUMN, "=", "paid");
+      const otherFilter = mockFilter("id", ">=", "10");
+      const { renderValuePicker } = await setup({
+        value: [and(leaf(filter), leaf(otherFilter))],
+      });
+
+      await editPill(0);
+
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toEqual(
+        and(leaf(otherFilter)),
+      );
+    });
+
+    it("leaves out the whole OR of an edited pill", async () => {
+      const otherFilter = mockFilter("id", ">=", "10");
+      const { renderValuePicker } = await setup({
+        value: [
+          and(
+            leaf(otherFilter),
+            or(
+              leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+              leaf(mockFilter(PICKER_COLUMN, "=", "refunded")),
+            ),
+          ),
+        ],
+      });
+
+      await editPill(1);
+
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toEqual(
+        and(leaf(otherFilter)),
+      );
+    });
+
+    it("passes the other filters of the tree of an edited pill", async () => {
+      const { renderValuePicker } = await setup({
+        value: [
+          leaf(mockFilter("id", ">=", "10")),
+          leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+        ],
+      });
+
+      await editPill(1);
+
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toEqual(and());
+    });
+
+    it("passes no other filters when the bar has an error", async () => {
+      const { renderValuePicker } = await setup({
+        value: [leaf(mockFilter(PICKER_COLUMN, "=", "paid"))],
+      });
+      await focusBar();
+      await typeText(")");
+
+      await editPill(0);
+
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toBeUndefined();
+    });
+
+    it("passes no other filters for a new draft", async () => {
+      const { renderValuePicker } = await setup();
+
+      await goToValues(PICKER_COLUMN, "is");
+
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toBeUndefined();
     });
 
     it("sets the draft values without committing", async () => {
