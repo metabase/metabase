@@ -404,6 +404,106 @@
             (mt/with-temporary-setting-values [metabot-sql-execution-enabled? true]
               (is (= (all-of false) (declared someone))))))))))
 
+(defn- declared-property
+  "The JSON schema that the turn's `tools` declare for the argument `arg` of `tool-name`, or nil."
+  [tools tool-name arg]
+  (some-> (get tools tool-name) :declaration deref (get-in [:parameters :properties arg])))
+
+(deftest run-query-declares-query-only-with-the-notebook-builder-test
+  (let [rasta (mt/user->id :rasta)]
+    (mt/with-temp [:model/MetabotConversation {own :id} {:user_id rasta}]
+      (mt/with-current-user rasta
+        (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+          (doseq [profile-id [:internal :nlq]]
+            (testing (str profile-id ": run_query declares the `query` of construct_notebook_query, which may be null")
+              (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) profile-id)]
+                (is (= ["object" "null"] (:type (declared-property tools "run_query" :query))))
+                (is (= (dissoc (declared-property tools "construct_notebook_query" :query) :type)
+                       (dissoc (declared-property tools "run_query" :query) :type))))))
+          (testing ":internal-sql: run_query declares no `query`"
+            (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal-sql)]
+              (is (contains? tools "run_query"))
+              (is (nil? (declared-property tools "run_query" :query)))))
+          (testing "a turn without construct_notebook_query: run_query declares no `query`"
+            (let [profile->tools (mt/original-fn #'profiles/profile->tools)]
+              (mt/with-dynamic-fn-redefs [profiles/profile->tools (fn [& args]
+                                                                    (dissoc (apply profile->tools args)
+                                                                            "construct_notebook_query"))]
+                (let [{:keys [tools]} (init-agent-as-admin own [] (internal-metabot) :internal)]
+                  (is (contains? tools "run_query"))
+                  (is (nil? (declared-property tools "run_query" :query))))))))))))
+
+(defn- orders-count-tool-query
+  "The count of test-data ORDERS as a notebook query that the model writes."
+  []
+  {:lib/type "mbql/query"
+   :stages   [{:lib/type     "mbql.stage/mbql"
+               :source-table [(t2/select-one-fn :name :model/Database :id (mt/id)) "PUBLIC" "ORDERS"]
+               :aggregation  [["count" {}]]}]})
+
+(defn- run-mocked-turn
+  "Run an agent turn of :internal in `conversation-id`, starting from `state`, in which the mocked LLM answers each
+   call with the next of `responses`. Each response is a function of the request. Returns the turn's parts."
+  [conversation-id state responses]
+  (let [calls (atom 0)]
+    (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [request]
+                                                        (let [respond (nth responses (dec (swap! calls inc)))]
+                                                          (respond request)))]
+      (into [] (run-agent-loop {:messages        [{:role :user :content "How many orders, and chart it"}]
+                                :state           state
+                                :profile-id      :internal
+                                :conversation-id conversation-id})))))
+
+(defn- tool-result
+  "The result of the tool call `call-id` in `parts`."
+  [parts call-id]
+  (some #(when (and (= :tool-output (:type %)) (= call-id (:id %))) (:result %)) parts))
+
+(defn- turn-state
+  "The agent state at the end of the turn of `parts`."
+  [parts]
+  (some #(when (= "state" (:data-type %)) (:data %)) parts))
+
+(deftest fresh-query-id-resolves-in-create-chart-and-later-turn-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :crowberto)}]
+      (mt/with-temporary-setting-values [llm-providers                    llm.tu/default-connections
+                                         llm-metabot-provider             test-provider
+                                         metabot-query-execution-enabled? true]
+        (let [query-id  (atom nil)
+              tool-call (fn [id function arguments]
+                          (constantly (mut/mock-llm-response [{:type :tool-input, :id id, :function function
+                                                               :arguments arguments}])))
+              answer    (constantly (mut/mock-llm-response [{:type :text :text "Done."}]))
+              chart     (fn [request]
+                          (reset! query-id (second (re-find #"query_results query_id=\\\"([^\\\"]+)" (pr-str request))))
+                          (mut/mock-llm-response [{:type      :tool-input
+                                                   :id        "chart"
+                                                   :function  "create_chart"
+                                                   :arguments {:data_source  {:query_id @query-id}
+                                                               :viz_settings {:chart_type "scalar"}
+                                                               :title        "Orders"
+                                                               :description  "The number of orders."}}]))
+              first-turn (run-mocked-turn conversation-id {}
+                                          [(tool-call "run" "run_query" {:query (orders-count-tool-query)})
+                                           chart
+                                           answer])]
+          (testing "run_query with a new query returns rows under a new query ID"
+            (is (nil? (:error (tool-result first-turn "run"))))
+            (is (string? @query-id)))
+          (testing "create_chart in the next iteration resolves that ID"
+            (is (nil? (:error (tool-result first-turn "chart"))))
+            (is (= @query-id (get-in (tool-result first-turn "chart") [:structured-output :query-id]))))
+          (testing "the turn's state holds the query"
+            (is (contains? (:queries (turn-state first-turn)) @query-id)))
+          (testing "a later turn runs it by its ID"
+            (let [later (run-mocked-turn conversation-id (turn-state first-turn)
+                                         [(tool-call "again" "run_query" {:query_id @query-id})
+                                          answer])]
+              (is (nil? (:error (tool-result later "again"))))
+              (is (str/starts-with? (:output (tool-result later "again"))
+                                    (str "<query_results query_id=\"" @query-id "\""))))))))))
+
 (deftest document-sql-chart-tool-requires-native-permission-test
   (mt/with-no-data-perms-for-all-users!
     (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)

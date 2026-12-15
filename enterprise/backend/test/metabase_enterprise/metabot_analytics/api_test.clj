@@ -851,6 +851,39 @@
           (finally
             (delete-conversations! [conversation-id])))))))
 
+(deftest get-conversation-detail-fresh-run-query-test
+  (mt/with-premium-features #{:audit-app}
+    (testing "GET /api/ee/metabot-analytics/conversations/:id lists a run_query call that built a new notebook query"
+      (let [conversation-id (str (random-uuid))
+            query           {:database (mt/id)
+                             :lib/type "mbql/query"
+                             :stages   [{:lib/type "mbql.stage/mbql" :source-table (mt/id :orders)}]}]
+        (try
+          (insert-conversation! {:conversation-id conversation-id
+                                 :user-id         (mt/user->id :crowberto)})
+          (insert-message! {:conversation-id conversation-id
+                            :role            "user"
+                            :profile-id      "internal"
+                            :total-tokens    1
+                            :data            [{:type "text" :text "How many orders?"}]})
+          (insert-message! {:conversation-id conversation-id
+                            :role            "assistant"
+                            :profile-id      "internal"
+                            :total-tokens    2
+                            :data            [{:type       "tool-run_query"
+                                               :toolCallId "call-fresh"
+                                               :state      "output-available"
+                                               :input      {:query query}
+                                               :output     {:output            "<query_results>...</query_results>"
+                                                            :structured_output {:query-id "qid-fresh"
+                                                                                :query    query}}}]})
+          (let [response (mt/user-http-request :crowberto :get 200
+                                               (format "ee/metabot-analytics/conversations/%s" conversation-id))]
+            (is (=? [{:tool "run_query", :query_type "notebook", :query_id "qid-fresh"}]
+                    (:queries response))))
+          (finally
+            (delete-conversations! [conversation-id])))))))
+
 (defn- search-part
   [call-id]
   {:type         "tool-search"

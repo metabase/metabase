@@ -901,6 +901,16 @@
                                :description "Total order count."}
                               #{"read_resource" "search"}))))
 
+(deftest construct-notebook-query-rejects-row-limit-test
+  (testing "construct_notebook_query takes no row_limit: run_query reads a new query's rows"
+    (let [entries (binding [scope/*current-user-scope* api-scope/unrestricted]
+                    (agent-tools/->entries [#'agent-tools/construct-notebook-query-tool] (atom {}) nil :internal))]
+      (is (=? {:error {:class :validation}}
+              ((:fn (get entries "construct_notebook_query")) {:query       {:lib/type "mbql/query" :stages []}
+                                                               :title       "Order count"
+                                                               :description "The number of orders."
+                                                               :row_limit   5}))))))
+
 (deftest construct-notebook-query-tool-permission-error-test
   (testing (str "a 403 from inside the pipeline becomes the shared not-found error. Before, "
                 "`api/read-check`'s own sentence went to the model as the tool's output, which "

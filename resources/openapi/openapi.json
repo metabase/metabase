@@ -53832,7 +53832,7 @@
                             "type" : "array"
                           },
                           "tool" : {
-                            "enum" : [ "construct_notebook_query", "create_sql_query", "edit_sql_query", "replace_sql_query" ],
+                            "enum" : [ "construct_notebook_query", "create_sql_query", "edit_sql_query", "replace_sql_query", "run_query" ],
                             "type" : "string"
                           }
                         },

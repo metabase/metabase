@@ -656,12 +656,17 @@
 
                        (not (and run-query? (scope/sql-execution-allowed?)))
                        (into tools/sql-query-tool-names))
-        tools        (update-vals (reduce (fn [entries tool-name]
-                                            (m/update-existing entries tool-name (if (no-chart-arg tool-name)
-                                                                                   tools/without-show-chart
-                                                                                   tools/with-required-show-chart)))
-                                          (tools/->entries (vals base-tools) memory-atom metabot profile-id)
-                                          tools/query-generation-tool-names)
+        ;; run_query builds a new notebook `query` only where the notebook builder is offered, so a turn without it
+        ;; declares run_query without that argument. The tool checks again.
+        with-args    (fn [entries tool-name]
+                       (m/update-existing entries tool-name (if (no-chart-arg tool-name)
+                                                              tools/without-show-chart
+                                                              tools/with-required-show-chart)))
+        tools        (update-vals (cond-> (reduce with-args
+                                                  (tools/->entries (vals base-tools) memory-atom metabot profile-id)
+                                                  tools/query-generation-tool-names)
+                                    (not (contains? base-tools "construct_notebook_query"))
+                                    (m/update-existing "run_query" tools/without-new-query))
                                   (fn [tool]
                                     (assoc tool :declaration (delay (self.schema/tool-function tool)))))
         prompt-inputs (messages/system-prompt-inputs context profile tools)

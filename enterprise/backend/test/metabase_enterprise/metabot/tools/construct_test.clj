@@ -4,11 +4,14 @@
    [clojure.test :refer [deftest is testing]]
    [metabase-enterprise.sandbox.test-util :as sandbox.tu]
    [metabase-enterprise.test :as met]
+   [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.metadata-perms :as metabot.perms]
+   [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as test-util]
+   [metabase.metabot.tools :as tools]
    [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.slackbot-query :as slackbot-query]
    [metabase.permissions.core :as perms]
@@ -141,6 +144,26 @@
                             [:structured-output :query])]
           (is (map? built))
           (is (thrown-with-msg? clojure.lang.ExceptionInfo message (qp/process-query built))))))))
+
+(deftest run-query-new-query-reads-sandboxed-rows-test
+  (testing "run_query with a new notebook query reads only the rows of the user's sandbox"
+    (met/with-gtaps! {:gtaps      {:venues {:remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}}}
+                      :attributes {"cat" 50}}
+      (t2/update! :model/Database :id (mt/id) {:name "Metabot sandbox"})
+      (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id api/*current-user-id*}]
+        (mt/with-temporary-setting-values [metabot-query-execution-enabled? true]
+          (let [mp        (mt/metadata-provider)
+                sandboxed (ffirst (mt/rows (qp/process-query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                 (lib/aggregate (lib/count))))))
+                entries   (binding [scope/*current-user-scope* api-scope/unrestricted]
+                            (tools/->entries [#'tools/run-query-tool #'tools/construct-notebook-query-tool]
+                                             (atom {:conversation-id conversation-id
+                                                    :tool-names      #{"run_query" "construct_notebook_query"}})
+                                             nil :internal))
+                result    ((:fn (get entries "run_query")) {:query (count-query "VENUES")})]
+            (is (< sandboxed 100))
+            (is (nil? (:error result)))
+            (is (str/includes? (:output result) (str "| " sandboxed " |")))))))))
 
 (deftest construct-tools-allow-missing-sandbox-attribute-test
   (check-sandbox-attribute-error! {"something_random" 50} #"Query requires user attribute `cat`"))

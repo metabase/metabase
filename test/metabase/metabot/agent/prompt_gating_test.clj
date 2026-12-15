@@ -345,6 +345,30 @@
       (is (re-find #"\n\nTo read a card on the dashboard the user is viewing[^\n]*\n\n" rendered))
       (is (re-find #"or a dashboard are not applied when you run its query with `run_query`" rendered)))))
 
+(deftest ^:parallel prompt-names-run-query-for-a-new-query-test
+  (testing "with the notebook builder and run_query, a new query's values are read by passing it to run_query"
+    (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query" "create_chart"])]
+      (is (re-find #"pass it to `run_query` as `query`" rendered))
+      (is (re-find #"then call `create_chart` with its `query_id`" rendered))
+      (testing "and show_chart is for the builder, not for a read"
+        (is (re-find #"`run_query` takes no `show_chart`" rendered))
+        (is (not (re-find #"When you build a query only to read its values" rendered)))
+        (is (not (re-find #"after you have explored with hidden ones" rendered))))))
+  (testing "without create_chart, no text tells the model to call it"
+    (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
+      (is (re-find #"pass it to `run_query` as `query`" rendered))
+      (is (not (re-find #"create_chart" rendered)))))
+  (testing "with SQL execution, SQL written only to read values is still built hidden and run by its ID"
+    (let [rendered (render-internal-template all-yes-perms (conj active-sql-tool-names "run_query" "create_chart"))]
+      (is (re-find #"pass it to `run_query` as `query`" rendered))
+      (is (re-find #"When you write SQL only to read its values, pass `show_chart: false`" rendered))))
+  (testing "without the notebook builder, no text names a `query` for run_query"
+    (let [rendered (render-internal-template no-nql-perms (conj active-sql-tool-names "run_query"))]
+      (is (re-find #"run_query" rendered))
+      (is (not (re-find #"as `query`" rendered)))
+      (testing "and the show_chart text is master's"
+        (is (re-find #"When you build a query only to read its values, pass `show_chart: false`" rendered))))))
+
 (deftest ^:parallel prompt-answers-questions-about-the-screen-from-it-test
   (let [rendered (render-internal-template all-yes-perms ["construct_notebook_query" "run_query"])]
     (testing "with run_query, a request to analyze or explain what the user is viewing is answered from that query"
@@ -432,7 +456,9 @@
           (is (re-find #"don't combine data from two databases in Metabase" rendered)))
         (testing "a profile that can read rows runs one query per database, and refuses only when a result is truncated"
           (is (= readable?
-                 (some? (re-find #"build one query for each database and run each one with `run_query`" rendered))))
+                 (some? (re-find (re-pattern (str "(build one query for each database and run each one with"
+                                                  "|pass one notebook `query` for each database to) `run_query`"))
+                                 rendered))))
           (is (= readable?
                  (some? (re-find #"If a result is truncated, the rows you can't see can change the answer" rendered)))))
         (testing "a profile that can't read rows tells the user that it can't combine the data"
