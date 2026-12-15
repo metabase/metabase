@@ -71,6 +71,5 @@ export type MeasureBodyProps = {
   canAdd: boolean;
   isSaving: boolean;
   error: string | null;
-  /** Saves `next` when given, for a pick that completes the definition; else the current one. */
-  onAdd: (next?: MeasureDefinition) => void;
+  onAdd: () => void;
 };

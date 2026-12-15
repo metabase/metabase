@@ -75,17 +75,17 @@ export function MeasurePopover({
   const name = editedName ?? suggestedName(definition);
   const canAdd = toExpressionId(definition) != null && !isSaving;
 
-  const add = async (next: MeasureDefinition = definition) => {
-    const expressionId = toExpressionId(next);
-    if (isSavingRef.current || expressionId == null || next.table == null) {
+  const add = async () => {
+    const { table } = definition;
+    const expressionId = toExpressionId(definition);
+    if (isSavingRef.current || expressionId == null || table == null) {
       return;
     }
-    setDefinition(next);
     isSavingRef.current = true;
     setIsSaving(true);
     setError(null);
-    const measureName = editedName?.trim() || suggestedName(next);
-    const measureId = await create(next.table, expressionId, measureName).catch(
+    const measureName = editedName?.trim() || suggestedName(definition);
+    const measureId = await create(table, expressionId, measureName).catch(
       () => null,
     );
     isSavingRef.current = false;

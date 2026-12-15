@@ -40,7 +40,8 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   `isV7OrLater`). Each later one turns on the earlier ones. The providers are in
   `EE/components/PrototypeMetricDefinition` and `EE/pages/NewMetricPage`.
 - Popover steps (`popover-c`, iteration 7) is V7 plus `MeasureCreateStyleContext` (`useMeasureCreateStyle`,
-  `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure.
+  `measureCreateStyleOf`): `drill` in place of V7's `inline` New measure. Its last step names the measure, prefilled with the
+  suggested name.
 - V7 (`v7`) is V7 tab rework, but New measure's definition, after its table, is typed in the draft pill
   as pills (style `pill-expression`, `DraftMeasure` `isPillExpression` → `popover_create/PillExpressionStep.tsx`):
   aggregation pills, `+ − × ÷`, parentheses, numbers, and `Sum of …` pills holding a row calculation. No
