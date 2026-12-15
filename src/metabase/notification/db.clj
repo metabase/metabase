@@ -314,6 +314,44 @@
   (u/prog1 (mdb/insert-returning-instances! :model/NotificationDashboardCard rows)
     (change-log/log-changes! :model/NotificationDashboardCard :insert <>)))
 
+(mu/defn dashboard-notification-cards-for-dashboards
+  "The `:dashboard-id`, `:notification-id`, `:notification-dashboard-id` and `:card-id` of each dashboard Notification,
+  active or not, of the Dashboards with `dashboard-ids`, with the `:card-id` of each of its NotificationDashboardCards,
+  nil for one that has none."
+  [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
+  (mdb/select-batched #(mdb/query {:select-distinct [[:nd.dashboard_id :dashboard-id] [:n.id :notification-id]
+                                                     [:nd.id :notification-dashboard-id] [:ndc.card_id :card-id]]
+                                   :from            [[(t2/table-name :model/Notification) :n]]
+                                   :join            [[(t2/table-name :model/NotificationDashboard) :nd]
+                                                     [:and [:= :n.payload_id :nd.id] [:= :n.payload_type "notification/dashboard"]]]
+                                   :left-join       [[(t2/table-name :model/NotificationDashboardCard) :ndc]
+                                                     [:= :ndc.notification_dashboard_id :nd.id]]
+                                   :where           [:in :nd.dashboard_id %]})
+                      dashboard-ids))
+
+(mu/defn max-notification-dashboard-card-positions
+  "A map of NotificationDashboard id to the largest position of its NotificationDashboardCards, for the ones among
+  `notification-dashboard-ids` that have any."
+  [notification-dashboard-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (into {}
+        (map (juxt :notification_dashboard_id :max))
+        (mdb/select-batched #(mdb/query {:select   [:notification_dashboard_id [[:max :position] :max]]
+                                         :from     [(t2/table-name :model/NotificationDashboardCard)]
+                                         :where    [:in :notification_dashboard_id %]
+                                         :group-by [:notification_dashboard_id]})
+                            notification-dashboard-ids)))
+
+(mu/defn dashcards-with-cards-for-dashboards
+  "The `:id`, `:dashboard_id` and `:card_id` of the DashboardCards showing a Card on the Dashboards with
+  `dashboard-ids`, in id order."
+  [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
+  (vec (sort-by :id (mdb/select-batched #(mdb/query {:select [:dc.id :dc.dashboard_id :dc.card_id]
+                                                     :from   [[(t2/table-name :model/DashboardCard) :dc]]
+                                                     :where  [:and
+                                                              [:in :dc.dashboard_id %]
+                                                              [:not= :dc.card_id nil]]})
+                                        dashboard-ids))))
+
 (mu/defn delete-notification-dashboard-cards!
   "Delete the NotificationDashboardCards of the NotificationDashboards with `notification-dashboard-ids`, writing no
   change log."

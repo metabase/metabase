@@ -1430,6 +1430,25 @@
                                                                             (events/touch-event [notification-after])))))))))
    nil))
 
+(mu/defn append-dashboard-cards! :- :nil
+  "Append the NotificationDashboardCard `rows` (with the `:notification_id` of their Notification, which is not stored)
+  in one transaction, with the model defaults, publishing, last, the touch event of each Notification that gains one."
+  [rows :- [:sequential [:map {:closed false}
+                         [:notification_id           ms/PositiveInt]
+                         [:notification_dashboard_id ms/PositiveInt]
+                         [:card_id                   ms/PositiveInt]
+                         [:dashboard_card_id         ms/PositiveInt]
+                         [:position                  ms/IntGreaterThanOrEqualToZero]]]]
+  (when (seq rows)
+    (t2/with-transaction [_conn]
+      (doseq [batch (partition-all mdb/create-partition-size rows)]
+        (notification.db/insert-notification-dashboard-cards!
+         (mapv #(dissoc % :notification_id) batch)))
+      (events/publish-event! :event/notification-row-update
+                             (events/touch-event (vec (notification.db/notifications-by-id
+                                                       (vec (distinct (map :notification_id rows)))))))))
+  nil)
+
 (defn- flipped-ids
   "The ids of the Notifications of `stored` whose `:active` the changes in `requested`, a map from id, flip."
   [stored requested]
