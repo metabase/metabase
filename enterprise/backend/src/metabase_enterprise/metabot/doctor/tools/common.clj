@@ -11,9 +11,11 @@
   The tools read instance state only through the `:api` functions of the modules that own it (for example
   `premium-features`), never through app-DB queries of their own, so the rules of that state stay in its module.
 
-  Everything a tool returns goes to the AI provider and into the saved conversation. So an output never holds a
-  secret that a tool reads, and it holds a setting value only when its area names that setting, for example
-  `disable-auto-sync` in the warehouse tools. A log line from `read_logs` can quote a setting value, for example the
+  Everything a tool returns goes to the AI provider and into the saved conversation. So a tool never shows a secret
+  that it reads as a setting or a channel detail, and it shows a setting value only when its area names that setting,
+  for example `disable-auto-sync` in the warehouse tools. A stored error text can quote a secret: [[redactor]]
+  replaces the configured values that it knows, as they are, URL-encoded or cut, but not a part of a value or a
+  secret that Metabase does not store. A log line from `read_logs` can quote a setting value, for example the
   host of a failed SMTP or LDAP test.
 
   [[tool-output]] puts the whole text through [[redact/redact]], which does not change the text yet. [[error-text]]
@@ -33,7 +35,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.string :as u.str])
   (:import
-   (java.net URL URLDecoder)
+   (java.net URL URLDecoder URLEncoder)
    (java.nio.charset StandardCharsets)
    (java.time OffsetDateTime ZonedDateTime)
    (java.util.regex Pattern)))
@@ -81,36 +83,37 @@
   matches the end of many texts that do not quote the value."
   4)
 
-(defn- cut-start-pattern
-  "A pattern of the starts of `value`, from [[min-cut-length]] characters to all characters but one, at the end of a
-  text that ends with `...`. It is nil when `value` is too short."
+(defn- cut-start-regex
+  "A regex of the starts of `value`, from [[min-cut-length]] characters to all characters but one, at the end of a
+  text that ends with `...`. Each character after the shortest start is in a nested optional group, so the regex grows
+  with the length of `value`. It is nil when `value` is too short."
   [value]
   (when (> (count value) min-cut-length)
-    (Pattern/compile (str "(?:" (str/join "|" (for [n (range (dec (count value)) (dec min-cut-length) -1)]
-                                                (Pattern/quote (subs value 0 n))))
-                          ")(?=\\.\\.\\.$)")
-                     Pattern/CASE_INSENSITIVE)))
+    (let [optional (subs value min-cut-length (dec (count value)))]
+      (str (Pattern/quote (subs value 0 min-cut-length))
+           (str/join (map #(str "(?:" (Pattern/quote (str %))) optional))
+           (str/join (repeat (count optional) ")?"))
+           "(?=\\.\\.\\.$)"))))
 
 (mu/defn redactor :- ifn?
-  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles the patterns
+  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles one pattern
   once, so a tool that redacts many texts with the same values calls it once. It trims each value and skips nil and
   blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
-  It replaces all values in one pass, the longest first at each place, so a user name does not break up the URL that
-  holds it and no value matches inside an earlier `[redacted]`.
 
-  When a text ends with `...`, as a text that [[u.str/elide]] cut does, it also replaces the start of a value at that
-  end, from [[min-cut-length]] characters on."
+  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end also matches,
+  from [[min-cut-length]] characters on. The pattern replaces in one pass from the start of the text, and at each
+  place it tries the longest value first. So a user name does not break up the URL that holds it, also when the URL
+  is cut, and no value matches inside an earlier `[redacted]`."
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values (->> values (keep u/trimmed-string) distinct (sort-by count >))]
     (if (empty? values)
       identity
-      (let [whole (Pattern/compile (str/join "|" (map #(Pattern/quote %) values)) Pattern/CASE_INSENSITIVE)
-            cuts  (vec (keep cut-start-pattern values))]
-        (fn [text]
-          (let [text (str/replace text whole "[redacted]")]
-            (if (str/ends-with? text "...")
-              (reduce #(str/replace-first %1 %2 "[redacted]") text cuts)
-              text)))))))
+      (let [pattern (Pattern/compile (str/join "|" (mapcat (fn [value]
+                                                             (cons (Pattern/quote value)
+                                                                   (some-> (cut-start-regex value) vector)))
+                                                           values))
+                                     Pattern/CASE_INSENSITIVE)]
+        #(str/replace % pattern "[redacted]")))))
 
 (mu/defn parse-url :- [:maybe (ms/InstanceOfClass URL)]
   "`url` as a `java.net.URL`, or nil when it is not a URL. The webhook send reads the URL the same way, so a host that
@@ -130,12 +133,15 @@
                 [user-info (URLDecoder/decode user-info StandardCharsets/UTF_8)]))))
 
 (defn- auth-info-values
-  "The strings and the numbers, as text, anywhere in the webhook `auth-info`. The API stores only string values, but
-  a webhook saved by an older version can hold a number or a nested map."
+  "The strings and the numbers, as text, anywhere in the webhook `auth-info`, and the URL-encoded form of each that is
+  different. The API stores only string values, but a webhook saved by an older version can hold a number or a nested
+  map. The send puts a `query-param` auth value URL-encoded in the URL, and the receiver can quote it in its error."
   [auth-info]
-  (for [value (tree-seq coll? #(if (map? %) (vals %) (seq %)) auth-info)
-        :when (or (string? value) (number? value))]
-    (str value)))
+  (distinct
+   (for [value   (tree-seq coll? #(if (map? %) (vals %) (seq %)) auth-info)
+         :when   (or (string? value) (number? value))
+         variant [(str value) (URLEncoder/encode (str value) StandardCharsets/UTF_8)]]
+     variant)))
 
 (mu/defn secret-values :- [:vector :string]
   "The configured values that error texts can quote and that the doctor does not show: the SMTP user and password, also
