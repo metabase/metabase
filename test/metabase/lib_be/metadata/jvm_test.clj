@@ -277,7 +277,11 @@
                  :model/Field             date-field   {:name "CREATED_AT" :table_id (:id with-rule)
                                                         :base_type :type/DateTime :effective_type :type/DateTime}
                  :model/Segment           segment      {:table_id (:id with-rule)}
-                 :model/TableUserSettings _            {:table_id (:id with-rule) :default_segment_id (:id segment)}]
+                 :model/TableUserSettings _            {:table_id (:id with-rule) :default_segment_id (:id segment)}
+                 :model/Table             archived-default {:name "ARCHIVED_DEFAULT" :db_id (:id db)}
+                 :model/Segment           archived-segment {:table_id (:id archived-default) :archived true}
+                 :model/TableUserSettings _            {:table_id           (:id archived-default)
+                                                        :default_segment_id (:id archived-segment)}]
     (let [default {:type "relative-date" :value -30 :unit "day"}]
       (t2/update! :model/Table :id (:id with-rule) {:required_filter_field_id (:id date-field)
                                                     :required_filter_default  default
@@ -296,7 +300,9 @@
                   :default-segment-id       nil}
                  (select-keys (lib.metadata/table mp (:id without-rule))
                               [:required-filter-field-id :required-filter-default
-                               :required-filter-set-at :default-segment-id]))))))))
+                               :required-filter-set-at :default-segment-id]))))
+        (testing "a Table whose default segment is archived returns no default segment"
+          (is (nil? (:default-segment-id (lib.metadata/table mp (:id archived-default))))))))))
 
 (deftest ^:parallel data-sensitivity-metadata-test
   (mt/with-temp [:model/Database db      {:engine :h2}
