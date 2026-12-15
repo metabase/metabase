@@ -22,6 +22,7 @@ import type { AnalysisModalType } from "./types";
 type AnalysisModalProps = {
   card: Card;
   modal: AnalysisModalType;
+  canRevert: boolean;
   onReverted: () => void;
   onClose: () => void;
 };
@@ -29,6 +30,7 @@ type AnalysisModalProps = {
 export const AnalysisModal = ({
   card,
   modal,
+  canRevert,
   onReverted,
   onClose,
 }: AnalysisModalProps) => {
@@ -41,6 +43,7 @@ export const AnalysisModal = ({
       return (
         <AnalysisInfoSidesheet
           card={card}
+          canRevert={canRevert}
           onReverted={onReverted}
           onClose={onClose}
         />

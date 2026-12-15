@@ -354,6 +354,7 @@ export const AnalysisWorkspace = ({
       rawSeries={rawSeries}
       dataset={dataset}
       baseQuery={baseQuery}
+      canRevert={!isViewOnly}
       onReverted={handleReverted}
     />
   );
@@ -589,7 +590,7 @@ const ViewOnlyAnalysis = ({
             message={
               hiddenTableName !== undefined
                 ? c("{0} is a table name")
-                    .t`An admin hid the table “${hiddenTableName}”, making this analysis view-only.`
+                    .t`One of the administrators hid the source table “${hiddenTableName}”, making this analysis view-only.`
                 : undefined
             }
           />

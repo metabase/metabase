@@ -789,11 +789,41 @@ describe("SavedAnalysisPage", () => {
       await userEvent.hover(screen.getByText("View-only"));
       expect(
         await screen.findByText(
-          "An admin hid the table “Events”, making this analysis view-only.",
+          "One of the administrators hid the source table “Events”, making this analysis view-only.",
         ),
       ).toBeInTheDocument();
       expect(getCardRuns()).toHaveLength(1);
       expect(getQueryRuns()).toHaveLength(0);
+    });
+
+    it("shows the history without a way to restore a version", async () => {
+      setupEntityRevisionsEndpoint("card", CARD.id, [
+        createMockRevision({ id: 2, is_creation: false }),
+        createMockRevision({ id: 1 }),
+      ]);
+      setupBookmarksEndpoints([]);
+      setupListNotificationEndpoints({ card_id: CARD.id }, []);
+      setup({
+        canQueryTable: false,
+        card: VIEW_ONLY_CARD,
+        dataset: VIEW_ONLY_DATASET,
+      });
+      expect(await screen.findByText("View-only")).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "More options" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /More info/ }),
+      );
+
+      const history = await screen.findByTestId("analysis-history-list");
+      expect(
+        within(history).getAllByTestId("revision-history-event"),
+      ).toHaveLength(2);
+      expect(
+        within(history).queryByTestId("question-revert-button"),
+      ).not.toBeInTheDocument();
     });
 
     it("runs the card, not the changes in the URL, and leaves without asking", async () => {
