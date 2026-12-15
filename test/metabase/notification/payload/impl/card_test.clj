@@ -905,7 +905,7 @@
          (notification/send-notification! notification :notification/sync? true)
          (is (=? {:topic    :alert-send
                   :user_id  (mt/user->id :crowberto)
-                  :model    "Pulse"
+                  :model    "Notification"
                   :model_id (:id notification)
                   :details  {:recipients [{:id (mt/user->id :rasta)}
                                           "ngoc@metabase.com"]

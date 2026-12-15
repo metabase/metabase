@@ -128,6 +128,9 @@
   (when-not skipped?
     (events/publish-event! :event/subscription-send
                            {:id      id
+                            ;; A stored notification is audited under its own model and id; one built from a pulse
+                            ;; keeps the pulse's. This branch goes at cutover (GDGT-3668).
+                            :model   (if (t2/instance? notification-info) :model/Notification :model/Pulse)
                             :user-id creator_id
                             :object  (m/assoc-some
                                       {:recipients (handlers->audit-recipients handlers)

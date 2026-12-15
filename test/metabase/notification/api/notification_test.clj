@@ -9,6 +9,7 @@
    [metabase.channel.email.messages :as messages]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.core :as notification]
@@ -1981,3 +1982,101 @@
           (let [got (mt/user-http-request :crowberto :get 200 url)]
             (is (seq (-> got :payload :dashboard_subscription_dashcards)))
             (is (seq (mapcat :recipients (:handlers got))))))))))
+
+;;; ------------------------------------- dashboard notification audit and emails ---------------------------------------
+
+(defn- audit-rows
+  "The audit rows of the Notification `id`, oldest first, as `[topic model details]`."
+  [id]
+  (mapv (juxt :topic :model :details)
+        (t2/select [:model/AuditLog :topic :model :details] :model "Notification" :model_id id {:order-by [[:id :asc]]})))
+
+(deftest dashboard-notification-audit-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-model-cleanup [:model/Notification :model/AuditLog]
+        (do-with-dashboard!
+         nil
+         (fn [dashboard-id dashcards]
+           (let [params  [{:id "p1" :type "category" :value "x"}]
+                 created (mt/user-http-request :crowberto :post 200 "notification"
+                                               (assoc-in (dashboard-body dashboard-id dashcards)
+                                                         [:payload :parameters] params))
+                 id      (:id created)
+                 url     (format "notification/%d" id)
+                 put!    (fn [f] (mt/user-http-request :crowberto :put 200 url
+                                                       (f (-> created (update :subscriptions vec) (update :handlers vec)))))]
+             (testing "POST records one subscription-create row of the Notification"
+               (is (=? [[:subscription-create "Notification" {:id           id
+                                                               :payload_type "notification/dashboard"
+                                                               :dashboard_id dashboard-id
+                                                               :parameters   [{:id "p1" :value "x"}]}]]
+                       (audit-rows id))))
+             (testing "PUT of the recipients and schedule records subscription-update with :previous and :new"
+               (put! #(-> %
+                          (assoc-in [:subscriptions 0 :cron_schedule] "0 0 9 * * ?")
+                          (assoc-in [:handlers 0 :recipients]
+                                    [{:type "notification-recipient/user" :user_id (mt/user->id :rasta)}])))
+               (is (=? [[:subscription-create "Notification" map?]
+                        [:subscription-update "Notification" {:previous map? :new map?}]]
+                       (audit-rows id))))
+             (testing "archiving is a subscription-update"
+               (put! #(assoc % :active false))
+               (is (=? [[:subscription-create "Notification" map?]
+                        [:subscription-update "Notification" map?]
+                        [:subscription-update "Notification" {:previous {:active true} :new {:active false}}]]
+                       (audit-rows id))))
+             (testing "self-unsubscribe still records one notification-unsubscribe row with the notification id"
+               (mt/user-http-request :crowberto :post 204 (format "notification/%d/unsubscribe" id))
+               (is (= [:notification-unsubscribe "Notification"]
+                      (take 2 (last (audit-rows id)))))))))))))
+
+(deftest card-notification-audit-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-model-cleanup [:model/Notification :model/AuditLog]
+        (mt/with-temp [:model/Card {card-id :id} {}]
+          (let [created (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))
+                id      (:id created)]
+            (mt/user-http-request :crowberto :put 200 (format "notification/%d" id) (assoc created :active false))
+            (testing "card notifications keep the notification-* topics"
+              (is (= [:notification-create :notification-update]
+                     (map first (audit-rows id)))))))))))
+
+(deftest dashboard-notification-sends-no-recipient-emails-test
+  (notification.tu/with-channel-fixtures [:channel/email]
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (do-with-dashboard!
+         nil
+         (fn [dashboard-id dashcards]
+           (doseq [[kind body unsubscribable?]
+                   [[:dashboard (dashboard-body dashboard-id dashcards) false]
+                    [:card (card-body card-id) true]]
+                   :let [body (update-in body [:handlers 0 :recipients] conj
+                                         {:type "notification-recipient/user" :user_id (mt/user->id :rasta)})]]
+             (let [emails (atom [])
+                   run!   (fn [thunk]
+                            (swap! emails into (notification.tu/with-mock-inbox-email!
+                                                 (with-send-messages-sync! (thunk)))))
+                   created (atom nil)
+                   url     #(format "notification/%d" (:id @created))]
+               (run! #(reset! created (mt/user-http-request :crowberto :post 200 "notification" body)))
+               (testing (str kind " create (the alert confirmation and the recipient email go to card alerts only)")
+                 (is (= (if (= kind :card) 2 0) (count @emails))))
+               (reset! emails [])
+               (run! #(mt/user-http-request :crowberto :put 200 (url)
+                                            (assoc-in (update @created :handlers vec) [:handlers 0 :recipients]
+                                                      [{:type "notification-recipient/user" :user_id (mt/user->id :rasta)}
+                                                       {:type "notification-recipient/user" :user_id (mt/user->id :lucky)}])))
+               (testing (str kind " recipients added and removed")
+                 (is (= (if (= kind :card) 2 0) (count @emails))))
+               (reset! emails [])
+               (run! #(mt/user-http-request :crowberto :put 200 (url) (assoc @created :active false)))
+               (run! #(mt/user-http-request :crowberto :put 200 (url) (assoc @created :active true)))
+               (testing (str kind " active flip")
+                 (is (= (if (= kind :card) 2 0) (count @emails))))
+               (reset! emails [])
+               (run! #(mt/user-http-request :crowberto :post 204 (format "notification/%d/unsubscribe" (:id @created))))
+               (testing (str kind " self-unsubscribe")
+                 (is (= (if unsubscribable? 1 0) (count @emails))))))))))))
