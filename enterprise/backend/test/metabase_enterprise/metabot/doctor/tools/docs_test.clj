@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.docs-test :as docs-test]
    [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
-   [metabase.metabot.tools.core :as tools.core]))
+   [metabase.metabot.tools.core :as tools.core]
+   [metabase.util.malli.registry :as mr]))
 
 (defn- search-output [& queries]
   (:output (tools.core/call doctor.tools.docs/search-docs-tool {:queries (vec queries)} nil)))
@@ -54,6 +55,18 @@
       (is (= "search_docs" (:name published)))
       (is (str/includes? (:description published) "Put all the searches that you need now in one call."))
       (is (= :queries (first (nth (:args published) 2)))))))
+
+(deftest ^:parallel tool-argument-limits-test
+  (let [search-args (:args (tools.core/validate-tool! doctor.tools.docs/search-docs-tool))
+        read-args   (:args (tools.core/validate-tool! doctor.tools.docs/read-doc-tool))]
+    (testing "search_docs takes 1 to 5 queries"
+      (is (not (mr/validate search-args {:queries []})))
+      (is (mr/validate search-args {:queries (vec (repeat 5 "sync"))}))
+      (is (not (mr/validate search-args {:queries (vec (repeat 6 "sync"))}))))
+    (testing "read_doc takes 1 to 3 paths"
+      (is (not (mr/validate read-args {:paths []})))
+      (is (mr/validate read-args {:paths (vec (repeat 3 "a.md"))}))
+      (is (not (mr/validate read-args {:paths (vec (repeat 4 "a.md"))}))))))
 
 (deftest ^:parallel search-docs-single-form-test
   (docs-test/with-docs docs-test/fixture-pages

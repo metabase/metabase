@@ -276,10 +276,11 @@
     (str/replace path #"\.md$" ".html")))
 
 (defn- docs-version-tag
-  "The docs site's version folder for this instance, by the rule of the frontend (`getDocsUrlForVersion`): `v1.64.3`
-  gives `v0.64`. A tag with the suffix `-SNAPSHOT`, or a tag that does not hold `v0.` or `v1.` and a major version,
-  gives `latest`."
+  "The docs site's version folder for this instance: `v1.64.3` gives `v0.64`, and so does `v1.64.0-beta-SNAPSHOT`. A
+  tag whose whole suffix is `-SNAPSHOT` (in any case), such as `v1.64.0-SNAPSHOT`, or a tag that does not hold `v0.` or
+  `v1.` and a major version, gives `latest`."
   []
+  ;; The same rule as `getDocsUrlForVersion` of the frontend, so that both link to the same folder.
   (if-let [[_ major suffix] (some->> (:tag config/mb-version-info) (re-find #"v[01]\.(\d+)(?:\.\d+)?(-.*)?"))]
     (if (= "-snapshot" (some-> suffix u/lower-case-en))
       "latest"
@@ -419,14 +420,32 @@
     (when (seq term-scores)
       (+ (reduce + term-scores) (* 15 (count term-scores))))))
 
+(def ^:private max-snippet-length
+  "The longest match line of a search hit."
+  200)
+
+(defn- first-match-index
+  "The index in `line` of the first word whose token ([[tokens]]) is in the set `terms`, or nil."
+  [line terms]
+  (let [matcher (re-matcher #"[A-Za-z0-9_]+" line)]
+    (loop []
+      (when (.find matcher)
+        (if (some terms (tokens (.group matcher)))
+          (.start matcher)
+          (recur))))))
+
 (defn- snippet
-  "The first line of `section` that holds one of the stems `terms`, shortened, or nil."
+  "The first line of `section` that holds one of the stems `terms`, in at most [[max-snippet-length]] characters, or
+  nil. A long line starts up to 60 characters before its first match, with `…` in front, so that the match is in it."
   [{:keys [lines]} {:keys [start end]} terms]
   (let [terms (set terms)]
     (some (fn [line]
-            (when (and (not (re-find #"^\s*(#|```)" line))
-                       (some terms (tokens line)))
-              (u/truncate (str/trim line) 200)))
+            (let [line (str/trim line)]
+              (when-let [index (and (not (re-find #"^(#|```)" line))
+                                    (first-match-index line terms))]
+                (if (or (<= (count line) max-snippet-length) (< index 60))
+                  (u/truncate line max-snippet-length)
+                  (str "…" (u/truncate (subs line (- index 60)) (dec max-snippet-length)))))))
           (subvec lines start end))))
 
 (mr/def ::search-hit

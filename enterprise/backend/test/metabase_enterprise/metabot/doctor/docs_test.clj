@@ -263,6 +263,45 @@
         (is (empty? (doctor.docs/search "how do I")))
         (is (empty? (doctor.docs/search "zebra")))))))
 
+(deftest ^:parallel search-ranking-test
+  ;; Each pair of pages wins or loses on one weight of the score.
+  (with-docs {"r/one.md"       "# Webhooks\n\nWebhooks send events."
+              "r/two.md"       "# Other page\n\nWebhooks webhooks webhooks."
+              "r/three.md"     "# Page three\n\n## Retention\n\nRetention text."
+              "r/four.md"      "# Page four\n\nRetention retention retention."
+              "alerts/five.md" "# Page five\n\nAlerts here."
+              "r/six.md"       "# Page six\n\nAlerts alerts alerts alerts."
+              "r/seven.md"     "# Page seven\n\nAlpha beta."
+              "r/eight.md"     (str "# Page eight\n\n" (str/join " " (repeat 10 "alpha")))
+              "r/nine.md"      (str "# Page nine\n\n" (str/join " " (repeat 30 "gamma")))
+              "r/ten.md"       (str "# Page ten\n\n## Gamma\n\n" (str/join " " (repeat 4 "gamma")))}
+    (fn []
+      (testing "a term in the page title counts more than repeats in the text"
+        (is (= "r/one.md" (:path (first (doctor.docs/search "webhooks"))))))
+      (testing "a term in the heading counts more than repeats in the text"
+        (is (= "r/three.md" (:path (first (doctor.docs/search "retention"))))))
+      (testing "a term in the page path counts more than a few repeats in the text"
+        (is (= "alerts/five.md" (:path (first (doctor.docs/search "alerts"))))))
+      (testing "each matched term counts more than repeats of one term"
+        (is (= "r/seven.md" (:path (first (doctor.docs/search "alpha beta"))))))
+      (testing "the repeats of a term count up to 10"
+        (is (= "r/ten.md" (:path (first (doctor.docs/search "gamma")))))))))
+
+(deftest ^:parallel search-snippet-test
+  (let [filler (str/join " " (repeat 60 "filler"))]
+    (with-docs {"long.md" (str "# Long\n\n## Late\n\n" filler " the sync takes 100 kilobytes of text. " filler "\n\n"
+                               "## Early\n\nKilobytes first. " filler)}
+      (fn []
+        (testing "a match far into a long line: the excerpt starts before the match, with … in front"
+          (let [{:keys [snippet]} (first (doctor.docs/search "kilobytes late"))]
+            (is (str/starts-with? snippet "…"))
+            (is (str/includes? snippet "100 kilobytes of text"))
+            (is (= 200 (count snippet)))))
+        (testing "a match near the start of a long line: the excerpt is the start of the line"
+          (let [{:keys [snippet]} (first (doctor.docs/search "kilobytes early"))]
+            (is (str/starts-with? snippet "Kilobytes first. filler"))
+            (is (= 200 (count snippet)))))))))
+
 (deftest docs-version-tag-test
   (doseq [[tag expected] [["v1.64.3" "v0.64"]
                           ["v0.58.1" "v0.58"]
