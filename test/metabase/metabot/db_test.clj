@@ -1,11 +1,11 @@
 (ns metabase.metabot.db-test
   (:require
    [clojure.test :refer :all]
-   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.util :as metabot.tools.u]
+   [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -45,12 +45,12 @@
                          (metric (-> on-card lib/append-stage (lib/aggregate (lib/count))))]
             (let [metric-ids [table-metric card-metric two-stage-card-metric]]
               ;; A raw UPDATE, because before-insert forces `:card_schema` to current and `with-temp` would
-              ;; silently ignore it.
+              ;; silently ignore it. Schema 24 upgrades stored dimensions only, so use an empty list instead of NULL.
               (t2/query-one {:update (t2/table-name :model/Card)
-                             :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
+                             :set    {:card_schema 23, :dimensions "[]", :dimension_mappings nil}
                              :where  [:in :id metric-ids]})
-              (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
-                                          (fn [& _] (throw (ex-info "compute-dimension-pairs was armed" {})))]
+              (mt/with-dynamic-fn-redefs [metrics/modernize-pre-curation-dimensions
+                                          (fn [& _] (throw (ex-info "dimension upgrade was armed" {})))]
                 (testing "a whole-Card read upgrades the dimensions, so the redef above is reached"
                   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"armed"
                                         (t2/select-one :model/Card :id table-metric))))
