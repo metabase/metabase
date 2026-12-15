@@ -73,7 +73,7 @@
           notifications)))
 
 (defn strip-unreadable-payloads
-  "`notifications`, hydrated, without the card of the payload and the recipients of the handlers of those whose payload
+  "`notifications`, hydrated, without the card or dashcards of the payload and the recipients of the handlers of those whose payload
   the current caller cannot read, which a creator or recipient may still fetch."
   [notifications]
   (if api/*is-superuser?*
@@ -83,7 +83,7 @@
               (if (readable? notification)
                 notification
                 (-> notification
-                    (m/update-existing :payload dissoc :card)
+                    (m/update-existing :payload dissoc :card :dashboard_subscription_dashcards)
                     (m/update-existing :handlers (fn [handlers] (mapv #(dissoc % :recipients) handlers))))))
             notifications))))
 

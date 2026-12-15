@@ -843,6 +843,11 @@
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one :model/Dashboard :id dashboard-id))
 
+(mu/defn dashboards
+  "The Dashboards with `dashboard-ids`, a non-empty collection."
+  [dashboard-ids :- [:set {:min 1} ::lib.schema.id/dashboard]]
+  (mdb/select-batched #(t2/select :model/Dashboard :id [:in %]) dashboard-ids))
+
 (mu/defn dashboard-name
   "The name of the Dashboard with `dashboard-id`."
   [dashboard-id :- ::lib.schema.id/dashboard]

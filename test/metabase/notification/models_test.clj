@@ -1061,3 +1061,112 @@
           (is (= {:subject "S" :include_pdf true}
                  (:details (stored (create! {:channel_type :channel/slack :channel_id chn-id
                                              :details {:subject "S" :include_pdf true}}))))))))))
+
+;;; ------------------------------------- permissions of dashboard notifications -------------------------------------
+
+(defmacro ^:private with-dashboard-notification-in-private-collection
+  "Binds `binding` to a dashboard notification of rasta, on a Dashboard and a Card in crowberto's personal Collection,
+  which rasta cannot read."
+  [[binding] & body]
+  `(let [coll-id# (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+     (notification.tu/with-dashboard-notification
+       [~binding {:dashboard    {:collection_id coll-id#}
+                  :card         {:collection_id coll-id#}
+                  :notification {:creator_id (mt/user->id :rasta)}}]
+       ~@body)))
+
+(defn- hydrated [notification]
+  (t2/hydrate (t2/select-one :model/Notification :id (:id notification)) :payload :can_write))
+
+(deftest dashboard-notification-payload-readable-test
+  (with-dashboard-notification-in-private-collection [notification]
+    (let [notification (hydrated notification)]
+      (testing "a user who cannot read the dashboard cannot read the payload"
+        (mt/with-test-user :rasta
+          (is (false? (models.notification/current-user-can-read-payload? notification)))))
+      (testing "a superuser can"
+        (mt/with-test-user :crowberto
+          (is (true? (models.notification/current-user-can-read-payload? notification)))))
+      (testing "a user who can read the dashboard can"
+        (mt/with-test-user :rasta
+          (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
+            (is (true? (models.notification/current-user-can-read-payload?
+                        (assoc-in notification [:payload :dashboard_id] dashboard-id))))))))))
+
+(deftest dashboard-notification-without-payload-row-test
+  (notification.tu/with-dashboard-notification [notification {}]
+    (let [notification (-> (hydrated notification) (assoc :payload nil))]
+      (testing "a missing notification_dashboard row is unreadable for a non-superuser and does not throw"
+        (mt/with-test-user :rasta
+          (is (false? (models.notification/current-user-can-read-payload? notification)))
+          (is (false? (mi/can-create? :model/Notification notification)))))
+      (testing "a superuser reads it"
+        (mt/with-test-user :crowberto
+          (is (true? (models.notification/current-user-can-read-payload? notification))))))))
+
+(deftest dashboard-notification-can-create-test
+  (notification.tu/with-dashboard-notification [notification {}]
+    (let [new-notification (-> (hydrated notification) (select-keys [:payload_type :payload]))]
+      (testing "a user who can read the dashboard and its cards can create"
+        (mt/with-test-user :rasta
+          (is (true? (mi/can-create? :model/Notification new-notification)))))
+      (testing "a user who cannot read a Card of the dashcards cannot, though they read the dashboard"
+        (mt/with-temp [:model/Card {private-card-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                           :personal_owner_id (mt/user->id :crowberto))}]
+          (mt/with-test-user :rasta
+            (is (false? (mi/can-create? :model/Notification
+                                        (update-in new-notification [:payload :dashboard_subscription_dashcards]
+                                                   conj {:card_id private-card-id}))))))))))
+
+(deftest dashboard-notification-can-create-subscription-permission-test
+  (when config/ee-available?
+    (notification.tu/with-dashboard-notification [notification {}]
+      (let [new-notification (-> (hydrated notification) (select-keys [:payload_type :payload]))]
+        (mt/with-premium-features #{:advanced-permissions}
+          (mt/with-test-user :rasta
+            (testing "with :subscription a user who can read the dashboard can create"
+              (is (true? (mi/can-create? :model/Notification new-notification)))))
+          (try
+            (perms/revoke-application-permissions! (perms/all-users-group) :subscription)
+            (mt/with-test-user :rasta
+              (testing "advanced permissions without :subscription refuse them"
+                (is (false? (mi/can-create? :model/Notification new-notification)))))
+            (finally
+              (perms/grant-application-permissions! (perms/all-users-group) :subscription))))))))
+
+(deftest dashboard-notification-can-update-test
+  (notification.tu/with-dashboard-notification [notification {:notification {:creator_id (mt/user->id :rasta)}}]
+    (mt/with-test-user :rasta
+      (let [existing (hydrated notification)]
+        (testing "the creator updates a notification with no new dashcards"
+          (is (true? (mi/can-update? existing {:payload (:payload existing) :active false}))))
+        (testing "a new dashcard on a Card they cannot read is refused, a kept one is not checked"
+          (mt/with-temp [:model/Card {private-card-id :id} {:collection_id (t2/select-one-pk :model/Collection
+                                                                                             :personal_owner_id (mt/user->id :crowberto))}]
+            (is (false? (mi/can-update? existing
+                                        {:payload (update (:payload existing) :dashboard_subscription_dashcards
+                                                          conj {:card_id private-card-id})})))))
+        (testing "a dashboard the creator cannot read is refused"
+          (mt/with-temp [:model/Collection {coll-id :id} {}
+                         :model/Dashboard  {dash-id :id}  {:collection_id coll-id}]
+            (mt/with-non-admin-groups-no-collection-perms coll-id
+              (is (false? (mi/can-update? existing {:payload (assoc (:payload existing) :dashboard_id dash-id)}))))))))))
+
+(deftest dashboard-notification-payload-readable-statement-count-test
+  (let [make!   (fn [n] (mapv (fn [_] (t2/insert-returning-instance! :model/Dashboard (t2.with-temp/with-temp-defaults :model/Dashboard))) (range n)))
+        counted (fn [dashboards]
+                  (let [notifications (mapv (fn [{:keys [id]}] {:payload_type :notification/dashboard
+                                                                :payload      {:dashboard_id id}})
+                                            dashboards)]
+                    (events.tu/statement-count!
+                     (fn []
+                       (mt/with-test-user :rasta
+                         (let [readable? (models.notification/payload-readable-fn notifications)]
+                           (doseq [n notifications] (readable? n))))))))
+        two     (make! 2)
+        six     (make! 6)]
+    (try
+      (counted two)
+      (is (= (counted two) (counted six)))
+      (finally
+        (t2/delete! :model/Dashboard :id [:in (map :id (concat two six))])))))
