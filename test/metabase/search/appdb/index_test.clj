@@ -693,6 +693,20 @@
           (is (= {:rotated? true, :active-exists? true, :orphan-row? false}
                  (state))))))))
 
+(deftest pending-row-whose-table-appears-is-kept-test
+  (when (search/supports-index?)
+    (with-temp-index-version "pending-row-table-appears-test"
+      (let [pending (search.index/gen-table-name)]
+        (search-index-metadata/create-pending! :appdb (search.spec/index-version-hash) pending)
+        (t2/update! :model/SearchIndexMetadata
+                    {:index_name (name pending)}
+                    {:created_at [:date-add [:current-timestamp] -10 :minute]})
+        ;; As if another node created the table after this node's sync saw none, just before the DELETE.
+        (search.index/create-table! pending)
+        (is (= {:deleted 0, :row? true}
+               {:deleted (search-index-metadata/delete-pending-without-table! pending)
+                :row?    (t2/exists? :model/SearchIndexMetadata :index_name (name pending))}))))))
+
 (deftest sweep-leaves-an-enclosing-transaction-intact-test
   (when (search/supports-index?)
     (with-temp-index-version "sweep-in-transaction-test"
