@@ -3756,8 +3756,10 @@
                                       :aggregation  [["count" {}]]
                                       :limit        limit}]}
                   result (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart false} {})
-                  output (tools/render-text (:output result))]
-              (is (= (zero? limit) (str/includes? output "Don't build the query again.")))
+                  output (tools/render-text (:output result))
+                  query-id (get-in result [:structured-output :query-id])]
+              (is (= (zero? limit)
+                     (str/includes? output (str "call `create_chart` with `query_id` `" query-id "`"))))
               (is (= (pos? limit) (str/includes? output "keep its chart hidden"))))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
