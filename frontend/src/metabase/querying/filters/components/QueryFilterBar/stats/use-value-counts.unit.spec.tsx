@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { setupAdhocStatsQueryEndpoint } from "__support__/server-mocks";
-import { act, renderHookWithProviders, waitFor } from "__support__/ui";
+import { act, renderWithProviders, waitFor } from "__support__/ui";
 import { delay } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import { createMockDataset } from "metabase-types/api/mocks";
@@ -12,6 +12,7 @@ import {
   storeInitialState,
 } from "../../FilterPicker/test-utils";
 
+import { StatsContextProvider } from "./StatsContext";
 import { createAutoRunQuery } from "./test-utils";
 import { STATS_TIMEOUT_MS } from "./use-stats-data";
 import { useValueCounts } from "./use-value-counts";
@@ -30,17 +31,27 @@ const setup = ({
   query = createAutoRunQuery(),
   hasColumn = true,
 }: SetupOpts = {}) => {
-  const { result, rerender } = renderHookWithProviders(
-    (props: { query: Lib.Query }) =>
-      useValueCounts({
-        query: props.query,
-        stageIndex: 0,
-        column: hasColumn ? findCategoryColumn(props.query) : null,
-      }),
-    { storeInitialState, initialProps: { query } },
+  const result: { current: ReadonlyMap<string, number> | null } = {
+    current: null,
+  };
+  const Counts = ({ query }: { query: Lib.Query }) => {
+    result.current = useValueCounts({
+      query,
+      stageIndex: 0,
+      column: hasColumn ? findCategoryColumn(query) : null,
+    });
+    return null;
+  };
+  const renderCounts = (query: Lib.Query) => (
+    <StatsContextProvider>
+      <Counts query={query} />
+    </StatsContextProvider>
   );
+  const { rerender } = renderWithProviders(renderCounts(query), {
+    storeInitialState,
+  });
 
-  const sendQuery = (nextQuery: Lib.Query) => rerender({ query: nextQuery });
+  const sendQuery = (nextQuery: Lib.Query) => rerender(renderCounts(nextQuery));
 
   return { result, sendQuery };
 };

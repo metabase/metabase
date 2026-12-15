@@ -13,9 +13,15 @@ import type { JsonQuery } from "metabase-types/api";
 
 type Subscription = { unsubscribe: () => void };
 
-const StatsContext = createContext<(query: JsonQuery) => void>(() => {});
+const StatsContext = createContext<((query: JsonQuery) => void) | null>(null);
 
-export const useRetainStats = () => useContext(StatsContext);
+export const useRetainStats = () => {
+  const retainStats = useContext(StatsContext);
+  if (!retainStats) {
+    throw new Error("useRetainStats must be used within StatsContextProvider");
+  }
+  return retainStats;
+};
 
 export const StatsContextProvider = ({ children }: PropsWithChildren) => {
   const dispatch = useDispatch();
