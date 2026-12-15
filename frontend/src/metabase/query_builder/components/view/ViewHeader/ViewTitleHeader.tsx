@@ -1,6 +1,7 @@
 import cx from "classnames";
 import type React from "react";
 import { useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { usePrevious } from "react-use";
 
 import { useToggle } from "metabase/common/hooks/use-toggle";
@@ -130,21 +131,15 @@ export function ViewTitleHeader({
   const { isNative } = Lib.queryDisplayInfo(query);
 
   const filterBarRef = useRef<QueryFilterBarHandle>(null);
-  const shouldFocusFilterBarRef = useRef(false);
 
   const handleFocusFilters = () => filterBarRef.current?.focus();
 
   const handleExpandFilters = () => {
-    shouldFocusFilterBarRef.current = getFilterItems(query).length === 0;
-    expandFilters();
-  };
-
-  useEffect(() => {
-    if (areFiltersExpanded && shouldFocusFilterBarRef.current) {
-      shouldFocusFilterBarRef.current = false;
-      filterBarRef.current?.focus();
+    flushSync(expandFilters);
+    if (getFilterItems(query).length === 0) {
+      handleFocusFilters();
     }
-  }, [areFiltersExpanded]);
+  };
 
   useEffect(() => {
     const isPreviousQuestionNative =

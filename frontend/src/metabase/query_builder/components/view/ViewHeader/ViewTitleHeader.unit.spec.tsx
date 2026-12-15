@@ -3,19 +3,27 @@ import fetchMock from "fetch-mock";
 import type { ComponentProps } from "react";
 import _ from "underscore";
 
+import { getEditor, getPillTexts } from "__support__/filter-bar";
 import { renderWithRegisterActionsSpy } from "__support__/kbar";
 import {
   createMockMetadata,
   createMockMetadataFromState,
 } from "__support__/metadata";
 import {
+  setupDatabaseEndpoints,
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
 } from "__support__/server-mocks";
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
+import {
+  act,
+  fireEvent,
+  renderWithProviders,
+  screen,
+  within,
+} from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
 import MetabaseSettings from "metabase/utils/settings";
@@ -1312,5 +1320,88 @@ describe("View Header | Summarize sidebar entry point", () => {
     await pressSummarizeKey();
 
     expect(editSummary).not.toHaveBeenCalled();
+  });
+});
+
+describe("View Header | Filter bar", () => {
+  const FILTER_BAR_FLAG = "metabase-query-filter-bar";
+  const FILTER_COUNT = 2;
+
+  const setupFilterBar = async ({ card }: Pick<SetupOpts, "card">) => {
+    setupDatabaseEndpoints(createSampleDatabase());
+    setupWithKBar({ card, queryBuilderMode: "view" });
+    await act(() => Promise.resolve());
+  };
+
+  const getFilterButton = () =>
+    screen.getByTestId("filters-visibility-control");
+  const clickFilterButton = () => userEvent.click(getFilterButton());
+  const pressFilterKey = () => userEvent.keyboard("f");
+
+  const OPEN_CASES = [
+    { name: "the button", open: clickFilterButton },
+    { name: "the F key", open: pressFilterKey },
+  ];
+
+  beforeEach(() => {
+    localStorage.setItem(FILTER_BAR_FLAG, "true");
+  });
+
+  afterEach(() => {
+    localStorage.removeItem(FILTER_BAR_FLAG);
+  });
+
+  it("shows an open bar without the focus for an unsaved question", async () => {
+    await setupFilterBar({ card: getAdHocQuestionCard() });
+
+    expect(getFilterButton()).toHaveTextContent("Hide filters");
+    expect(getEditor()).not.toHaveFocus();
+  });
+
+  it.each(OPEN_CASES)(
+    "opens a bar with no filters with the focus from $name",
+    async ({ open }) => {
+      await setupFilterBar({ card: getSavedGUIQuestionCard() });
+      expect(getFilterButton()).toHaveTextContent(/^Filter$/);
+
+      await open();
+
+      expect(getFilterButton()).toHaveTextContent("Hide filters");
+      expect(getEditor()).toHaveFocus();
+    },
+  );
+
+  it.each(OPEN_CASES)(
+    "opens a bar with filters without the focus from $name",
+    async ({ open }) => {
+      await setupFilterBar({
+        card: getSavedGUIQuestionCard(FILTERED_GUI_QUESTION),
+      });
+      expect(getFilterButton()).toHaveTextContent("Show filters");
+
+      await open();
+
+      expect(getFilterButton()).toHaveTextContent("Hide filters");
+      expect(getPillTexts()).toHaveLength(FILTER_COUNT);
+      expect(getEditor()).not.toHaveFocus();
+    },
+  );
+
+  it("focuses an open bar from the F key", async () => {
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+
+    await pressFilterKey();
+
+    expect(getPillTexts()).toHaveLength(FILTER_COUNT);
+    expect(getEditor()).toHaveFocus();
+  });
+
+  it("collapses an open bar from the button", async () => {
+    await setupFilterBar({ card: getAdHocQuestionCard(FILTERED_GUI_QUESTION) });
+
+    await clickFilterButton();
+
+    expect(getFilterButton()).toHaveTextContent("Show filters");
+    expect(getPillTexts()).toHaveLength(0);
   });
 });
