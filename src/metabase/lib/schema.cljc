@@ -860,6 +860,19 @@
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
 
+(mr/def ::analysis-drill.dimension
+  "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
+  [:map {:decode/normalize common/normalize-map}
+   [:column [:ref ::column-unique-key]]
+   [:value  :any]])
+
+(mr/def ::analysis-drill
+  "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
+  in the cell."
+  [:map {:decode/normalize common/normalize-map}
+   [:type       [:ref ::common/keyword]]
+   [:dimensions [:sequential [:ref ::analysis-drill.dimension]]]])
+
 (mr/def ::product-analysis
   [:map {:closed true}
    [:kind [:enum {:decode/normalize keyword} :habit]]
@@ -867,12 +880,14 @@
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
+   [:drill        {:optional true} [:maybe [:ref ::analysis-drill]]]
    [:habit.active {:optional true} [:maybe [:map
                                             [:name [:maybe :string]]
                                             [:conditions [:sequential {:min 1}
                                                           ::expression/boolean]]]]]
    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+   [:granularity [:enum {:decode/normalize keyword} :day :week]]
+   [:counting [:enum {:decode/normalize keyword} :person]]
    [:breakout {:optional true} [:maybe ::breakout]]
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.

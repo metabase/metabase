@@ -4,37 +4,7 @@
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
-   [metabase.lib.schema.common :as lib.schema.common]
-   [metabase.lib.schema.expression :as lib.schema.expression]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
-
-(mr/def ::drill.dimension
-  "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
-  [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:column [:ref ::lib.schema/column-unique-key]]
-   [:value  :any]])
-
-(mr/def ::drill
-  "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
-  in the cell."
-  [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:type       [:ref ::lib.schema.common/keyword]]
-   [:dimensions [:sequential [:ref ::drill.dimension]]]])
-
-;; this looks like the same thing as lib.schema/product-analysis, but it's
-;; subtly different: the name field under habit.active is not used here while
-;; it needs to be persisted, and this map accepts :drill while the other does
-;; not because it's never persisted.
-(mr/def ::analysis-state
-  [:map {:decode/normalize lib.schema.common/normalize-map}
-   [:kind         [:ref ::lib.schema.common/keyword]]
-   [:granularity  [:ref ::lib.schema.common/keyword]]
-   [:drill        {:optional true} [:maybe [:ref ::drill]]]
-   [:breakout     {:optional true} ::lib.schema/breakout]
-   [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
-   [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
-                                            [:conditions [:sequential [:ref ::lib.schema.expression/boolean]]]]]]])
+   [metabase.util.malli :as mu]))
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))
@@ -153,8 +123,8 @@
           (cond-> breakout (add-breakout "breakout" breakout))
           (add-breakout "periods" nil)))))
 
-(mu/defn validate! :- ::lib.schema/analysis-state
+(mu/defn validate! :- ::lib.schema/product-analysis
   "Throw an exception if the analysis state is invalid"
-  [analysis-state :- ::lib.schema/analysis-state]
+  [analysis-state :- ::lib.schema/product-analysis]
   ;; do we need other validations beyond what the malli schema gives us?
   analysis-state)
