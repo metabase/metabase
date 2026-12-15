@@ -6,7 +6,10 @@
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.docs :as doctor.docs]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
-   [metabase.metabot.tools.core :as tools]))
+   [metabase.metabot.tools.core :as tools]
+   [metabase.metabot.tools.shared.llm-shape :as llm-shape]
+   [metabase.metabot.util :as metabot.u]
+   [metabase.util.quoting :as quoting]))
 
 (def ^:private no-docs
   "The docs are not available on this instance.")
@@ -105,57 +108,61 @@
     :else   (str "\n\n[The page is cut here, at " length " characters.]\n")))
 
 (defn- doc-text
-  "The output for `path`, from `doc`, the result of [[doctor.docs/read-doc]] (nil when there is no such page), in at
-  most `max-length` characters. `alone-length` is the most that the path gets when it is read alone. A text that does
-  not fit is cut, and a note and the list of the page's sections follow it. The list of a cut text takes at most half
-  of `max-length`, and the list for a missing section at most half of `alone-length`."
-  [path doc max-length alone-length]
-  (if-let [{:keys [title url text anchor sections]} doc]
-    (if (nil? text)
-      (let [message (str "The page \"" title "\" (" (:path doc) ") has no section #" anchor ".\n")]
-        (str message (sections-text sections (min (- max-length (count message)) (quot alone-length 2)))))
-      (let [header (str "Page: " title "\nURL to cite: " url "\n\n")
-            full   (+ (count header) (count text))]
-        (if (<= full max-length)
-          (str header text)
-          (let [shared? (<= full alone-length)
-                listed  (sections-text sections (quot max-length 2))
-                ;; The note for `max-length` is at least as long as the note for the shorter length of the cut.
-                length  (max 0 (- max-length (count header) (count listed)
-                                  (count (cut-note anchor max-length shared?))))]
-            (str header (subs text 0 length) (cut-note anchor length shared?) listed)))))
-    (str "No doc page at \"" path "\". Use a path that search_docs, a skill or a link in a page that you read "
-         "gave.")))
+  "The output for `doc`, the result of [[doctor.docs/read-doc]], in at most `max-length` characters. `alone-length` is
+  the most that its path gets when it is read alone. A text that does not fit is cut, and a note and the list of the
+  page's sections follow it. The list of a cut text takes at most half of `max-length`, and the list for a missing
+  section at most half of `alone-length`."
+  [{:keys [title url text anchor sections] :as doc} max-length alone-length]
+  (if (nil? text)
+    (let [message (str "The page \"" title "\" (" (:path doc) ") has no section #" anchor ".\n")]
+      (str message (sections-text sections (min (- max-length (count message)) (quot alone-length 2)))))
+    (let [header (str "Page: " title "\nURL to cite: " url "\n\n")
+          full   (+ (count header) (count text))]
+      (if (<= full max-length)
+        (str header text)
+        (let [shared? (<= full alone-length)
+              listed  (sections-text sections (quot max-length 2))
+              ;; The note for `max-length` is at least as long as the note for the shorter length of the cut.
+              length  (max 0 (- max-length (count header) (count listed)
+                                (count (cut-note anchor max-length shared?))))]
+          (str header (subs text 0 length) (cut-note anchor length shared?) listed))))))
+
+(defn- entry-text
+  "The output of one path of a `read_doc` call, from its `entry` (see [[tools/BatchedTool]]): the rendered error of a
+  path that failed, which is short and is not cut, or the text of its doc ([[doc-text]])."
+  [{:keys [failed? output structured-output]} max-length alone-length]
+  (if failed?
+    output
+    (doc-text structured-output max-length alone-length)))
 
 (defn- doc-element [path body]
-  (str "<doc path=\"" path "\">\n" body "\n</doc>"))
-
-(defn- fair-shares
-  "The part of `budget` for each of `lengths`, in order: a length that fits an equal part of what is left gets all of
-  it, and the longer ones share the rest equally."
-  [lengths budget]
-  (loop [[i & more :as todo] (sort-by #(nth lengths %) (range (count lengths))), left budget, shares {}]
-    (if (nil? i)
-      (mapv shares (range (count lengths)))
-      (let [share (min (nth lengths i) (quot left (count todo)))]
-        (recur more (- left share) (assoc shares i share))))))
+  (str "<doc path=\"" (llm-shape/escape-xml path) "\">\n" body "\n</doc>"))
 
 (defn- docs-text
   "The output of a `read_doc` call from `entries`, the entries of its paths in order (see [[tools/BatchedTool]]): each
-  path in a `<doc>` element. Each entry holds its doc as `:structured-output`, or none when there is no such page.
-  The whole output fits in [[max-read-length]]: a path whose output is shorter than an equal part gets all of it, and
-  the longer ones share the rest ([[fair-shares]])."
+  path in a `<doc>` element. Each entry that did not fail holds its doc as `:structured-output`. The whole output fits
+  in [[max-read-length]]: a path whose output is shorter than an equal part gets all of it, and the longer ones share
+  the rest ([[metabot.u/fair-shares]])."
   [entries]
   (let [paths    (mapv (comp :path :item) entries)
-        docs     (mapv :structured-output entries)
         wrappers (mapv #(count (doc-element % "")) paths)
         alone    (mapv #(- max-read-length %) wrappers)
         overhead (+ (reduce + wrappers) (* (count "\n\n") (dec (count entries))))
-        lengths  (mapv #(count (doc-text %1 %2 Long/MAX_VALUE %3)) paths docs alone)
-        shares   (fair-shares lengths (- max-read-length overhead))]
-    (str/join "\n\n" (map (fn [path doc share alone-length]
-                            (doc-element path (doc-text path doc share alone-length)))
-                          paths docs shares alone))))
+        lengths  (mapv #(count (entry-text %1 Long/MAX_VALUE %2)) entries alone)
+        shares   (metabot.u/fair-shares lengths (- max-read-length overhead))]
+    (str/join "\n\n" (map (fn [path entry share alone-length]
+                            (doc-element path (entry-text entry share alone-length)))
+                          paths entries shares alone))))
+
+(tools/defrecoverable doc-not-found!
+  "No doc page has the path that `read_doc` was given."
+  {:payload     [:map {:closed true} [:path :string]]
+   :status-code 404
+   :quoted      {:path quoting/quoted}}
+  [{:keys [path]}]
+  {:message  (str "No doc page at " (quoting/quoted path) ".")
+   :recovery [{:uses #{"search_docs"}
+               :text "Use a path that `search_docs`, a skill or a link in a page that you read gave."}]})
 
 (defn- distinct-trimmed-items
   "The batched items of `xs`, the queries or paths of one call: `{k x}` for each `x` trimmed, without repeats, in order."
@@ -215,10 +222,10 @@
 
   (handle [_ {:keys [path]} _ctx]
     (if (doctor.docs/available?)
-      (let [doc (doctor.docs/read-doc path)]
+      (if-let [doc (doctor.docs/read-doc path)]
         ;; `docs-text` reads the doc of each path, to share the length limit of the call among them.
-        (cond-> (doctor.common/tool-output (doc-text path doc max-read-length max-read-length))
-          doc (assoc :structured-output doc)))
+        (assoc (doctor.common/tool-output (doc-text doc max-read-length max-read-length)) :structured-output doc)
+        (doc-not-found! {:path path}))
       (doctor.common/tool-output no-docs)))
 
   tools/BatchedTool

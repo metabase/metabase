@@ -2,7 +2,8 @@
   "The Porter stemmer for English words (M.F. Porter, \"An algorithm for suffix stripping\", 1980). It removes the
   suffixes of a word, so that `connect`, `connected`, `connecting` and `connection` all give `connect`. It follows
   Porter's own reference code, which changes two rules of the paper: `-bli` gives `-ble` (not only `-abli`), and
-  `-logi` gives `-log`."
+  `-logi` gives `-log`. A few words of the docs whose Porter stem is not the stem of their other forms have a fixed stem
+  ([[exceptions]])."
   ;; This namespace copies the published algorithm, so it adds no dependency for one small function. An OSS stemmer can
   ;; replace it when there is a reason, for example the need for Snowball's newer English stemmer (Porter2) or for
   ;; stemmers of other languages. Snowball's Java code is in `com.github.rholder/snowball-stemmer` and in Lucene's
@@ -170,9 +171,15 @@
     (strip w "l")
     w))
 
+(def ^:private exceptions
+  "Words whose Porter stem is not the stem of their other forms, with the stem of these forms. Porter reads the `ed` of
+  `embed` as a past tense, so `embed` gives `emb`, but `embedding` and `embedded` give `embed`."
+  {"embed" "embed", "embeds" "embed"})
+
 (mu/defn stem :- :string
   "The stem of `word`, a lower-case English word of the letters a to z. A word of two letters or fewer stays as it is."
   [word :- [:re #"^[a-z]*$"]]
-  (if (<= (count word) 2)
-    word
-    (-> word step-1a step-1b step-1c step-2 step-3 step-4 step-5a step-5b)))
+  (cond
+    (exceptions word)    (exceptions word)
+    (<= (count word) 2)  word
+    :else                (-> word step-1a step-1b step-1c step-2 step-3 step-4 step-5a step-5b)))
