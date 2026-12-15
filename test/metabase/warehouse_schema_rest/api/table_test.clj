@@ -2028,6 +2028,25 @@
                                                         :required_filter_default  past-30-days})
         (is (= unix-id (user-table-fn :required_filter_field_id table-id)))))))
 
+(deftest required-filter-update-after-field-deleted-test
+  (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id)}
+                 :model/Field {date-id :id}  {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}
+                 :model/Field {text-id :id}  {:table_id table-id :base_type :type/Text :effective_type :type/Text}]
+    (let [path (str "table/" table-id)]
+      (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id date-id
+                                                      :required_filter_default  past-30-days})
+      ;; ON DELETE SET NULL clears the required field and leaves its default
+      (t2/delete! :model/Field :id date-id)
+      (is (=? {:required_filter_field_id nil :required_filter_default past-30-days}
+              (t2/select-one :model/Table :id table-id)))
+      (testing "a Table whose required field is gone takes no default without a field"
+        (mt/user-http-request :crowberto :put 400 path {:required_filter_default past-30-days}))
+      (testing "a new required field does not take the default of the field that is gone"
+        (is (=? {:required_filter_field_id text-id
+                 :required_filter_default  nil
+                 :required_filter_set_at   some?}
+                (mt/user-http-request :crowberto :put 200 path {:required_filter_field_id text-id})))))))
+
 (deftest required-filter-update-permissions-test
   (mt/with-temp [:model/Table {table-id :id} {}
                  :model/Field {date-id :id}  {:table_id table-id :base_type :type/DateTime}]
@@ -2094,6 +2113,10 @@
                           (mt/user-http-request :crowberto :put 200 path opts rule)))
                   (is (=? (assoc rule :required_filter_set_at some?)
                           (mt/user-http-request :crowberto :get 200 path opts))))
+                (testing "a worktree refuses a Segment of the main app"
+                  (mdb/with-default-worktree-scope
+                    (mt/with-temp [:model/Segment {main-segment :id} {:definition (segment-definition db-id table-id)}]
+                      (mt/user-http-request :crowberto :put 400 path opts {:default_segment_id main-segment}))))
                 (testing "the main app's Table has no rule"
                   (is (=? {:required_filter_field_id nil :required_filter_default nil :default_segment_id nil}
                           (mt/user-http-request :crowberto :get 200 path))))))))))))

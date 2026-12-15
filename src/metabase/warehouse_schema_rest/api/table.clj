@@ -243,14 +243,18 @@
 
 (defn- with-required-filter-set-at
   "`changes` to `table` with the time its required field is set, when they set a field other than its own, and with no
-  default value and no time when they clear the field."
-  [{field-id :required_filter_field_id :as changes} table]
+  default value and no time when they clear the field. A Table whose required field is gone keeps a default only
+  when `changes` give one."
+  [{field-id :required_filter_field_id :as changes} {stored-field-id :required_filter_field_id}]
   (cond
-    (nil? field-id)                                 (assoc changes
-                                                           :required_filter_default nil
-                                                           :required_filter_set_at  nil)
-    (not= field-id (:required_filter_field_id table)) (assoc changes :required_filter_set_at (t/offset-date-time))
-    :else                                           changes))
+    (nil? field-id)              (assoc changes
+                                        :required_filter_default nil
+                                        :required_filter_set_at  nil)
+    (= field-id stored-field-id) changes
+    (nil? stored-field-id)       (merge {:required_filter_default nil}
+                                        changes
+                                        {:required_filter_set_at (t/offset-date-time)})
+    :else                        (assoc changes :required_filter_set_at (t/offset-date-time))))
 
 (mu/defn ^:private update-existing-tables!
   "Takes the existing tables and the changes, updates them all in the database with one write of their user settings,
@@ -298,9 +302,11 @@
   (when (or (contains? body :required_filter_field_id) (contains? body :required_filter_default))
     (let [field-id (get body :required_filter_field_id (:required_filter_field_id table))
           field    (when field-id (warehouse-schema-rest.db/field field-id))
+          ;; a Table whose required field is gone has no default
+          stored   (when (:required_filter_field_id table) (:required_filter_default table))
           default  (if (and (contains? body :required_filter_field_id) (nil? field-id))
                      (:required_filter_default body)
-                     (get body :required_filter_default (:required_filter_default table)))]
+                     (get body :required_filter_default stored))]
       (when (some? (:required_filter_field_id body))
         (api/check-400 (= table-id (:table_id field))
                        (tru "The required filter field must be a field of this table."))
