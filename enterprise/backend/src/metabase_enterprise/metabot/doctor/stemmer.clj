@@ -172,7 +172,7 @@
 
 (mu/defn stem :- :string
   "The stem of `word`, a lower-case English word of the letters a to z. A word of two letters or fewer stays as it is."
-  [word :- [:re #"[a-z]*"]]
+  [word :- [:re #"^[a-z]*$"]]
   (if (<= (count word) 2)
     word
     (-> word step-1a step-1b step-1c step-2 step-3 step-4 step-5a step-5b)))
