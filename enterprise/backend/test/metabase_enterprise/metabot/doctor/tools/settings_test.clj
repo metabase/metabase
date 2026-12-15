@@ -25,10 +25,10 @@
   (some #(when (re-find (re-pattern (str "^- " (java.util.regex.Pattern/quote setting-name) "[ :]")) %) %)
         (str/split-lines out)))
 
-(defn- without-description
-  "`line` without the description that a call of a few settings adds."
-  [line]
-  (some-> line (str/replace #"\. [A-Z][^;]*$" "")))
+(defn- plain-line
+  "The line of the setting `setting-name` without its description."
+  [setting-name]
+  (#'doctor.settings/setting-line (setting/resolve-setting setting-name) false))
 
 ;;; ------------------------------------------------ Disclosure decisions ------------------------------------------------
 
@@ -41,15 +41,11 @@
   "The names of the registered settings that the tool reads, that hold text or JSON and that are not `:sensitive?`."
   []
   (into (sorted-set)
-        (comp (map val)
-              (filter #(and (not= :only (:user-local %))
-                            (not= :only (:database-local %))
-                            (:include-in-list? %)))
-              (remove :sensitive?)
-              (remove #(#{:boolean :integer :positive-integer :double :keyword :timestamp} (:type %)))
+        (comp (remove :sensitive?)
+              (remove disclosure/plain-type?)
               (remove test-setting?)
               (map :name))
-        @setting/registered-settings))
+        (vals (#'doctor.settings/readable-settings))))
 
 (deftest ^:parallel each-text-setting-has-a-decision-test
   (testing (str "Each setting that holds text or JSON has a decision in `setting-disclosure/text-settings`. Add the "
@@ -65,8 +61,7 @@
 (deftest every-setting-line-saves-nothing-test
   (testing "the line of each setting that the tool reads runs no `:init` and no getter that saves a value"
     (let [before (t2/select-fn-set :key :model/Setting)
-          lines  (setting/with-user-local-values {}
-                   (mapv #(#'doctor.settings/setting-line % false) (vals (#'doctor.settings/readable-settings))))]
+          lines  (mapv #(#'doctor.settings/setting-line % false) (vals (#'doctor.settings/readable-settings)))]
       (is (every? #(str/starts-with? % "- ") lines))
       (is (= before (t2/select-fn-set :key :model/Setting))))))
 
@@ -76,12 +71,13 @@
   (mt/with-temporary-setting-values [site-url "http://localhost:3000"]
     (testing "a saved value"
       (is (= "- site-url = \"http://localhost:3000\"; saved in Metabase"
-             (without-description (line (settings-out {:keys ["site-url"]}) "site-url")))))
+             (plain-line :site-url))))
     (testing "an environment variable, also when the call names the setting by its environment variable"
       (mt/with-temp-env-var-value! [mb-site-url "https://metabase.example.com"]
         (is (= (str "- site-url = \"https://metabase.example.com\"; set by the environment variable MB_SITE_URL on "
                     "this node, so it cannot be changed in Admin settings")
-               (without-description (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url"))))))))
+               (plain-line :site-url)))
+        (is (str/starts-with? (line (settings-out {:keys ["MB_SITE_URL"]}) "site-url") (plain-line :site-url)))))))
 
 (deftest secrets-test
   (testing "a secret shows only where it comes from, also when it is not `:sensitive?`"
@@ -90,11 +86,11 @@
                                          embedding-secret-key "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"]
         (let [out (settings-out {:keys ["jwt-shared-secret" "embedding-secret-key" "ldap-password"]})]
           (is (= "- jwt-shared-secret: saved in Metabase; a secret, so its value is not shown"
-                 (without-description (line out "jwt-shared-secret"))))
+                 (plain-line :jwt-shared-secret)))
           (is (= "- embedding-secret-key: saved in Metabase; a secret, so its value is not shown"
-                 (without-description (line out "embedding-secret-key"))))
+                 (plain-line :embedding-secret-key)))
           (is (= "- ldap-password: no value; a secret, so its value is not shown"
-                 (without-description (line out "ldap-password"))))
+                 (plain-line :ldap-password)))
           (is (not (str/includes? out "0123456789abcdef")))
           (is (not (str/includes? out "fedcba9876543210"))))))))
 
@@ -104,8 +100,7 @@
       (mt/with-temporary-setting-values [notification-link-base-url "https://me:pw@metabase.example.com/base?token=abc"]
         (is (= (str "- notification-link-base-url = \"https://metabase.example.com/base?[query not shown]\"; saved "
                     "in Metabase")
-               (without-description (line (settings-out {:keys ["notification-link-base-url"]})
-                                          "notification-link-base-url"))))))))
+               (plain-line :notification-link-base-url)))))))
 
 (deftest value-in-effect-test
   (testing "a getter that computes another value than the saved one"
@@ -113,22 +108,21 @@
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
         (is (= (str "- enable-password-login = true; saved in Metabase; the stored value is \"false\", but Metabase "
                     "computes the value in effect from it and from other settings")
-               (without-description (line (settings-out {:keys ["enable-password-login"]})
-                                          "enable-password-login")))))))
+               (plain-line :enable-password-login))))))
   (testing "a setting that the license does not allow gives its default"
     (mt/with-premium-features #{:sso-jwt}
       (mt/with-temporary-setting-values [jwt-enabled true]
         (mt/with-premium-features #{}
           (is (= (str "- jwt-enabled = false; saved in Metabase; the stored value is \"true\", but the license has no "
                       "`sso-jwt` feature, so Metabase uses the default")
-                 (without-description (line (settings-out {:keys ["jwt-enabled"]}) "jwt-enabled")))))))))
+                 (plain-line :jwt-enabled))))))))
 
 (deftest withheld-and-pointer-test
   (let [out (settings-out {:keys ["custom-geojson" "saml-identity-provider-certificate"]})]
     (is (re-find #"^- custom-geojson: [^;]+; its value is not shown"
-                 (without-description (line out "custom-geojson"))))
+                 (line out "custom-geojson")))
     (is (re-find #"^- saml-identity-provider-certificate: [^;]+; `sign_in_status` reads its value"
-                 (without-description (line out "saml-identity-provider-certificate"))))))
+                 (line out "saml-identity-provider-certificate")))))
 
 ;;; ------------------------------------------------------ Finding ------------------------------------------------------
 
