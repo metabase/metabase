@@ -3758,9 +3758,13 @@
                   result (tools/handle construct/construct-notebook-query-tool {:query query, :show_chart false} {})
                   output (tools/render-text (:output result))
                   query-id (get-in result [:structured-output :query-id])]
-              (is (= (zero? limit)
-                     (str/includes? output (str "call `create_chart` with `query_id` `" query-id "`"))))
-              (is (= (pos? limit) (str/includes? output "keep its chart hidden"))))))))))
+              (if (zero? limit)
+                (do
+                  (is (str/includes? output (str "call `create_chart` with `query_id` `" query-id "`")))
+                  (is (str/includes? output "Don't build the query again.")))
+                (do
+                  (is (not (str/includes? output "`create_chart`")))
+                  (is (str/includes? output "keep its chart hidden")))))))))))
 
 (deftest ref-through-unknown-join-alias-explained-test
   (testing "a by-name ref through an alias no join has is explained as an unresolved reference"
