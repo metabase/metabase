@@ -172,21 +172,9 @@ databaseChangeLog:
             onDelete: SET NULL
 
   - changeSet:
-      id: 3alrxa
-      author: metatyb
-      comment: Drop v_worktree_table, to create it again with the required filter columns
-      changes:
-        - sql:
-            sql: DROP VIEW v_worktree_table
-      rollback:
-        - sqlFile:
-            path: ../worktree_views/table/v2/worktree_table.sql
-            relativeToChangelogFile: true
-
-  - changeSet:
       id: rz1wjg
       author: metatyb
-      comment: Add v_worktree_table with the required filter columns, which a worktree takes from its metabase_table_user_settings when it sets a required filter Field
+      comment: Replace v_worktree_table with one that also reads the required filter columns, which a worktree takes from its metabase_table_user_settings when it sets a required filter Field
       changes:
         - sqlFile:
             path: ../worktree_views/table/v3/worktree_table.sql
@@ -194,3 +182,6 @@ databaseChangeLog:
       rollback:
         - sql:
             sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
