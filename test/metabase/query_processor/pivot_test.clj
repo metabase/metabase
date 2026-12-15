@@ -586,6 +586,14 @@
       (is (= (:pivot (lib.util/query-stage json-pivot-query -1))
              (:pivot (lib.util/query-stage wrapped -1)))))))
 
+(deftest ^:parallel wrap-nested-field-breakouts-zero-limit-test
+  (let [query   (lib.util/update-query-stage json-pivot-query -1 assoc :limit 0)
+        wrapped (nest-for-pivot/nest-for-pivot query)]
+    (is (= 2 (lib/stage-count wrapped)))
+    (is (nil? (lib/current-limit wrapped 0)))
+    (is (= 0 (lib/current-limit wrapped -1)))
+    (is (= (lib.pivot/pivot query) (lib.pivot/pivot wrapped)))))
+
 (deftest ^:parallel wrap-nested-field-breakouts-with-expression-test
   (testing "wrap correctly handles a query that has a user-defined :expression referenced by an aggregation"
     (let [mp        lib.tu/metadata-provider-with-nfc-path

@@ -6,9 +6,12 @@
    [metabase.driver.mongo.execute :as mongo.execute]
    [metabase.driver.mongo.query-processor :as mongo.qp]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
    [metabase.lib.pivot :as lib.pivot]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.store :as qp.store])
   (:import
    (com.mongodb MongoCommandException ServerAddress)
@@ -163,6 +166,27 @@
             (let [compiled (mongo.qp/mbql->native zero-query)]
               (is (= [{"$match" {"$expr" {"$eq" [1 0]}}}] (:query compiled)))
               (is (= projections (:projections compiled))))))))))
+
+(deftest ^:parallel zero-limit-invalid-pivot-test
+  (let [query (with-pivot (two-breakout-orders-count) [0] [0])]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must not overlap"
+                          (compile-pivot query :max-results 0)))))
+
+(deftest ^:parallel zero-limit-nested-field-pivot-test
+  (let [mp       (lib.tu/mock-metadata-provider lib.tu/metadata-provider-with-nfc-path
+                                                {:database (assoc meta/database :engine :mongo)})
+        query    (-> (lib/query mp (meta/table-metadata :orders))
+                     (lib/breakout (lib.metadata/field mp (meta/id :orders :product-id)))
+                     (lib/breakout (meta/field-metadata :orders :user-id))
+                     (lib/aggregate (lib/count))
+                     (with-pivot [0] [1])
+                     (assoc-in [:constraints :max-results] 1000))
+        expected (qp.compile/compile query)
+        compiled (qp.compile/compile (assoc-in query [:stages 0 :limit] 0))]
+    (is (some #(contains? % "$facet") (:query expected)))
+    (is (not-any? #(or (contains? % "$facet") (contains? % "$unionWith")) (:query compiled)))
+    (is (= {"$match" {"$expr" {"$eq" [1 0]}}} (last (:query compiled))))
+    (is (= (:projections expected) (:projections compiled)))))
 
 ;;; ------------------------------------ $unionWith shape ------------------------------------
 

@@ -64,9 +64,15 @@
       (testing label
         (let [projected (update field 1 merge option)
               stage     (assoc table :fields [projected])]
-          (doseq [fields [:all [field] [projected]]]
+          (doseq [fields [:all [field]]]
             (is (= [{:path [:stages 0 :fields 0], :reason :explicit-join-field}]
-                   (diagnostics (assoc stage :joins [(assoc join :fields fields)]))))))))))
+                   (diagnostics (assoc stage :joins [(assoc join :fields fields)])))))
+          (let [transformed-join (assoc join :fields [projected])]
+            (is (= [{:path [:stages 0 :fields 0],          :reason :explicit-join-field}
+                    {:path [:stages 0 :joins 0 :fields 0], :reason :explicit-join-field}]
+                   (diagnostics (assoc stage :joins [transformed-join]))))
+            (is (= [{:path [:stages 0 :joins 0 :fields 0], :reason :explicit-join-field}]
+                   (diagnostics (assoc table :joins [transformed-join]))))))))))
 
 (deftest ^:parallel after-ungrouped-summary-test
   (let [filtered    {:filters [[:> {} [:field {} "count"] 1]]}
