@@ -31,14 +31,14 @@
                               [:transform-id {:optional true} [:maybe ms/PositiveInt]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/transform-tests {:transform-id transform-id}))
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :database_refusal :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/transform-test.response
   "Get a transform test with its newest run."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (-> (api/read-check :model/TransformTest id)
-      (t2/hydrate :last_run)))
+      (t2/hydrate :last_run :database_refusal :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."
@@ -82,7 +82,8 @@
    body :- ::update-request]
   (let [transform-test (api/read-check :model/TransformTest id)]
     (api/update-check transform-test body)
-    (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body)
+                                               (data-testing.models/changed-keys transform-test body)))
     (when (seq body)
       (data-testing.models/update-transform-tests! [(assoc body :id id)])))
   (data-testing.db/transform-test id))
@@ -104,11 +105,12 @@
   reports what it found — including one that could not be evaluated, which comes back as that
   expectation's own `:error` rather than discarding the answers of the others.
 
-  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
-  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
-  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was, as
-  [[refusing]] describes, including the 403 for a user whose connection to the database is impersonated; a missing
-  test (404), missing read or run permission (403) or missing feature (402) carries none."
+  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or
+  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status
+  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the
+  `:error-code` naming which refusal it was, as [[refusing]] describes, including the 403 for a user whose connection
+  to the database is impersonated; a missing test (404), missing read or run permission (403) or missing feature
+  (402) carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [transform-test (api/read-check :model/TransformTest id)

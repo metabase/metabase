@@ -1879,7 +1879,7 @@
   "metabot/prompts/dialects/sqlserver.md")
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :sqlserver
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; role is NULL because HAS_PERMS_BY_NAME checks the current user's effective
   ;; permissions directly rather than querying role-based grants
   (->> (jdbc/query
@@ -1897,7 +1897,8 @@
           "FROM sys.objects o"
           "JOIN sys.schemas s ON o.schema_id = s.schema_id"
           ;; U = user table, V = view
-          "WHERE o.type IN ('U', 'V')"]))
+          "WHERE o.type IN ('U', 'V')"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        (map (fn [row]
               (-> row
                   (update :select pos?)
