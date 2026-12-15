@@ -93,10 +93,11 @@
   (mt/with-temp [:model/Channel {hook-id :id} {:name    "Heron hook"
                                                :type    :channel/http
                                                :active  true
-                                               :details {:url         (str "https://user:pw@hooks.example.com:8443"
-                                                                           "/services/T0K3N?key=abc")
-                                                         :auth-method "header"
-                                                         :auth-info   {"Authorization" "Bearer s3cret"}}}
+                                               :details {:url          (str "https://user:pw@hooks.example.com:8443"
+                                                                            "/services/T0K3N?key=abc")
+                                                         :auth-method  "header"
+                                                         :fe-form-type "bearer"
+                                                         :auth-info    {"Authorization" "Bearer s3cret"}}}
                  :model/Channel {old-id :id} {:name    "Egret hook"
                                               :type    :channel/http
                                               :active  false
@@ -104,7 +105,7 @@
     (let [out (channels-out)]
       (testing "a webhook shows only the scheme, host and port of its URL and the name of its auth method"
         (is (str/includes? out (str "- \"Heron hook\" (channel id " hook-id "), active, sends to "
-                                    "https://hooks.example.com:8443, auth method header")))
+                                    "https://hooks.example.com:8443, auth method Bearer")))
         (doseq [secret ["T0K3N" "key=abc" "s3cret" "user:pw" "/services"]]
           (is (not (str/includes? out secret)) secret)))
       (testing "an inactive webhook is listed as inactive, with what that means and how to fix it"
@@ -114,6 +115,24 @@
       (testing "it gives the webhook network policy"
         (is (str/includes? out "Webhook network policy: external-only"))
         (is (str/includes? out "`allow-private` refuses only hosts on the Metabase server"))))))
+
+(deftest ^:parallel auth-method-name-test
+  (testing "a webhook of the form shows the method that the admin picked"
+    (are [form-type expected] (= expected (#'doctor.notification/auth-method-name {:auth-method  "header"
+                                                                                   :fe-form-type form-type}))
+      "basic"   "Basic"
+      "bearer"  "Bearer"
+      "api-key" "API Key"))
+  (testing "a webhook of the API, with no form type or one that differs from what is sent, shows its auth-method"
+    (are [details expected] (= expected (#'doctor.notification/auth-method-name details))
+      {:auth-method "header"}                             "header"
+      {:auth-method "header" :fe-form-type "none"}        "header"
+      {:auth-method "query-param"}                        "query-param"
+      {:auth-method "query-param" :fe-form-type "bearer"} "query-param"
+      {:auth-method "request-body"}                       "request-body"
+      {:auth-method "none" :fe-form-type "none"}          "none"
+      {:auth-method "none" :fe-form-type "basic"}         "none"
+      {}                                                  "none")))
 
 (deftest ^:parallel url-origin-test
   (are [url expected] (= expected (#'doctor.notification/url-origin url))

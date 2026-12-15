@@ -23,7 +23,7 @@ Causes to check, most common first:
 
 The receiver answers with an error (an HTTP status in the error of the send)
 - A status from 500 up means that the receiver failed. Metabase sent the call, so the fix is on the receiver's side: ask them to check its logs.
-- 401 or 403 means that the receiver refused the auth. The API key or token of the webhook is wrong or expired, or the auth method (`notification_channels` gives its name) is not the one that the receiver expects. The admin changes it in Admin > Settings > Webhooks.
+- 401 or 403 means that the receiver refused the auth. The password, API key or token of the webhook is wrong or expired, or the auth method (`notification_channels` gives its name) is not the one that the receiver expects. The names `header`, `query-param` and `request-body` say only where Metabase puts the auth info, so ask the admin which method it is. The admin changes it in Admin > Settings > Webhooks.
 - 404 means that the URL is wrong. `notification_channels` shows only the host of the URL, so ask the admin to check the full URL in Admin > Settings > Webhooks.
 
 Metabase cannot reach the receiver (connection refused, timeout or unknown host in the error)
