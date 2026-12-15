@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { readBlobText, setupDownloadCapture } from "__support__/downloads";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupGetTestFixtureEndpoint,
@@ -52,6 +53,19 @@ const FIXTURE_WITH_BLANKS = createMockTestFixture({
   columns: [...FIXTURE.columns, { name: "note", cast_type: "text" }],
 });
 
+const FIXTURE_WITH_FORMULA = createMockTestFixture({
+  id: 7,
+  name: "Formula cells",
+  columns: [
+    { name: "id", cast_type: "int" },
+    { name: "note", cast_type: "text" },
+  ],
+  rows: [
+    { id: 1, note: "=1+1" },
+    { id: 2, note: "plain" },
+  ],
+});
+
 const PUBLIC_TABLE = { db_id: 1, schema: "PUBLIC" };
 
 const FIXTURE_TESTS = createMockTestFixtureTests({
@@ -101,6 +115,18 @@ const UNLINKED_FIXTURE_TESTS = createMockTestFixtureTests({
       subject_id: 90,
       table: null,
     }),
+    createMockTestFixtureCardTest({
+      id: 10,
+      name: "Groups orders by customer",
+      subject_id: 100,
+      card_type: "model",
+    }),
+    createMockTestFixtureCardTest({
+      id: 11,
+      name: "Lists refunds",
+      subject_id: 110,
+      card_type: null,
+    }),
   ],
 });
 
@@ -145,8 +171,11 @@ describe("TestFixturePage", () => {
     setup();
 
     const grid = await screen.findByRole("grid");
-    expect(within(grid).getByText("total")).toBeInTheDocument();
-    expect(within(grid).getByText("decimal(10,2)")).toBeInTheDocument();
+    expect(
+      within(grid)
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent),
+    ).toEqual(["idint", "totaldecimal(10,2)"]);
     expect(screen.getAllByText("Two orders")).toHaveLength(2);
   });
 
@@ -154,8 +183,19 @@ describe("TestFixturePage", () => {
     setup();
 
     const grid = await screen.findByRole("grid");
-    expect(within(grid).getByText("10.5")).toBeInTheDocument();
-    expect(within(grid).getByText("25")).toBeInTheDocument();
+    const rows = within(grid)
+      .getAllByRole("row")
+      .filter((row) => within(row).queryAllByRole("gridcell").length > 0);
+    expect(
+      rows.map((row) =>
+        within(row)
+          .getAllByRole("gridcell")
+          .map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ["1", "10.5"],
+      ["2", "25"],
+    ]);
   });
 
   it("tells a null apart from empty text", async () => {
@@ -186,6 +226,66 @@ describe("TestFixturePage", () => {
     expect(
       screen.getByRole("menuitem", { name: "JSON file" }),
     ).toBeInTheDocument();
+  });
+
+  describe("export", () => {
+    let downloadCapture: ReturnType<typeof setupDownloadCapture>;
+
+    beforeEach(() => {
+      downloadCapture = setupDownloadCapture();
+    });
+
+    afterEach(() => {
+      downloadCapture.restore();
+    });
+
+    async function exportAs(itemName: string) {
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Export/ }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: itemName }),
+      );
+      await waitFor(() => expect(downloadCapture.downloads).toHaveLength(1));
+      return downloadCapture.downloads[0];
+    }
+
+    it("saves the rows as a CSV file, with formula cells escaped", async () => {
+      setup({ fixture: FIXTURE_WITH_FORMULA });
+
+      const download = await exportAs("CSV file");
+
+      expect(download.fileName).toBe("Formula cells.csv");
+      expect(await readBlobText(download.blob)).toBe(
+        "id,note\n1,'=1+1\n2,plain\n",
+      );
+    });
+
+    it("saves the whole fixture, with its id, entity id, creator and timestamps, as a JSON file", async () => {
+      setup({ fixture: FIXTURE_WITH_FORMULA });
+
+      const download = await exportAs("JSON file");
+
+      expect(download.fileName).toBe("Formula cells.json");
+      const parsedJson: unknown = JSON.parse(await readBlobText(download.blob));
+      expect(parsedJson).toEqual({
+        id: 7,
+        entity_id: "test-fixture-1",
+        name: "Formula cells",
+        format: "rows",
+        columns: [
+          { name: "id", cast_type: "int" },
+          { name: "note", cast_type: "text" },
+        ],
+        rows: [
+          { id: 1, note: "=1+1" },
+          { id: 2, note: "plain" },
+        ],
+        creator_id: 1,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      });
+    });
   });
 
   it("links back to the fixture list", async () => {
@@ -322,6 +422,8 @@ describe("TestFixturePage", () => {
     it.each([
       ["Lists paid orders", "Question test"],
       ["Keeps orders of a deleted table", "Segment test"],
+      ["Groups orders by customer", "Model test"],
+      ["Lists refunds", "Question test"],
     ])(
       "does not open %s, which has no page in Data Studio",
       async (testName, typeLabel) => {

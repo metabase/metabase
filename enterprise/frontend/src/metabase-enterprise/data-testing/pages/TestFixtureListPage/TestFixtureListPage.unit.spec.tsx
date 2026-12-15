@@ -1,6 +1,9 @@
 import userEvent from "@testing-library/user-event";
 
-import { setupListTestFixturesEndpoint } from "__support__/server-mocks";
+import {
+  setupListTestFixturesEndpoint,
+  setupListTestFixturesEndpointError,
+} from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -15,12 +18,17 @@ import { createMockTestFixture } from "metabase-types/api/mocks";
 import { TestFixtureListPage } from "./TestFixtureListPage";
 
 type SetupOpts = {
-  fixtures: TestFixture[];
+  fixtures?: TestFixture[];
+  errorStatus?: number;
 };
 
-function setup({ fixtures }: SetupOpts) {
+function setup({ fixtures = [], errorStatus }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupListTestFixturesEndpoint(fixtures);
+  if (errorStatus === undefined) {
+    setupListTestFixturesEndpoint(fixtures);
+  } else {
+    setupListTestFixturesEndpointError(errorStatus);
+  }
   return renderWithProviders(
     <>
       <Route
@@ -76,6 +84,12 @@ describe("TestFixtureListPage", () => {
 
     expect(screen.getByText("One person")).toBeInTheDocument();
     expect(screen.queryByText("Two orders")).not.toBeInTheDocument();
+  });
+
+  it("shows an error when the fixtures fail to load", async () => {
+    setup({ errorStatus: 500 });
+
+    expect(await screen.findByText("An error occurred")).toBeInTheDocument();
   });
 
   it("opens a fixture's page when its row is clicked", async () => {

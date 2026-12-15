@@ -71,6 +71,38 @@ describe("DataTestInputsSection", () => {
     expect(within(card).getByText("25")).toBeInTheDocument();
   });
 
+  it("shows a rows input with its row count beside a fixture input", async () => {
+    setup({
+      inputs: [
+        {
+          table: { schema: "public", name: "people" },
+          ...createMockDataTestRowsData({ rows: [{ id: 1 }, { id: 2 }] }),
+        },
+        ORDERS_FIXTURE_INPUT,
+      ],
+      fixtures: [
+        createMockTestFixture({
+          id: 7,
+          entity_id: "fixture-entity-id",
+          name: "Three orders",
+          columns: [{ name: "total", cast_type: "int" }],
+          rows: [{ total: 10 }, { total: 25 }, { total: 40 }],
+        }),
+      ],
+    });
+
+    const fixtureCard = screen.getByLabelText("public.orders");
+    expect(
+      await within(fixtureCard).findByRole("link", { name: "Three orders" }),
+    ).toHaveAttribute("href", "/data-studio/test-fixtures/7");
+    expect(
+      within(fixtureCard).getByText(/3 rows of test fixture/),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByLabelText("public.people")).getByText("2 rows"),
+    ).toBeInTheDocument();
+  });
+
   it("says a fixture is missing when no fixture has its entity id", async () => {
     setup({
       inputs: [ORDERS_FIXTURE_INPUT],
