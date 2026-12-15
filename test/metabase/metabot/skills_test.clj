@@ -174,7 +174,7 @@
         (is (empty? (:catalog manifest)))
         (is (empty? (:always-on manifest)))
         (is (empty? @scope/*current-skill-modes*)
-            "loadable set is cleared so guessed load_skill ids cannot resolve"))))
+            "skill modes are cleared so guessed load_skill ids cannot resolve"))))
   (testing "absent or true `:skills?` leaves normal matching intact"
     (doseq [profile [{:name :internal}
                      {:name :internal :skills? true}]]
@@ -214,14 +214,13 @@
         (is (str/includes? rendered "read-resource")
             "the on-demand skill still appears as a one-line catalog entry")))))
 
-(deftest ^:parallel build-skill-manifest-records-loadable-skill-ids-test
-  (testing "building the manifest records the request's loadable skill ids"
+(deftest ^:parallel build-skill-manifest-records-skill-modes-test
+  (testing "building the manifest records the mode of each skill the request can see"
     (binding [scope/*current-skill-modes* (atom {})]
       (skills/build-skill-manifest {:name :internal} ["construct_notebook_query"] [])
       (is (contains? @scope/*current-skill-modes* :construct-notebook-query-core))
       (is (not (contains? @scope/*current-skill-modes* :read-resource)))))
-  (testing "a profile's always-on skills are NOT loadable — their bodies are already inlined, so
-           load_skill must not re-fetch them (a wasted iteration)"
+  (testing "a profile's always-on skills are inlined, not loadable"
     (binding [scope/*current-skill-modes* (atom {})]
       (skills/build-skill-manifest
        {:name :sql :always-on-skills [:read-resource]} ["read_resource"] [])

@@ -285,11 +285,15 @@
       (or (not-empty (:user-message terminal))
           (tru "Something went wrong.")))))
 
-(def ^:private repeated-failure-limit 3)
+(def ^:private repeated-failure-limit
+  "Consecutive steps of the same failed calls that end a turn."
+  3)
 
 (defn- failure-streak
-  "Return the failed calls and consecutive step count, or nil if any call succeeded or lacks a result.
-  Compare the arguments the tool receives, ignoring call IDs and parallel execution order."
+  "Return `{:calls {[tool arguments] n}, :count steps}` for a step whose calls all failed, or nil otherwise.
+  The count goes up when the calls match the previous step's, and restarts at 1 when they don't.
+  Calls compare by the arguments the tool receives, ignoring call IDs and parallel execution order.
+  A call without a result breaks the streak."
   [previous parts]
   (let [{inputs :tool-input, outputs :tool-output} (group-by :type parts)]
     (when (and (seq inputs)

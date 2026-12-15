@@ -251,10 +251,9 @@
        (skill-scope-ok? skill)))
 
 (defn skill-loadable?
-  "Whether `skill` may be loaded on demand by the current request.
-  Applies the **same** capability + scope gate as the catalog (`skill-visible?`) and, when a request
-  manifest has been built, requires the id to be present in that manifest. This prevents a request
-  with `load_skill` from loading hidden skills for inactive tools/profiles by guessing ids."
+  "Whether the current request may load `skill` on demand.
+  The skill must pass [[skill-visible?]] for the request's capabilities and the user's scope.
+  When [[scope/*current-skill-modes*]] is bound, the skill must also be on-demand in this request's manifest."
   [skill]
   (and (skill-visible? skill (capabilities/capability-set scope/*current-user-capabilities*))
        (or (nil? scope/*current-skill-modes*)
