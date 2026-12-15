@@ -29,6 +29,12 @@ import {
   useChosenExample,
 } from "./exampleChoice";
 
+/** Variants listed under Others, right of the variant buttons. */
+const OTHER_VARIANTS: ReadonlySet<string> = new Set([
+  "v7-tab-rework",
+  "v7-custom-expression",
+]);
+
 /**
  * Floating controls at the bottom: which example a prototype starts the
  * metric from, and which metric definition prototype the tabs show.
@@ -89,6 +95,13 @@ export function DefinitionVariantBar({
   const shownOptions = allOptions.filter(
     (option) => option.iteration === iteration && option.value !== "current",
   );
+  const mainOptions = shownOptions.filter(
+    (option) => !OTHER_VARIANTS.has(option.value),
+  );
+  const otherOptions = shownOptions.filter((option) =>
+    OTHER_VARIANTS.has(option.value),
+  );
+  const selectedOther = otherOptions.find((option) => option.value === variant);
   const currentOption = allOptions.find((option) => option.value === "current");
 
   return (
@@ -139,7 +152,7 @@ export function DefinitionVariantBar({
           <Text size="sm" pl="md">
             Variant:
           </Text>
-          {shownOptions.map(({ value, label, onSelect }) => (
+          {mainOptions.map(({ value, label, onSelect }) => (
             <UnstyledButton
               key={value}
               className={cx(S.option, { [S.selected]: value === variant })}
@@ -154,6 +167,33 @@ export function DefinitionVariantBar({
             </UnstyledButton>
           ))}
         </Group>
+      )}
+      {variant !== "current" && otherOptions.length > 0 && (
+        <Menu position="top" shadow="md">
+          <Menu.Target>
+            <UnstyledButton className={S.bar} px="md" py={9}>
+              <Group gap="xs" wrap="nowrap">
+                <Text size="sm" fw={selectedOther ? 700 : 400}>
+                  {selectedOther ? `Others: ${selectedOther.label}` : "Others"}
+                </Text>
+                <FixedSizeIcon name="chevronup" c="text-secondary" />
+              </Group>
+            </UnstyledButton>
+          </Menu.Target>
+          <Menu.Dropdown>
+            {otherOptions.map(({ value, label, onSelect }) => (
+              <Menu.Item
+                key={value}
+                rightSection={
+                  value === variant && <FixedSizeIcon name="check" />
+                }
+                onClick={onSelect}
+              >
+                {label}
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
       )}
       {variant !== "current" && scope != null && (
         <ExamplePicker

@@ -10,12 +10,12 @@ export const DEFINITION_VARIANTS = [
   { value: "v7-tab-rework", label: "V7 tab rework", iteration: 7 },
   {
     value: "v7-custom-expression",
-    label: "V7 custom expression",
+    label: "CE formula bar",
     iteration: 7,
   },
   {
     value: "v7-custom-expression-2",
-    label: "V7 custom expression 2",
+    label: "CE popover",
     iteration: 7,
   },
   { value: "popover-c", label: "Popover steps", iteration: 7 },
@@ -130,12 +130,12 @@ export const NEW_METRIC_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
   {
     value: "v7-custom-expression",
-    label: "V7 custom expression",
+    label: "CE formula bar",
     iteration: 7,
   },
   {
     value: "v7-custom-expression-2",
-    label: "V7 custom expression 2",
+    label: "CE popover",
     iteration: 7,
   },
   { value: "popover-c", label: "Popover steps", iteration: 7 },

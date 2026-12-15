@@ -11,6 +11,8 @@
   border-radius: 999px;
   background-color: var(--mb-color-background_surface-primary);
   box-shadow: 0 2px 8px var(--mb-color-shadow-default);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .option {
