@@ -64,47 +64,47 @@
     (task/init! ::task.notification/SendNotifications)
     (mt/test-helpers-set-global-values!
       (mt/with-fake-inbox
-    (notification.tu/with-dashboard-notification
-      [bad {:dashboard              {:parameters [kept]}
-            :notification-dashboard {:parameters [kept gone]}
-            :subscriptions          [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
-            :handlers               [(email-handler (user-recipient :crowberto)
-                                                    {:type    :notification-recipient/raw-value
-                                                     :details {:value "outside@example.com"}})]
-            :notification           {:creator_id (mt/user->id :rasta)}}]
-      (let [dashboard-id (-> bad :payload :dashboard_id)
-            sent         (atom [])]
-        (with-notifications [[good]    (create-notifications! 1 dashboard-id [kept] {})]
-          (with-notifications [[none]  (create-notifications! 1 dashboard-id [] {})]
-            (with-notifications [[off] (create-notifications! 1 dashboard-id [gone]  {:active false})]
-              (mt/with-temp [:model/Dashboard {other-dashboard-id :id} {}]
-                (with-notifications [[other] (create-notifications! 1 other-dashboard-id [gone] {})]
-                  (is (= 1 (count (notification.tu/notification-triggers (:id bad)))))
-                  (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
-                    (let [result (handle! :crowberto dashboard-id)]
-                      (testing "only the active notification with a missing filter is archived"
-                        (is (false? (active? (:id bad))))
-                        (is (every? true? (map (comp active? :id) [good none other])))
-                        (is (false? (active? (:id off)))))
-                      (testing "archiving removes the cron trigger"
-                        (is (empty? (notification.tu/notification-triggers (:id bad)))))
-                      (testing "the result describes the archived notification"
-                        (is (=? [{:id              (:id bad)
-                                  :creator-name    "Rasta Toucan"
-                                  :parameters      [{:id "gone" :name "Gone Before"}]
-                                  :channels        [:email]
-                                  :recipient-count 2
-                                  :already-broken? false
-                                  :readable?       true}]
-                                result)))
-                      (testing "the notification creator and the dashboard creator are emailed"
-                        (is (=? [{:dashboard-id   dashboard-id
-                                  :dashboard-name notification.tu/default-dashboard-name
-                                  :pulse-creator  {:email "rasta@metabase.com"}
-                                  :bad-parameters [{:id "gone"}]
-                                  :affected-users [{:notification-type :email :recipient "Crowberto Corv"}
-                                                   {:notification-type :email :recipient "outside@example.com"}]}]
-                                @sent))))))))))))))))
+        (notification.tu/with-dashboard-notification
+          [bad {:dashboard              {:parameters [kept]}
+                :notification-dashboard {:parameters [kept gone]}
+                :subscriptions          [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+                :handlers               [(email-handler (user-recipient :crowberto)
+                                                        {:type    :notification-recipient/raw-value
+                                                         :details {:value "outside@example.com"}})]
+                :notification           {:creator_id (mt/user->id :rasta)}}]
+          (let [dashboard-id (-> bad :payload :dashboard_id)
+                sent         (atom [])]
+            (with-notifications [[good]    (create-notifications! 1 dashboard-id [kept] {})]
+              (with-notifications [[none]  (create-notifications! 1 dashboard-id [] {})]
+                (with-notifications [[off] (create-notifications! 1 dashboard-id [gone]  {:active false})]
+                  (mt/with-temp [:model/Dashboard {other-dashboard-id :id} {}]
+                    (with-notifications [[other] (create-notifications! 1 other-dashboard-id [gone] {})]
+                      (is (= 1 (count (notification.tu/notification-triggers (:id bad)))))
+                      (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
+                        (let [result (handle! :crowberto dashboard-id)]
+                          (testing "only the active notification with a missing filter is archived"
+                            (is (false? (active? (:id bad))))
+                            (is (every? true? (map (comp active? :id) [good none other])))
+                            (is (false? (active? (:id off)))))
+                          (testing "archiving removes the cron trigger"
+                            (is (empty? (notification.tu/notification-triggers (:id bad)))))
+                          (testing "the result describes the archived notification"
+                            (is (=? [{:id              (:id bad)
+                                      :creator-name    "Rasta Toucan"
+                                      :parameters      [{:id "gone" :name "Gone Before"}]
+                                      :channels        [:email]
+                                      :recipient-count 2
+                                      :already-broken? false
+                                      :readable?       true}]
+                                    result)))
+                          (testing "the notification creator and the dashboard creator are emailed"
+                            (is (=? [{:dashboard-id   dashboard-id
+                                      :dashboard-name notification.tu/default-dashboard-name
+                                      :pulse-creator  {:email "rasta@metabase.com"}
+                                      :bad-parameters [{:id "gone"}]
+                                      :affected-users [{:notification-type :email :recipient "Crowberto Corv"}
+                                                       {:notification-type :email :recipient "outside@example.com"}]}]
+                                    @sent))))))))))))))))
 
 (deftest missing-parameter-id-counts-as-broken-test
   (mt/with-fake-inbox
@@ -126,32 +126,32 @@
 
 (deftest group-and-slack-recipients-test
   (mt/test-helpers-set-global-values!
-   (mt/with-fake-inbox
-    (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
-      (let [group (t2/select-one :model/PermissionsGroup :id 1)
-            sent  (atom [])]
-        (with-notifications [[_] (create-notifications!
-                               1 dashboard-id [gone]
-                               {:handlers [(email-handler {:type                 :notification-recipient/group
-                                                           :permissions_group_id (:id group)})
-                                         {:channel_type :channel/slack
-                                          :recipients   [{:type    :notification-recipient/raw-value
-                                                          :details {:value "#sales"}}]}]})]
-          (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
-            (is (=? [{:channels [:email :slack] :recipient-count 2}]
-                    (handle! :crowberto dashboard-id)))
-            (is (=? [{:affected-users [{:notification-type :email :recipient (:name group)}
-                                       {:notification-type :slack :recipient "#sales"}]}]
-                    @sent)))))))))
+    (mt/with-fake-inbox
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
+        (let [group (t2/select-one :model/PermissionsGroup :id 1)
+              sent  (atom [])]
+          (with-notifications [[_] (create-notifications!
+                                    1 dashboard-id [gone]
+                                    {:handlers [(email-handler {:type                 :notification-recipient/group
+                                                                :permissions_group_id (:id group)})
+                                                {:channel_type :channel/slack
+                                                 :recipients   [{:type    :notification-recipient/raw-value
+                                                                 :details {:value "#sales"}}]}]})]
+            (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
+              (is (=? [{:channels [:email :slack] :recipient-count 2}]
+                      (handle! :crowberto dashboard-id)))
+              (is (=? [{:affected-users [{:notification-type :email :recipient (:name group)}
+                                         {:notification-type :slack :recipient "#sales"}]}]
+                      @sent)))))))))
 
 (deftest unreadable-notification-test
   (testing "a notification the user cannot read is archived and only counted"
     (mt/with-fake-inbox
       (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
         (with-notifications [[notification] (create-notifications!
-                                         1 dashboard-id [gone]
-                                         {:creator_id (mt/user->id :crowberto)
-                                          :handlers   [(email-handler (user-recipient :crowberto))]})]
+                                             1 dashboard-id [gone]
+                                             {:creator_id (mt/user->id :crowberto)
+                                              :handlers   [(email-handler (user-recipient :crowberto))]})]
           (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! (fn [_])]
             (is (= [{:readable? false}] (handle! :rasta dashboard-id)))
             (is (false? (active? (:id notification))))))))))
@@ -161,8 +161,8 @@
     (mt/with-fake-inbox
       (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
         (with-notifications [[_] (create-notifications!
-                               1 dashboard-id [gone]
-                               {:handlers [(email-handler (user-recipient :rasta) (user-recipient :crowberto))]})]
+                                  1 dashboard-id [gone]
+                                  {:handlers [(email-handler (user-recipient :rasta) (user-recipient :crowberto))]})]
           (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! (fn [_])
                                       perms-util/sandboxed-or-impersonated-user?      (constantly true)]
             (is (=? [{:readable? true :recipient-count 1}]
@@ -170,14 +170,14 @@
 
 (deftest disable-links-test
   (mt/test-helpers-set-global-values!
-   (mt/with-fake-inbox
-    (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
-      (let [sent (atom [])]
-        (with-notifications [[_] (create-notifications! 1 dashboard-id [gone] {})]
-          (t2/update! :model/NotificationDashboard :dashboard_id dashboard-id {:disable_links true})
-          (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
-            (handle! :crowberto dashboard-id)
-            (is (=? [{:disable_links true}] @sent)))))))))
+    (mt/with-fake-inbox
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
+        (let [sent (atom [])]
+          (with-notifications [[_] (create-notifications! 1 dashboard-id [gone] {})]
+            (t2/update! :model/NotificationDashboard :dashboard_id dashboard-id {:disable_links true})
+            (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! #(swap! sent conj %)]
+              (handle! :crowberto dashboard-id)
+              (is (=? [{:disable_links true}] @sent)))))))))
 
 (deftest email-waits-for-commit-test
   (testing "the emails go out only once the surrounding transaction commits"
