@@ -778,23 +778,75 @@ describe("FilterBar", () => {
       });
     });
 
-    it("passes the filter of an edited pill", async () => {
+    it("passes the other filters of an edited pill", async () => {
       const filter = mockFilter(PICKER_COLUMN, "=", "paid");
-      const { renderValuePicker } = await setup({ value: [leaf(filter)] });
+      const otherFilter = mockFilter("id", ">=", "10");
+      const { renderValuePicker } = await setup({
+        value: [and(leaf(filter), leaf(otherFilter))],
+      });
 
       await editPill(0);
 
       expect(screen.getByTestId("value-picker")).toBeInTheDocument();
-      expect(renderValuePicker.mock.lastCall?.[0].filter).toEqual(filter);
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toEqual(
+        and(leaf(otherFilter)),
+      );
     });
 
-    it("passes no filter for a new draft", async () => {
+    it("leaves out the whole OR of an edited pill", async () => {
+      const otherFilter = mockFilter("id", ">=", "10");
+      const { renderValuePicker } = await setup({
+        value: [
+          and(
+            leaf(otherFilter),
+            or(
+              leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+              leaf(mockFilter(PICKER_COLUMN, "=", "refunded")),
+            ),
+          ),
+        ],
+      });
+
+      await editPill(1);
+
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toEqual(
+        and(leaf(otherFilter)),
+      );
+    });
+
+    it("passes the other filters of the tree of an edited pill", async () => {
+      const { renderValuePicker } = await setup({
+        value: [
+          leaf(mockFilter("id", ">=", "10")),
+          leaf(mockFilter(PICKER_COLUMN, "=", "paid")),
+        ],
+      });
+
+      await editPill(1);
+
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toEqual(and());
+    });
+
+    it("passes no other filters when the bar has an error", async () => {
+      const { renderValuePicker } = await setup({
+        value: [leaf(mockFilter(PICKER_COLUMN, "=", "paid"))],
+      });
+      await focusBar();
+      await typeText(")");
+
+      await editPill(0);
+
+      expect(screen.getByTestId("value-picker")).toBeInTheDocument();
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toBeUndefined();
+    });
+
+    it("passes no other filters for a new draft", async () => {
       const { renderValuePicker } = await setup();
 
       await goToValues(PICKER_COLUMN, "is");
 
       expect(screen.getByTestId("value-picker")).toBeInTheDocument();
-      expect(renderValuePicker.mock.lastCall?.[0].filter).toBeUndefined();
+      expect(renderValuePicker.mock.lastCall?.[0].otherFilters).toBeUndefined();
     });
 
     it("sets the draft values without committing", async () => {

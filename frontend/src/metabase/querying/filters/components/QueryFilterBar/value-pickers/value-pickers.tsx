@@ -11,6 +11,7 @@ import {
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
 import { getDatePickerType } from "../dates";
+import { replaceStageFilters } from "../trees-to-query";
 
 import { DateValuePicker } from "./DateValuePicker";
 import { FieldValuesList } from "./FieldValuesList";
@@ -81,7 +82,11 @@ export const renderValuePicker = (
         <Box miw="20rem">
           <FieldValuesList
             {...props}
-            sourceQuery={query}
+            sourceQuery={
+              props.otherFilters
+                ? replaceStageFilters(query, stageIndex, props.otherFilters)
+                : query
+            }
             stageIndex={stageIndex}
             fieldId={fieldId}
             canListValues={canListValues}

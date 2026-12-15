@@ -6,10 +6,12 @@ import {
   type ValuePickerInfo,
   findDraftAt,
   getEditedPill,
+  readTokens,
   returnToOperator,
   updateDraftValues,
 } from "../../editor";
-import type { FilterBarAdapter, KeyHandler } from "../../types";
+import { emptyTree, removeFilter, tokensToTrees } from "../../model";
+import type { FilterBarAdapter, FilterTree, KeyHandler } from "../../types";
 import type { ValuePickerView } from "../FilterPopover/types";
 
 export const useValuePicker = <F>(
@@ -24,9 +26,17 @@ export const useValuePicker = <F>(
     [],
   );
 
-  const getEditedFilter = (editor: Editor): F | undefined => {
+  const getOtherFilters = (
+    editor: Editor,
+    treeIndex: number,
+  ): FilterTree<F> | undefined => {
     const draft = findDraftAt(editor.state.selection.$from);
-    return draft ? getEditedPill<F>(draft.node)?.filter : undefined;
+    const editedPill = draft ? getEditedPill<F>(draft.node) : null;
+    const result = tokensToTrees(readTokens<F>(editor));
+    const tree = result.type === "ok" ? result.trees.at(treeIndex) : undefined;
+    return editedPill && tree
+      ? (removeFilter(tree, editedPill.filter) ?? emptyTree())
+      : undefined;
   };
 
   const render = (editor: Editor): ValuePickerView | null => {
@@ -36,7 +46,7 @@ export const useValuePicker = <F>(
     const ownsFocus = info.parts.operator.valueKind === "picker";
     const content = adapter.tree(info.targetTree).renderValuePicker?.({
       parts: info.parts,
-      filter: getEditedFilter(editor),
+      otherFilters: getOtherFilters(editor, info.targetTree),
       query: info.query,
       inputIndex: info.inputIndex,
       keys: popoverKeyHandlerRef,

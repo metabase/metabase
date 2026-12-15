@@ -517,29 +517,88 @@ describe("QueryFilterBar", () => {
         expect(screen.getAllByText("0")).toHaveLength(2);
       });
 
+      const createStringClause = (
+        query: Lib.Query,
+        columnName: string,
+        value: string,
+      ) =>
+        Lib.stringFilterClause({
+          operator: "=",
+          column: findStringColumn(query, "PRODUCTS", columnName),
+          values: [value],
+          options: {},
+        });
+
+      const getStatsRequest = async () => {
+        await waitFor(() =>
+          expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1),
+        );
+        const statsCall = fetchMock.callHistory.lastCall(STATS_PATH);
+        const statsQuery: unknown = await statsCall?.request?.json();
+        return JSON.stringify(statsQuery);
+      };
+
       it("leaves the edited filter out of its stats", async () => {
+        setupStats();
+        const emptyQuery = createAutoRunQuery();
+        const vendorQuery = Lib.filter(
+          emptyQuery,
+          0,
+          createStringClause(emptyQuery, "VENDOR", "Acme"),
+        );
+        const query = Lib.filter(
+          vendorQuery,
+          0,
+          createStringClause(emptyQuery, "CATEGORY", "Gadget"),
+        );
+        await setup({ query });
+
+        await editPill(1);
+
+        const statsRequest = await getStatsRequest();
+        expect(statsRequest).toContain("Acme");
+        expect(statsRequest).not.toContain("Gadget");
+      });
+
+      it("leaves the whole OR of the edited filter out of its stats", async () => {
+        setupStats();
+        const emptyQuery = createAutoRunQuery();
+        const vendorQuery = Lib.filter(
+          emptyQuery,
+          0,
+          createStringClause(emptyQuery, "VENDOR", "Acme"),
+        );
+        const query = Lib.filter(
+          vendorQuery,
+          0,
+          Lib.expressionClause("or", [
+            createStringClause(emptyQuery, "CATEGORY", "Gadget"),
+            createStringClause(emptyQuery, "CATEGORY", "Widget"),
+          ]),
+        );
+        await setup({ query });
+
+        await editPill(1);
+
+        const statsRequest = await getStatsRequest();
+        expect(statsRequest).toContain("Acme");
+        expect(statsRequest).not.toContain("Gadget");
+        expect(statsRequest).not.toContain("Widget");
+      });
+
+      it("keeps the filters in the stats of a new filter", async () => {
         setupStats();
         const emptyQuery = createAutoRunQuery();
         const query = Lib.filter(
           emptyQuery,
           0,
-          Lib.stringFilterClause({
-            operator: "=",
-            column: findStringColumn(emptyQuery, "PRODUCTS", "CATEGORY"),
-            values: ["Gadget"],
-            options: {},
-          }),
+          createStringClause(emptyQuery, "VENDOR", "Acme"),
         );
         await setup({ query });
 
-        await editPill(0);
-        await waitFor(() =>
-          expect(fetchMock.callHistory.calls(STATS_PATH)).toHaveLength(1),
-        );
+        await goToValues("category", "Is");
 
-        const statsCall = fetchMock.callHistory.lastCall(STATS_PATH);
-        const statsQuery: unknown = await statsCall?.request?.json();
-        expect(JSON.stringify(statsQuery)).not.toContain("Gadget");
+        expect(await getStatsRequest()).toContain("Acme");
       });
 
       it("lets a value be picked before the stats arrive", async () => {

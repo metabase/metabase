@@ -7,20 +7,11 @@ import {
   createSummarizedQuery,
   findStringColumn,
 } from "../../FilterPicker/test-utils";
-import { toFilterClause } from "../query-to-trees";
 
 import { getValueCountsQuery, parseValueCounts } from "./utils";
 
 const findCategoryColumn = (query: Lib.Query) =>
   findStringColumn(query, "PRODUCTS", "CATEGORY");
-
-const createCategoryClause = (query: Lib.Query, value: string) =>
-  Lib.stringFilterClause({
-    operator: "=",
-    column: findCategoryColumn(query),
-    values: [value],
-    options: {},
-  });
 
 const getDisplayNames = (query: Lib.Query, clauses: Lib.Clause[]) =>
   clauses.map((clause) => Lib.displayInfo(query, 0, clause).displayName);
@@ -45,42 +36,11 @@ describe("getValueCountsQuery", () => {
     expect(getBreakoutColumnNames(countsQuery)).toEqual(["CATEGORY"]);
   });
 
-  it("drops the edited filter and keeps the other filters", () => {
-    const { query: numberQuery } = createQueryWithNumberFilter();
-    const query = Lib.filter(
-      numberQuery,
-      0,
-      createCategoryClause(numberQuery, "Gadget"),
-    );
-    const [numberFilter, categoryFilter] = Lib.filters(query, 0);
+  it("keeps the filters", () => {
+    const { query } = createQueryWithNumberFilter();
 
     const countsQuery = checkNotNull(
-      getValueCountsQuery(query, 0, findCategoryColumn(query), categoryFilter),
-    );
-
-    expect(getDisplayNames(countsQuery, Lib.filters(countsQuery, 0))).toEqual(
-      getDisplayNames(query, [numberFilter]),
-    );
-  });
-
-  it("drops nothing when the edited filter is a part of an OR", () => {
-    const emptyQuery = createQuery();
-    const query = Lib.filter(
-      emptyQuery,
-      0,
-      Lib.expressionClause("or", [
-        createCategoryClause(emptyQuery, "Gadget"),
-        createCategoryClause(emptyQuery, "Widget"),
-      ]),
-    );
-
-    const countsQuery = checkNotNull(
-      getValueCountsQuery(
-        query,
-        0,
-        findCategoryColumn(query),
-        toFilterClause(query, 0, createCategoryClause(query, "Gadget")),
-      ),
+      getValueCountsQuery(query, 0, findCategoryColumn(query)),
     );
 
     expect(getDisplayNames(countsQuery, Lib.filters(countsQuery, 0))).toEqual(

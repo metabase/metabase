@@ -122,8 +122,7 @@ const useFieldValues = ({
 };
 
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, filter, sourceQuery, stageIndex, onChange } =
-    props;
+  const { parts, query, keys, sourceQuery, stageIndex, onChange } = props;
   const {
     values,
     isLoading,
@@ -137,7 +136,6 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     query: sourceQuery,
     stageIndex,
     column: canSelectAll && Lib.isColumnMetadata(column) ? column : null,
-    editedFilter: filter,
   });
 
   if (isLoading) {

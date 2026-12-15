@@ -97,7 +97,7 @@ export type KeyHandler = (event: KeyboardEvent) => boolean;
 
 export type ValuePickerProps<F> = {
   parts: FilterParts;
-  filter?: F;
+  otherFilters?: FilterTree<F>;
   query: string;
   inputIndex: number;
   keys: Ref<KeyHandler>;
