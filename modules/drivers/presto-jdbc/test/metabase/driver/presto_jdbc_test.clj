@@ -27,7 +27,7 @@
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
    (java.io File)
    (java.net InetSocketAddress)
-   (java.sql DriverManager SQLException SQLTimeoutException)
+   (java.sql DriverManager SQLException)
    (java.util Properties)))
 
 (set! *warn-on-reflection* true)
@@ -46,14 +46,6 @@
                                                           "test_data_checkins"
                                                           "test_data_users"}
                                                         :name)) %)))))))
-
-(deftest ^:parallel query-canceled-test
-  (testing "Presto time-limit errors count as cancellations"
-    (is (true? (driver/query-canceled? :presto-jdbc (SQLException. "Time limit exceeded" nil 131075)))))
-  (testing "JDBC timeout exceptions count as cancellations"
-    (is (true? (driver/query-canceled? :presto-jdbc (SQLTimeoutException.)))))
-  (testing "Access errors do not count as cancellations"
-    (is (false? (driver/query-canceled? :presto-jdbc (SQLException. "Access denied" nil 4))))))
 
 (deftest ^:parallel describe-table-test
   (mt/test-driver :presto-jdbc
@@ -499,8 +491,7 @@
          (is (.next rs))
          (let [failure (try (.next rs) (catch SQLException e e))]
            (is (nil? (.getSQLState ^SQLException failure)))
-           (is (= 3 (.getErrorCode ^SQLException failure)))
-           (is (true? (driver/query-canceled? :presto-jdbc failure)))))
+           (is (= 3 (.getErrorCode ^SQLException failure)))))
        (mt/with-temp [:model/Database db {:engine :presto-jdbc
                                           :details {:host "127.0.0.1", :port port, :user "test", :ssl false}}]
          (mt/with-db db

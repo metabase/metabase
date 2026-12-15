@@ -12,7 +12,6 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
-   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
@@ -40,7 +39,6 @@
     ResultSet
     ResultSetMetaData
     SQLException
-    SQLTimeoutException
     Types)
    (java.time
     LocalDateTime
@@ -628,21 +626,6 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                      Sync                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
-
-(def ^:private user-canceled-error-code
-  "Presto's `USER_CANCELED` error code."
-  3)
-
-(def ^:private exceeded-time-limit-error-code
-  "Presto's `EXCEEDED_TIME_LIMIT` error code."
-  131075)
-
-(defmethod sql-jdbc/impl-query-canceled? :presto-jdbc
-  [_driver ^SQLException e]
-  ;; The Presto JDBC driver sets query_max_run_time from Statement.setQueryTimeout.
-  ;; When that limit expires, Presto reports a plain SQLException with EXCEEDED_TIME_LIMIT.
-  (or (instance? SQLTimeoutException e)
-      (contains? #{user-canceled-error-code exceeded-time-limit-error-code} (.getErrorCode e))))
 
 (defn- into-from-statement
   "Run `sql` as a plain statement and pour its rows through `xform` into `to`."
