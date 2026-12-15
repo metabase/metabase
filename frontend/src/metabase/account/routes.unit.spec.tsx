@@ -10,7 +10,7 @@ describe("account routes", () => {
     const store = getStore(mainReducers, {});
     const loaders = lazyLoaders(getAccountRoutes(store, Guard));
 
-    expect(loaders).toHaveLength(4);
+    expect(loaders).toHaveLength(5);
 
     for (const load of loaders) {
       expect((await load()).Component).toBeDefined();

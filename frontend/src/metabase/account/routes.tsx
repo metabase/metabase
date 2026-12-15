@@ -38,6 +38,13 @@ const loginHistoryApp = () =>
     Component: module.default,
   }));
 
+const connectedAppsPage = () =>
+  import(
+    /* webpackChunkName: "account" */ "./connected-apps/ConnectedAppsPage"
+  ).then(({ ConnectedAppsPage }) => ({
+    Component: ConnectedAppsPage,
+  }));
+
 export const getAccountRoutes = (
   _store: Store<State>,
   IsAuthenticated: RouteComponent,
@@ -49,6 +56,7 @@ export const getAccountRoutes = (
         <Route path="profile" lazy={userProfileApp} />
         <Route path="authentication" lazy={userPasswordApp} />
         <Route path="login-history" lazy={loginHistoryApp} />
+        <Route path="connected-apps" lazy={connectedAppsPage} />
         {/* Legacy path redirects */}
         <Route
           path="security"
