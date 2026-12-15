@@ -8,7 +8,9 @@
    [metabase.dashboards.models.dashboard-tab :as dashboard-tab]
    [metabase.events.test-util :as events.tu]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -72,6 +74,7 @@
 
 (deftest delete-dashboards-deletes-their-notifications-test
   (mt/with-temp-scheduler!
+   (task/init! ::task.notification/SendNotifications)
    (let [made (atom [])
         make (fn [collection-id] (let [m (make-dashboard! collection-id)] (swap! made conj m) m))]
     (try
