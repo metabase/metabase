@@ -2,8 +2,8 @@ import _ from "underscore";
 
 import type { RowValue } from "embedding-sdk-package/hooks/public/data-schema";
 import type {
+  AnyQueryDefinition,
   DynamicQueryArgument,
-  MetabaseQueryDefinition,
   MetabaseQueryRow,
 } from "embedding-sdk-package/hooks/public/use-metabase-query/types";
 import {
@@ -65,12 +65,12 @@ function createQueryMock<TDynamic>(
   };
 }
 
-export function mockDataAppQuery<TQuery extends MetabaseQueryDefinition>(
+export function mockDataAppQuery<TQuery extends AnyQueryDefinition>(
   query: TQuery,
   rows: readonly Partial<MetabaseQueryRow<TQuery>>[],
 ): DataAppQueryMock<undefined>;
 export function mockDataAppQuery<
-  TQuery extends MetabaseQueryDefinition,
+  TQuery extends AnyQueryDefinition,
   const TDynamic = undefined,
 >(
   query: TQuery,
@@ -78,7 +78,7 @@ export function mockDataAppQuery<
   rows: readonly Partial<MetabaseQueryRow<TQuery, TDynamic>>[],
 ): DataAppQueryMock<TDynamic>;
 export function mockDataAppQuery(
-  query: MetabaseQueryDefinition,
+  query: AnyQueryDefinition,
   ...args:
     | [readonly MockRow[]]
     | [DynamicQueryInput | undefined, readonly MockRow[]]
@@ -92,12 +92,12 @@ export function mockDataAppQuery(
   }));
 }
 
-export function mockDataAppQueryError<TQuery extends MetabaseQueryDefinition>(
+export function mockDataAppQueryError<TQuery extends AnyQueryDefinition>(
   query: TQuery,
   error?: DataAppMockError,
 ): DataAppQueryMock<undefined>;
 export function mockDataAppQueryError<
-  TQuery extends MetabaseQueryDefinition,
+  TQuery extends AnyQueryDefinition,
   const TDynamic = undefined,
 >(
   query: TQuery,
@@ -105,7 +105,7 @@ export function mockDataAppQueryError<
   error: DataAppMockError,
 ): DataAppQueryMock<TDynamic>;
 export function mockDataAppQueryError(
-  query: MetabaseQueryDefinition,
+  query: AnyQueryDefinition,
   ...args:
     | [DataAppMockError?]
     | [DynamicQueryInput | undefined, DataAppMockError]

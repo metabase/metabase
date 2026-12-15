@@ -12,14 +12,25 @@ import {
 
 import { mockDataAppAction, mockDataAppActionError } from "./data-app-actions";
 
+type RefundOrder = typeof REFUND_ORDER | typeof TABLE_REFUND_ORDER;
+
 type RefundButtonProps = {
-  parameters: ActionParametersFromDefinition<typeof REFUND_ORDER>;
+  action: RefundOrder;
+  parameters: ActionParametersFromDefinition<RefundOrder>;
 };
 
 type SetupOpts = {
-  parameters?: RefundButtonProps["parameters"];
   dataAppActions?: MetabaseTestOptions["dataAppActions"];
-};
+} & (
+  | {
+      action?: typeof REFUND_ORDER;
+      parameters?: ActionParametersFromDefinition<typeof REFUND_ORDER>;
+    }
+  | {
+      action: typeof TABLE_REFUND_ORDER;
+      parameters: ActionParametersFromDefinition<typeof TABLE_REFUND_ORDER>;
+    }
+);
 
 const REFUND_ORDER = defineAction({
   entityId: "refundOrderEntity",
@@ -30,8 +41,37 @@ const REFUND_ORDER = defineAction({
   },
 });
 
-function RefundButton({ parameters }: RefundButtonProps) {
-  const { execute, result, error } = useDataAppAction(REFUND_ORDER);
+// An app built for Metabase 65 or 66 defines an action by its table, whose
+// fields are its parameters.
+const TABLE_REFUND_ORDER = defineAction({
+  entityId: "refundOrderEntity",
+  kind: "row/update",
+  table: {
+    type: "table",
+    id: 1,
+    fields: {
+      id: {
+        type: "column",
+        fieldId: 100,
+        tableId: 1,
+        name: "ID",
+        slug: "id",
+        jsType: "number",
+      },
+      status: {
+        type: "column",
+        fieldId: 101,
+        tableId: 1,
+        name: "STATUS",
+        slug: "status",
+        jsType: "string",
+      },
+    },
+  },
+});
+
+function RefundButton({ action, parameters }: RefundButtonProps) {
+  const { execute, result, error } = useDataAppAction(action);
   const [thrownMessage, setThrownMessage] = useState("");
 
   function handleClick() {
@@ -52,12 +92,13 @@ function RefundButton({ parameters }: RefundButtonProps) {
 }
 
 async function setup({
+  action = REFUND_ORDER,
   parameters = { id: 1 },
   dataAppActions,
 }: SetupOpts = {}) {
   render(
     <MetabaseTestProvider dataAppActions={dataAppActions}>
-      <RefundButton parameters={parameters} />
+      <RefundButton action={action} parameters={parameters} />
     </MetabaseTestProvider>,
   );
 
@@ -128,6 +169,23 @@ describe("mockDataAppAction", () => {
 
     expect(await screen.findByText(/"id" is required/)).toBeInTheDocument();
     expect(refund.calls()).toHaveLength(0);
+  });
+
+  it("accepts the parameters of an older app's action defined by its table", async () => {
+    const refund = mockDataAppAction(TABLE_REFUND_ORDER, {
+      "rows-updated": 1,
+    });
+
+    await setup({
+      action: TABLE_REFUND_ORDER,
+      parameters: { id: 7, status: "refunded" },
+      dataAppActions: [refund],
+    });
+
+    expect(await screen.findByText("Refunded 1 order")).toBeInTheDocument();
+    expect(refund.calls()).toEqual([
+      { parameters: { id: 7, status: "refunded" } },
+    ]);
   });
 });
 

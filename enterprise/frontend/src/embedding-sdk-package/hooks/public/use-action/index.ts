@@ -15,5 +15,6 @@ export type {
   DefinedAction,
   ImplicitActionDefinition,
   ImplicitActionKind,
+  TableActionDefinition,
   UseActionResult,
 } from "./types";

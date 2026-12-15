@@ -24,47 +24,49 @@ function isValueOfType(
   return typeof value === jsType;
 }
 
+function getParameterDefinitions(
+  action: ActionDefinition,
+): Record<string, ActionParameterDefinition> {
+  if ("parameters" in action) {
+    return action.parameters;
+  }
+
+  // The action of an app built for Metabase 65 or 66 takes its table's fields,
+  // by `slug`, and the database decides which of them a row needs.
+  return Object.fromEntries(
+    Object.values(action.table.fields ?? {}).map(({ slug, jsType }) => [
+      slug,
+      { jsType },
+    ]),
+  );
+}
+
 export function getActionParametersError(
   action: ActionDefinition,
   parameters: ActionParameters,
 ): string | null {
+  const definitions = getParameterDefinitions(action);
   const unknownName = Object.keys(parameters).find(
-    (name) => !_.has(action.parameters, name),
+    (name) => !_.has(definitions, name),
   );
 
   if (unknownName !== undefined) {
     return `"${unknownName}" is not a parameter of the action`;
   }
 
-  const missingName = Object.keys(action.parameters).find((name) => {
+  for (const [name, { jsType, required }] of Object.entries(definitions)) {
     const value = parameters[name];
 
-    return (
-      action.parameters[name].required === true &&
-      (value === undefined || value === null)
-    );
-  });
-
-  if (missingName !== undefined) {
-    return `"${missingName}" is required`;
+    if (value === undefined || value === null) {
+      if (required === true) {
+        return `"${name}" is required`;
+      }
+    } else if (!isValueOfType(value, jsType)) {
+      return `"${name}" must be a ${jsType} value`;
+    }
   }
 
-  const mistyped = Object.entries(action.parameters).find(
-    ([name, { jsType }]) => {
-      const value = parameters[name];
-      const isEmptyValue = value === undefined || value === null;
-
-      return !isEmptyValue && !isValueOfType(value, jsType);
-    },
-  );
-
-  if (!mistyped) {
-    return null;
-  }
-
-  const [name, { jsType }] = mistyped;
-
-  return `"${name}" must be a ${jsType} value`;
+  return null;
 }
 
 export function isActionParameters<TAction extends ActionDefinition>(

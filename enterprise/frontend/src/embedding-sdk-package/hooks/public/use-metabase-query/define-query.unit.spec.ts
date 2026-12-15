@@ -15,9 +15,8 @@ describe("defineQuery", () => {
       entityId: "revenueQuestionEntity",
       source: { type: "table", id: 1 },
       limit: 10,
-    };
+    } as const;
 
-    // @ts-expect-error an app compiled for an older package still passes a table query
     expect(defineQuery(query)).toBe(query);
   });
 });

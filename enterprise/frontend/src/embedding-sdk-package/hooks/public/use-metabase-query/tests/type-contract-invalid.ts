@@ -31,13 +31,16 @@ defineQuery({ columns: ORDERS_COLUMNS });
 // @ts-expect-error query definitions list the columns of the question
 defineQuery({ entityId: "ordersQuestionEntity1" });
 
-// @ts-expect-error query definitions name a question, not a table
-defineQuery({ source: TEST_SCHEMA.tables.orders });
-
+// @ts-expect-error a definition's columns are keyed by name
 defineQuery({
   entityId: "ordersQuestionEntity1",
-  // @ts-expect-error a definition's columns are keyed by name
   columns: [ORDERS_COLUMNS.ID],
+});
+
+// @ts-expect-error an older app's table query groups only with an aggregation
+defineQuery({
+  source: TEST_SCHEMA.tables.orders,
+  breakouts: [TEST_SCHEMA.tables.orders.fields.status],
 });
 
 defineQuery({

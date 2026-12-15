@@ -1,12 +1,22 @@
 import type { QueryQuestionResult } from "embedding-sdk-bundle/lib/query-question";
 import type {
   FieldSchema,
+  MetricSchema,
   SchemaColumn,
   SchemaJavaScriptType,
+  TableFieldSchema,
+  TableSchema,
 } from "embedding-sdk-shared/lib/create-metabase-query/schema";
 import type { DatasetColumn, RowValues } from "metabase-types/api";
 
-export type { FieldSchema, SchemaColumn, SchemaJavaScriptType };
+export type {
+  FieldSchema,
+  MetricSchema,
+  SchemaColumn,
+  SchemaJavaScriptType,
+  TableFieldSchema,
+  TableSchema,
+};
 
 /**
  * A single value returned by Metabase query results or action responses.

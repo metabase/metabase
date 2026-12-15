@@ -11,6 +11,7 @@ export type DefinedOlderAppQuery = MetabaseQueryDefinition & DefinedQuery;
 export const defineOlderAppQuery = (
   query: TestStageWithSourceSpec,
 ): DefinedOlderAppQuery =>
-  // An app compiled against an older package passes `defineQuery` a table or
-  // card query, which the types no longer admit and the runtime still runs.
+  // The specs also save each query as a card, so they write it as a Lib test
+  // spec, which `defineQuery` does not type, and name a card by its numeric
+  // id. The runtime runs it as the query of an app built for Metabase 65 or 66.
   defineQuery(query as unknown as MetabaseQueryDefinition);

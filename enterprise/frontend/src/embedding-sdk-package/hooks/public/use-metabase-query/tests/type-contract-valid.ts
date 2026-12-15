@@ -10,6 +10,13 @@ import {
   useMetabaseQuery,
   useMetabaseQueryObject,
 } from "..";
+import type {
+  LegacyQuestionSource,
+  MetabaseBreakout,
+  MetabaseLocalFieldReference,
+  MetabaseOrderBy,
+  MetabaseQueryOptions,
+} from "../../../../data-app";
 import { defineAction, defineQuery } from "../../../../data-app";
 import { useAction, useDataAppAction } from "../../use-action";
 
@@ -213,3 +220,137 @@ for (const numBins of [10, 50, 100] as const) {
     binning: { strategy: "num-bins", numBins },
   });
 }
+
+// --------
+// Compile-time contracts for the source of a data app written for the
+// Metabase 65 and 66 packages. An upgraded package may deprecate these
+// definitions, but it must still type-check them.
+//
+// Enforced by the TypeScript compiler.
+// These fixtures never run.
+// --------
+
+// `metabase.schema.ts`, as the server generated it for those versions.
+const schema = {
+  tables: {
+    scoreboardActions: {
+      type: "table",
+      id: 215,
+      name: "Scoreboard Actions",
+      fields: {
+        createdAt: {
+          type: "column",
+          name: "created_at",
+          slug: "created_at",
+          jsType: "Date",
+          fieldId: 2167,
+          tableId: 215,
+        },
+        id: {
+          type: "column",
+          name: "id",
+          slug: "id",
+          jsType: "number",
+          fieldId: 2163,
+          tableId: 215,
+        },
+        score: {
+          type: "column",
+          name: "score",
+          slug: "score",
+          jsType: "number",
+          fieldId: 2165,
+          tableId: 215,
+        },
+        status: {
+          type: "column",
+          name: "status",
+          slug: "status",
+          jsType: "string",
+          fieldId: 2166,
+          tableId: 215,
+        },
+        teamName: {
+          type: "column",
+          name: "team_name",
+          slug: "team_name",
+          jsType: "string",
+          fieldId: 2164,
+          tableId: 215,
+        },
+      },
+    },
+  },
+} as const;
+
+const teams = schema.tables.scoreboardActions;
+
+const teamList = defineQuery({
+  entityId: "teamsAppTeamList00001",
+  source: teams,
+  fields: [teams.fields.teamName, teams.fields.score],
+  orderBys: [orderBy(teams.fields.teamName, "asc")],
+});
+
+const createdMonth = breakout(teams.fields.createdAt, {
+  unit: "month",
+  name: "created_month",
+});
+const totalScore = aggregations.sum(teams.fields.score, {
+  name: "total_score",
+});
+
+const activeScoreByMonth = defineQuery({
+  entityId: "teamsAppScoreByMonth1",
+  source: teams,
+  filters: [filter(teams.fields.status, "=", "active")],
+  aggregations: [totalScore],
+  breakouts: [createdMonth],
+  orderBys: [orderBy(createdMonth, "desc")],
+  limit: 12,
+});
+
+const orderCount = defineQuery({
+  source: { type: "card", entityId: "embeddedOrderCount001" },
+});
+
+const addTeam = defineAction({
+  entityId: "teamsAppAddTeam000001",
+  kind: "row/create",
+  table: schema.tables.scoreboardActions,
+});
+
+const _orderCountSource: LegacyQuestionSource = {
+  type: "card",
+  entityId: "embeddedOrderCount001",
+};
+const _teamNameField: MetabaseLocalFieldReference = teams.fields.teamName;
+const _byMonth: MetabaseBreakout = createdMonth;
+const _byTeamName: MetabaseOrderBy = orderBy(teams.fields.teamName, "asc");
+const _teamListOptions: MetabaseQueryOptions = {
+  source: teams,
+  fields: [teams.fields.teamName, teams.fields.score],
+};
+
+function OlderAppDefinitionsStillTypeCheck() {
+  const teamsResult = useMetabaseQuery(teamList);
+  const teamName: string | null | undefined =
+    teamsResult.data?.rows[0]?.team_name;
+  const score: number | null | undefined = teamsResult.data?.rows[0]?.score;
+
+  void [teamName, score];
+
+  const monthlyResult = useMetabaseQuery(activeScoreByMonth);
+  const monthlyTotal: number | null | undefined =
+    monthlyResult.data?.rows[0]?.total_score;
+
+  void monthlyTotal;
+
+  void useMetabaseQuery(orderCount).data?.rawRows?.[0]?.[0];
+
+  void useAction(addTeam).execute({ team_name: "Blue" });
+
+  return null;
+}
+
+void OlderAppDefinitionsStillTypeCheck;

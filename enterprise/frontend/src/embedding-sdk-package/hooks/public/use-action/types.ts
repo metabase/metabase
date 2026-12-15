@@ -5,7 +5,12 @@
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 
-import type { RowValue, SchemaJavaScriptType } from "../data-schema";
+import type {
+  RowValue,
+  SchemaJavaScriptType,
+  TableFieldSchema,
+  TableSchema,
+} from "../data-schema";
 
 /**
  * Flat public kind union. Maps onto the backend's namespaced `row/*`
@@ -146,13 +151,28 @@ export type ImplicitActionDefinition = {
 };
 
 /**
+ * An implicit action of an app built for Metabase 65 or 66, on a table of its
+ * `metabase.schema.ts`. Its parameters are the table's fields, by `slug`.
+ *
+ * @deprecated Use an `ImplicitActionDefinition`, which lists the action's
+ * `parameters`. `mb data-app generate-actions` generates these definitions from
+ * the app's action files.
+ * @category useAction
+ */
+export type TableActionDefinition = {
+  entityId: string;
+  kind: ImplicitActionKind;
+  table: TableSchema;
+};
+
+/**
  * What `defineAction` wraps. Its `parameters` drive
  * `ActionParametersFromDefinition`, and its `kind` drives
  * `ActionKindFromDefinition`.
  *
  * @category useAction
  */
-export type ActionDefinition = ImplicitActionDefinition;
+export type ActionDefinition = ImplicitActionDefinition | TableActionDefinition;
 
 /** TS value type for a single action parameter, derived from its `jsType`. */
 type ActionParamValue<TParam extends ActionParameterDefinition> =
@@ -175,7 +195,9 @@ type RequiredParameterNames<TParameters> = {
 /**
  * The parameters of an action definition, which type the hook's `execute`:
  * each typed by its `jsType`, and optional unless it is `required`. A required
- * parameter takes a value, not `null`, which the database would refuse.
+ * parameter takes a value, not `null`, which the database would refuse. The
+ * action of an app built for Metabase 65 or 66 takes its table's fields, by
+ * `slug`, each optional, since the database decides what a row needs.
  *
  * @category useAction
  * @notExported ActionParamValue
@@ -197,7 +219,17 @@ export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
         RequiredParameterNames<TParameters>
       >]?: ActionParamValue<TParameters[TName]>;
     }
-  : Record<string, unknown>;
+  : TDefinition extends {
+        table: {
+          fields: infer TFields extends Record<string, TableFieldSchema>;
+        };
+      }
+    ? {
+        [TKey in keyof TFields as TFields[TKey]["slug"]]?: ActionParamValue<
+          TFields[TKey]
+        >;
+      }
+    : Record<string, unknown>;
 
 /**
  * Maps an action definition to the flat `ActionKind` union: `row/create`
