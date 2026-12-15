@@ -7,7 +7,6 @@ import { isAbortError } from "metabase/api/client";
 import { getErrorMessage } from "metabase/api/utils";
 import { useGenerateCustomExpressionMutation } from "metabase/metabot/api";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
-import { getMetabotEntityId } from "metabase/metabot/state";
 import { useSetting } from "metabase/settings";
 import * as Lib from "metabase-lib";
 
@@ -84,10 +83,7 @@ export function useSummaryFormulaGenerator({
       return result;
     }
     const startTime = Date.now();
-    const request = generateCustomExpression({
-      ...result.request,
-      metabot_id: getMetabotEntityId(),
-    });
+    const request = generateCustomExpression(result.request);
     pendingRequests.current.add(request);
     setIsGenerating(true);
     const { data, error } = await request;

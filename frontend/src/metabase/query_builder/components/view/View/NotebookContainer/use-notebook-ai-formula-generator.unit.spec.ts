@@ -7,7 +7,6 @@ import {
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderHookWithProviders, waitFor } from "__support__/ui";
-import { FIXED_METABOT_ENTITY_IDS } from "metabase/metabot/constants";
 import type {
   AiFormulaRequest,
   AiFormulaResult,
@@ -69,7 +68,7 @@ function getRequestBody(): unknown {
 }
 
 describe("useNotebookAiFormulaGenerator", () => {
-  it("generates a formula and its name with the request and the Metabot id", async () => {
+  it("generates a formula and its name from the request", async () => {
     const { result, generate } = await setup({
       response: { expression: "[Subtotal] + [Tax]", name: "Total" },
     });
@@ -82,10 +81,7 @@ describe("useNotebookAiFormulaGenerator", () => {
       expression: "[Subtotal] + [Tax]",
       name: "Total",
     });
-    expect(getRequestBody()).toEqual({
-      ...REQUEST,
-      metabot_id: FIXED_METABOT_ENTITY_IDS.DEFAULT,
-    });
+    expect(getRequestBody()).toEqual(REQUEST);
   });
 
   it("returns the error message of a failed request", async () => {
