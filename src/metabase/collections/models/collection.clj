@@ -1015,6 +1015,13 @@
   [collection]
   (first (maybe-localize-tenant-collection-names [collection])))
 
+(defn localize-collection-names
+  "`collections` with the names the current user sees for Personal and tenant Collections."
+  [collections]
+  (-> collections
+      personal-collections-with-ui-details
+      maybe-localize-tenant-collection-names))
+
 (def ^:private CollectionWithLocationAndPersonalOwnerID
   "Schema for a Collection instance that has a valid `:location`, and a `:personal_owner_id` key *present* (but not
   necessarily non-nil)."
@@ -1284,13 +1291,15 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- effective-ancestors*
-  "The effective ancestors at `effective-location`: `root` when the current user can read it, then the readable
-  Collections of `collection-id->collection` on that location, each keeping its `:can_write`."
-  [effective-location root collection-id->collection]
+  "The effective ancestors at `effective-location`: `root` when the current user can read it, then the Collections of
+  `readable-id->collection` on that location, each keeping its `:can_write`."
+  [effective-location root readable-id->collection]
   (->> (location-path->ids effective-location)
-       (keep collection-id->collection)
-       (filter mi/can-read?)
-       (map #(t2/instance :model/Collection (select-keys % [:name :id :personal_owner_id :type :can_write])))
+       (keep readable-id->collection)
+       (map maybe-mark-collection-as-library-root)
+       (map #(t2/instance :model/Collection
+                          (select-keys % [:name :id :personal_owner_id :type :can_write
+                                          :authority_level :is_remote_synced :is_library_root])))
        (concat (when (mi/can-read? root)
                  [root]))
        doall))
@@ -1317,9 +1326,12 @@
   (let [rows                      (filterv #(and (some? %) (not (collection.root/is-root-collection? %))) collections)
         row->location             (zipmap rows (map :effective_location (t2/hydrate rows :effective_location)))
         all-ids                   (mapcat location-path->ids (vals row->location))
-        collection-id->collection (if (seq all-ids)
-                                    (u/index-by :id (t2/hydrate (vals (collections.db/collections-by-ids all-ids))
-                                                                :can_read :can_write))
+        readable-id->collection   (if (seq all-ids)
+                                    (->> (t2/hydrate (vals (collections.db/collections-by-ids all-ids))
+                                                     :can_read :can_write)
+                                         (filter mi/can-read?)
+                                         localize-collection-names
+                                         (u/index-by :id))
                                     {})
         namespace->root           (into {}
                                         (map (fn [collection-namespace]
@@ -1331,7 +1343,7 @@
            (assoc collection
                   :effective_ancestors
                   (if-let [location (row->location collection)]
-                    (effective-ancestors* location (namespace->root (:namespace collection)) collection-id->collection)
+                    (effective-ancestors* location (namespace->root (:namespace collection)) readable-id->collection)
                     [])))
          collections)))
 
@@ -1637,10 +1649,17 @@
         (mi/can-write? (t2/hydrate new-parent :can_write))
         (can-write-collection-ids? (vec (collection-ids-for-moving collection new-parent))))))
 
+(defn- can-set-remote-synced?
+  "Whether the current user may set the `is_remote_synced` that `collection` has."
+  [collection]
+  (and (mi/superuser?) (remote-sync-writable? collection)))
+
 (defmethod mi/can-create? :model/Collection
-  [_model {:keys [parent_id location], collection-namespace :namespace}]
-  (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
-                                 {:root-namespace collection-namespace}))
+  [_model {:keys [parent_id location is_remote_synced], collection-namespace :namespace, :as collection}]
+  (and (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
+                                      {:root-namespace collection-namespace})
+       (or (not is_remote_synced)
+           (can-set-remote-synced? collection))))
 
 (def ^:private archivable-item-models
   "The models that follow the `archived` state of their Collection by `collection_id`, in the order their cascades run,
@@ -1678,6 +1697,9 @@
         (if-let [new-parent (move-target collection changes)]
           (can-move-to? collection new-parent)
           true)
+        (or (not (contains? changes :is_remote_synced))
+            (= (:is_remote_synced changes) (:is_remote_synced collection))
+            (can-set-remote-synced? (merge collection changes)))
         (archive-subtree-writable? collection changes)
         (archive-followers-updatable? collection changes))))
 

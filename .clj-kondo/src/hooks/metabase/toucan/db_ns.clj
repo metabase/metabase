@@ -293,3 +293,50 @@
              (not (re-find #"^metabase\.app-db\." (str ns))))
     (lint-foreign-model-write! (modules/config input) ns node))
   input)
+
+(defn- registered-query-fns
+  "The app-DB query functions: the ones [[lint-query-call]] is registered on in the Kondo config."
+  [config]
+  (into #{}
+        (keep (fn [[fn-symbol hook]]
+                (when (= hook 'hooks.metabase.toucan.db-ns/lint-query-call)
+                  fn-symbol)))
+        (get-in config [:hooks :analyze-call])))
+
+(defn- calls-query-fn?
+  "Whether `node` contains a call to one of `fn-symbols`, at any depth."
+  [fn-symbols node]
+  (or (contains? fn-symbols (hooks.common/node->qualified-symbol node))
+      (boolean (some #(calls-query-fn? fn-symbols %) (:children node)))))
+
+(defn lint-public-defn
+  "Register a `:metabase/db-public-fn-uses-mu-defn` finding for a public `defn` in a `<module>.db` namespace that
+  calls an app-DB query function. Those use `mu/defn`, so their arguments have schemas to check."
+  [{:keys [node ns filename config] :as input}]
+  (let [[head fn-name] (:children node)]
+    ;; `defn-` shares this hook, and macros linted as `defn` (`deftool`, `defjob`) are named differently.
+    (when (and ns
+               (= "defn" (name (:value head)))
+               (not (:private (meta (hooks/sexpr fn-name))))
+               (db-namespace? (modules/config input) ns)
+               (not (test-file? filename))
+               (calls-query-fn? (registered-query-fns config) node))
+      (hooks/reg-finding!
+       (assoc (meta fn-name)
+              :message "Public functions in a <module>.db namespace that query the app DB must use mu/defn"
+              :type :metabase/db-public-fn-uses-mu-defn)))))
+
+(defn lint-ns-instrumentation
+  "Register a `:metabase/db-ns-instrument-args` finding when a `<module>.db` namespace has no `:instrument/args`
+  metadata. With it, the namespace's `mu/defn`s check their arguments in prod as well as in dev and test."
+  [{:keys [node filename] :as input}]
+  (let [name-node (second (:children node))
+        ns-sym    (hooks/sexpr name-node)]
+    (when (and (symbol? ns-sym)
+               (db-namespace? (modules/config input) ns-sym)
+               (not (test-file? filename))
+               (not (true? (:instrument/args (meta ns-sym)))))
+      (hooks/reg-finding!
+       (assoc (meta name-node)
+              :message "A <module>.db namespace checks its arguments in prod: write (ns ^{:instrument/args true} ...)"
+              :type :metabase/db-ns-instrument-args)))))

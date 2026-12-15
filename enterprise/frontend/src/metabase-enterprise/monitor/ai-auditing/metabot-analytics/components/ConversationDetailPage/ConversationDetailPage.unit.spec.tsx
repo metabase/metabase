@@ -288,6 +288,49 @@ describe("ConversationDetailPage", () => {
     expect(screen.queryByText("12,345")).not.toBeInTheDocument();
   });
 
+  it("shows an info icon with the explanation on each stat card that has one", async () => {
+    setup({
+      conversation: {
+        ...createConversation([userMessage("u1", null, "hello")]),
+        duration_ms: 10500,
+      },
+    });
+
+    expect(await screen.findByText("Time worked")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "info icon" })).toHaveLength(3);
+
+    const explanations = [
+      "Sum of input tokens and output tokens, without cached tokens.",
+      "Cached input tokens. Not part of Tokens.",
+      "Time the server worked on the replies of this conversation.",
+    ];
+    for (const explanation of explanations) {
+      const button = screen.getByRole("button", { name: explanation });
+      await userEvent.hover(button);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(explanation);
+      await userEvent.unhover(button);
+      await waitFor(() =>
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
+      );
+    }
+  });
+
+  it("opens the explanation of a stat card on keyboard focus", async () => {
+    setup({
+      conversation: {
+        ...createConversation([userMessage("u1", null, "hello")]),
+        duration_ms: 10500,
+      },
+    });
+
+    const explanation =
+      "Time the server worked on the replies of this conversation.";
+    const button = await screen.findByRole("button", { name: explanation });
+    act(() => button.focus());
+    expect(button).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(explanation);
+  });
+
   it("marks the fork boundary and links to the original conversation", async () => {
     setupMetabotConversationEndpoint({
       ...createConversation([]),

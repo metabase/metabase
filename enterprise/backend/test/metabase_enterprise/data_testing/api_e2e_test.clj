@@ -65,7 +65,8 @@
                            :name         "End to end"}
                           created)))
                 (testing "GET returns what POST created"
-                  (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+                  (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                         (mt/user-http-request :crowberto :get 200 path))))
                 (testing "running a passing test"
                   (let [result (mt/user-http-request :crowberto :post 200 (str path "/run"))]
                     (is (= #{:status :expectations :tables} (set (keys result))))

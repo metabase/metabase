@@ -62,7 +62,7 @@
                 (testing "and a run of the suite reports the missing member, which fails the suite"
                   (is (=? {:status  "failed"
                            :members [{:status "missing" :test_entity_id missing-eid} {:test_entity_id (:entity_id t)}]}
-                          (mt/with-premium-features #{:transforms-testing :remote-sync}
+                          (data-testing.test-util/with-test-features #{:transforms-testing :remote-sync}
                             (mt/user-http-request :crowberto :post 200 (str "ee/test-suite/" (:id suite) "/run"))))))
                 (testing "a pull that swaps two members reorders them"
                   (let [pulled (remote-sync.tu/read-file! url "main" path)]
@@ -93,7 +93,7 @@
                          (remote-sync.tu/local-changes! url v1))))))))))
 
 (deftest read-only-suite-writes-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/TestSuite suite {:name "Nightly"}]
       (remote-sync.tu/with-remote-sync ["file:///nonexistent/remote-sync-test-suite" :read-only]
         (let [path (str "ee/test-suite/" (:id suite))]
@@ -161,7 +161,7 @@
                        (into #{} (map (juxt :status (comp first :key))) (remote-sync.tu/local-changes! url v2))))))))))))
 
 (deftest read-only-test-delete-keeps-the-member-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Collection unsynced {:name "Unsynced" :location "/"}
                    :model/Card       card     {:name "Unsynced card" :collection_id (:id unsynced)}
                    :model/CardTest   t        {:card_id (:id card) :name "Unsynced test"}
