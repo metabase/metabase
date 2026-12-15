@@ -223,11 +223,20 @@
   (cond-> yaml
     version (str/replace (re-pattern (str "(?m)^(- model: " model ")$")) (str "$1\n  schema_version: " version))))
 
+(defn- commit-unfetched!
+  "Commits `changes`, a map from path to content, on top of the tip of `main` of the repository of `url`, from a clone
+  of its own, so that this instance's clone has not fetched the commit."
+  [url changes]
+  (mt/with-temporary-setting-values [git-sync-url url git-sync-token "another-instance"]
+    (with-open [repo (remote-sync.tu/repository!)]
+      (protocol/commit! repo "main" (protocol/version repo "main") changes "Changed elsewhere"))))
+
 (deftest change-list-leaves-out-local-edit-of-held-test-test
-  (doseq [[description version expected-edits expected-push]
+  (doseq [[description version fetched-edits expected-push]
           [["a local edit of a data test whose file changed at the tip is listed, and a push stops on the remote change"
             nil [{:sync_status "update"}] {:status "conflict" :outcome {:kind "remote-changed"}}]
-           ["a local edit of a data test whose file became too new at the tip is not listed, and a push writes nothing"
+           [(str "a local edit of a data test whose file became too new at the fetched tip is not listed, and a push"
+                 " writes nothing")
             1 [] {:status "successful" :outcome {:kind "push-skipped"}}]]]
     (testing description
       (remote-sync.tu/with-repository [url]
@@ -239,16 +248,22 @@
               (push!)
               (let [path        (remote-sync.tu/entity-path! url "main" card-test)
                     local-edits #(filterv (comp #{"Local edit"} :name)
-                                          (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))]
-                (remote-sync.tu/commit! url "main" {path (-> (remote-sync.tu/read-file! url "main" path)
-                                                             (str/replace "name: Synced card test" "name: Remote edit")
-                                                             (with-schema-version "CardTest" version))})
+                                          (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))
+                    dirty?      #(:is_dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))]
+                (commit-unfetched! url {path (-> (remote-sync.tu/read-file! url "main" path)
+                                                 (str/replace "name: Synced card test" "name: Remote edit")
+                                                 (with-schema-version "CardTest" version))})
                 (data-testing.models.card-test/update-card-tests! [{:id (:id card-test) :name "Local edit"}])
-                (is (=? expected-edits (local-edits)))
-                (is (= {:is_dirty (boolean (seq expected-edits))}
-                       (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty")))
+                (testing "the change list compares with the tip as last fetched, and does not fetch"
+                  (is (=? [{:sync_status "update"}] (local-edits)))
+                  (is (true? (dirty?))))
+                (is (=? {:has_changes true}
+                        (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-remote-changes")))
+                (testing "after a fetch"
+                  (is (=? fetched-edits (local-edits)))
+                  (is (= (boolean (seq fetched-edits)) (dirty?))))
                 (is (=? expected-push (push!)))
-                (is (=? expected-edits (local-edits)))))))))))
+                (is (=? fetched-edits (local-edits)))))))))))
 
 (deftest only-pull-and-push-log-skipped-files-test
   (remote-sync.tu/with-repository [url]
