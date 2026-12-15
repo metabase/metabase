@@ -32,7 +32,7 @@ Before you let more people open an app, check which data the app reads and write
 
 ![Data app Overview tab](https://cdn.metabase.com/docs/a698b9e39c99befc900c6eacff7d8d5dd7e5b28649162fc99a01ecb2e9da5997/data-apps-overview-tab.png)
 
-These tabs don't show everything that the app can read. The app can also query any table that the person who opens it can access, and the metrics in your semantic layer. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
+The app reads Metabase data only through the questions on the **Questions** tab, and writes only through the actions on the **Actions** tab. To see which tables and metrics those questions use, check the questions' dependencies. See [what a data app can read and write](./build.md#what-a-data-app-can-read-and-write).
 
 To see what a question or action depends on, open the question or action, and go to its **Dependencies** tab. To see the whole app, look up the app in the [dependency graph](../data-modeling/tools/graph.md).
 
@@ -60,6 +60,8 @@ On the app's **Permissions** tab:
 
 Admins can always open live apps, so you can't add the **Administrators** group. If an app has no groups, only admins can open it.
 
+Group access is for the whole app. Everyone who can open an app can open each of its pages. To show different data to different people, use [data permissions](../permissions/data.md) and [row and column security](../permissions/row-and-column-security.md) (which also stops the app's actions on that database): the app shows each person only the data that they can see, on every page. An app that hides a page from some people in its own code doesn't stop them from reaching the page's data.
+
 If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy), you can also add [tenant groups](../embedding/tenants.md#create-tenant-groups), including **All tenant users**. [Tenant users](../embedding/tenants.md#user-types) can open an app only if you add one of their tenant groups to it. Adding an [internal group](../embedding/tenants.md#group-types), like **All internal users**, doesn't give tenant users access.
 
 People find the apps that they can open in the **Data apps** section of Metabase's main left sidebar (not the sidebar in Data Studio). Clicking an app opens it in a new tab. The section leaves out drafts and [outdated apps](./build.md#fix-an-app-after-a-metabase-upgrade), even for admins. People who can't open any app don't see the section. Admins always see it, with a link to the **How to build a data app** guide.
@@ -67,6 +69,8 @@ People find the apps that they can open in the **Data apps** section of Metabase
 ### Check that groups can see the app's data
 
 Adding a group to an app lets people in that group open the app, and gives the group read access to the app's collection. Adding a group doesn't change their [data permissions](../permissions/data.md).
+
+To use an app, a group needs [Can view](../permissions/data.md#can-view-data-permission) access to the tables that the app's questions and actions use. The group doesn't need [Create queries](../permissions/data.md#create-queries-permissions) permission, or access to any collection besides the app's.
 
 Data permissions don't apply to data that the app gets from its external hosts, the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites). Anyone who can open the app can see that data. If the app has external hosts, the **Permissions** tab shows a note about them.
 
@@ -94,6 +98,15 @@ Data Studio doesn't have an option to delete apps. To delete an app, ask your ag
 Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git) into each Metabase that has the app.
 
 Deleting an app also deletes its collection (with its questions and actions), its bundle, and its group access. To take an app offline without deleting it, [make it a draft](#make-an-app-live-or-a-draft).
+
+## Keep track of many apps
+
+Each app is its own code to maintain. As your list of apps grows:
+
+- **Give each app an owner.** Each app's code is in its own directory in your repository, `data_apps/<slug>/`, so if your Git host has a code owners feature, like GitHub's `CODEOWNERS` file, you can use it to require the owner's review for changes to that directory.
+- **Use the app's description.** Say what the app is for and who owns it in `description` in the app's manifest, `data_apps/<slug>/data_app.yaml`.
+- **Watch usage.** [Data app analytics](../monitor/data-app-analytics.md) shows who runs each app's questions and actions, and what fails.
+- **Retire apps that nobody uses.** [Make the app a draft](#make-an-app-live-or-a-draft), or [delete the app](#delete-a-data-app).
 
 ## Isolate app code on a separate domain
 

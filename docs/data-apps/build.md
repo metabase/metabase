@@ -27,7 +27,7 @@ This page is the reference for data apps. To set up your tools and build your fi
 - A Git repository that your Metabases connect to with [Git integration](../data-modeling/semantic-layer/git-integration.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
 - A Metabase where your agent builds each app. See [Choose where to build apps](#choose-where-to-build-apps).
 - A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase that's set to **Read-write** while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
-- If your apps write data, a PostgreSQL or MySQL database with [data actions turned on](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database). Only these databases support actions. An app that only shows data can read from any database that Metabase connects to.
+- If your apps write data, a PostgreSQL or MySQL database with [data actions turned on](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database). Only these databases support actions. An app that only shows data can read from any database that Metabase connects to, including over a read-only connection, and one app can read tables from several databases.
 
 ## Choose where to build apps
 
@@ -56,11 +56,14 @@ If your app needs a table that isn't published, your agent stops and tells you w
 
 A data app runs with the permissions of the person who opens it. Their [data permissions](../permissions/data.md), including [row and column security](../permissions/row-and-column-security.md), apply to everything the app reads from Metabase. If row and column security applies to a person on any table in a database, that person can't run the app's actions on that database.
 
-An app can read:
+An app reads data only through the questions in its own collection. The app can run those questions as they are, or add to them, for example with a filter, but each query that the app runs has to start from one of its questions. The app can't query a table or a metric directly, and can't run any other question.
+
+The app's questions can use:
 
 - Tables, with their [segments](../data-modeling/semantic-layer/segments.md) and [measures](../data-modeling/semantic-layer/measures.md).
 - The metrics in your [semantic layer](../data-modeling/semantic-layer/library.md), but no other metrics.
-- The questions in the app's own collection, but no other questions.
+
+The [preview](#preview-the-app-on-your-computer) is different: it queries tables and metrics directly, because the app's collection doesn't exist yet.
 
 An app can write data only through the actions in its own collection.
 
@@ -193,7 +196,7 @@ allowed_hosts:
 
 Then [ship the change](#ship-the-app-to-your-development-metabase), and [move it to production](#move-the-app-to-production). Your agent can also change the list for you.
 
-The app can then get data from the site with `fetch`, but not with `XMLHttpRequest` or `WebSocket`, which the sandbox blocks. The app can also show the site's images. On your Metabase, but not in the preview, the app can embed the site's pages and submit forms to the site.
+The app can then get data from the site, and send data to it, with `fetch`, but not with `XMLHttpRequest` or `WebSocket`, which the sandbox blocks. `fetch` can use any HTTP method, so an app can write to a REST API, for example with a `POST` request. But the app can't hold an API key, so the API has to accept the request without one. See [Exclude any API keys from your app](#exclude-any-api-keys-from-your-app). The app can also show the site's images. On your Metabase, but not in the preview, the app can embed the site's pages and submit forms to the site.
 
 An origin can't have a path. An origin that starts with `*.`, like `https://*.example.com`, matches subdomains, but not the domain itself. A site's images on another host need their own entry.
 

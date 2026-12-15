@@ -115,6 +115,10 @@ Git integration doesn't copy group access between Metabases. After your producti
 
 When people sign in with SSO, Metabase assigns them to groups based on their SSO token. To give people access, include a group that you added to the data app in each person's token. See [Authentication](./authentication.md).
 
+### If you use row and column security, the data app can't change data
+
+The data app reads data with each person's permissions, including [row and column security](../permissions/row-and-column-security.md), so each person sees only their own rows, as in your embedded dashboards. But if row and column security applies to a person on any table in a database, that person can't run the data app's actions on that database. So with row and column security, a data app can show data, but can't add, edit, or delete rows in that database. See [What a data app can read and write](../data-apps/build.md#what-a-data-app-can-read-and-write).
+
 ### Give tenants access to a data app
 
 If you've turned on [tenants](./tenants.md), the **Add groups** list also includes your tenant groups. In the **Type** column on the **Permissions** tab, tenant groups have a globe icon, and internal groups have a people icon.
