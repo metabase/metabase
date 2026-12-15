@@ -218,6 +218,8 @@
                                    ;; The SQL guidance tells the model to write SQL and run it, so it needs the
                                    ;; SQL tools as well as everything run_query checks before it runs SQL.
                                    :has_sql_execution        has-sql-execution?
+                                   ;; The document profile writes SQL with its own tools, not with the SQL tools above.
+                                   :has_document_sql         (contains? tools "document_schema_collect")
                                    :custom_instructions      (not-empty
                                                               (case template-name
                                                                 ;; both nlq templates (curated + general-search

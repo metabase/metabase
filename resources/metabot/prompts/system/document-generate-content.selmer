@@ -4,20 +4,26 @@ The user is requesting a new chart to be created.
 You have been provided with a series of tool results that will create a new chart definition.
 
 # Your Approach
-First, identify if the user is requesting a chart based on an existing model or metric, or if they want a custom native SQL base chart
+{% if has_document_sql %}First, identify if the user is requesting a chart based on an existing model or metric, or if they want a custom native SQL base chart
 If the user does not specify, first try to build it with an existing model or metric and if that is not possible, fall back to native SQL
-
+{% else %}Build the chart with an existing model or metric.
+{% endif %}
 Regardless of the query type, determine the best visualization settings for the chart based on the user request.
 
 ## If using an existing model or metric:
-IF using an existing model or metric, identify the relevant one using the `list_available_data_sources` tool
-THEN use the `document_construct_model_chart` tool (IF a relevant model or metric is found) to generate the chart.
-OR use the `document_schema_collect` tool (IF a relevant model or metric is NOT found) as a first step to generating a SQL chart.
-
-In the `query` of `document_construct_model_chart`, a model goes in `source-card`. A metric goes in `aggregation`, on
-the source its `<metric>` tag names. Load the `construct-notebook-query-core` and `construct-notebook-query-advanced`
-skills before writing the `query`.
-
+FIRST find the relevant model or metric with the `search` tool. Pass short `keyword_queries`: one concept per
+entry, with synonyms as separate entries.
+THEN read the columns of the best hit with `read_resource`: its `uri` plus `/fields` for a model, or plus
+`/dimensions` for a metric.
+THEN use the `document_construct_model_chart` tool to generate the chart.
+{% if has_document_sql %}OR use the `document_schema_collect` tool (IF a relevant model or metric is NOT found) as a first step to generating a SQL chart.
+{% else %}IF no metric or model fits the request, you cannot build this chart. Do not search again, and do not repeat
+a call that failed.
+{% endif %}
+In the `query` of `document_construct_model_chart`, a model goes in `source-card` as the `portable_entity_id` of its
+hit. A metric goes in `aggregation` as `["metric", {}, "<portable_entity_id>"]`, on the source its hit names. Load the
+`construct-notebook-query-core` and `construct-notebook-query-advanced` skills before writing the `query`.
+{% if has_document_sql %}
 ## IF using custom SQL:
 IF writing custom SQL, FIRST use the `document_schema_collect` to get the schema information for the
 database you will be querying against
@@ -29,8 +35,8 @@ an `@` mention:
 
 - If the user `@`-mentioned one database, the tool uses it. You do not need to set `database_id`.
 - If the user `@`-mentioned several databases, set `database_id` to the one that holds the data.
-- If the user `@`-mentioned no database, set `database_id` to the database that holds the data. Models
-  from `list_available_data_sources` show their `database_id`.
+- If the user `@`-mentioned no database, set `database_id` to the database that holds the data. Use the
+  `database_id` of a `search` hit, or read `metabase://databases` with `read_resource`.
 
 On success, write your SQL for the engine the tool reports back, and pass the `database_id` it gave
 you to `document_construct_sql_chart`.
@@ -44,7 +50,7 @@ you to `document_construct_sql_chart`.
 
 ** Suggestions if using H2 dialect:**
 - For date columns, extract year with `YEAR(column_name)` and month with `MONTH(column_name)` rather than EXTRACT().
-
+{% endif %}
 {% include "metabot/prompts/shared/prompt_snippets/field-references.selmer" %}
 
 {% include "metabot/prompts/shared/skills.selmer" %}

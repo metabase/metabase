@@ -19,6 +19,27 @@ When using results:
 
 Examples: [Customer Metrics](metabase://metric/42), [Sales Dashboard](metabase://dashboard/158)")
 
+(defn document-search-result-instructions
+  "Instructions for the LLM on the search results of the document profile, where no user can answer a question.
+  `tool-names` is the set of tools of the turn. The SQL fallback is named only when it holds `document_schema_collect`."
+  [tool-names]
+  (str "Search results ranked by relevance (highest first). Only metrics and models were searched.\n"
+       "\n"
+       "When using results:\n"
+       "- Choose the result whose name and description fit the request best. Do not ask for a choice: no user can "
+       "answer in this flow.\n"
+       "- To see the columns of a result, pass its `uri` attribute to `read_resource`. Append `/fields` for a model, "
+       "or `/dimensions` for a metric. URIs always use the numeric `id`, never a `portable_entity_id`.\n"
+       "- Then call `document_construct_model_chart`. A model goes in `source-card` as its `portable_entity_id`. "
+       "A metric goes in an aggregation as `[\"metric\", {}, \"<portable_entity_id>\"]`, on the source that the "
+       "result names.\n"
+       "- No user reads the lines above that say to tell the user. "
+       (if (contains? tool-names "document_schema_collect")
+         (str "If no metric or model fits the request, build a SQL chart: call `document_schema_collect` with the "
+              "`database_id` of the database that holds the data, then `document_construct_sql_chart`.")
+         (str "If no metric or model fits the request, you cannot build this chart. Do not search again, and do not "
+              "repeat a call that failed."))))
+
 (def entity-metadata-instructions
   "Instructions for LLM when processing entity metadata (tables, models, metrics)."
   "The data above contains the metadata for the requested tables, models, and metrics.
@@ -64,12 +85,6 @@ The assistant needs to:
        "Present link to user using: [Chart](metabase://chart/" chart-id ")\n"
        "Replace 'Chart' with a meaningful description of what the chart shows.\n"
        not-saved-instruction))
-
-(def answer-sources-instructions
-  "Instructions for LLM when processing available answer sources (metrics and models)."
-  "These are the available metrics and models for answering questions.
-Use this information to understand what data sources are available.
-Reference items using: [name](metabase://type/id)")
 
 (defn query-created-instructions-for
   "Generate instructions for a newly created SQL query, embedding the query ID

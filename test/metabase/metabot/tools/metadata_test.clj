@@ -27,12 +27,6 @@
      (let [entries (metabot.tools/->entries (:tools (profiles/get-profile profile)) nil metabot profile)]
        ((get-in entries [tool-name :fn]) args)))))
 
-(deftest missing-metabot-is-recoverable-test
-  (is (= {:error {:class :recoverable :code ::metadata-tools/unknown-metabot}
-          :output (str "No Metabot was provided for this call."
-                       "\nAsk the user to reopen the document and try again.")}
-         (invoke-metadata :document-generate-content "list_available_data_sources" {}))))
-
 (deftest metadata-id-limit-is-recoverable-test
   (doseq [profile [:document-generate-content :slackbot]
           kind [:table_ids :model_ids :metric_ids]]
@@ -81,9 +75,9 @@
       (doseq [profile [:document-generate-content :slackbot]
               table-id [(mt/id :products) Integer/MAX_VALUE]]
         (is (= {:error {:class :recoverable :code :metabase.metabot.tools.recoverable.common/not-found}
+                ;; both profiles offer `search`, so the step that names it stays
                 :output (str "Table " table-id " was not found. It may not exist, or you may not have access to it."
-                             (when (= profile :slackbot)
-                               "\nCall `search` to find the entity you want and use an id from the results."))}
+                             "\nCall `search` to find the entity you want and use an id from the results.")}
                (invoke-metadata profile "get_field_values"
                                 {:data_source "table" :source_id table-id :field_id 1})))))))
 
@@ -162,15 +156,6 @@
                                          :model_ids (repeat 5 model-id) :metric_ids (repeat 5 metric-id)})]
             (is (nil? (:error result)))
             (is (= [5 5 5] (mapv #(count (get-in result [:structured-output %])) [:tables :models :metrics])))))))))
-
-(deftest available-data-sources-use-the-turns-metabot-test
-  (let [metabot {:id 42}]
-    (mt/with-dynamic-fn-redefs [entity-details/answer-sources
-                                (fn [options]
-                                  (is (= metabot (:metabot options)))
-                                  {:structured-output {:result-type :answer-sources :models [] :metrics []}})]
-      (is (=? {:output #(str/includes? % "<result>") :structured-output {:models [] :metrics []}}
-              (invoke-metadata :document-generate-content "list_available_data_sources" {} metabot))))))
 
 (deftest unknown-field-suggestions-respect-column-permissions-test
   (mt/as-admin
