@@ -15,61 +15,51 @@
       (fs/create-dirs (fs/parent file))
       (spit (str file) text))))
 
-(defn- tarball!
-  "Pack `docs`, a map of path to text, into a tarball laid out like `npm pack`'s, in `dir`, and return its path."
-  [dir docs]
-  (write-files! (fs/path dir "src" "package" "dist" "docs") docs)
-  (let [tarball (str (fs/path dir "cli.tgz"))]
-    (shell/sh* {:quiet? true} "tar" "-czf" tarball "-C" (str (fs/path dir "src")) "package")
-    tarball))
-
 (defn- fake-sh
-  "A [[mage.shell/sh*]] stand-in that runs each command in `checkout`, except `npm pack`, which copies `tarball` to
-  its destination, or exits 1 when `tarball` is nil. Records each command in `calls`."
-  [calls checkout tarball]
-  (fn [& command]
-    (swap! calls conj (vec command))
-    (if (= ["npm" "pack"] (take 2 command))
-      (if tarball
-        (do (fs/copy tarball (fs/path (last command) "cli.tgz"))
-            {:exit 0})
-        {:exit 1})
-      (apply shell/sh* {:dir checkout, :quiet? true} command))))
+  "A [[mage.shell/sh]] stand-in that runs each command, except `npm pack some-package`, which packs the `package`
+  folder in `source`, or throws when there is none."
+  [source]
+  (fn [opts & command]
+    (let [run (partial shell/sh (assoc opts :quiet? true))]
+      (if (= ["npm" "pack" "some-package"] (take 3 command))
+        (if (fs/exists? (fs/path source "package"))
+          (run "tar" "-czf" (str (fs/path (last command) "cli.tgz")) "-C" (str source) "package")
+          (throw (ex-info "npm pack failed" {})))
+        (apply run command)))))
 
 (defn- copy!
   "Run [[docs-cli/copy!]] on a checkout holding `existing` docs, with a package holding `package` docs, or with a
-  failing `npm pack` when `package` is nil. Returns the exit code, the commands run, and the files in the docs
-  folder afterward."
+  failing `npm pack` when `package` is nil. Returns the files in the docs folder afterward, and the message of the
+  `:error`, if any."
   [existing package]
   (fs/with-temp-dir [dir {}]
     (let [checkout (str (fs/path dir "checkout"))
-          calls    (atom [])
-          target   (fs/path checkout docs-cli/target-dir)]
+          target   (fs/path checkout docs-cli/target-dir)
+          source   (fs/path dir "source")]
       (write-files! target existing)
-      (let [sh   (fake-sh calls checkout (some->> package (tarball! (str dir))))
-            exit (binding [*out* (java.io.StringWriter.)]
-                   (docs-cli/copy! sh))]
-        {:exit  exit
-         :calls @calls
+      (write-files! (fs/path source "package" "dist" "docs") package)
+      (let [error (try
+                    (docs-cli/copy! (fake-sh source) checkout "some-package")
+                    nil
+                    (catch Exception e (ex-message e)))]
+        {:error error
          :files (into {}
                       (for [file (fs/glob target "**")
                             :when (fs/regular-file? file)]
                         [(str (fs/relativize target file)) (slurp (str file))]))}))))
 
 (deftest replaces-the-docs-test
-  (let [{:keys [exit calls files]} (copy! {"start.md" "old", "removed.md" "old"}
-                                          {"start.md" "new", "guides/output.md" "guide"})]
-    (is (= 0 exit))
-    (testing "the docs are the package's, and a page the package dropped is gone"
-      (is (= {"start.md" "new", "guides/output.md" "guide"} files)))
-    (testing "the latest release is the default package"
-      (is (= "@metabase/cli@latest" (get-in calls [0 2]))))))
+  (testing "the docs are the package's, and a page the package dropped is gone"
+    (is (= {:error nil
+            :files {"start.md" "new", "guides/output.md" "guide"}}
+           (copy! {"start.md" "old", "removed.md" "old"}
+                  {"start.md" "new", "guides/output.md" "guide"})))))
 
 (deftest package-without-reference-test
-  (testing "a package with no landing page fails the suite and leaves the docs as they are"
-    (let [{:keys [exit files]} (copy! {"start.md" "old"} {"index.md" "new"})]
-      (is (= 1 exit))
-      (is (= {"start.md" "old"} files)))))
+  (testing "a package with no landing page throws and leaves the docs as they are"
+    (is (= {:error "some-package has no package/dist/docs/start.md"
+            :files {"start.md" "old"}}
+           (copy! {"start.md" "old"} {"index.md" "new"})))))
 
 (deftest package-name-test
   (let [package-name #'docs-cli/package-name]
@@ -80,8 +70,7 @@
       (is (= "@metabase/cli@1.2.0" (package-name "@metabase/cli@1.2.0"))))))
 
 (deftest failed-download-test
-  (testing "a failed `npm pack` fails the suite and leaves the docs as they are"
-    (let [{:keys [exit calls files]} (copy! {"start.md" "old"} nil)]
-      (is (= 1 exit))
-      (is (= 1 (count calls)))
-      (is (= {"start.md" "old"} files)))))
+  (testing "a failed `npm pack` throws and leaves the docs as they are"
+    (is (= {:error "npm pack failed"
+            :files {"start.md" "old"}}
+           (copy! {"start.md" "old"} nil)))))

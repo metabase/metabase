@@ -542,8 +542,10 @@
               ["./bin/mage docs-generate usage-analytics" "Usage analytics reference"]
               ["./bin/mage docs-generate embedding-sdk" "Embedding SDK reference (builds the SDK package first)"]
               ["./bin/mage docs-generate embedding-eajs" "Modular embedding (EAJS) reference"]
-              ["./bin/mage docs-generate cli" "Metabase CLI reference, from the latest @metabase/cli on npm. Set CLI_DOCS_PACKAGE to copy another version or a local tarball"]]
-   :options [["-d" "--dir DIR" "Absolute path of the Metabase checkout to generate the docs in. Defaults to this checkout."]]
+              ["./bin/mage docs-generate cli" "Metabase CLI reference, from the latest @metabase/cli on npm. Set CLI_DOCS_PACKAGE to copy another version or a local tarball"]
+              ["./bin/mage docs-generate --skip cli" "Regenerate every generated doc except the CLI reference"]]
+   :options [["-d" "--dir DIR" "Absolute path of the Metabase checkout to generate the docs in. Defaults to this checkout."]
+             ["-s" "--skip SUITE" "Leave this suite out. Can be repeated." :multi true :default [] :update-fn conj]]
    :arg-schema [:or
                 [:tuple]
                 [:tuple [:enum {:name "suite"}

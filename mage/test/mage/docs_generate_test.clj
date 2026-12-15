@@ -2,19 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [mage.docs-cli :as docs-cli]
    [mage.docs-generate :as docs-generate]
    [mage.shell :as shell]))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private backend-command ["clojure" "-M:ee:drivers:doc" "all-documentation"])
-
-;; The cli suite is a function. Here it runs this one command through `sh`, so it is recorded like the others.
-(def ^:private cli-command ["copy-cli-docs"])
-
-(defn- stub-cli [sh]
-  (:exit (apply sh cli-command)))
 
 (defn- fake-sh
   "A [[mage.shell/sh*]] stand-in.
@@ -34,17 +27,14 @@
   [exits suite-names]
   (let [calls  (atom [])
         out    (java.io.StringWriter.)
-        failed (with-redefs [docs-cli/copy! stub-cli]
-                 (binding [*out* out]
-                   (docs-generate/run-suites! (fake-sh calls exits) suite-names)))]
+        failed (binding [*out* out]
+                 (docs-generate/run-suites! (fake-sh calls exits) suite-names))]
     {:failed failed, :calls @calls, :out (str out)}))
 
 (deftest every-suite-runs-test
   (let [{:keys [failed calls out]} (run-suites! {} docs-generate/suite-names)]
     (testing "every suite runs once, in order"
-      (is (= (replace {#'docs-cli/copy! cli-command}
-                      (map @#'docs-generate/suite->command docs-generate/suite-names))
-             calls)))
+      (is (= (map @#'docs-generate/suite->command docs-generate/suite-names) calls)))
     (testing "each suite reports that it finished"
       (doseq [suite docs-generate/suite-names]
         (is (str/includes? out (str "Generated " suite " docs")))))
@@ -82,8 +72,18 @@
       (is (= [backend-command] @calls))))
   (testing "with `:dir`, runs every suite in that checkout"
     (let [calls (atom [])]
-      (with-redefs [shell/sh*      (fake-sh calls {})
-                    docs-cli/copy! stub-cli]
+      (with-redefs [shell/sh* (fake-sh calls {})]
         (with-out-str (docs-generate/run! nil {:dir "/tmp/release-checkout"})))
       (is (= (repeat (count docs-generate/suite-names) {:dir "/tmp/release-checkout"})
              (map first @calls))))))
+
+(deftest suites-to-run-test
+  (let [suites-to-run #'docs-generate/suites-to-run]
+    (testing "without `skip`, the named suite, or every suite"
+      (is (= ["backend"] (suites-to-run "backend" [])))
+      (is (= docs-generate/suite-names (suites-to-run nil []))))
+    (testing "skipped suites are left out, and the rest keep their order"
+      (is (= (remove #{"cli"} docs-generate/suite-names) (suites-to-run nil ["cli"]))))
+    (testing "an unknown suite throws"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown suite to skip: clii"
+                            (suites-to-run nil ["clii"]))))))

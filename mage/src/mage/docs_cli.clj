@@ -3,6 +3,7 @@
   The metabase-cli repo generates the pages, and each CLI release ships them in its package's `dist/docs/`."
   (:require
    [babashka.fs :as fs]
+   [mage.shell :as shell]
    [mage.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -28,44 +29,22 @@
   [value]
   (or (not-empty value) default-package))
 
-(defn- run-each!
-  "Run each command with `sh` until one fails, and return the exit code of the last one run."
-  [sh commands]
-  (reduce (fn [_ command]
-            (let [exit (:exit (apply sh command))]
-              (if (zero? exit) 0 (reduced exit))))
-          0
-          commands))
-
-(defn- unpack!
-  "Download `package` into `tmp` and unpack it there. Returns the exit code."
-  [sh package tmp]
-  (let [exit (:exit (sh "npm" "pack" package "--silent" "--pack-destination" tmp))
-        tarball (first (fs/glob tmp "*.tgz"))]
-    (cond
-      (pos? exit) exit
-      (nil? tarball) (do (println "npm pack wrote no tarball for" package) 1)
-      :else (:exit (sh "tar" "-xzf" (str tarball) "-C" tmp)))))
-
 (defn copy!
-  "Replace the docs in [[target-dir]] with the reference in the CLI's npm package, and return the exit code.
-  `sh`, a [[mage.shell/sh*]]-compatible function, runs each command in the checkout to change.
-  A package with no reference fails and leaves the docs as they are."
-  [sh]
-  (fs/with-temp-dir [tmp-path {}]
-    (let [package (package-name (u/env package-env-var (constantly nil)))
-          tmp     (str tmp-path)
-          docs    (str (fs/path tmp package-docs-dir))
-          exit    (unpack! sh package tmp)]
-      (cond
-        (pos? exit)
-        exit
+  "Replace the docs in [[target-dir]], in the checkout at `dir`, with the reference in the npm package `package`.
+  `sh`, a [[mage.shell/sh]]-compatible function, runs each command.
+  Throws, and leaves the docs as they are, when the download fails or the package has no reference."
+  [sh dir package]
+  (fs/with-temp-dir [tmp {}]
+    (let [docs   (fs/path tmp package-docs-dir)
+          target (fs/path dir target-dir)]
+      (sh {:dir dir} "npm" "pack" package "--silent" "--pack-destination" (str tmp))
+      (sh {:dir dir} "tar" "-xzf" (str (first (fs/glob tmp "*.tgz"))) "-C" (str tmp))
+      (when-not (fs/exists? (fs/path docs landing-page))
+        (throw (ex-info (str package " has no " package-docs-dir "/" landing-page) {:package package})))
+      (fs/delete-tree target)
+      (fs/copy-tree docs target))))
 
-        (not (fs/exists? (fs/path docs landing-page)))
-        (do (println "Error:" package "has no" (str package-docs-dir "/" landing-page) "-- leaving" target-dir "as it is")
-            1)
-
-        :else
-        (run-each! sh [["rm" "-rf" target-dir]
-                       ["mkdir" "-p" (str (fs/parent target-dir))]
-                       ["cp" "-R" docs target-dir]])))))
+(defn -main
+  "Copy the reference into the checkout in the current directory."
+  []
+  (copy! shell/sh (str (fs/cwd)) (package-name (u/env package-env-var (constantly nil)))))
