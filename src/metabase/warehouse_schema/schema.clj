@@ -289,6 +289,7 @@
     [:collection              {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
     [:can_query               {:optional true} [:maybe :boolean]]
     [:can_write               {:optional true} [:maybe :boolean]]
+    [:default_segment_id      {:optional true} [:maybe ::lib.schema.id/segment]]
     [:owner                   {:optional true} [:maybe [:map {:closed true}
                                                         [:id          {:optional true} ::lib.schema.id/user]
                                                         [:email       {:optional true} :string]
