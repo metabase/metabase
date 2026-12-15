@@ -6,14 +6,17 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
 import {
+  useCreateCardMutation,
   useGetCardQuery,
   useListMeasuresQuery,
   useUpdateCardMutation,
 } from "metabase/api";
+import { getErrorMessage } from "metabase/api/utils/errors";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
@@ -65,13 +68,31 @@ import {
   Textarea,
 } from "metabase/ui";
 import type * as LibMetric from "metabase-lib/metric";
-import type { Card as CardType, MathOperator } from "metabase-types/api";
+import type {
+  CardId,
+  Card as CardType,
+  CollectionId,
+  MathOperator,
+} from "metabase-types/api";
 
 import { MetricTabContent, isRealTab } from "../MetricTabContent";
+import {
+  chooseNoExample,
+  definitionSessionKey,
+} from "../definition_variants/exampleChoice";
 import {
   filterLabels,
   useMetricFilters,
 } from "../definition_variants/metricFilters";
+import { toMappingDimensions } from "../dimension_side_by_side/apiDimensions";
+import {
+  type NewMetricMapping,
+  type TermSource,
+  mappingProblem,
+  remapDimensions,
+  termsOfFormula,
+} from "../dimension_side_by_side/data";
+import { saveMapping } from "../dimension_side_by_side/savedMappings";
 import {
   MetricsList,
   useMetrics,
@@ -143,6 +164,12 @@ import {
 } from "./EntitySidebar";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
+import {
+  NewMetricActions,
+  NewMetricDimensions,
+  type NewMetricStep,
+  NewMetricStepper,
+} from "./NewMetricSteps";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
 import { OpenEntityContext } from "./openEntity";
@@ -280,9 +307,30 @@ function useSourceItems() {
     };
   }, [items, measures, metrics, idOf]);
 
+  /** The measure's real dimensions; a one-table metric's are its table's. */
+  const dimensionsOf = (id: string) => {
+    const [type, rawId] = id.split(":");
+    const metric = metrics.find((card) => String(card.id) === rawId);
+    const measure = measures.find((candidate) =>
+      type === "measure"
+        ? String(candidate.id) === rawId
+        : metric != null && candidate.table_id === metric.table_id,
+    );
+    return toMappingDimensions(measure?.dimensions);
+  };
+
+  const queryOf = (id: string) => {
+    const [type, rawId] = id.split(":");
+    return type === "measure"
+      ? measures.find((measure) => String(measure.id) === rawId)?.definition
+      : metrics.find((card) => String(card.id) === rawId)?.dataset_query;
+  };
+
   return {
     metrics,
     measures,
+    dimensionsOf,
+    queryOf,
     items,
     nameOf,
     resolver,
@@ -483,6 +531,7 @@ const upsertSegment = (segments: Segment[], segment: Segment) =>
 const MATCH_STATES = new SessionStore<MatchState>();
 const REVISIONS = new SessionStore<number>();
 const NAME_TOUCHED = new SessionStore<boolean>();
+const NEW_METRIC_MAPPINGS = new SessionStore<NewMetricMapping | undefined>();
 const SEGMENT_CATALOG = new SessionStore<Segment[]>();
 
 /**
@@ -566,18 +615,27 @@ export function FiltersInPillDefinition({
 /**
  * The New metric page as V4: this prototype's Definition editor under the
  * app's header, with the editable name, Cancel and Save. Starts blank or from
- * an example. Nothing is saved to the backend.
+ * an example. In V7, mapping the dimensions is a second step, and Save creates
+ * a metric to open. The backend can't store a formula, so the metric only
+ * queries its first measure; the rest is kept for the session.
  */
 export function FiltersInPillNewMetric({
   exampleId,
   sessionKey,
+  hasDimensionsStep,
+  collection,
   onCancel,
+  onCreated,
   renderHeader,
 }: {
   exampleId?: string;
   sessionKey: string;
+  hasDimensionsStep: boolean;
+  /** Where the metric is saved. */
+  collection: { id: CollectionId | null; name: string };
   onCancel: () => void;
-  renderHeader: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+  onCreated: (cardId: CardId) => void;
+  renderHeader: RenderEditorHeader;
 }) {
   const sources = useSourceItems();
   const [segments, setSegments] = useSessionState(
@@ -587,6 +645,53 @@ export function FiltersInPillNewMetric({
   );
   const example = EXAMPLES.find(({ id }) => id === exampleId);
   const missingMeasures = example ? sources.missingFor(example) : [];
+  const [createCard] = useCreateCardMutation();
+
+  // The next new metric starts blank, once this page is out of view.
+  const isCreatedRef = useRef(false);
+  useEffect(
+    () => () => {
+      if (isCreatedRef.current) {
+        DRAFTS.delete(`${sessionKey}:base`);
+        DRAFTS.delete(`${sessionKey}:draft`);
+        NAME_TOUCHED.delete(sessionKey);
+        NEW_METRIC_MAPPINGS.delete(sessionKey);
+      }
+    },
+    [sessionKey],
+  );
+
+  const handleCreate = async (draft: MetricDraft, description: string) => {
+    const saved = withoutDrafts(draft);
+    const firstTerm = flattenDraft(saved, sources.resolver).find(
+      (token) => token.kind === "term",
+    );
+    const query = firstTerm && sources.queryOf(firstTerm.measureId);
+    if (!query) {
+      throw new Error("The formula has no measure to query");
+    }
+    const card = await createCard({
+      name: saved.name,
+      description: description.trim() || null,
+      type: "metric",
+      dataset_query: query,
+      display: "scalar",
+      visualization_settings: {},
+      collection_id: collection.id,
+    }).unwrap();
+
+    const savedKey = definitionSessionKey("v7", card.id);
+    DRAFTS.set(`${savedKey}:base`, saved);
+    DRAFTS.set(`${savedKey}:draft`, saved);
+    chooseNoExample("v7", card.id);
+    chooseNoExample("v5-dimensions", card.id);
+    const mapping = NEW_METRIC_MAPPINGS.get(sessionKey);
+    if (mapping) {
+      saveMapping(card.id, mapping);
+    }
+    isCreatedRef.current = true;
+    onCreated(card.id);
+  };
 
   if (sources.isLoading) {
     return <Loader m="xl" />;
@@ -601,7 +706,7 @@ export function FiltersInPillNewMetric({
       key={sessionKey}
       dimensionsOnly={false}
       cardId={undefined}
-      collection="Our analytics"
+      collection={collection.name}
       isNew
       initial={
         example
@@ -622,14 +727,24 @@ export function FiltersInPillNewMetric({
         setSegments(upsertSegment(segments, segment))
       }
       sessionKey={sessionKey}
+      dimensionsOf={hasDimensionsStep ? sources.dimensionsOf : undefined}
+      onCreate={hasDimensionsStep ? handleCreate : undefined}
       fixedTab="Definition"
       renderHeader={renderHeader}
     />
   );
 }
 
+/** Given the header's buttons and, for a new metric, its name field. */
+type RenderEditorHeader = (
+  actions: ReactNode,
+  nameInput?: ReactNode,
+) => ReactNode;
+
 function MetricEditorPage({
   sessionKey,
+  dimensionsOf,
+  onCreate,
   fixedTab,
   renderHeader,
   sidebar,
@@ -648,10 +763,14 @@ function MetricEditorPage({
 }: {
   /** Keeps the edits for the session; without it they live as long as the page. */
   sessionKey?: string;
+  /** Given for a new metric whose dimensions are mapped in a second step, before Save. */
+  dimensionsOf?: TermSource["dimensionsOf"];
+  /** Creates the new metric and leaves the page. */
+  onCreate?: (draft: MetricDraft, description: string) => Promise<void>;
   /** The one tab shown, when the app's own tabs switch between them. */
   fixedTab?: string;
-  /** Replaces the prototype's own header, given the Save and Cancel buttons and, for a new metric, the name field. */
-  renderHeader?: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+  /** Replaces the prototype's own header. */
+  renderHeader?: RenderEditorHeader;
   sidebar?: ReactNode;
   dimensionsOnly: boolean;
   segments: Segment[];
@@ -677,6 +796,13 @@ function MetricEditorPage({
   const [selectedTab, setTab] = useState(
     dimensionsOnly ? "Dimensions" : "Definition",
   );
+  const [step, setStep] = useState<NewMetricStep>("Definition");
+  const [mapping, setMapping] = useSessionState(
+    NEW_METRIC_MAPPINGS,
+    key,
+    undefined,
+  );
+  const isMappingStep = dimensionsOf != null && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
     MATCH_STATES,
@@ -738,7 +864,36 @@ function MetricEditorPage({
     onSave(draft);
   };
 
-  const actions = (
+  const handleChangeStep = (nextStep: NewMetricStep) => {
+    if (dimensionsOf && nextStep === "Dimensions" && step !== nextStep) {
+      const terms = termsOfFormula(withoutDrafts(draft), {
+        nameOf,
+        dimensionsOf,
+        inner: resolver.inner,
+      });
+      setMapping(remapDimensions(mapping, terms));
+    }
+    setStep(nextStep);
+  };
+
+  const savingProblem =
+    isMappingStep && mapping ? mappingProblem(mapping) : undefined;
+  const actions = dimensionsOf ? (
+    <Group gap="xxl" wrap="nowrap" flex="none">
+      <NewMetricStepper
+        step={step}
+        canOpenDimensions={problem == null}
+        onChange={handleChangeStep}
+      />
+      <NewMetricActions
+        step={step}
+        problem={problem ?? savingProblem}
+        onCancel={handleCancel}
+        onChangeStep={handleChangeStep}
+        onSave={handleSave}
+      />
+    </Group>
+  ) : (
     <PaneHeaderActions
       isDirty={isDirty}
       isValid={problem == null}
@@ -838,11 +993,14 @@ function MetricEditorPage({
         isRealTab(tab) &&
         !isNew && <MetricTabContent tab={tab} cardId={cardId} />
       )}
+      {isMappingStep && mapping && (
+        <NewMetricDimensions mapping={mapping} onChange={setMapping} />
+      )}
       {(fixedTab == null || fixedTab === "Definition") && (
         <Flex
           gap="lg"
           align="flex-start"
-          display={tab === "Definition" ? undefined : "none"}
+          display={tab === "Definition" && !isMappingStep ? undefined : "none"}
         >
           <Card
             withBorder
@@ -877,8 +1035,12 @@ function MetricEditorPage({
           name={draft.name}
           collection={collection}
           onClose={() => setSaveModalOpen(false)}
-          onSave={(name) => {
+          onSave={async (name, description) => {
             const saved = { ...draft, name };
+            if (onCreate) {
+              await onCreate(saved, description);
+              return;
+            }
             setNameTouched(true);
             setDraft(saved);
             setBase(saved);
@@ -1059,7 +1221,7 @@ function autoNameOf(
   return [formula, ...where].filter(Boolean).join(", ");
 }
 
-/** The app's "Save your metric" modal; nothing is saved to the backend. */
+/** The app's "Save your metric" modal. */
 function SaveMetricModal({
   name: initialName,
   collection,
@@ -1069,10 +1231,22 @@ function SaveMetricModal({
   name: string;
   collection: string;
   onClose: () => void;
-  onSave: (name: string) => void;
+  onSave: (name: string, description: string) => Promise<void>;
 }) {
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const handleSave = async () => {
+    setIsSaving(true);
+    setError(null);
+    try {
+      await onSave(name.trim(), description);
+    } catch (error) {
+      setError(getErrorMessage(error));
+      setIsSaving(false);
+    }
+  };
   return (
     <Modal density="relaxed" title="Save your metric" opened onClose={onClose}>
       <Stack gap="xl">
@@ -1098,6 +1272,7 @@ function SaveMetricModal({
           value={collection}
           leftSection={<Icon name="folder" />}
         />
+        {error && <Text c="feedback-negative">{error}</Text>}
       </Stack>
       <Modal.Footer>
         <Button variant="subtle" onClick={onClose}>
@@ -1106,7 +1281,8 @@ function SaveMetricModal({
         <Button
           variant="filled"
           disabled={name.trim() === ""}
-          onClick={() => onSave(name.trim())}
+          loading={isSaving}
+          onClick={handleSave}
         >
           Save
         </Button>

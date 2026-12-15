@@ -12,6 +12,7 @@ import {
   sideBySideExample,
   v5SideBySideExample,
 } from "metabase/prototypes/metrics/dimension_side_by_side/data";
+import { useSavedMapping } from "metabase/prototypes/metrics/dimension_side_by_side/savedMappings";
 import { useParams } from "metabase/router";
 import { Flex, Paper } from "metabase/ui";
 
@@ -25,7 +26,10 @@ const BODIES = {
   "v5-dimensions": V5SideBySide,
 };
 
-/** The Dimensions tab as a side-by-side mapping prototype. Nothing is saved. */
+/**
+ * The Dimensions tab as a side-by-side mapping prototype. A metric created in
+ * this session shows its own dimensions, the rest a scripted example.
+ */
 export function SideBySideDimensions({
   variant,
 }: {
@@ -38,6 +42,9 @@ export function SideBySideDimensions({
       ? v5SideBySideExample(exampleId)
       : sideBySideExample(exampleId);
   const Body = BODIES[variant];
+  const savedMapping = useSavedMapping(cardId ?? "");
+  const showsSavedMapping =
+    variant === "v5-dimensions" && exampleId === undefined;
 
   return (
     <MetricPageCard cardId={cardId}>
@@ -62,7 +69,15 @@ export function SideBySideDimensions({
             style={{ overflow: "hidden" }}
           >
             <Flex direction="column" flex={1} miw={0}>
-              <Body key={example.id} example={example} />
+              {showsSavedMapping && savedMapping ? (
+                <V5SideBySide
+                  key={card.id}
+                  example={savedMapping}
+                  saved={savedMapping}
+                />
+              ) : (
+                <Body key={example.id} example={example} />
+              )}
             </Flex>
           </Paper>
         </PageContainer>

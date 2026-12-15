@@ -16,7 +16,10 @@ import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
 import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
 import { DescriptionSection } from "metabase/metrics/pages/MetricAboutPage/MetricAbout";
-import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
+import {
+  definitionSessionKey,
+  useChosenExample,
+} from "metabase/prototypes/metrics/definition_variants/exampleChoice";
 import { ExtendedMappingDefinition } from "metabase/prototypes/metrics/extended_mapping/MetricCreationPrototype";
 import { FiltersInPillDefinition } from "metabase/prototypes/metrics/pill_filters_v3/MetricEditorPrototype";
 import { useParams } from "metabase/router";
@@ -43,7 +46,7 @@ export function PrototypeMetricDefinition({
   return (
     <MetricPageCard cardId={cardId}>
       {(card) => {
-        const sessionKey = `${variant}:${card.id}:${exampleId ?? ""}`;
+        const sessionKey = definitionSessionKey(variant, card.id, exampleId);
         const renderHeader = (actions: ReactNode) => (
           <MetricPageShell
             card={card}

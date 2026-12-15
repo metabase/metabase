@@ -3,6 +3,7 @@ import type {
   DefinitionVariant,
   DimensionVariant,
 } from "metabase/common/metrics/definition-prototype";
+import type { CardId } from "metabase-types/api";
 
 import {
   SIDE_BY_SIDE_EXAMPLES,
@@ -42,6 +43,17 @@ export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
 
 /** The example picked for a metric in a prototype; "" means the metric itself. */
 const CHOICES = new SessionStore<string>();
+
+/** Opens a metric as itself, even when it's named after an example. */
+export const chooseNoExample = (variant: PrototypeVariant, cardId: CardId) =>
+  CHOICES.set(`${variant}:${cardId}`, "");
+
+/** Where a saved metric's definition is kept for the session. */
+export const definitionSessionKey = (
+  variant: DefinitionVariant,
+  cardId: CardId,
+  exampleId = "",
+) => `${variant}:${cardId}:${exampleId}`;
 
 export function useChosenExample(
   variant: PrototypeVariant,
