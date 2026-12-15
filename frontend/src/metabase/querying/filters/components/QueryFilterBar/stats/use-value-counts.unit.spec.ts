@@ -125,8 +125,8 @@ describe("useValueCounts", () => {
         0,
         Lib.stringFilterClause({
           operator: "=",
-          column: findStringColumn(query),
-          values: ["Rustic"],
+          column: findCategoryColumn(query),
+          values: ["Gadget"],
           options: {},
         }),
       ),

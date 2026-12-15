@@ -24,6 +24,9 @@
   gap: var(--mantine-spacing-sm);
   min-width: 0;
   padding-left: calc(2 * var(--row-padding));
+}
+
+.barCell:not(:empty) {
   cursor: pointer;
 }
 
@@ -37,7 +40,6 @@
   transform-origin: left;
   transition: background-color 150ms ease;
   animation: grow 320ms cubic-bezier(0.2, 0, 0, 1) backwards;
-  animation-delay: calc(var(--row-index) * 30ms);
 }
 
 .row:hover .bar,
@@ -53,11 +55,16 @@
 .barLabel {
   flex-shrink: 0;
   animation: appear 180ms ease backwards;
-  animation-delay: calc(var(--row-index) * 30ms + 120ms);
 }
 
 .option .count {
   margin-left: auto;
+  color: var(--mb-color-text-secondary);
+}
+
+.option:hover .count,
+.option[data-combobox-selected] .count {
+  color: var(--mb-color-text-secondary-inverse);
 }
 
 @keyframes grow {

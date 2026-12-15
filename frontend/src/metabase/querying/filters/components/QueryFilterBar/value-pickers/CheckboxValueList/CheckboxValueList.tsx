@@ -52,7 +52,6 @@ type RowProps = {
   isStacked?: boolean;
   countsType: CountsType;
   count?: RowCount;
-  index: number;
   onClick: () => void;
 };
 
@@ -63,7 +62,6 @@ const Row = ({
   isStacked,
   countsType,
   count,
-  index,
   onClick,
 }: RowProps) => {
   const option = (
@@ -84,12 +82,7 @@ const Row = ({
         />
         <Ellipsified>{label}</Ellipsified>
         {countsType === "inline" && count && (
-          <Text
-            className={S.count}
-            style={{ "--row-index": index }}
-            fz="sm"
-            c="text-secondary"
-          >
+          <Text className={S.count} fz="sm">
             {count.label}
           </Text>
         )}
@@ -102,9 +95,13 @@ const Row = ({
   }
 
   return (
-    <Box className={S.row} style={{ "--row-index": index }}>
+    <Box className={S.row}>
       {option}
-      <Box className={S.barCell} aria-hidden onClick={onClick}>
+      <Box
+        className={S.barCell}
+        aria-hidden
+        onClick={count ? onClick : undefined}
+      >
         {count && (
           <>
             <Box className={S.bar} style={{ "--bar-share": count.share }} />
@@ -216,7 +213,6 @@ export const CheckboxValueList = ({
                     isIndeterminate={isSelectedAllIndeterminate}
                     isStacked
                     countsType={countsType}
-                    index={0}
                     onClick={() =>
                       onChange(
                         isSelectedAll ? [] : items.map(({ value }) => value),
@@ -224,7 +220,7 @@ export const CheckboxValueList = ({
                     }
                   />
                 )}
-                {items.map(({ value, label, isChecked }, index) => (
+                {items.map(({ value, label, isChecked }) => (
                   <Row
                     key={value}
                     label={label}
@@ -233,7 +229,6 @@ export const CheckboxValueList = ({
                     count={
                       counts ? getRowCount(counts, value, maxCount) : undefined
                     }
-                    index={index}
                     onClick={() => onChange(toggleValue(selectedValues, value))}
                   />
                 ))}

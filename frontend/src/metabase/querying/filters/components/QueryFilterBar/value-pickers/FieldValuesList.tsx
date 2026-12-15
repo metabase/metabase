@@ -26,6 +26,8 @@ const PickerMessage = ({ children }: { children: string }) => (
   <Ellipsified
     h={PICKER_MESSAGE_HEIGHT}
     lh={PICKER_MESSAGE_HEIGHT}
+    w={0}
+    miw="100%"
     fz="md"
     c="text-secondary"
     px="lg"

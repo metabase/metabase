@@ -34,5 +34,5 @@ export const useStatsData = (
     ([prevQuery], [nextQuery]) => isSameQuery(prevQuery, nextQuery),
   );
 
-  return dataset && !dataset.error ? dataset.data : null;
+  return runnableQuery && dataset && !dataset.error ? dataset.data : null;
 };
