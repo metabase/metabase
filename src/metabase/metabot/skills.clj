@@ -290,7 +290,7 @@
   Both are in descending priority order, breaking ties by ID.
   The prompt includes always-on skills in full and lists on-demand skills by ID, title and description.
   The profile decides each skill's mode through `:always-on-skills`, not the skill itself.
-  For example, the SQL skills are always-on for `:sql` and on-demand for `:internal`.
+  For example, `create-sql-query` is always-on for `:sql` and on-demand for `:internal`.
   When bound, [[scope/*current-skill-modes*]] records each visible skill's mode.
   Profiles with `:skills? false` clear both the manifest and the request's skill modes."
   [profile active-tool-names capabilities]
