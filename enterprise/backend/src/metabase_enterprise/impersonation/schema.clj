@@ -2,7 +2,7 @@
   "Malli schemas for the impersonation module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -24,11 +24,11 @@
 (mr/def ::connection-impersonation.update
   "What an update of a ConnectionImpersonation takes: its `:id` and every other column of `:connection_impersonations`,
   all optional."
-  (models.schema/map-of
+  (mu/map-of
    connection-impersonation-properties
-   {:required [:id]
-    :optional [:db_id :group_id]
-    :non-nil  [:attribute]}))
+   {:required         [:id]
+    :optional         [:db_id :group_id]
+    :optional-not-nil [:attribute]}))
 
 (mr/def ::impersonation-query-cache.result
   "The outcome of validating an impersonated native query, as an ImpersonationQueryCache records it."
@@ -50,27 +50,27 @@
 
 (mr/def ::impersonation-query-cache
   "An ImpersonationQueryCache as selected from the app DB: every column of `:impersonation_query_cache`."
-  (models.schema/map-of
+  (mu/map-of
    impersonation-query-cache-properties
-   {:required [:id :input_query_hash]
-    :optional [:result_query :result_reason]
-    :non-nil  [:input_version :input_engine :input_allow_write :input_admin :input_query :result :created_at]}))
+   {:required         [:id :input_query_hash]
+    :optional         [:result_query :result_reason]
+    :optional-not-nil [:input_version :input_engine :input_allow_write :input_admin :input_query :result :created_at]}))
 
 (mr/def ::impersonation-query-cache.update
   "What an update of an ImpersonationQueryCache takes: its `:id` and every other column of `:impersonation_query_cache`
   but the hash of its query, all optional."
-  (models.schema/map-of
+  (mu/map-of
    impersonation-query-cache-properties
-   {:required [:id]
-    :optional [:result_query :result_reason]
-    :non-nil  [:input_version :input_engine :input_allow_write :input_admin :input_query :result :created_at]}))
+   {:required         [:id]
+    :optional         [:result_query :result_reason]
+    :optional-not-nil [:input_version :input_engine :input_allow_write :input_admin :input_query :result :created_at]}))
 
 (mr/def ::impersonation-query-cache.create
   "What storing an ImpersonationQueryCache takes: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    impersonation-query-cache-properties
-   {:optional [:result_query :result_reason]
-    :non-nil  [:input_version :input_engine :input_allow_write :input_admin :input_query :result :created_at]}))
+   {:optional         [:result_query :result_reason]
+    :optional-not-nil [:input_version :input_engine :input_allow_write :input_admin :input_query :result :created_at]}))
 
 (mr/def ::impersonation-query-cache.lookup
   "The columns that look an ImpersonationQueryCache up: the hash of its native query and the inputs it was validated

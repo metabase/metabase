@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-complexity-score.schema
   "Malli schemas for the data-complexity-score module."
   (:require
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -66,13 +66,13 @@
 
 (mr/def ::data-complexity-score
   "A DataComplexityScore as selected from the app DB: every column of `:data_complexity_score`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:fingerprint :score_data :created_at :source]}))
 
 (mr/def ::data-complexity-score.update
   "What an update (or insert) of a DataComplexityScore accepts: every column of `:data_complexity_score` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:fingerprint :score_data :created_at :source]}))

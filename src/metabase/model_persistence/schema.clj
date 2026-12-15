@@ -3,7 +3,7 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -35,7 +35,7 @@
 
 (mr/def ::persisted-info.update
   "What an update of a PersistedInfo takes: its `:id` and the columns of `:persisted_info` to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:database_id :card_id :question_slug :table_name :definition :query_hash :active :state
@@ -44,7 +44,7 @@
 (mr/def ::persisted-info.create
   "What a caller gives to create a PersistedInfo: the columns of an update without the `:id`, and its Database and
   Card."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:database_id :card_id]
     :optional [:question_slug :table_name :definition :query_hash :active :state :refresh_begin :refresh_end

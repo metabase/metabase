@@ -2,7 +2,7 @@
   "Malli schemas for the user-key-value module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -19,14 +19,14 @@
 
 (mr/def ::user-key-value
   "A UserKeyValue as selected from the app DB: every column of `:user_key_value`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:user_id :namespace :key :value :created_at :updated_at :expires_at]}))
 
 (mr/def ::user-key-value.update
   "What an update (or insert) of a UserKeyValue accepts: every column of `:user_key_value` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:user_id :namespace :key :value :created_at :updated_at :expires_at]}))
 

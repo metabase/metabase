@@ -1,8 +1,8 @@
 (ns metabase-enterprise.replacement.schema
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
    [metabase.source-swap.schema :as source-swap.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -79,7 +79,7 @@
 
 (mr/def ::replacement-run
   "A ReplacementRun as selected from the app DB: every column of `:source_replacement_run`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:source_entity_type :source_entity_id :target_entity_type :target_entity_id :status :is_active
@@ -87,7 +87,7 @@
 
 (mr/def ::replacement-run.update
   "What an update (or insert) of a ReplacementRun accepts: every column of `:source_replacement_run` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:source_entity_type :source_entity_id :target_entity_type :target_entity_id :status :is_active
                :progress :message :user_id :start_time :end_time]}))

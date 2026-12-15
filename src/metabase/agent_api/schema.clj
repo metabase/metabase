@@ -2,7 +2,7 @@
   "Malli schemas for the agent-api module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -21,7 +21,7 @@
 
 (mr/def ::agent-api-call-log
   "A AgentApiCallLog as selected from the app DB: every column of `:agent_api_call_log`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:created_at :user_id :tenant_id :client_name :operation :status :duration_ms :ip_address
@@ -29,7 +29,7 @@
 
 (mr/def ::agent-api-call-log.update
   "What an update (or insert) of a AgentApiCallLog accepts: every column of `:agent_api_call_log` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:created_at :user_id :tenant_id :client_name :operation :status :duration_ms :ip_address
                :error_message]}))
@@ -37,7 +37,7 @@
 (mr/def ::agent-api-call-log.create
   "What recording an AgentApiCallLog takes: the call's user, tenant, client, operation, outcome and duration, and the
   optional IP address and error message."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:status]
     :optional [:user_id :tenant_id :client_name :operation :duration_ms :ip_address :error_message]}))

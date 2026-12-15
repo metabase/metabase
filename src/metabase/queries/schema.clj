@@ -14,6 +14,7 @@
    [metabase.permissions.schema :as permissions.schema]
    [metabase.query-permissions.schema :as query-permissions.schema]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]
@@ -163,25 +164,25 @@
   "Schema for an instance of a `:model/Card`: every real column of `:report_card` (see `::card.update`) plus `:id`,
   the `:persisted/*` columns some queries join in from `persisted_info`, and the keys some callers hydrate onto a
   Card before passing it here."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:optional [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings
-               :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
-               :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
-               :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
-               :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
-               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
-               :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-               :curated_dimensions :metabot_conversation_id :metabot_chart_id :persisted/active
-               :persisted/definition :persisted/query_hash :persisted/state :persisted/table_name
-               :dashboardcard_id :collection :creator :dashboard :document :last-edit-info :query_description
-               :average_query_time :last_query_start :based_on_upload :param_fields :authority_level
-               :collection_name :collection_authority_level :collection_is_remote_synced :dashboard_name
-               :entity-coll-id :moderated-status :moderated_status :location :dashboard_tab_id
-               :query_average_duration :download_perms :in_dashboards]
-    :non-nil  [:verified-result-metadata? :moderation_reviews :can_delete :can_manage_db :can_restore :can_write
-               :dashboard_count :parameter_usage_count :is_remote_synced :curated :collection_is_personal
-               :in_library :persisted]}))
+   {:optional         [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings
+                       :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
+                       :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+                       :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
+                       :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
+                       :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
+                       :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
+                       :curated_dimensions :metabot_conversation_id :metabot_chart_id :persisted/active
+                       :persisted/definition :persisted/query_hash :persisted/state :persisted/table_name
+                       :dashboardcard_id :collection :creator :dashboard :document :last-edit-info :query_description
+                       :average_query_time :last_query_start :based_on_upload :param_fields :authority_level
+                       :collection_name :collection_authority_level :collection_is_remote_synced :dashboard_name
+                       :entity-coll-id :moderated-status :moderated_status :location :dashboard_tab_id
+                       :query_average_duration :download_perms :in_dashboards]
+    :optional-not-nil [:verified-result-metadata? :moderation_reviews :can_delete :can_manage_db :can_restore :can_write
+                       :dashboard_count :parameter_usage_count :is_remote_synced :curated :collection_is_personal
+                       :in_library :persisted]}))
 
 (mr/def ::param-field.name-field
   "A Field trimmed to the columns a parameter widget needs, as the `:name_field` hydration attaches it."
@@ -251,32 +252,32 @@
 (mr/def ::card.update
   "What an update of a Card takes: its `:id` and the columns to change, each optional, plus `:verified-result-metadata?`
   consumed by the model's hooks."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
-               :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
-               :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
-               :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
-               :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
-               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
-               :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
-               :metabot_conversation_id :metabot_chart_id]
-    :non-nil  [:verified-result-metadata?]}))
+   {:required         [:id]
+    :optional         [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
+                       :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
+                       :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+                       :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
+                       :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
+                       :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
+                       :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
+                       :metabot_conversation_id :metabot_chart_id]
+    :optional-not-nil [:verified-result-metadata?]}))
 
 (mr/def ::card.create
   "What a caller gives to create Cards: the columns of `::card.update`, and the `:id` of a Card a caller assigns."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:optional [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
-               :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
-               :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
-               :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
-               :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
-               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
-               :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
-               :metabot_conversation_id :metabot_chart_id]
-    :non-nil  [:id :verified-result-metadata?]}))
+   {:optional         [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
+                       :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
+                       :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+                       :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
+                       :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
+                       :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
+                       :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
+                       :metabot_conversation_id :metabot_chart_id]
+    :optional-not-nil [:id :verified-result-metadata?]}))
 
 (mr/def ::card.revision
   "A Card as a Revision stores it: its tracked columns. A snapshot recorded before Metabase 50 holds `:dataset` in place of
@@ -304,14 +305,14 @@
 
 (mr/def ::parameter-card.update
   "A ParameterCard by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    parameter-card-properties
    {:required [:id]
     :optional [:updated_at :created_at :card_id :parameterized_object_type :parameterized_object_id :parameter_id]}))
 
 (mr/def ::parameter-card.create
   "What a caller gives to create a ParameterCard: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    parameter-card-properties
    {:optional [:updated_at :created_at :card_id :parameterized_object_type :parameterized_object_id :parameter_id]}))
 
@@ -331,13 +332,13 @@
 
 (mr/def ::query
   "A Query as selected from the app DB: every column of `:query`."
-  (models.schema/map-of
+  (mu/map-of
    query-properties
    {:optional [:query_hash :average_execution_time :query]}))
 
 (mr/def ::query.update
   "What an update (or insert) of a Query accepts: every column of `:query` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    query-properties
    {:optional [:query_hash :average_execution_time :query]}))
 
@@ -398,7 +399,7 @@
 
 (mr/def ::query-execution.update
   "A QueryExecution by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    query-execution-properties
    {:required [:id]
     :optional [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
@@ -411,7 +412,7 @@
 
 (mr/def ::query-execution.create
   "What a caller gives to create a QueryExecution: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    query-execution-properties
    {:optional [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
                :dashboard_id :pulse_id :database_id :cache_hit :action_id :is_sandboxed :cache_hash
@@ -423,17 +424,17 @@
 
 (mr/def ::query-execution
   "A QueryExecution as selected from the app DB: every column of `:query_execution`, plus `:row_count` added by the model's after-select hook."
-  (models.schema/map-of
+  (mu/map-of
    query-execution-properties
-   {:required [:id]
-    :optional [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
-               :dashboard_id :pulse_id :database_id :cache_hit :action_id :is_sandboxed :cache_hash
-               :embedding_client :embedding_sdk_version :parameterized :transform_id :lens_id :lens_params
-               :auth_method :tenant_id :is_impersonated :is_db_routed :parameters :embedding_hostname
-               :embedding_path :user_agent :ip_address :sanitized_user_agent :embedding_route :metabase_version
-               :embedding_client_identifier :sandbox_details :metabot_conversation_id :metabot_message_id
-               :metabot_tool_call_id :metabot_rerun]
-    :non-nil  [:row_count]}))
+   {:required         [:id]
+    :optional         [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
+                       :dashboard_id :pulse_id :database_id :cache_hit :action_id :is_sandboxed :cache_hash
+                       :embedding_client :embedding_sdk_version :parameterized :transform_id :lens_id :lens_params
+                       :auth_method :tenant_id :is_impersonated :is_db_routed :parameters :embedding_hostname
+                       :embedding_path :user_agent :ip_address :sanitized_user_agent :embedding_route :metabase_version
+                       :embedding_client_identifier :sandbox_details :metabot_conversation_id :metabot_message_id
+                       :metabot_tool_call_id :metabot_rerun]
+    :optional-not-nil [:row_count]}))
 
 (def ^:private query-table-properties
   "The schema of each property of a QueryTable."
@@ -445,7 +446,7 @@
 
 (mr/def ::query-table.update
   "A QueryTable by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    query-table-properties
    {:required [:id]
     :optional [:card_id :table_id :schema :table]}))
@@ -480,7 +481,7 @@
 
 (mr/def ::stored-result.update
   "A StoredResult by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    stored-result-properties
    {:required [:id]
     :optional [:result_data :creator_id :database_id :dataset_query :data_access_token :resolved_source_ids
@@ -488,7 +489,7 @@
 
 (mr/def ::stored-result.create
   "What a caller gives to create a StoredResult: the columns of an update without the `:id`."
-  (models.schema/map-of
+  (mu/map-of
    stored-result-properties
    {:optional [:result_data :creator_id :database_id :dataset_query :data_access_token :resolved_source_ids
                :row_count :created_at :updated_at]}))
@@ -508,7 +509,7 @@
 
 (mr/def ::stored-result-use.update
   "A StoredResultUse by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    stored-result-use-properties
    {:required [:id]
     :optional [:stored_result_id :exploration_id :created_at :updated_at :card_id]}))
@@ -516,7 +517,7 @@
 (mr/def ::stored-result-use.create
   "What a caller gives to create a StoredResultUse: the columns of an update without the `:id`, exactly one of `card_id`
   and `exploration_id`."
-  (models.schema/map-of
+  (mu/map-of
    stored-result-use-properties
    {:optional [:stored_result_id :exploration_id :created_at :updated_at :card_id]}))
 
@@ -527,7 +528,7 @@
 (mr/def ::external-card
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
                 :type :visualization_settings :parameters :parameter_mappings]

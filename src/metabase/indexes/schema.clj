@@ -9,6 +9,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -129,7 +130,7 @@
 
 (mr/def ::table-index.update
   "What an update of a TableIndex takes: its `id` and the columns to change, any column of `:metabase_table_indexes`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:transform_id :index_name :structured :status :error_message :created_by :created_at :updated_at
@@ -142,7 +143,7 @@
 (mr/def ::table-index.create
   "What creating a TableIndex takes: its Transform, its name, its definition and the User who asks for it, whom an
   import leaves out."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:transform_id :index_name :structured]
     :optional [:created_by]}))
@@ -150,7 +151,7 @@
 (mr/def ::external-table-index
   "A TableIndex as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:index_name :structured]
      :optional [:serdes/meta]})])

@@ -1,7 +1,7 @@
 (ns metabase.search.schema
   "Malli schemas for the search module."
   (:require
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -18,7 +18,7 @@
 
 (mr/def ::search-index-metadata.update
   "A SearchIndexMetadata by its `id` with the columns to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:engine :version :index_name :status :created_at :updated_at :lang_code]}))
@@ -26,7 +26,7 @@
 (mr/def ::search-index-metadata.create
   "What creating a SearchIndexMetadata takes: the columns of an update without the `:id` and the timestamps, and the
   engine, version, language and status of an index, and its name."
-  (models.schema/map-of
+  (mu/map-of
    (assoc properties
           :engine :keyword
           :status [:enum :pending :active :retired])

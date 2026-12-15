@@ -106,7 +106,7 @@
 
 (mr/def ::database
   "A Database as selected from the app DB: every column of `:metabase_database`, plus `:features` added by the model's after-select hook."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:created_at :updated_at :name :description :details :engine :is_sample :is_full_sync
@@ -120,7 +120,7 @@
 
 (mr/def ::database.update
   "What an update of a Database takes: its `:id` and the columns of `:metabase_database` to change, each optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:created_at :updated_at :name :description :details :engine :is_sample :is_full_sync
@@ -133,15 +133,16 @@
 (mr/def ::database.create
   "What a caller gives to create a Database: the columns of an update, with an `:id` only for a Database whose id is
   fixed, and its name and engine."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:name :engine]
-    :optional [:created_at :updated_at :description :details :is_sample :is_full_sync :points_of_interest :caveats
-               :metadata_sync_schedule :cache_field_values_schedule :timezone :default_schema :is_on_demand
-               :auto_run_queries :refingerprint :cache_ttl :initial_sync_status :initial_sync_error :creator_id
-               :settings :dbms_version :is_audit :uploads_enabled :uploads_schema_name :uploads_table_prefix
-               :is_attached_dwh :router_database_id :provider_name :write_data_details :admin_details :is_stub]
-    :non-nil  [:id]}))
+   {:required         [:name :engine]
+    :optional         [:created_at :updated_at :description :details :is_sample :is_full_sync :points_of_interest
+                       :caveats :metadata_sync_schedule :cache_field_values_schedule :timezone :default_schema
+                       :is_on_demand :auto_run_queries :refingerprint :cache_ttl :initial_sync_status
+                       :initial_sync_error :creator_id :settings :dbms_version :is_audit :uploads_enabled
+                       :uploads_schema_name :uploads_table_prefix :is_attached_dwh :router_database_id :provider_name
+                       :write_data_details :admin_details :is_stub]
+    :optional-not-nil [:id]}))
 
 (mr/def ::database-or-metadata
   "A Database as an app DB row or as Lib metadata."
@@ -153,7 +154,7 @@
   "A Database as serialization writes it, with portable references in place of ids. Connection details and sync
   schedules are never exported, but older files may carry them."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     properties
     {:required [:name :is_full_sync :is_on_demand :auto_run_queries :is_audit :uploads_enabled :is_attached_dwh]
      :optional [:description :details :engine :is_sample :points_of_interest :caveats :metadata_sync_schedule

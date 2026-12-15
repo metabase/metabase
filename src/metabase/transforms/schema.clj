@@ -192,14 +192,14 @@
 (mr/def ::transform
   "A Transform as selected from the app DB: every column of `:transform`, plus what callers hydrate onto it or add for
   an API response."
-  (models.schema/map-of
+  (mu/map-of
    transform-properties
-   {:required [:id]
-    :optional [:name :description :source :target :entity_id :created_at :updated_at :source_type :creator_id
-               :source_database_id :collection_id :owner_user_id :owner_email :target_db_id :last_checkpoint_value
-               :target_table_id :table_dependencies :run_trigger :creator :table :last_run :collection :owner
-               :tag_ids :requestable_indexes]
-    :non-nil  [:can_read :can_write :can_query :can_run :source_readable]}))
+   {:required         [:id]
+    :optional         [:name :description :source :target :entity_id :created_at :updated_at :source_type :creator_id
+                       :source_database_id :collection_id :owner_user_id :owner_email :target_db_id
+                       :last_checkpoint_value :target_table_id :table_dependencies :run_trigger :creator :table
+                       :last_run :collection :owner :tag_ids :requestable_indexes]
+    :optional-not-nil [:can_read :can_write :can_query :can_run :source_readable]}))
 
 (mr/def ::run-trigger
   "What starts a Transform run: nothing, or the global schedule."
@@ -207,7 +207,7 @@
 
 (mr/def ::transform.update
   "What an update of a Transform takes: its `:id` and the columns to change, every column of `:transform` and `:run_trigger`, which the model's hooks consume."
-  (models.schema/map-of
+  (mu/map-of
    transform-properties
    {:required [:id]
     :optional [:name :description :source :target :entity_id :created_at :updated_at :source_type :creator_id
@@ -223,7 +223,7 @@
 
 (mr/def ::transform.revision
   "A Transform as a Revision stores it: its tracked columns."
-  (models.schema/map-of
+  (mu/map-of
    transform-properties
    {:optional [:name :description :source :target :source_type :source_database_id :collection_id :owner_user_id
                :owner_email :target_db_id]}))
@@ -256,7 +256,7 @@
 
 (mr/def ::transform-dag-run
   "A TransformDagRun as selected from the app DB: every column of `:transform_dag_run`."
-  (models.schema/map-of
+  (mu/map-of
    transform-dag-run-properties
    {:required [:id]
     :optional [:source_transform_id :source_transform_name :source_transform_entity_id :direction :transform_count
@@ -264,7 +264,7 @@
 
 (mr/def ::transform-dag-run.update
   "What an update (or insert) of a TransformDagRun accepts: every column of `:transform_dag_run` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    transform-dag-run-properties
    {:optional [:source_transform_id :source_transform_name :source_transform_entity_id :direction :transform_count
                :status :is_active :start_time :end_time :message :user_id :last_heartbeat :created_at :updated_at]}))
@@ -287,7 +287,7 @@
 
 (mr/def ::transform-job
   "A TransformJob as selected from the app DB: every column of `:transform_job`."
-  (models.schema/map-of
+  (mu/map-of
    transform-job-properties
    {:required [:id]
     :optional [:name :description :schedule :entity_id :created_at :updated_at :built_in_type :ui_display_type
@@ -299,7 +299,7 @@
 
 (mr/def ::transform-job.update
   "What an update of a TransformJob takes: its `:id` and the columns to change, every column of `:transform_job`."
-  (models.schema/map-of
+  (mu/map-of
    transform-job-properties
    {:required [:id]
     :optional [:name :description :schedule :entity_id :created_at :updated_at :built_in_type :ui_display_type
@@ -315,11 +315,11 @@
 (mr/def ::transform-job.create
   "What creating a TransformJob takes: its name and schedule, and optionally its description and display type, and for
   an import its entity id and built-in type."
-  (models.schema/map-of
+  (mu/map-of
    (assoc transform-job-properties :built_in_type :string)
-   {:required [:name :schedule]
-    :optional [:description :entity_id :built_in_type :ui_display_type]
-    :non-nil  [:tag_ids]}))
+   {:required         [:name :schedule]
+    :optional         [:description :entity_id :built_in_type :ui_display_type]
+    :optional-not-nil [:tag_ids]}))
 
 (def ^:private transform-job-run-properties
   "The schema of each property of a TransformJobRun."
@@ -339,7 +339,7 @@
 
 (mr/def ::transform-job-run
   "A TransformJobRun as selected from the app DB: every column of `:transform_job_run`."
-  (models.schema/map-of
+  (mu/map-of
    transform-job-run-properties
    {:required [:id]
     :optional [:job_id :run_method :status :is_active :start_time :end_time :message :created_at :updated_at
@@ -347,7 +347,7 @@
 
 (mr/def ::transform-job-run.update
   "What an update (or insert) of a TransformJobRun accepts: every column of `:transform_job_run` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    transform-job-run-properties
    {:optional [:job_id :run_method :status :is_active :start_time :end_time :message :created_at :updated_at
                :last_heartbeat :job_name :job_entity_id]}))
@@ -363,20 +363,20 @@
 
 (mr/def ::transform-job-transform-tag
   "A TransformJobTransformTag as selected from the app DB: every column of `:transform_job_transform_tag`."
-  (models.schema/map-of
+  (mu/map-of
    transform-job-transform-tag-properties
    {:required [:id]
     :optional [:job_id :tag_id :entity_id :position]}))
 
 (mr/def ::transform-job-transform-tag.update
   "What an update (or insert) of a TransformJobTransformTag accepts: every column of `:transform_job_transform_tag` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    transform-job-transform-tag-properties
    {:optional [:job_id :tag_id :entity_id :position]}))
 
 (mr/def ::transform-job-transform-tag.create
   "What creating a TransformJobTransformTag takes: its TransformJob, its TransformTag and its position, and for an import its entity id."
-  (models.schema/map-of
+  (mu/map-of
    (assoc transform-job-transform-tag-properties :position ms/IntGreaterThanOrEqualToZero)
    {:required [:job_id :tag_id :position]
     :optional [:entity_id]}))
@@ -404,7 +404,7 @@
 
 (mr/def ::transform-run
   "A TransformRun as selected from the app DB: every column of `:transform_run`."
-  (models.schema/map-of
+  (mu/map-of
    transform-run-properties
    {:required [:id]
     :optional [:transform_id :run_method :status :is_active :start_time :end_time :message :user_id
@@ -413,7 +413,7 @@
 
 (mr/def ::transform-run.update
   "What an update (or insert) of a TransformRun accepts: every column of `:transform_run` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    transform-run-properties
    {:optional [:transform_id :run_method :status :is_active :start_time :end_time :message :user_id
                :transform_name :transform_entity_id :checkpoint_filter_field_id :checkpoint_lo_value
@@ -426,13 +426,13 @@
 
 (mr/def ::transform-run-cancelation
   "A TransformRunCancelation as selected from the app DB: every column of `:transform_run_cancelation`."
-  (models.schema/map-of
+  (mu/map-of
    transform-run-cancelation-properties
    {:optional [:run_id :time]}))
 
 (mr/def ::transform-run-cancelation.update
   "What an update (or insert) of a TransformRunCancelation accepts: every column of `:transform_run_cancelation` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    transform-run-cancelation-properties
    {:optional [:run_id :time]}))
 
@@ -448,21 +448,21 @@
 
 (mr/def ::transform-tag
   "A TransformTag as selected from the app DB: every column of `:transform_tag`."
-  (models.schema/map-of
+  (mu/map-of
    transform-tag-properties
    {:required [:id]
     :optional [:name :entity_id :created_at :updated_at :built_in_type]}))
 
 (mr/def ::transform-tag.update
   "What an update of a TransformTag takes: its `:id` and the columns to change, every column of `:transform_tag`."
-  (models.schema/map-of
+  (mu/map-of
    transform-tag-properties
    {:required [:id]
     :optional [:name :entity_id :created_at :updated_at :built_in_type]}))
 
 (mr/def ::transform-tag.create
   "What creating a TransformTag takes: its name, and for an import its entity id and built-in type."
-  (models.schema/map-of
+  (mu/map-of
    (assoc transform-tag-properties
           :name          :string
           :built_in_type :string)
@@ -480,20 +480,20 @@
 
 (mr/def ::transform-transform-tag
   "A TransformTransformTag as selected from the app DB: every column of `:transform_transform_tag`."
-  (models.schema/map-of
+  (mu/map-of
    transform-transform-tag-properties
    {:required [:id]
     :optional [:transform_id :tag_id :entity_id :position]}))
 
 (mr/def ::transform-transform-tag.update
   "What an update (or insert) of a TransformTransformTag accepts: every column of `:transform_transform_tag` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    transform-transform-tag-properties
    {:optional [:transform_id :tag_id :entity_id :position]}))
 
 (mr/def ::transform-transform-tag.create
   "What creating a TransformTransformTag takes: its Transform, its TransformTag and its position, and for an import its entity id."
-  (models.schema/map-of
+  (mu/map-of
    (assoc transform-transform-tag-properties :position ms/IntGreaterThanOrEqualToZero)
    {:required [:transform_id :tag_id :position]
     :optional [:entity_id]}))
@@ -515,7 +515,7 @@
 (mr/def ::transform.create
   "What creating a Transform takes: its name, source and target, and optionally its owner, creator, Collection and run
   trigger, and for an import its entity id and the Database of a source that names none."
-  (models.schema/map-of
+  (mu/map-of
    transform-properties
    {:required [:name :source :target]
     :optional [:description :entity_id :created_at :updated_at :creator_id :source_database_id :collection_id
@@ -558,7 +558,7 @@
 (mr/def ::external-transform
   "A Transform as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc transform-properties :creator_id [:schema {:default config/internal-mb-user-email} ::lib.schema.id/user])
     {:required [:name :source :target :entity_id :creator_id]
      :optional [:description :source_database_id :collection_id :owner_user_id :owner_email :serdes/meta :tags
@@ -567,7 +567,7 @@
 (mr/def ::external-transform-transform-tag
   "A TransformTransformTag as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     transform-transform-tag-properties
     {:required [:tag_id :position]
      :optional [:entity_id :serdes/meta]})])
@@ -575,7 +575,7 @@
 (mr/def ::external-transform-job
   "A TransformJob as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     transform-job-properties
     {:required [:name :schedule :entity_id :ui_display_type]
      :optional [:description :built_in_type :serdes/meta :job_tags]})])
@@ -583,7 +583,7 @@
 (mr/def ::external-transform-job-transform-tag
   "A TransformJobTransformTag as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     transform-job-transform-tag-properties
     {:required [:tag_id :position]
      :optional [:entity_id :serdes/meta]})])
@@ -591,7 +591,7 @@
 (mr/def ::external-transform-tag
   "A TransformTag as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     transform-tag-properties
     {:required [:name :entity_id]
      :optional [:built_in_type :serdes/meta]})])

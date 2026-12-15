@@ -2,7 +2,7 @@
   "Malli schemas for the audit-app module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -23,13 +23,13 @@
 
 (mr/def ::audit-log
   "A AuditLog as selected from the app DB: every column of `:audit_log`."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:topic :timestamp :end_timestamp :user_id :model :model_id :details]}))
 
 (mr/def ::audit-log.update
   "What an update (or insert) of a AuditLog accepts: every column of `:audit_log` except `id`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:optional [:topic :timestamp :end_timestamp :user_id :model :model_id :details]}))

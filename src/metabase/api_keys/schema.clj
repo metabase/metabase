@@ -3,7 +3,7 @@
    [clojure.math :as math]
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.secret]))
@@ -109,15 +109,15 @@
 
 (mr/def ::api-key
   "An ApiKey as selected from the app DB: every column of `:api_key`, plus the `:masked_key` the after-select hook adds."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id :name :key :key_prefix :updated_by_id :creator_id :created_at :updated_at]
-    :non-nil  [:masked_key]
-    :optional [:user_id :scope :single_collection_id :last_used_at]}))
+   {:required         [:id :name :key :key_prefix :updated_by_id :creator_id :created_at :updated_at]
+    :optional-not-nil [:masked_key]
+    :optional         [:user_id :scope :single_collection_id :last_used_at]}))
 
 (mr/def ::api-key.create
   "What an insert of a ApiKey accepts: every column of `:api_key` except `id`, all optional, plus `:metabase.api-keys.core/unhashed-key` consumed by the model's hooks."
-  (models.schema/map-of
+  (mu/map-of
    (assoc properties
           :name       :string
           :key        :string
@@ -125,16 +125,16 @@
           :created_at ms/TemporalInstant
           :updated_at ms/TemporalInstant
           :scope      [:or :keyword :string])
-   {:optional [:name :key :key_prefix :updated_by_id :user_id :creator_id :created_at :updated_at :scope]
-    :non-nil  [:metabase.api-keys.core/unhashed-key]}))
+   {:optional         [:name :key :key_prefix :updated_by_id :user_id :creator_id :created_at :updated_at :scope]
+    :optional-not-nil [:metabase.api-keys.core/unhashed-key]}))
 
 (mr/def ::api-key.update
   "What an update of an ApiKey takes: its `:id` and a new name, the group of the User created for the key under
   `:metabase.api-keys.core/group-id`, or a regenerated key."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :non-nil  [:name :metabase.api-keys.core/group-id :key :key_prefix :updated_by_id]}))
+   {:required         [:id]
+    :optional-not-nil [:name :metabase.api-keys.core/group-id :key :key_prefix :updated_by_id]}))
 
 (mr/def ::api-key-usage-log.create
   "What recording one ApiKeyUsageLog takes: the request an API key authenticated, as the usage middleware sees it."

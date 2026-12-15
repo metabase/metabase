@@ -148,44 +148,44 @@
 (mr/def ::test-fixture.update
   "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
   fixture's declared `:columns` after the update."
-  (models.schema/map-of
+  (mu/map-of
    fixture-properties
-   {:required [:id]
-    :non-nil  [:name :format :columns :rows :creator_id]
-    :optional [:entity_id]}))
+   {:required         [:id]
+    :optional-not-nil [:name :format :columns :rows :creator_id]
+    :optional         [:entity_id]}))
 
 (mr/def ::test-fixture.update-request
   "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
   fields are left unchanged."
-  (models.schema/map-of
+  (mu/map-of
    fixture-properties
-   {:non-nil [:name :format :columns :rows]}))
+   {:optional-not-nil [:name :format :columns :rows]}))
 
 (mr/def ::test-fixture.request
   "What a client sends to create a test fixture: an update request with its name, columns and rows. Every row carries
   exactly the declared columns."
   [:and
-   (models.schema/map-of
+   (mu/map-of
     fixture-properties
-    {:required [:name :columns :rows]
-     :non-nil  [:format]})
+    {:required         [:name :columns :rows]
+     :optional-not-nil [:format]})
    rows-match])
 
 (mr/def ::test-fixture.create
   "What creating a test fixture takes: an update without the `:id`, with its name, columns, rows and creator, and the
   entity id of an import. Every row carries exactly the declared columns."
   [:and
-   (models.schema/map-of
+   (mu/map-of
     fixture-properties
-    {:required [:name :columns :rows :creator_id]
-     :non-nil  [:format]
-     :optional [:entity_id]})
+    {:required         [:name :columns :rows :creator_id]
+     :optional-not-nil [:format]
+     :optional         [:entity_id]})
    rows-match])
 
 (mr/def ::test-fixture
   "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
   the input that uses it does."
-  (models.schema/map-of
+  (mu/map-of
    fixture-properties
    {:required [:id :entity_id :name :format :columns :rows :creator_id :created_at :updated_at]}))
 
@@ -198,7 +198,7 @@
 (mr/def ::external-test-fixture
   "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc fixture-properties :format [:enum :rows "rows"])
     {:required [:entity_id :name :format :columns :rows :creator_id]
      :optional [:serdes/meta]})])
@@ -347,7 +347,7 @@
   "What a client sends to create a test of the subject under `subject-key`, whose type has the `option` `:now` or
   `:parameters`."
   [subject-key option]
-  (models.schema/map-of
+  (mu/map-of
    test-properties
    {:required [subject-key :name :inputs :expectations]
     :optional [:description option]}))
@@ -356,20 +356,20 @@
   "What a client sends to update a test of the subject under `subject-key`, whose type has the `option` `:now` or
   `:parameters`. Omitted fields are left unchanged."
   [subject-key option]
-  (models.schema/map-of
+  (mu/map-of
    test-properties
-   {:non-nil  [subject-key :name :inputs :expectations]
-    :optional [:description option]}))
+   {:optional-not-nil [subject-key :name :inputs :expectations]
+    :optional         [:description option]}))
 
 (defn- saved-test
   "A saved test of the subject under `subject-key`, hydrated under `subject`, whose type has the `option` `:now` or
   `:parameters`."
   [subject-key subject option]
-  (models.schema/map-of
+  (mu/map-of
    test-properties
-   {:required [:id]
-    :non-nil  [:entity_id :name :inputs :expectations subject-key :creator_id :created_at :updated_at]
-    :optional [:description subject option]}))
+   {:required         [:id]
+    :optional-not-nil [:entity_id :name :inputs :expectations subject-key :creator_id :created_at :updated_at]
+    :optional         [:description subject option]}))
 
 (mr/def ::transform-test
   "A saved transform test."
@@ -432,7 +432,7 @@
   "What a write creates a test with: what a client sends, with its `now` as the row gives it, and the creator and
   entity id of the row."
   [subject-key option]
-  (models.schema/map-of
+  (mu/map-of
    test-row-properties
    {:required [subject-key :name :inputs :expectations :creator_id]
     :optional [:description option :entity_id]}))
@@ -441,11 +441,11 @@
   "What a write changes in a test: its `:id` and what a client updates, with its `now` as the row gives it, and the
   creator and entity id of the row."
   [subject-key option]
-  (models.schema/map-of
+  (mu/map-of
    test-row-properties
-   {:required [:id]
-    :non-nil  [subject-key :name :inputs :expectations :creator_id]
-    :optional [:description option :entity_id]}))
+   {:required         [:id]
+    :optional-not-nil [subject-key :name :inputs :expectations :creator_id]
+    :optional         [:description option :entity_id]}))
 
 (mr/def ::transform-test.update
   "What an update of a transform test takes: its `:id` and the columns to change."
@@ -635,16 +635,16 @@
 
 (mr/def ::test-suite.update
   "What an update of a test suite takes, without its members: its `:id` and the columns to change."
-  (models.schema/map-of
+  (mu/map-of
    suite-properties
-   {:required [:id]
-    :non-nil  [:name]
-    :optional [:description]}))
+   {:required         [:id]
+    :optional-not-nil [:name]
+    :optional         [:description]}))
 
 (mr/def ::test-suite.create
   "What creating a test suite takes, without its members: the columns of an update without the `:id`, its name, creator
   and the entity id of an import."
-  (models.schema/map-of
+  (mu/map-of
    suite-properties
    {:required [:name :creator_id]
     :optional [:description :entity_id]}))
@@ -660,21 +660,21 @@
 
 (mr/def ::test-suite-member.update
   "What an update of a member of a test suite takes: its `:id` and the columns to change."
-  (models.schema/map-of
+  (mu/map-of
    (assoc suite-member-properties :test_type [:or ::test-type :keyword])
-   {:required [:id]
-    :non-nil  [:suite_id :test_type :test_entity_id :position]}))
+   {:required         [:id]
+    :optional-not-nil [:suite_id :test_type :test_entity_id :position]}))
 
 (mr/def ::test-suite-member.create
   "A member of a test suite as it is stored: the columns of an update without the `:id`, its suite, its test, by type
   and entity id, and its position."
-  (models.schema/map-of
+  (mu/map-of
    suite-member-properties
    {:required [:suite_id :test_type :test_entity_id :position]}))
 
 (mr/def ::test-suite
   "A saved test suite, without its members."
-  (models.schema/map-of
+  (mu/map-of
    suite-properties
    {:required [:id :entity_id :name :creator_id :created_at :updated_at]
     :optional [:description]}))
@@ -688,7 +688,7 @@
 (mr/def ::test-suite.member
   "A test in a suite, by type and entity id. The test can be missing from this instance. `:test_type` is any keyword,
   as a suite can name a type this version does not know."
-  (models.schema/map-of
+  (mu/map-of
    (assoc suite-member-properties :test_type :keyword)
    {:required [:id :suite_id :test_type :test_entity_id :position]}))
 
@@ -865,7 +865,7 @@
   of the subject under `subject-key`, whose type has the `option` `:now` or `:parameters`."
   [subject-key option]
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc test-properties :now ::now-string)
     {:required [:entity_id :name :inputs :expectations subject-key :creator_id]
      :optional [:description option :serdes/meta]})])
@@ -877,7 +877,7 @@
 (mr/def ::external-test-suite-member
   "A TestSuiteMember as serialization writes it, nested in its suite. It names its test by type and entity id, which
   serialization copies as they are: a suite can name a test the importing instance lacks."
-  (models.schema/map-of
+  (mu/map-of
    (assoc suite-member-properties :test_type [:or :keyword :string])
    {:required [:test_type :test_entity_id :position]
     :optional [:serdes/meta]}))
@@ -898,7 +898,7 @@
 (mr/def ::external-test-suite
   "A TestSuite as serialization writes it, with its members nested in order. A test can be a member at most once."
   [:schema {:registry lib.schema.id/external-registry}
-   (models.schema/map-of
+   (mu/map-of
     (assoc suite-properties
            :members [:and
                      [:sequential [:ref ::external-test-suite-member]]

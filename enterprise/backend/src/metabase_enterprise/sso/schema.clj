@@ -1,7 +1,7 @@
 (ns metabase-enterprise.sso.schema
   "Malli schemas for the sso module."
   (:require
-   [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -22,14 +22,14 @@
 
 (mr/def ::sso-relay-state.update
   "What an update of a SsoRelayState takes: its `:id` and every other column of `:sso_relay_state`, all optional."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:continue_url :origin :embedding :expires_at :created_at]}))
 
 (mr/def ::sso-relay-state.create
   "What persisting a SAML RelayState takes: its plaintext key and the context of the login it belongs to."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:id]
     :optional [:origin :continue-url :embedding?]}))

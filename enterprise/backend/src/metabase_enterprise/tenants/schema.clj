@@ -4,7 +4,6 @@
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
-   [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -39,23 +38,23 @@
 
 (mr/def ::tenant
   "A Tenant as selected from the app DB: every column of `:tenant`."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:is_active :attributes :updated_at :created_at :tenant_collection_id]
-    :non-nil  [:name :slug]}))
+   {:required         [:id]
+    :optional         [:is_active :attributes :updated_at :created_at :tenant_collection_id]
+    :optional-not-nil [:name :slug]}))
 
 (mr/def ::tenant.update
   "What an update of a Tenant takes: its `:id` and a new name, attributes, or active flag."
-  (models.schema/map-of
+  (mu/map-of
    properties
-   {:required [:id]
-    :optional [:is_active :attributes]
-    :non-nil  [:name]}))
+   {:required         [:id]
+    :optional         [:is_active :attributes]
+    :optional-not-nil [:name]}))
 
 (mr/def ::tenant.create
   "What creating a Tenant takes: the attributes of an update, and its name and slug."
-  (models.schema/map-of
+  (mu/map-of
    properties
    {:required [:name :slug]
     :optional [:attributes]}))
