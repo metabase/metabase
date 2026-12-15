@@ -29,8 +29,7 @@
    [metabase.util.performance :as perf])
   (:import
    (java.io BufferedReader Closeable FilterInputStream InputStream IOException)
-   (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)
-   (java.util.function BiFunction Supplier)))
+   (java.util.concurrent CompletableFuture Executor Executors ThreadPoolExecutor)))
 
 (set! *warn-on-reflection* true)
 
@@ -1077,9 +1076,9 @@
     ;; `handleAsync` hands the thunk to the executor only when `after` completes, so the wait timer starts when the
     ;; thunk reaches the pool and the wait on `after` is in no metric.
     (.handleAsync (CompletableFuture/allOf (into-array CompletableFuture after))
-                  (reify BiFunction (apply [_ _ _] (thunk)))
+                  (fn [_ _] (thunk))
                   observed-tool-executor)
-    (CompletableFuture/supplyAsync (reify Supplier (get [_] (thunk))) observed-tool-executor)))
+    (CompletableFuture/supplyAsync thunk observed-tool-executor)))
 
 (defn- collect-tool-result
   "Normalize tool result into a vector of output chunks.
