@@ -850,27 +850,29 @@ export function DefinitionEditor({
 
   if (isReadOnly) {
     return (
-      <Group className={S.readOnly} gap={0} style={{ rowGap: "0.5rem" }}>
-        {formula.map((token) =>
-          token.kind === "term" ? (
-            <span key={token.key} className={S.pill}>
-              <span className={cx(S.seg, S.segMeasure)}>
-                {measureName(token.measureId)}
-              </span>
-              {token.filters.map((id) => (
-                <span key={id} className={cx(S.seg, S.segFilter)}>
-                  <span className={S.pipe}>·</span>
-                  {segmentName(id)}
+      <Box className={S.explorerBox}>
+        <Box className={cx(S.bar, S.readOnly)}>
+          {formula.map((token) =>
+            token.kind === "term" ? (
+              <span key={token.key} className={S.pill}>
+                <span className={cx(S.seg, S.segMeasure)}>
+                  {measureName(token.measureId)}
                 </span>
-              ))}
-            </span>
-          ) : (
-            <span key={token.key} className={S.connector}>
-              {token.kind === "op" ? token.op : token.side}
-            </span>
-          ),
-        )}
-      </Group>
+                {token.filters.map((id) => (
+                  <span key={id} className={cx(S.seg, S.segFilter)}>
+                    <span className={S.pipe}>·</span>
+                    {segmentName(id)}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span key={token.key} className={S.connector}>
+                {token.kind === "op" ? token.op : token.side}
+              </span>
+            ),
+          )}
+        </Box>
+      </Box>
     );
   }
 

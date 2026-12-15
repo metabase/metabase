@@ -2,12 +2,12 @@ import { useRef, useState } from "react";
 
 import {
   ActionIcon,
-  Box,
+  Button,
   Group,
   Icon,
-  Loader,
   Stack,
   Text,
+  TextInput,
   UnstyledButton,
 } from "metabase/ui";
 
@@ -22,11 +22,14 @@ import {
   type MeasureDefinition,
   columnItems,
   needsColumn,
+  suggestedName,
+  toExpressionId,
 } from "./measureDefinition";
 
-type Pane = "table" | "function" | "column";
+type PickPane = "table" | "function" | "column";
+type Pane = PickPane | "name";
 
-const PLACEHOLDERS: Record<Pane, string> = {
+const PLACEHOLDERS: Record<PickPane, string> = {
   table: "Search tables",
   function: "Search functions",
   column: "Search columns",
@@ -36,16 +39,21 @@ function paneOf(definition: MeasureDefinition): Pane {
   if (definition.table == null) {
     return "table";
   }
-  // Count needs no column: it stays on Functions while it saves.
+  if (toExpressionId(definition) != null) {
+    return "name";
+  }
   return needsColumn(definition) ? "column" : "function";
 }
 
-/** One step back: the column pane drops the function, the function pane the table. */
-function stepBack(definition: MeasureDefinition): MeasureDefinition {
-  return paneOf(definition) === "column" ? { table: definition.table } : {};
+/** One step back: drops the last part picked. */
+function stepBack({ table, fn, column }: MeasureDefinition): MeasureDefinition {
+  if (column != null) {
+    return { table, fn };
+  }
+  return fn != null ? { table } : {};
 }
 
-function paneItems(pane: Pane, { table = "", fn = "" }: MeasureDefinition) {
+function paneItems(pane: PickPane, { table = "", fn = "" }: MeasureDefinition) {
   switch (pane) {
     case "table":
       return TABLE_ITEMS;
@@ -57,8 +65,8 @@ function paneItems(pane: Pane, { table = "", fn = "" }: MeasureDefinition) {
 }
 
 /**
- * Popover steps: one pane at a time, tables, then functions, then columns. The
- * header is the measure's name; picking the last part adds the measure.
+ * Popover steps: one pane at a time, tables, then functions, then columns, then
+ * the measure's name. Until that last pane, the header is the name.
  */
 export function DrillInBody({
   definition,
@@ -66,6 +74,7 @@ export function DrillInBody({
   name,
   isNameEdited,
   onNameChange,
+  canAdd,
   isSaving,
   error,
   onAdd,
@@ -74,23 +83,13 @@ export function DrillInBody({
   const searchRef = useRef<HTMLInputElement>(null);
   const { table, fn } = definition;
 
-  const items = paneItems(pane, definition);
-
   const pick = (item: BarItem) => {
-    if (isSaving) {
-      return;
-    }
     if (pane === "table") {
       onDefinitionChange({ table: item.id });
     } else if (pane === "function") {
-      const next = { table, fn: item.id };
-      if (needsColumn(next)) {
-        onDefinitionChange(next);
-      } else {
-        onAdd(next);
-      }
+      onDefinitionChange({ table, fn: item.id });
     } else {
-      onAdd({ table, fn, column: item.id });
+      onDefinitionChange({ table, fn, column: item.id });
     }
   };
 
@@ -103,32 +102,44 @@ export function DrillInBody({
             size="sm"
             c="text-secondary"
             aria-label="Back"
+            disabled={isSaving}
             onClick={() => onDefinitionChange(stepBack(definition))}
           >
             <Icon name="chevronleft" size={12} />
           </ActionIcon>
         )}
-        <NameTitle
-          name={name}
-          isNameEdited={isNameEdited}
-          onNameChange={onNameChange}
-          onDone={() => searchRef.current?.focus()}
-        />
-        {isSaving ? (
-          <Loader size="xs" />
+        {pane === "name" ? (
+          <Text fw="bold" size="lg" flex={1}>
+            Name
+          </Text>
         ) : (
-          table && (
-            <Text size="sm" c="text-secondary">
-              {table}
-            </Text>
-          )
+          <NameTitle
+            name={name}
+            isNameEdited={isNameEdited}
+            onNameChange={onNameChange}
+            onDone={() => searchRef.current?.focus()}
+          />
+        )}
+        {table && (
+          <Text size="sm" c="text-secondary">
+            {table}
+          </Text>
         )}
       </Group>
-      <Box style={isSaving ? { pointerEvents: "none" } : undefined}>
+      {pane === "name" ? (
+        <NameStep
+          name={name}
+          suggestion={suggestedName(definition)}
+          canAdd={canAdd}
+          isSaving={isSaving}
+          onNameChange={onNameChange}
+          onAdd={onAdd}
+        />
+      ) : (
         <PickList
           key={pane}
           inputRef={searchRef}
-          items={items}
+          items={paneItems(pane, definition)}
           placeholder={PLACEHOLDERS[pane]}
           onPick={pick}
           onBackspaceEmpty={
@@ -137,12 +148,60 @@ export function DrillInBody({
               : () => onDefinitionChange(stepBack(definition))
           }
         />
-      </Box>
+      )}
       {error && (
         <Text size="sm" c="feedback-negative">
           {error}
         </Text>
       )}
+    </Stack>
+  );
+}
+
+/** The last step: the suggested name, selected, so typing replaces it. */
+function NameStep({
+  name,
+  suggestion,
+  canAdd,
+  isSaving,
+  onNameChange,
+  onAdd,
+}: Pick<
+  MeasureBodyProps,
+  "name" | "canAdd" | "isSaving" | "onNameChange" | "onAdd"
+> & {
+  /** The name it gets when left empty. */
+  suggestion: string;
+}) {
+  return (
+    <Stack gap="sm">
+      <TextInput
+        aria-label="Name"
+        autoComplete="off"
+        placeholder={suggestion}
+        value={name}
+        readOnly={isSaving}
+        autoFocus
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => onNameChange(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            onAdd();
+          }
+        }}
+      />
+      <Group justify="flex-end">
+        <Button
+          variant="filled"
+          size="sm"
+          disabled={!canAdd && !isSaving}
+          loading={isSaving}
+          onClick={onAdd}
+        >
+          Add
+        </Button>
+      </Group>
     </Stack>
   );
 }
