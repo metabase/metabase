@@ -201,12 +201,13 @@
 
 (defn- send-with-channel-off!
   "Send a real alert once to `handler` with no setup of its channel, and return the rows of the alert that
-  `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them."
-  [handler]
+  `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them.
+  The question of the alert is a table, or the `card` of the caller."
+  [handler & [card]]
   (notification.tu/with-notification-testing-setup!
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
       (notification.tu/with-javascript-visualization-stub
-        (notification.tu/with-card-notification [n {:card {:name "Plover counts"} :handlers [handler]}]
+        (notification.tu/with-card-notification [n {:card (merge {:name "Plover counts"} card) :handlers [handler]}]
           (u/ignore-exceptions (notification/send-notification! n :notification/sync? true))
           (rows (run-tool doctor.task-history/notification-task-history-tool
                           {:run_type "alert" :notification_id (:id n)})))))))
@@ -219,11 +220,19 @@
               (send-with-channel-off! {:channel_type :channel/email
                                        :recipients   [{:type    :notification-recipient/raw-value
                                                        :details {:value "plover@example.com"}}]})))))
-  (testing "with no Slack app token, the send fails with the error that notification_channels names"
+  (let [slack-handler {:channel_type :channel/slack
+                       :recipients   [{:type    :notification-recipient/raw-value
+                                       :details {:value "#plovers"}}]}]
     (mt/with-temporary-setting-values [slack-app-token nil]
-      (is (=? [{:task         "notification-send"
-                :status       "failed"
-                :task_details {:message "Assert failed: (channel.settings/slack-configured?)"}}]
-              (send-with-channel-off! {:channel_type :channel/slack
-                                       :recipients   [{:type    :notification-recipient/raw-value
-                                                       :details {:value "#plovers"}}]}))))))
+      (testing "with no Slack app token, a table for Slack fails the send with the error that notification_channels names"
+        (is (=? [{:task         "notification-send"
+                  :status       "failed"
+                  :task_details {:message (str "Failed to deliver to channel/slack: Slack is not connected: no "
+                                               "Slack app token is set")
+                                 :ex-data {:failed-handlers [{:error_type "slack/not-configured"}]}}}]
+                (send-with-channel-off! slack-handler))))
+      (testing "with no Slack app token, a Slack message of text only shows success although nothing went out"
+        (is (=? [{:task "channel-send" :status "success" :task_details {:channel_type "channel/slack"}}
+                 {:task "notification-send" :status "success"}]
+                (send-with-channel-off! slack-handler {:display       :scalar
+                                                       :dataset_query (mt/native-query {:query "SELECT 7 AS plovers"})})))))))

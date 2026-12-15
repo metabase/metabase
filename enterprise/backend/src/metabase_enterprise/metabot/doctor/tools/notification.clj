@@ -71,10 +71,11 @@
                         "about an earlier token when the token comes from the MB_SLACK_APP_TOKEN environment variable.")
              true  "no, the token was valid when it was saved"
              nil   "not known, no request has said so"))]
-     [(str "- Slack app token set: no. Metabase sends no Slack message. Each send of an alert or a dashboard "
-           "subscription with a Slack channel fails, and its notification-send row has the error \"Assert failed: "
-           "(channel.settings/slack-configured?)\". The send stops there, so its channels after the Slack one get "
-           "nothing either.")])))
+     [(str "- Slack app token set: no. Metabase sends no Slack message. A send of an alert or a dashboard "
+           "subscription whose Slack message has a chart or a table fails: its notification-send row has the error "
+           "\"Slack is not connected: no Slack app token is set\". A Slack message of text only, such as an alert on "
+           "a single number, shows a successful channel-send although nothing went out. The other channels of the "
+           "send get their messages.")])))
 
 (defn- url-origin
   "The scheme, host and port of `url`, without its user info, path and query, which can hold a token."
@@ -94,13 +95,19 @@
   [entity-name]
   (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
 
+(def ^:private form-auth-method-names
+  "The name of each auth method of the webhook form, by its `fe-form-type` and the `auth-method` that the form stores
+  with it: Basic and Bearer go in a header, and an API Key in a header or a query param."
+  {["basic" "header"]        "Basic"
+   ["bearer" "header"]       "Bearer"
+   ["api-key" "header"]      "API Key in a header"
+   ["api-key" "query-param"] "API Key in a query param"})
+
 (defn- auth-method-name
-  "The auth method of a webhook, by its name in the webhook form. The form stores Basic, Bearer and API Key all as the
-  `auth-method` `header`, and the choice of the admin in `fe-form-type`. The send reads only `auth-method`, so that
-  value shows when it is not `header`, or when the form did not set up the webhook."
+  "The auth method of a webhook, by its name in the webhook form. The send reads only `auth-method`, so that value
+  shows when the form did not set up the webhook, or when it does not agree with `fe-form-type`."
   [{:keys [auth-method fe-form-type]}]
-  (or (when (= "header" auth-method)
-        (get {"basic" "Basic", "bearer" "Bearer", "api-key" "API Key"} fe-form-type))
+  (or (form-auth-method-names [fe-form-type auth-method])
       auth-method
       "none"))
 
@@ -118,12 +125,14 @@
        [(str "An inactive webhook was deleted in Admin > Settings > Webhooks, which no longer lists it, so it cannot "
              "be turned back on there. Metabase adds DEACTIVATED_<id> to its name and removes it from each alert and "
              "subscription. It turns off each alert, and archives each subscription, that it leaves with nothing to "
-             "send to, and it emails nobody about it. The admin adds the webhook again, and sets each alert and "
-             "subscription that sent to the old one to send to the new one.")])
+             "send to, and it emails nobody about it. The admin adds the webhook again, sets each alert that sent to "
+             "the old one to send to the new one, and turns each alert that the delete turned off back on. Only the "
+             "API sets a webhook on a subscription, and restores a subscription that the delete archived.")])
      [(str "Webhook network policy: " (name (channel.settings/http-channel-allowed-networks))
-           ". `external-only` refuses hosts on a private network and on the Metabase server (localhost). "
-           "`allow-private` refuses only hosts on the Metabase server. `allow-all` refuses no host. The environment "
-           "variable MB_HTTP_CHANNEL_ALLOWED_NETWORKS sets it.")])))
+           ". `external-only` calls only public addresses. `allow-private` also calls private network addresses "
+           "(10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 and fc00::/7), but not the Metabase server "
+           "(localhost) or link-local addresses such as 169.254.169.254. `allow-all` calls any address. The "
+           "environment variable MB_HTTP_CHANNEL_ALLOWED_NETWORKS sets it.")])))
 
 (defn- notification-channels
   "The email, Slack and webhook setup of this instance, as text for the model."

@@ -74,12 +74,15 @@
       (is (not (str/includes? (channels-out) "Custom SMTP server"))))))
 
 (deftest notification-channels-slack-test
-  (testing "with no Slack app token, it says that each send with a Slack channel fails, and with which error"
+  (testing (str "with no Slack app token, it says that a send with a chart fails, and with which error, and that a "
+                "message of text only shows a success")
     (mt/with-temporary-setting-values [slack-app-token nil]
-      (is (str/includes? (channels-out) (str "- Slack app token set: no. Metabase sends no Slack message. Each send "
-                                             "of an alert or a dashboard subscription with a Slack channel fails, and "
-                                             "its notification-send row has the error \"Assert failed: "
-                                             "(channel.settings/slack-configured?)\".")))))
+      (let [out (channels-out)]
+        (is (str/includes? out (str "- Slack app token set: no. Metabase sends no Slack message. A send of an alert or "
+                                    "a dashboard subscription whose Slack message has a chart or a table fails: its "
+                                    "notification-send row has the error \"Slack is not connected: no Slack app "
+                                    "token is set\"")))
+        (is (str/includes? out "A Slack message of text only, such as an alert on a single number, shows a successful")))))
   (testing "after a Disconnect, which stores the token as refused, it does not say that Slack refused a token"
     (mt/with-temporary-setting-values [slack-app-token nil slack-token-valid? false]
       (is (not (str/includes? (channels-out) "Slack refused the token")))))
@@ -116,10 +119,13 @@
       (testing "an inactive webhook is listed as inactive, with what that means and how to fix it"
         (is (str/includes? out (str "- \"Egret hook\" (channel id " old-id "), inactive, sends to "
                                     "http://receiver.example.com, auth method none")))
-        (is (str/includes? out "An inactive webhook was deleted in Admin > Settings > Webhooks")))
+        (is (str/includes? out "An inactive webhook was deleted in Admin > Settings > Webhooks"))
+        (is (str/includes? out "turns each alert that the delete turned off back on")))
       (testing "it gives the webhook network policy"
         (is (str/includes? out "Webhook network policy: external-only"))
-        (is (str/includes? out "`allow-private` refuses only hosts on the Metabase server"))))))
+        (is (str/includes? out (str "`allow-private` also calls private network addresses (10.0.0.0/8, 172.16.0.0/12, "
+                                    "192.168.0.0/16, 100.64.0.0/10 and fc00::/7), but not the Metabase server "
+                                    "(localhost) or link-local addresses such as 169.254.169.254.")))))))
 
 (deftest ^:parallel auth-method-name-test
   (testing "a webhook of the form shows the method that the admin picked"
@@ -127,7 +133,10 @@
                                                                                    :fe-form-type form-type}))
       "basic"   "Basic"
       "bearer"  "Bearer"
-      "api-key" "API Key"))
+      "api-key" "API Key in a header"))
+  (testing "an API Key of the form in a query param shows where it goes"
+    (is (= "API Key in a query param" (#'doctor.notification/auth-method-name {:auth-method  "query-param"
+                                                                               :fe-form-type "api-key"}))))
   (testing "a webhook of the API, with no form type or one that differs from what is sent, shows its auth-method"
     (are [details expected] (= expected (#'doctor.notification/auth-method-name details))
       {:auth-method "header"}                             "header"
