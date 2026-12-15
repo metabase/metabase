@@ -76,7 +76,7 @@
             (is (= #{"notification-trigger" "notification-send"}
                    (t2/select-fn-set :task :model/TaskHistory :run_id (:id run) :task [:not= "channel-send"])))))))))
 
-(def ^:private dashboard-subscription
+(defn- dashboard-subscription []
   {:subscriptions [{:type          :notification-subscription/cron
                     :cron_schedule every-second}]
    :handlers      [{:channel_type :channel/email
@@ -88,7 +88,7 @@
     (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
       (notification.tu/with-notification-testing-setup!
         (notification.tu/with-dashboard-notification
-          [notification dashboard-subscription]
+          [notification (dashboard-subscription)]
           (let [subscription-id (-> notification :subscriptions first :id)
                 run!            (fn []
                                   (with-redefs [channel/render-notification (fn [& _] [{:stub-message true}])
@@ -126,7 +126,7 @@
     (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
       (notification.tu/with-notification-testing-setup!
         (notification.tu/with-dashboard-notification
-          [notification dashboard-subscription]
+          [notification (dashboard-subscription)]
           (let [subscription-id (-> notification :subscriptions first :id)
                 sent            (atom 0)
                 deleted         (atom 0)
