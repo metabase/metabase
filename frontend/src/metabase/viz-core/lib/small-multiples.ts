@@ -33,15 +33,18 @@ export type SmallMultiples = {
 };
 
 export const getSmallMultiplesColumn = (
-  settings: VisualizationSettings,
+  settings: VisualizationSettings | undefined,
 ): string | null => {
-  const column = settings["small_multiples.column"];
+  const column = settings?.["small_multiples.column"];
   return typeof column === "string" && column !== "" ? column : null;
 };
 
-export const isSmallMultiplesCard = (
-  card: Pick<SingleSeries["card"], "display" | "visualization_settings">,
-): boolean =>
+// An ad-hoc card opened from a URL can come without settings.
+type MaybeWithoutSettings = Pick<SingleSeries["card"], "display"> & {
+  visualization_settings?: VisualizationSettings;
+};
+
+export const isSmallMultiplesCard = (card: MaybeWithoutSettings): boolean =>
   SMALL_MULTIPLES_DISPLAYS.has(card.display) &&
   getSmallMultiplesColumn(card.visualization_settings) !== null;
 

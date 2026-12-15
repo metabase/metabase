@@ -477,6 +477,15 @@ describe("formatting and cell data", () => {
       expect(formatPeriodHeader(COLUMNS, 3)).toBe("Month 3");
     });
 
+    it("names a period of a unit it has no phrase for by the unit's own name", () => {
+      const columns = {
+        ...COLUMNS,
+        cohort: createMockColumn({ name: "cohort", unit: "quarter-of-year" }),
+      };
+
+      expect(formatPeriodHeader(columns, 3)).toBe("Quarter of year 3");
+    });
+
     it("gives the number alone when the cohort has no unit", () => {
       const columns = {
         ...COLUMNS,

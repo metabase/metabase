@@ -71,6 +71,7 @@ describe("getSmallMultiplesColumn", () => {
     { settings: { "small_multiples.column": "plan" }, expected: "plan" },
     { settings: { "small_multiples.column": "" }, expected: null },
     { settings: {}, expected: null },
+    { settings: undefined, expected: null },
   ])("returns $expected for $settings", ({ settings, expected }) => {
     expect(getSmallMultiplesColumn(settings)).toBe(expected);
   });
@@ -94,6 +95,10 @@ describe("isSmallMultiplesCard", () => {
       expect(isSmallMultiplesCard(card)).toBe(expected);
     },
   );
+
+  it("is false for a card with no settings, as one opened from a URL can be", () => {
+    expect(isSmallMultiplesCard({ display: "bar" })).toBe(false);
+  });
 });
 
 describe("getSmallMultiples", () => {

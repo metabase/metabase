@@ -74,12 +74,14 @@ export const measureScrollContent = (
 export const showScrollContent = (
   node: HTMLElement,
   { width, height }: Size,
-  { childHeights }: ScrollContent,
+  { hiddenWidth, childHeights }: ScrollContent,
 ) => {
   // A chart that fills a flex container takes its size from its flex basis,
   // which would win over the size set here.
   node.style.flex = "none";
-  node.style.width = `${width}px`;
+  if (hiddenWidth > 0) {
+    node.style.width = `${width}px`;
+  }
   node.style.height = `${height}px`;
   // The branding is placed below the chart's bottom edge. Once the chart is
   // taller than the ancestor that positions it, that edge has to be its own.
@@ -106,7 +108,8 @@ const renderChartCanvas = async ({
 
   const scrollContent = measureScrollContent(node);
   const nodeRect = node.getBoundingClientRect();
-  const contentWidth = nodeRect.width + (scrollContent?.hiddenWidth ?? 0);
+  const hiddenWidth = scrollContent?.hiddenWidth ?? 0;
+  const contentWidth = nodeRect.width + hiddenWidth;
   const contentHeight = nodeRect.height + (scrollContent?.hiddenHeight ?? 0);
 
   const size = getBrandingSize(contentWidth);
@@ -126,7 +129,9 @@ const renderChartCanvas = async ({
       scale: 2,
       useCORS: true,
       cspNonce: window.MetabaseNonce,
-      width: contentWidth,
+      // The copy of the page can be narrower than the page, by a scrollbar.
+      // Unless the chart is given a width, the image takes the copy's.
+      width: hiddenWidth > 0 ? contentWidth : undefined,
       height: canvasHeight,
       onclone: async (doc: Document, node: HTMLElement) => {
         await waitForStylesheets(doc);
