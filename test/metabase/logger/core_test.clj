@@ -150,7 +150,7 @@
     (caught "outer exception" middle)))
 
 (deftest ^:parallel exception-lines-test
-  (let [lines  (#'logger/exception-lines (cause-chain))
+  (let [lines  (logger/exception-lines (cause-chain))
         index  (fn [re] (first (keep-indexed (fn [i line] (when (re-find re line) i)) lines)))
         middle (index #"^Caused by: .*middle cause")
         inner  (index #"^Caused by: .*innermost cause")]
@@ -166,11 +166,11 @@
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (nth lines (dec middle))))
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (last lines)))))
   (testing "the lines of a multi-line message do not count as frames"
-    (let [lines (#'logger/exception-lines (caught "line 1\nline 2\nline 3\nline 4\nline 5"))]
+    (let [lines (logger/exception-lines (caught "line 1\nline 2\nline 3\nline 4\nline 5"))]
       (is (= 5 (count (take-while #(not (str/starts-with? % "\t")) lines))))
       (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))
   (testing "it keeps at most 10 lines of the message of one exception"
-    (let [lines (#'logger/exception-lines (caught (str/join "\n" (range 30))))]
+    (let [lines (logger/exception-lines (caught (str/join "\n" (range 30))))]
       (is (= 10 (count (take-while #(not (str/starts-with? % "\t")) lines))))
       (is (= (+ 10 20 1) (count lines)))
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (last lines)))))
@@ -178,7 +178,7 @@
     (let [chain (reduce (fn [cause i] (ex-info (str "cause " i) {} cause))
                         (ex-info "cause 0" {})
                         (range 1 100))
-          lines (#'logger/exception-lines chain)
+          lines (logger/exception-lines chain)
           heads (filterv #(re-find #"ExceptionInfo: cause \d+" %) lines)]
       (is (= 10 (count heads)))
       (is (re-find #"cause 99" (first heads)))
@@ -186,7 +186,7 @@
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
   (testing "an exception without causes keeps 20 frames"
-    (let [lines (#'logger/exception-lines (caught "no cause"))]
+    (let [lines (logger/exception-lines (caught "no cause"))]
       (is (= (+ 1 20 1) (count lines)))))
   (testing "a message line that starts with a tab is a message line, not a frame"
     (let [lines (logger/exception-lines (caught "line 1\n\tline 2\n\tline 3"))]
@@ -233,47 +233,66 @@
         (is (= ["1"] (map #(subs (:msg %) 0 1) entries)))
         (is (= 1 dropped))))))
 
-(defn- with-empty-buffer
-  "Calls `thunk` with an empty log buffer of its own, so other threads do not add events to it."
-  [thunk]
-  (mc/with-bindings* {@#'logger/buffer (atom @#'logger/empty-buffer)} thunk))
+(defmacro ^:private with-empty-buffer
+  "Runs `body` with an empty log buffer of its own, so other threads do not add events to it."
+  [& body]
+  `(mc/with-bindings {@#'logger/buffer (atom @#'logger/empty-buffer)} ~@body))
 
-(deftest memory-log-limits-messages
+(deftest memory-log-limits-characters-test
   (testing "The memory log buffer limits the characters of messages and their length"
     (with-empty-buffer
-      (fn []
-        (mt/with-log-level :debug
-          (dotimes [_ 1500]
-            (log/debug (apply str (repeat 5000 "a"))))
-          (log/debug (ex-info (apply str (repeat 600 "b")) {}) "exception message")
-          (log/debug (cause-chain) "exception message")
-          (let [messages (logger/messages)]
-            (is (< (count messages) 1500))
-            (is (<= (reduce + (map #'logger/entry-chars messages)) @#'logger/max-log-chars))
-            (is (= 4000 (reduce max 0 (map #(count (:msg %)) messages))))
-            (is (= 500 (reduce max 0 (map count (mapcat :exception messages)))))
-            (testing "a logged exception keeps the line of its innermost cause"
-              (is (some #(re-find #"^Caused by: .*innermost cause" %) (:exception (first messages)))))))))))
+      ;; the level of this namespace itself: an exact logger that another test leaves wins over `metabase`
+      (mt/with-log-level [metabase.logger.core-test :debug]
+        (dotimes [_ 1500]
+          (log/debug (apply str (repeat 5000 "a"))))
+        (log/debug (ex-info (apply str (repeat 600 "b")) {}) "exception message")
+        (log/debug (cause-chain) "exception message")
+        (let [messages (logger/messages)]
+          (is (< 0 (count messages) 1500))
+          (is (<= (reduce + (map #'logger/entry-chars messages)) @#'logger/max-log-chars))
+          (is (= 4000 (reduce max 0 (map #(count (:msg %)) messages))))
+          (is (= 500 (reduce max 0 (map count (mapcat :exception messages)))))
+          (testing "a logged exception keeps the line of its innermost cause"
+            (is (some #(re-find #"^Caused by: .*innermost cause" %) (:exception (first messages))))))))))
+
+(deftest buffer-keeps-2500-events-test
+  (with-empty-buffer
+    (dotimes [i 2600]
+      (log/warn (str "event " i)))
+    (let [{:keys [events dropped]} (logger/buffer-snapshot)]
+      (is (= 2500 (count events)))
+      (is (= 100 dropped))
+      (is (= "event 100" (:msg (last events)))))))
 
 (deftest buffer-keeps-each-event-once-test
   (let [marker   (str "buffer-keeps-each-event-once-test " (random-uuid))
         logged   (fn [] (filterv #(= marker (str (:msg %))) (logger/messages)))]
     (testing "an event of a namespace under the metabase logger"
       (with-empty-buffer
-        (fn []
-          (log/warn marker)
-          (is (= 1 (count (logged)))))))
+        (log/warn marker)
+        (is (= 1 (count (logged))))))
     (testing "an event of a namespace with its own logger"
       (with-empty-buffer
-        (fn []
-          (mt/with-log-level [metabase.logger.core-test :debug]
-            (log/debug marker)
-            (log/warn marker))
-          (is (= [Level/DEBUG Level/WARN] (map :level (reverse (logged))))))))
+        (mt/with-log-level [metabase.logger.core-test :debug]
+          (log/debug marker)
+          (log/warn marker))
+        (is (= [Level/DEBUG Level/WARN] (map :level (reverse (logged)))))))
     (testing "an event of a logger that does not pass its events to its parent"
       (with-empty-buffer
-        (fn []
-          (mt/with-log-level :info
-            (is (not (.isAdditive (logger 'metabase))))
+        (mt/with-log-level :info
+          (is (not (.isAdditive (logger 'metabase))))
+          (log/info marker))
+        (is (= 1 (count (logged))))))
+    (testing "an event below the level of a logger that holds the buffer appender, from a child at a lower level"
+      (with-empty-buffer
+        (mt/with-log-level :info
+          (mt/with-log-level [metabase.logger.core-test :debug]
+            (log/debug marker)))
+        (is (= 1 (count (logged))))))
+    (testing "an event of a logger that `for-ns` makes"
+      (doseq [additive [true false]]
+        (with-empty-buffer
+          (with-open [_ (logger/for-ns (java.io.ByteArrayOutputStream.) 'metabase.logger.core-test
+                                       {:additive additive})]
             (log/info marker))
-          (is (= 1 (count (logged)))))))))
+          (is (= 1 (count (logged))) (str "additive " additive)))))))
