@@ -306,15 +306,15 @@
 
 (methodical/defmethod events/publish-event! ::settings-changed-event
   [_topic event]
-  ;; The index metadata is keyed by locale, so MySQL needs the new locale's index too, though its words don't change.
-  (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
+  ;; Metadata is keyed by locale even on databases whose tokenization does not change with it.
+  (when (and (= :site-locale (-> event :details :key)) (supported-db? (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
                      ;; the index holds the default worktree's rows, whichever worktree the admin works in
                      (mdb/with-default-worktree-scope
                        (search.engine/reindex! :search.engine/appdb {})
-                       ;; the other worktrees have no index in the new locale either
-                       (search.worktree/request-index-builds!)))]
+                       ;; An existing index in this locale missed writes made under the previous locale.
+                       (search.worktree/request-index-builds! {:rebuild? true})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))

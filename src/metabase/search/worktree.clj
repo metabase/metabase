@@ -46,13 +46,14 @@
 (defn- do-with-build-lock
   "Call `thunk` holding the cluster lock that worktree index builds take, so that the nodes build one at a time.
   Throws an ex-info with `:lock-names` in its ex-data when another build holds the lock."
-  [thunk]
+  [rebuild? thunk]
   ;; The lock stays on a connection of its own, so the build's writes commit as they go, as a rebuild of the default
   ;; worktree's index does, see `metabase.search.task.search-index`. The build writes its batches on other connections,
   ;; which could not see a table and metadata row left uncommitted in the lock's transaction, and MySQL index DDL
   ;; commits implicitly, which would end that transaction and release the lock.
-  ;; A build that finds the lock held gives up at once, rather than wait for the other one, however long it takes.
-  (cluster-lock/with-detached-cluster-lock {:lock build-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
+  ;; Searches can request a missing index again. Give a scheduled or explicit rebuild time to acquire the lock.
+  (cluster-lock/with-detached-cluster-lock (cond-> {:lock build-lock}
+                                             (not rebuild?) (assoc :retry-config {:max-retries 0}))
     (thunk)))
 
 (defn served?
@@ -112,14 +113,14 @@
 (defn request-index-build!
   "Start building the indexes of the remote sync worktree, other than the default one, that this thread works in, on
   another thread, unless this node is building them already, or the delay after a failed build has not passed.
-  The build gives up when another build holds the lock, and does nothing when an active engine serves the worktree
-  already, as when another node has built the indexes meanwhile.
+  With `:rebuild? true`, queue a fresh build even if another is running or an active index exists. A build already
+  running may have started before the change that prompted the rebuild, or under a different site locale.
   Returns the `Future` of the build, or nil.
   Throws what the submission of the build throws, as when its executor rejects it."
-  []
+  [& {:keys [rebuild?]}]
   (when (mdb/non-default-worktree?)
     (let [worktree-id (mdb/worktree-id)]
-      (when (claim-build! worktree-id)
+      (when (or rebuild? (claim-build! worktree-id))
         (try
           ;; a quick task runs outside any transaction of the caller, on a connection of its own
           (quick-task/submit-task-on!
@@ -127,35 +128,37 @@
            (fn []
              (let [failed? (volatile! true)]
                (try
-                 (do-with-build-lock
-                  (fn []
-                    ;; An engine may track the worktree's indexes from a read minutes old, which after a change of the
-                    ;; site locale still names the index in the old one.
-                    (sync-tracking!)
-                    (when-not (served?)
-                      (build-worktree-index!))))
+                 (do-with-build-lock rebuild?
+                                     (fn []
+                                       ;; An engine may track the worktree's indexes from a read minutes old, which after a change of the
+                                       ;; site locale still names the index in the old one.
+                                       (sync-tracking!)
+                                       (when (or rebuild? (not (served?)))
+                                         (build-worktree-index!))))
                  (vreset! failed? false)
                  (catch Exception e
-                   (if (:lock-names (ex-data e))
+                   (if (and (not rebuild?) (:lock-names (ex-data e)))
                      (log/debugf "Another build holds the lock; the index of worktree %d is built later" worktree-id)
                      (log/errorf e "Failed to build the search index of worktree %d" worktree-id)))
                  (finally
-                   (release-build! worktree-id @failed?))))))
+                   (when-not rebuild?
+                     (release-build! worktree-id @failed?)))))))
           (catch Throwable e
             ;; The task never ran, so its `finally` cannot release the claim. A failed submission, as when the executor
             ;; has shut down, says nothing of the build, so the next request may claim it at once.
-            (release-build! worktree-id false)
+            (when-not rebuild?
+              (release-build! worktree-id false))
             (throw e)))))))
 
 (defn request-index-builds!
   "Request, with [[request-index-build!]], the build of the indexes of every remote sync worktree but the default one.
-  Each build skips a worktree that an active engine serves already.
+  With `:rebuild? true`, replace existing indexes too.
   Logs and returns nil when the worktrees cannot be read."
-  []
+  [& {:as opts}]
   (try
     (doseq [worktree-id (search.db/non-default-worktree-ids)]
       (mdb/with-worktree-scope worktree-id
-        (request-index-build!)))
+        (request-index-build! opts)))
     (catch Exception e
       (log/error e "Failed to request the search index builds of the remote sync worktrees"))))
 

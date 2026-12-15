@@ -243,7 +243,7 @@
               ;; the indexes hold only the rows of the default worktree
               (mdb/with-default-worktree-scope
                 (u/prog1 (reindex-logic! opts)
-                  (search.worktree/request-index-builds!)))
+                  (search.worktree/request-index-builds! {:rebuild? true})))
               (catch Exception e
                 (log/errorf "Reindex failed: %s" (ex-message e))
                 (analytics/inc! :metabase-search/index-error)

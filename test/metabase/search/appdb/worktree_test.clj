@@ -961,10 +961,13 @@
                     :served?       (do @build (search.worktree/served?))}))))))))
 
 (defn- build-requests!
-  "The worktrees in which [[search.worktree/request-index-build!]] is called while `thunk` runs."
-  [thunk]
+  "The worktrees for which `thunk` requests the expected kind of build."
+  [rebuild? thunk]
   (let [requests (atom [])]
-    (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! #(swap! requests conj (mdb/worktree-id))]
+    (mt/with-dynamic-fn-redefs [search.worktree/request-index-build!
+                                (fn [& [opts]]
+                                  (when (= rebuild? (boolean (:rebuild? opts)))
+                                    (swap! requests conj (mdb/worktree-id))))]
       (thunk))
     @requests))
 
@@ -978,25 +981,23 @@
                                                          #(not-any? #{mdb/default-worktree-id} %))]
           (testing "creating a worktree requests its index's build"
             (is (= [worktree-id]
-                   (build-requests! #(events/publish-event! :event/remote-sync-worktree-create
-                                                            {:worktree-id worktree-id})))))
+                   (build-requests! false #(events/publish-event! :event/remote-sync-worktree-create
+                                                                  {:worktree-id worktree-id})))))
           (testing "a worktree created in a transaction is built once it commits, and not when it rolls back"
             (let [create! #(events/publish-event! :event/remote-sync-worktree-create {:worktree-id worktree-id})]
               (is (= {:committed [worktree-id], :rolled-back []}
-                     {:committed   (build-requests! #(t2/with-transaction [_conn] (create!)))
-                      :rolled-back (build-requests! #(t2/with-transaction [_conn nil {:rollback-only true}]
-                                                       (create!)))}))))
+                     {:committed   (build-requests! false #(t2/with-transaction [_conn] (create!)))
+                      :rolled-back (build-requests! false #(t2/with-transaction [_conn nil {:rollback-only true}]
+                                                             (create!)))}))))
           (testing "initializing or rebuilding main's index requests the build of each other worktree's index"
             (is (=? {:init    requests-every-other-worktree?
                      :reindex requests-every-other-worktree?}
-                    {:init    (build-requests! #(search/init-index!))
-                     :reindex (build-requests! #(deref (search/reindex! {:async? false})))})))
-          (when (contains? #{:mysql :postgres} (mdb/db-type))
-            (testing "changing the site locale requests the build of each other worktree's index"
-              (is (every? (set (build-requests! #(binding [search.ingestion/*force-sync* true]
-                                                   (events/publish-event! :event/setting-update
-                                                                          {:details {:key :site-locale}}))))
-                          worktree-ids)))))))))
+                    {:init    (build-requests! false #(search/init-index!))
+                     :reindex (build-requests! true #(deref (search/reindex! {:async? false})))})))
+          (testing "changing the site locale requests a rebuild of each other worktree's index"
+            (let [change-locale! #(binding [search.ingestion/*force-sync* true]
+                                    (events/publish-event! :event/setting-update {:details {:key :site-locale}}))]
+              (is (requests-every-other-worktree? (build-requests! true change-locale!))))))))))
 
 (deftest ^:synchronized builds-after-a-locale-change-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
@@ -1013,3 +1014,27 @@
                        :active    (every-pred some? #(not= old-index %))}
                       {:old-index old-index
                        :active    (:active (#'search.index/database-indexes))})))))))))
+
+(deftest ^:synchronized rebuild-after-returning-to-locale-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (mt/initialize-if-needed! :test-users)
+    (search.index/ensure-ready!)
+    (worktree.tu/with-committed-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        @(search.worktree/request-index-build!)
+        (let [original (search.index/active-table)
+              cards    #(indexed-ids (search.index/active-table) "card")
+              ;; Commit the card so the background rebuild can read it on its own connection.
+              card-id  (binding [i18n/*site-locale-override* (if (= "de" (i18n/site-locale-string)) "fr" "de")]
+                         @(search.worktree/request-index-build! {:rebuild? true})
+                         (let [id (t2/insert-returning-pk! :model/Card (mt/with-temp-defaults :model/Card))]
+                           (search.tu/with-sync-search-indexing
+                             (written! :model/Card id))
+                           (is (contains? (cards) (str id)))
+                           id))]
+          (testing "an ordinary request reuses the active index"
+            @(search.worktree/request-index-build!)
+            (is (= original (search.index/active-table))))
+          (testing "rebuilding includes writes made while another locale was active"
+            @(search.worktree/request-index-build! {:rebuild? true})
+            (is (contains? (cards) (str card-id)))))))))
