@@ -21,6 +21,7 @@ type AnalysisActionsMenuProps = {
   rawSeries: RawSeries | null;
   dataset: Dataset | undefined;
   baseQuery: Lib.Query | undefined;
+  canRevert: boolean;
   onReverted: () => void;
 };
 
@@ -29,6 +30,7 @@ export const AnalysisActionsMenu = ({
   rawSeries,
   dataset,
   baseQuery,
+  canRevert,
   onReverted,
 }: AnalysisActionsMenuProps) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -112,6 +114,7 @@ export const AnalysisActionsMenu = ({
         <AnalysisModal
           card={savedCard}
           modal={shownModal}
+          canRevert={canRevert}
           onReverted={onReverted}
           onClose={closeModal}
         />

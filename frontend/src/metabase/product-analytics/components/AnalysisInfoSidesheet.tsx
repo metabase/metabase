@@ -20,12 +20,14 @@ import type { Card } from "metabase-types/api";
 
 type AnalysisInfoSidesheetProps = {
   card: Card;
+  canRevert: boolean;
   onReverted: () => void;
   onClose: () => void;
 };
 
 export const AnalysisInfoSidesheet = ({
   card,
+  canRevert,
   onReverted,
   onClose,
 }: AnalysisInfoSidesheetProps) => {
@@ -87,7 +89,7 @@ export const AnalysisInfoSidesheet = ({
               entity="card"
               id={card.id}
               moderationReviews={card.moderation_reviews}
-              canWrite={canWrite}
+              canWrite={canWrite && canRevert}
               data-testid="analysis-history-list"
               onReverted={onReverted}
             />
