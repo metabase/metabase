@@ -2,6 +2,7 @@ name: E2E subpath smoke
 
 # Runs the uberjar behind a proxy that serves it under /metabase/ and strips the prefix, crawls the
 # app, and fails when a request, navigation or link leaves the subpath. See e2e/subpath/.
+# Called by e2e-tests.yml, whose gate decides whether it runs.
 
 on:
   workflow_call:
@@ -11,15 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  gate:
-    uses: ./.github/workflows/test.gate.yml
-    with:
-      filters: e2e_all
-
   subpath-smoke:
     name: Subpath smoke
-    needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     env:
