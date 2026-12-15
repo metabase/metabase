@@ -1350,3 +1350,10 @@
       (let [[thread context] (deref seen 0 nil)]
         (is (not= (Thread/currentThread) thread))
         (is (= {"mb-db-id" "12345", "mb-db-name" "Toucans"} context))))))
+
+(deftest ^:parallel with-database-log-context-argument-test
+  (testing "a database id in place of a database is an error, not an empty log context"
+    (is (thrown-with-msg? Exception #"Invalid input"
+                          (driver.u/with-database-log-context 5 :done))))
+  (testing "a database that does not exist adds nothing"
+    (is (= :done (driver.u/with-database-log-context nil :done)))))

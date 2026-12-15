@@ -13,6 +13,8 @@
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.global-system.system :as system]
+   ;; no alias: `log` is clojure.tools.logging here
+   [metabase.util.log]
    [metabase.util.string :as u.str])
   (:import
    (java.lang AutoCloseable)
@@ -225,24 +227,15 @@
   ^String [msg]
   (u.str/elide (str msg) max-message-length))
 
-(def ^:private context-key-prefix
-  "The prefix of the log context keys that [[metabase.util.log/with-context]] sets."
-  "mb-")
-
 (defn- event-context
-  "The log context of `event` that Metabase set, as a map of its keys without the [[context-key-prefix]] to its values,
-  for example `{\"db-id\" \"1\"}`, or nil when it has none. It cuts each value to [[max-context-value-length]]
-  characters."
+  "The log context of `event` that Metabase set, as [[metabase.util.log/metabase-context]] gives it, for example
+  `{\"db-id\" \"1\"}`, or nil when it has none. It cuts each value to [[max-context-value-length]] characters."
   [^LogEvent event]
   (let [context-data (.getContextData event)]
     ;; most events have no context, and this runs for each event
     (when-not (.isEmpty context-data)
-      (not-empty
-       (into {}
-             (keep (fn [[^String k v]]
-                     (when (.startsWith k context-key-prefix)
-                       [(subs k (count context-key-prefix)) (elide-string (str v) max-context-value-length)])))
-             (.toMap context-data))))))
+      (not-empty (update-vals (metabase.util.log/metabase-context (.toMap context-data))
+                              #(u.str/elide (str %) max-context-value-length))))))
 
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))

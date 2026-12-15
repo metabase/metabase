@@ -20,7 +20,9 @@
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -812,3 +814,13 @@
           (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values! (mt/id)))))
           (is (= [{:rescan? false}] (opts! #(sync/update-field-values-for-table! table))))
           (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values-for-table! table)))))))))
+
+(deftest update-field-values-for-table-log-context-test
+  (testing "update-field-values-for-table! runs with the database of the table in the log context"
+    (let [seen (atom nil)]
+      (with-redefs-fn {#'sync.field-values/update-field-values-for-tables!
+                       (fn [& _]
+                         (reset! seen (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+                         {})}
+        #(sync.field-values/update-field-values-for-table! (t2/select-one :model/Table :id (mt/id :venues))))
+      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
