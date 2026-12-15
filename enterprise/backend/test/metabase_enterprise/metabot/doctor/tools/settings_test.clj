@@ -9,6 +9,7 @@
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -28,7 +29,7 @@
 (defn- plain-line
   "The line of the setting `setting-name` without its description."
   [setting-name]
-  (#'doctor.settings/setting-line (setting/resolve-setting setting-name) false))
+  (#'doctor.settings/setting-line (#'doctor.settings/reading (setting/resolve-setting setting-name)) false))
 
 ;;; ------------------------------------------------ Disclosure decisions ------------------------------------------------
 
@@ -62,7 +63,7 @@
   (testing "the line of each setting that the tool reads saves nothing that a page that an admin opens does not save"
     (mt/user-http-request :crowberto :get 200 "session/properties")
     (let [before (t2/select-fn-set :key :model/Setting)
-          lines  (mapv #(#'doctor.settings/setting-line % false) (vals (#'doctor.settings/readable-settings)))]
+          lines  (mapv plain-line (keys (#'doctor.settings/readable-settings)))]
       (is (every? #(str/starts-with? % "- ") lines))
       (is (= before (t2/select-fn-set :key :model/Setting))))))
 
@@ -100,7 +101,7 @@
     (mt/with-premium-features #{:whitelabel}
       (mt/with-temporary-setting-values [notification-link-base-url "https://me:pw@metabase.example.com/base?token=abc"]
         (is (= (str "- notification-link-base-url = \"https://metabase.example.com/base?[query not shown]\"; saved "
-                    "in Metabase")
+                    "in Metabase; internal")
                (plain-line :notification-link-base-url)))))))
 
 (deftest value-in-effect-test
@@ -109,25 +110,71 @@
   (testing "a getter that computes another value than the saved one"
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
-        (is (= (str "- enable-password-login = true; saved in Metabase; the stored value is \"false\", but Metabase "
+        (is (= (str "- enable-password-login = true; saved in Metabase; the stored value is false, but Metabase "
                     "computes the value in effect from it and from other settings")
                (plain-line :enable-password-login))))))
   (testing "a setting that the license does not allow gives its default"
     (mt/with-premium-features #{:sso-jwt}
       (mt/with-temporary-setting-values [jwt-enabled true]
         (mt/with-premium-features #{}
-          (is (= (str "- jwt-enabled = false; saved in Metabase; the stored value is \"true\", but the license has no "
+          (is (= (str "- jwt-enabled = false; saved in Metabase; the stored value is true, but the license has no "
                       "`sso-jwt` feature, so Metabase uses the default")
-                 (plain-line :jwt-enabled))))))))
+                 (plain-line :jwt-enabled)))))))
+  (testing "a value that is not shown and that Metabase computes"
+    (is (= "- available-fonts: computed; its value is not shown; read-only" (plain-line :available-fonts))))
+  (testing "an empty value is the same as an empty default"
+    (mt/with-temporary-setting-values [ldap-group-mappings nil]
+      (is (= "- ldap-group-mappings: the default; `sign_in_status` reads its value" (plain-line :ldap-group-mappings)))))
+  (testing "a getter that computes another value than the default"
+    (mt/with-premium-features #{:sso-saml :scim}
+      (mt/with-temporary-setting-values [scim-enabled true]
+        (is (= "- saml-user-provisioning-enabled? = false; computed, the default is true"
+               (plain-line :saml-user-provisioning-enabled?))))))
+  (testing "a stored text that its type reads as the value in effect is not another value"
+    (mt/with-temp-env-var-value! [mb-ldap-group-sync "TRUE"]
+      (is (= (str "- ldap-group-sync = true; set by the environment variable MB_LDAP_GROUP_SYNC on this node, so it "
+                  "cannot be changed in Admin settings")
+             (plain-line :ldap-group-sync))))))
+
+(deftest value-on-a-connection-test
+  (testing "a key that another setting holds shows as set, and the output never holds it"
+    (mt/with-temporary-raw-setting-values [llm-providers (json/encode [{:key    "openai"
+                                                                        :type   "openai"
+                                                                        :name   "OpenAI"
+                                                                        :config {:api-key "sk-heron-secret"}}])]
+      (is (= "sk-heron-secret" (setting/read-setting :llm-openai-api-key)))
+      (is (= "- llm-openai-api-key: set through another setting; a secret, so its value is not shown"
+             (plain-line :llm-openai-api-key)))
+      (let [out (settings-out {:query "openai" :only_set true})]
+        (is (line out "llm-openai-api-key"))
+        (is (not (str/includes? out "heron"))))))
+  (testing "with no key anywhere, it has no value"
+    (mt/with-temporary-raw-setting-values [llm-providers nil]
+      (is (= "- llm-openai-api-key: no value; a secret, so its value is not shown"
+             (plain-line :llm-openai-api-key))))))
+
+(deftest overridden-secret-test
+  (testing "a secret whose stored value the license overrides does not show the stored value"
+    (mt/with-premium-features #{:sso-jwt}
+      (mt/with-temporary-setting-values [jwt-shared-secret "0123456789abcdef0123456789abcdef"]
+        (mt/with-premium-features #{}
+          (is (= (str "- jwt-shared-secret: saved in Metabase, but the license has no `sso-jwt` feature, so Metabase "
+                      "uses the default; a secret, so its value is not shown")
+                 (plain-line :jwt-shared-secret))))))))
+
+(deftest removed-setting-test
+  (testing "a removed setting says so, and does not look like a fault"
+    (is (= "- uploads-enabled: removed in Metabase 0.50.0, so it has no effect; internal"
+           (plain-line :uploads-enabled)))))
 
 (deftest change-flag-test
   (testing "a setting that only its environment variable changes"
-    (is (= "- send-email-on-first-login-from-new-device = true; the default; env-only"
+    (is (= "- send-email-on-first-login-from-new-device = true; the default; env-only; internal"
            (plain-line :send-email-on-first-login-from-new-device)))
     (testing "has no flag when the variable is set, as the line then says the same"
       (mt/with-temp-env-var-value! [mb-send-email-on-first-login-from-new-device "false"]
         (is (str/ends-with? (plain-line :send-email-on-first-login-from-new-device)
-                            "so it cannot be changed in Admin settings")))))
+                            "so it cannot be changed in Admin settings; internal")))))
   (testing "a setting that Metabase computes is not `env-only`, also when it has a default"
     (is (str/ends-with? (plain-line :slack-connect-configured) "; the default; read-only")))
   (testing "a setting that Admin settings change has no flag"
@@ -136,7 +183,14 @@
     (let [out (settings-out {:query "first login new device"})]
       (is (= 1 (count (re-seq #"`env-only`: " out))))
       (is (not (str/includes? out "`read-only`"))))
-    (is (not (re-find #"env-only|read-only" (settings-out {:keys ["ldap-port"]}))))))
+    (is (not (re-find #"env-only|read-only|internal" (settings-out {:keys ["ldap-port"]}))))))
+
+(deftest internal-flag-test
+  (testing "a setting that Metabase shows to nobody else has its value and the `internal` flag"
+    (is (= "- search-language: no value; internal" (plain-line :search-language))))
+  (testing "the output explains once what an internal setting is"
+    (let [out (settings-out {:keys ["search-language" "llm-proxy-base-url"]})]
+      (is (= 1 (count (re-seq #"`internal`: " out)))))))
 
 (deftest git-sync-type-test
   (testing "the git sync type shows without a call to the git remote, so also when nothing can reach it"

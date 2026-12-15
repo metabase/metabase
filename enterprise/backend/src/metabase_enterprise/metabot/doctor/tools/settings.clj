@@ -2,16 +2,16 @@
   "The doctor's `settings` tool: it reads any setting of the whole instance, by its name, by its environment variable
   or by words of its description.
 
-  Each line gives the value in effect and where it comes from: an environment variable, a value saved in Metabase, or
-  the default. [[metabase-enterprise.metabot.doctor.tools.setting-disclosure]] decides which values show. For the
-  other settings, a line shows only whether the setting is set, so a weak model still sees a setting that an
-  environment variable sets.
+  Each line gives the value in effect and where it comes from: an environment variable, a value saved in Metabase, the
+  default, or other settings. When the value in effect is not the one that its source gives, the line says why.
+  [[metabase-enterprise.metabot.doctor.tools.setting-disclosure]] decides which values show. For the other settings, a
+  line shows only whether the setting is set, so a weak model still sees a setting that an environment variable sets.
 
   With no argument the tool shows every setting, and each argument only narrows the result, so the model decides how
   much it reads. The tool sets no limit of its own.
 
-  The tool reads a value only for a line that shows it, and reads it with `read-setting`, which does not run the `:init`
-  function of a setting. The getters of `instance-creation` and `gsheets` save a first value when there is none, and the
+  The tool also reads a value that it does not show, to tell whether the setting is set. It reads each value with
+  `read-setting`, which does not run the `:init` function of a setting. The getters of `instance-creation` and `gsheets` save a first value when there is none, and the
   getter of `search-engine` can test whether the application database can hold pgvector, in a transaction that it rolls
   back. Each page that an admin opens runs the same getters, so the tool changes nothing that a page does not. The match
   runs on the setting definitions."
@@ -43,7 +43,7 @@
   300)
 
 (defn- site-wide?
-  "Whether `setting` has a value for the whole instance, and the settings list of Admin shows it."
+  "Whether `setting` has a value for the whole instance, and Metabase lists it with its settings."
   [{:keys [user-local database-local include-in-list?]}]
   (and (not= :only user-local)
        (not= :only database-local)
@@ -54,37 +54,15 @@
   []
   (into (sorted-map) (filter (comp site-wide? val)) @setting/registered-settings))
 
-(defn- explicitly-set?
-  "Whether an environment variable or a value saved in Metabase sets `setting`. A default does not set it."
-  [setting]
-  (contains? #{:env :database} (setting/get-raw-value-source setting)))
-
-(mu/defn source-text :- :string
-  "Where the value of `setting`, a setting definition, comes from, as text."
-  [setting :- [:map [:name :keyword]]]
-  (case (setting/get-raw-value-source setting)
-    :env      (str "set by the environment variable " (first (setting/env-var-source setting))
-                   " on this node, so it cannot be changed in Admin settings")
-    :database "saved in Metabase"
-    :default  "the default"
-    "no value"))
-
 (def ^:private flag-legends
   "The flags that a line can end with, each with its explanation. The output explains a flag once, not on each line."
   {"env-only"  (str "only its environment variable (`MB_` and the name in upper case, with `_` for `-`) changes it, "
                     "not Admin settings")
    "read-only" (str "Admin settings cannot change it, as Metabase computes it or only its environment variable sets "
-                    "it")})
-
-(defn- change-flag
-  "The flag, a key of [[flag-legends]], of a `setting` that Admin settings cannot change, else nil. A setting that an
-  environment variable sets has no flag, as its [[source-text]] says the same."
-  [{:keys [setter custom-getter? can-read-from-env?] :as setting}]
-  (when (= :none setter)
-    (case (setting/get-raw-value-source setting)
-      :env     nil
-      :default (if (and can-read-from-env? (not custom-getter?)) "env-only" "read-only")
-      "read-only")))
+                    "it")
+   "internal"  (str "a setting for the people who run the server, or one that Metabase keeps for itself. Metabase shows "
+                    "it nowhere else, so do not send an admin to Admin settings for it. At most its environment "
+                    "variable changes it, which on Metabase Cloud only Metabase support can set")})
 
 (defn- without-url-credentials
   "`text` with the user name, password and query string of each URL in it removed, as they can hold a token."
@@ -122,22 +100,96 @@
       (log/debugf e "The doctor could not read the setting %s" setting-name)
       ::unreadable)))
 
-(def ^:private compared-types
-  "The setting types whose stored text equals the text of their value, so a line can tell when the value in effect is
-  another value."
-  #{:boolean :integer :positive-integer :keyword :string})
+(defn- source-value
+  "The value that the environment variable, the saved value or the default of `setting` gives, as the type of the
+  setting reads it, or `::unreadable` when its type cannot read it."
+  [{setting-type :type :as setting}]
+  (try
+    (setting/get-value-of-type setting-type setting)
+    (catch Throwable _
+      ::unreadable)))
+
+(defn- reading
+  "What the tool knows of `setting`: the `:source` of its value, the `:source-value` that this source gives, and the
+  `:value` in effect. The two values differ when the getter or the license gives another value."
+  [setting]
+  (let [source (setting/get-raw-value-source setting)]
+    {:setting      setting
+     :source       source
+     ;; With no source, `get-value-of-type` runs the `:init` function of the setting, which can save a value.
+     :source-value (when source (source-value setting))
+     :value        (read-value setting)}))
+
+(mu/defn missing-feature :- [:maybe :string]
+  "The name of the license feature that `setting`, a setting definition, needs and this instance does not have, else
+  nil. Without it, the setting has its default."
+  [{:keys [feature]} :- [:map [:name :keyword]]]
+  (when (and feature (not (premium-features/has-feature? feature)))
+    (name feature)))
+
+(defn- overridden?
+  "Whether the value in effect of a [[reading]] is not the one that its source gives. An empty list or map is the same
+  as no value."
+  [{:keys [source-value value]}]
+  (let [or-nil (fn [x] (when-not (and (coll? x) (empty? x)) x))]
+    (and (not= ::unreadable value)
+         (not= (or-nil source-value) (or-nil value)))))
 
 (defn- override-text
-  "When the value in effect of `setting` is not the value that an environment variable or Metabase stores, a text that
-  says so and why, else nil."
-  [{:keys [type feature] :as setting} value]
-  (when (and (explicitly-set? setting) (compared-types type))
-    (let [stored (str/trim (str (setting/get-raw-value setting)))]
-      (when (not= stored (str/trim (if (keyword? value) (name value) (str value))))
-        (str "; the stored value is " (value-text stored) ", but "
-             (if (and feature (not (premium-features/has-feature? feature)))
-               (str "the license has no `" (name feature) "` feature, so Metabase uses the default")
-               "Metabase computes the value in effect from it and from other settings"))))))
+  "Why the value in effect is not the one that an environment variable or Metabase stores. It shows the stored value
+  only when the disclosure `kind` is `:show`."
+  [{:keys [setting source-value]} kind]
+  (str (if (= :show kind)
+         (str "; the stored value is " (value-text source-value) ", but ")
+         ", but ")
+       (if-let [feature (missing-feature setting)]
+         (str "the license has no `" feature "` feature, so Metabase uses the default")
+         "Metabase computes the value in effect from it and from other settings")))
+
+(defn- origin-text
+  "Where the value in effect of a [[reading]] comes from. It holds a value only when the disclosure `kind` is `:show`."
+  [{:keys [setting source source-value] :as a-reading} kind]
+  (let [overridden (overridden? a-reading)]
+    (case source
+      :env      (str "set by the environment variable " (first (setting/env-var-source setting))
+                     " on this node, so it cannot be changed in Admin settings"
+                     (when overridden (override-text a-reading kind)))
+      :database (str "saved in Metabase" (when overridden (override-text a-reading kind)))
+      (cond
+        ;; Metabase does not compute a credential, so another setting holds it, for example `llm-providers`.
+        (and overridden (= :secret kind))                        "set through another setting"
+        (and overridden (= :show kind) (= :default source))      (str "computed, the default is " (value-text source-value))
+        overridden                                               "computed"
+        (= :default source)                                      "the default"
+        :else                                                    "no value"))))
+
+(mu/defn origin-note :- [:maybe :string]
+  "Where the value of `setting`, a setting definition, comes from, when an environment variable sets it or when its
+  saved value is not the one in effect. Else nil."
+  [setting :- [:map [:name :keyword]]]
+  (let [{:keys [source] :as a-reading} (reading setting)]
+    (when (or (= :env source)
+              (and (= :database source) (overridden? a-reading)))
+      (origin-text a-reading (disclosure/disclosure setting)))))
+
+(defn- not-default?
+  "Whether the value of a [[reading]] is not just the default: an environment variable or a saved value sets it, or a
+  setting that can be changed gets its value through another setting."
+  [{:keys [setting source] :as a-reading}]
+  (or (contains? #{:env :database} source)
+      (and (not= :none (:setter setting))
+           (overridden? a-reading))))
+
+(defn- flags
+  "The flags of a [[reading]], keys of [[flag-legends]]. A setting that an environment variable sets has no `env-only`
+  or `read-only`, as its [[origin-text]] says the same."
+  [{{:keys [setter custom-getter? can-read-from-env? visibility]} :setting, :keys [source]}]
+  (cond-> []
+    (and (= :none setter) (not= :env source))
+    (conj (if (and (= :default source) can-read-from-env? (not custom-getter?)) "env-only" "read-only"))
+
+    (= :internal visibility)
+    (conj "internal")))
 
 (defn- description-text
   "The first sentence of the English description of `setting`."
@@ -146,36 +198,38 @@
                (str/replace (str (description)) #"\s+" " "))]
     (u.str/elide (first (str/split text #"(?<=\.)\s" 2)) 200)))
 
+(defn- value-and-origin
+  "The part of the line of a [[reading]] after the name: its value, or why the line does not show it, and its origin."
+  [{:keys [setting value] :as a-reading}]
+  (let [kind (disclosure/disclosure setting)]
+    (cond
+      (and (= ::unreadable value) (:deprecated setting))
+      (str ": removed in Metabase " (:deprecated setting) ", so it has no effect")
+
+      (= ::unreadable value)
+      (str ": " (origin-text a-reading :withheld) "; Metabase could not read its value")
+
+      (and (= :show kind) (disclosure/plain-type? setting) (not (plain-value? value)))
+      (str ": " (origin-text a-reading :withheld) "; its value is not shown")
+
+      (= :show kind)
+      (str (if (nil? value) ": " (str " = " (value-text value) "; ")) (origin-text a-reading kind))
+
+      :else
+      (str ": " (origin-text a-reading kind) "; "
+           (case kind
+             :secret         "a secret, so its value is not shown"
+             :sign-in-status "`sign_in_status` reads its value"
+             :withheld       "its value is not shown")))))
+
 (defn- setting-line
-  "The line of `setting`, with the first sentence of its description when `describe?`."
-  [{setting-name :name :as setting} describe?]
-  (let [kind  (disclosure/disclosure setting)
-        value (when (= :show kind) (read-value setting))
-        kind  (cond
-                (= ::unreadable value)                                                         :unreadable
-                (and (= :show kind) (disclosure/plain-type? setting) (not (plain-value? value))) :withheld
-                :else                                                                          kind)]
-    (str "- " (name setting-name)
-         (if (= :show kind)
-           (cond
-             (setting/get-raw-value-source setting)
-             (str " = " (value-text value) "; " (source-text setting) (override-text setting value))
-
-             (some? value)
-             (str " = " (value-text value) "; computed")
-
-             :else
-             ": no value")
-           (str ": " (source-text setting) "; "
-                (case kind
-                  :unreadable     "Metabase could not read its value"
-                  :secret         "a secret, so its value is not shown"
-                  :sign-in-status "`sign_in_status` reads its value"
-                  "its value is not shown")))
-         (when-let [flag (change-flag setting)]
-           (str "; " flag))
-         (when describe?
-           (str ". " (description-text setting))))))
+  "The line of a [[reading]], with the first sentence of the description of its setting when `describe?`."
+  [{:keys [setting] :as a-reading} describe?]
+  (str "- " (name (:name setting))
+       (value-and-origin a-reading)
+       (str/join (map #(str "; " %) (flags a-reading)))
+       (when describe?
+         (str ". " (description-text setting)))))
 
 (defn- haystack
   "The text that a query matches for `setting`: its name, its environment variable, its namespace and its English
@@ -237,26 +291,27 @@
                   (str ". Near names: " (str/join ", " near))))))))
 
 (defn- ordered
-  "`found` with the settings that are set first, else in the same order."
-  [found]
-  (let [{is-set true not-set false} (group-by explicitly-set? found)]
+  "The `readings` with those that are [[not-default?]] first, else in the same order."
+  [readings]
+  (let [{is-set true not-set false} (group-by not-default? readings)]
     (concat is-set not-set)))
 
 (defn- found-settings
-  "The title of the result, the settings that it has, and the names in `ks` that are not settings that the tool reads."
+  "The title of the result, the [[reading]] of each setting that it has, and the names in `ks` that are not settings
+  that the tool reads."
   [settings {ks :keys :keys [query only_set]}]
   (if (seq ks)
     (let [pairs (map (juxt identity (partial by-key settings)) (distinct ks))]
-      ["The settings that you named" (distinct (keep second pairs)) (map first (remove second pairs))])
+      ["The settings that you named" (map reading (distinct (keep second pairs))) (map first (remove second pairs))])
     (let [query (u/trimmed-string query)]
       [(str (if only_set
-              "The settings that an environment variable or a value saved in Metabase sets"
+              "The settings that do not have their default"
               "The settings of this instance")
             (when query
               (str " that match " (doctor.common/quoted-name query))))
-       (ordered (cond->> (vals settings)
-                  query    (filter (partial matches? query))
-                  only_set (filter explicitly-set?)))
+       (ordered (cond->> (map reading (cond->> (vals settings)
+                                        query (filter (partial matches? query))))
+                  only_set (filter not-default?)))
        nil])))
 
 (defn- settings-text
@@ -271,7 +326,7 @@
      (concat
       [(str title " (" (count found) (when (pos? more) (str ", " (count shown) " shown")) "). Each line: "
             "the name, the value in effect, and where the value comes from."
-            (str/join (for [flag (sort (distinct (keep change-flag shown)))]
+            (str/join (for [flag (sort (distinct (mapcat flags shown)))]
                         (str " `" flag "`: " (flag-legends flag) "."))))]
       (map #(setting-line % (<= (count shown) max-described)) shown)
       (when (and (empty? found) (empty? missing))
@@ -285,7 +340,7 @@
   (declaration [_]
     {:name        "settings"
      :description (str "Read settings of this instance: the value in effect of each, and whether an environment "
-                       "variable, a value saved in Metabase or the default gives it. Give `keys` to read settings "
+                       "variable, a value saved in Metabase, the default or other settings give it. Give `keys` to read settings "
                        "by name, such as `site-url`, or by environment variable, such as `MB_SITE_URL`, or give "
                        "`query` to find settings: each word must be in the name, the environment variable, the "
                        "module or the description, such as `saml` or `smtp host`. With neither, it reads all "
@@ -301,8 +356,8 @@
                    [:query {:optional true}
                     [:maybe [:string {:description "Words that each setting that the tool returns contains."}]]]
                    [:only_set {:optional true}
-                    [:maybe [:boolean {:description (str "Only settings that an environment variable or a value "
-                                                         "saved in Metabase sets. It does not apply to `keys`.")}]]]
+                    [:maybe [:boolean {:description (str "Only settings that do not have their default. It does "
+                                                         "not apply to `keys`.")}]]]
                    [:limit {:optional true}
                     [:maybe [:int {:min 1 :description "The most settings to return. All of them by default."}]]]]})
   (handle [_ args _ctx]
