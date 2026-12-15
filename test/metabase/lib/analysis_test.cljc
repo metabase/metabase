@@ -373,6 +373,41 @@
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"unsupported return rule"
                             (analysis/->mbql (assoc (make-cohorts-analysis) :cohorts.return-rule :never)))))))
 
+(deftest ^:parallel cohorts-returns-cte-test
+  (let [mp       (meta/updated-metadata-provider update :features conj :stage-ctes)
+        base     (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+        analysis (assoc (make-cohorts-analysis) :base-query base)
+        or-later (analysis/->mbql (assoc analysis :cohorts.return-rule :or-later))]
+    (testing "where the database has CTEs, \"or later\" reads the last returns from the returns, not from the events"
+      (is (mr/validate ::lib.schema/query or-later))
+      (let [[{cte-uuid :lib/uuid, :as cte}] (:ctes or-later)]
+        (is (=? {:cte-name "returns"
+                 :query    {:stages [{:source-table (meta/id :orders)
+                                      :aggregation  [[:count {:name "events"}]]}]}}
+                cte))
+        (is (=? [{:alias "starts"}
+                 {:alias  "returns"
+                  :ctes   absent
+                  :stages [{:source-cte cte-uuid, :aggregation absent}]}
+                 {:alias  "last_returns"
+                  :ctes   absent
+                  :stages [{:source-cte  cte-uuid
+                            :aggregation [[:max {:name "last_return"} [:field {} "CREATED_AT"]]]
+                            :breakout    [[:field {} "USER_ID"]]}]}]
+                (:joins (second (:stages or-later)))))))
+    (testing "\"exactly\" reads the returns once, so it needs no CTE"
+      (is (nil? (:ctes (analysis/->mbql analysis)))))
+    (testing "the drill keeps the CTE"
+      (let [result-cols (m/index-by :name (lib/returned-columns or-later))
+            drill       {:type       :actors
+                         :dimensions [{:column (column/column-unique-key (result-cols "cohort"))
+                                       :value  "2026-01-05T00:00:00Z"}
+                                      {:column (column/column-unique-key (result-cols "offset"))
+                                       :value  2}]}
+            query       (analysis/->mbql (assoc analysis :cohorts.return-rule :or-later, :drill drill))]
+        (is (mr/validate ::lib.schema/query query))
+        (is (=? [{:cte-name "returns"}] (:ctes query)))))))
+
 (deftest ^:parallel cohorts-drill-test
   (let [analysis    (make-cohorts-analysis)
         result-cols (m/index-by :name (lib/returned-columns (analysis/->mbql analysis)))

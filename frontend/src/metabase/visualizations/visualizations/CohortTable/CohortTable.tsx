@@ -5,6 +5,7 @@ import { c, t } from "ttag";
 import { Box, UnstyledButton, useMantineTheme } from "metabase/ui";
 import { assignLazily } from "metabase/utils/merge-lazily";
 import NoResultsView from "metabase/visualizations/components/Visualization/NoResultsView";
+import { SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE } from "metabase/visualizations/lib/save-chart-image";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import type { ColumnSettings, DatasetColumn } from "metabase-types/api";
 
@@ -133,7 +134,12 @@ const CohortGridView = memo(function CohortGridView({
     // The scroller is absolutely positioned so the grid adds nothing to the
     // card's height: the card keeps its size and the grid scrolls inside it.
     <Box className={S.container} flex={1} pos="relative">
-      <Box pos="absolute" inset={0} style={{ overflow: "auto" }}>
+      <Box
+        pos="absolute"
+        inset={0}
+        style={{ overflow: "auto" }}
+        {...{ [SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE]: true }}
+      >
         <div
           role="table"
           aria-label={t`Cohorts`}

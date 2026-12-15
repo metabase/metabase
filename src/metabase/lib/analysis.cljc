@@ -1,6 +1,7 @@
 (ns metabase.lib.analysis
   (:require
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
@@ -168,15 +169,30 @@
   (map #(lib/with-join-alias % join-alias)
        (lib/returned-columns (lib/append-stage query))))
 
+(defn- as-cte
+  "A query that reads `query` as a CTE named `cte-name`."
+  [query cte-name]
+  ;; Fresh ids, because the CTE keeps `query`'s clauses, and the query it ends up in may have them too.
+  (lib/wrap-as-cte (update query :stages lib/fresh-uuids) cte-name))
+
+(defn- with-ctes-of
+  "`query`, also declaring the CTEs `other-query` declares."
+  [query other-query]
+  (let [declared (into #{} (map :lib/uuid) (:ctes query))
+        missing  (remove (comp declared :lib/uuid) (:ctes other-query))]
+    (cond-> query
+      (seq missing) (update :ctes (fnil into []) missing))))
+
 (defn- join-query
   "Joins `joined-query` to the last stage of `query` under `join-alias`. The stage returns the joined query's
-  `fields`."
+  `fields`. A CTE that `joined-query` declares moves to `query`, where other joins can read it too."
   [query joined-query join-alias strategy conditions fields]
-  (lib/join query (-> (lib/join-clause joined-query conditions strategy)
-                      ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
-                      lib/fresh-uuids
-                      (lib/with-join-alias join-alias)
-                      (lib/with-join-fields fields))))
+  (lib/join (with-ctes-of query joined-query)
+            (-> (lib/join-clause (dissoc joined-query :ctes) conditions strategy)
+                ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
+                lib/fresh-uuids
+                (lib/with-join-alias join-alias)
+                (lib/with-join-fields fields))))
 
 (defn- cohort-actors
   "A row per person and period they can be followed to, with the columns period, `cohort`, `offset`, `events`,
@@ -250,25 +266,32 @@
         ;; cell in any cohort, where it should have a 0. Replace this with a calendar of every period in the date
         ;; range once MBQL can make one (QUE-1099).
         periods       (lib/breakout base-query period)
-        ;; TODO (Denis 2026-12-14) -- the queries below read the events once each, as joined sub-queries. Make
-        ;; them named CTEs once every supported driver compiles them (`:stage-ctes`), so the database can read the
-        ;; events once.
         starts        (-> (event-rows base-query "cohorts.start" start)
                           ;; Events with no person would form one more person, who never comes back: a join
                           ;; doesn't match a missing person to itself.
                           (lib/filter (lib/not-null person-column))
                           (lib/aggregate (named (lib/min period) "cohort"))
                           (lib/breakout person-column))
-        returns       (-> return-events
-                          (lib/aggregate (named (lib/count) "events"))
-                          (lib/breakout person-column)
-                          (lib/breakout period))
-        last-returns  (case return-rule
-                        :exactly  nil
-                        :or-later (-> return-events
-                                      (lib/aggregate (named (lib/max period) "last_return"))
-                                      (lib/breakout person-column))
+        or-later?     (case return-rule
+                        :exactly  false
+                        :or-later true
                         (throw (ex-info "unsupported return rule" {:return-rule return-rule})))
+        ;; Both the returns and the last returns come from the return events. Where the database has CTEs, the
+        ;; returns are one, and the last returns are read from it, not from the events again. Elsewhere, like on
+        ;; H2, each is its own sub-query.
+        returns-cte?  (and or-later? (lib.metadata/database-supports? base-query :stage-ctes))
+        returns       (cond-> (-> return-events
+                                  (lib/aggregate (named (lib/count) "events"))
+                                  (lib/breakout person-column)
+                                  (lib/breakout period))
+                        returns-cte? (as-cte "returns"))
+        last-returns  (when or-later?
+                        (let [[events person period] (if returns-cte?
+                                                       (cons returns (lib/returned-columns returns))
+                                                       [return-events person-column period])]
+                          (-> events
+                              (lib/aggregate (named (lib/max period) "last_return"))
+                              (lib/breakout person))))
         actors-query  (cohort-actors periods starts returns last-returns granularity)]
     (if drill
       (cohort-drill->mbql actors-query drill)

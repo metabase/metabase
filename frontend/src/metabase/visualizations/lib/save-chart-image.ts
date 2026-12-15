@@ -31,8 +31,14 @@ type Opts = RenderOpts & {
 };
 
 interface ScrollContent {
+  hiddenWidth: number;
   hiddenHeight: number;
   childHeights: number[];
+}
+
+interface Size {
+  width: number;
+  height: number;
 }
 
 export const measureScrollContent = (
@@ -41,13 +47,22 @@ export const measureScrollContent = (
   const container = node.querySelector(
     `[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}]`,
   );
-  const hiddenHeight = container
-    ? container.scrollHeight - container.clientHeight
-    : 0;
-  if (container === null || hiddenHeight <= 0) {
+  if (container === null) {
+    return null;
+  }
+  const hiddenWidth = Math.max(
+    container.scrollWidth - container.clientWidth,
+    0,
+  );
+  const hiddenHeight = Math.max(
+    container.scrollHeight - container.clientHeight,
+    0,
+  );
+  if (hiddenWidth === 0 && hiddenHeight === 0) {
     return null;
   }
   return {
+    hiddenWidth,
     hiddenHeight,
     childHeights: Array.from(
       container.children,
@@ -58,10 +73,19 @@ export const measureScrollContent = (
 
 export const showScrollContent = (
   node: HTMLElement,
-  height: number,
+  { width, height }: Size,
   { childHeights }: ScrollContent,
 ) => {
+  // A chart that fills a flex container takes its size from its flex basis,
+  // which would win over the size set here.
+  node.style.flex = "none";
+  node.style.width = `${width}px`;
   node.style.height = `${height}px`;
+  // The branding is placed below the chart's bottom edge. Once the chart is
+  // taller than the ancestor that positions it, that edge has to be its own.
+  if (getComputedStyle(node).position === "static") {
+    node.style.position = "relative";
+  }
   // A child sized by the container's height would grow with the container.
   node
     .querySelectorAll<HTMLElement>(`[${SAVING_DOM_IMAGE_SCROLL_ATTRIBUTE}] > *`)
@@ -81,9 +105,9 @@ const renderChartCanvas = async ({
   }
 
   const scrollContent = measureScrollContent(node);
-  const contentHeight =
-    node.getBoundingClientRect().height + (scrollContent?.hiddenHeight ?? 0);
-  const contentWidth = node.getBoundingClientRect().width;
+  const nodeRect = node.getBoundingClientRect();
+  const contentWidth = nodeRect.width + (scrollContent?.hiddenWidth ?? 0);
+  const contentHeight = nodeRect.height + (scrollContent?.hiddenHeight ?? 0);
 
   const size = getBrandingSize(contentWidth);
   const brandingHeight = getBrandingConfig(size).h;
@@ -102,6 +126,7 @@ const renderChartCanvas = async ({
       scale: 2,
       useCORS: true,
       cspNonce: window.MetabaseNonce,
+      width: contentWidth,
       height: canvasHeight,
       onclone: async (doc: Document, node: HTMLElement) => {
         await waitForStylesheets(doc);
@@ -112,7 +137,11 @@ const renderChartCanvas = async ({
         node.style.borderRadius = "0px";
         node.style.border = "none";
         if (scrollContent !== null) {
-          showScrollContent(node, contentHeight, scrollContent);
+          showScrollContent(
+            node,
+            { width: contentWidth, height: contentHeight },
+            scrollContent,
+          );
         }
 
         if (includeBranding) {

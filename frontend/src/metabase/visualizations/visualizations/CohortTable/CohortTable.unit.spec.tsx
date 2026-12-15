@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import Color from "color";
 
 import { renderWithProviders, screen, within } from "__support__/ui";
+import { measureScrollContent } from "metabase/visualizations/lib/save-chart-image";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import { createMockVisualizationProps } from "metabase/visualizations/types/mocks";
@@ -140,6 +141,19 @@ describe("CohortTable", () => {
       "15%",
       "",
     ]);
+  });
+
+  it("lets an image of the card show the rows that are scrolled out of view", () => {
+    setup();
+    const scrollHeight = jest
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockReturnValue(500);
+
+    expect(measureScrollContent(document.body)).toMatchObject({
+      hiddenHeight: 500,
+    });
+
+    scrollHeight.mockRestore();
   });
 
   it("says there are no results for an empty result", () => {

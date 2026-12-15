@@ -129,10 +129,6 @@ export const COHORT_TABLE_DEFINITION: VisualizationDefinition = {
   iconName: "table2",
   hidden: true,
   disableVisualizer: true,
-  // TODO: the download captures only the visible part of a grid that scrolls
-  // inside its card. Turn it on once the full capture built for small
-  // multiples (UXW2-96) can be reused here.
-  canSavePng: false,
   minSize: getMinSize("table"),
   defaultSize: getDefaultSize("table"),
   checkRenderable: ([
