@@ -20,8 +20,12 @@
 ;;
 ;; A scope that only an endpoint of the Agent API (removed in 0.67) declared is not registered here any more, for
 ;; example `agent:query:execute`. A stored OAuth client or token can still hold such a name. It gives no access: no
-;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope from a new
-;; grant.
+;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope that a
+;; registration, an authorization request or a refresh names. A refresh without `scope` returns the stored scopes.
+;;
+;; Do not give one of those names to a new scope. A token that still holds the name would get the access of the new
+;; scope without a new consent. `metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test` lists the names
+;; and fails when an endpoint or the MCP surface accepts one.
 
 ;; SQL
 (api-scope/defscope agent-sql-create "agent:sql:create"
@@ -117,7 +121,7 @@
 ;; `agent:viz:*` wildcard covers them as well).
 
 ;; Alert
-;; Gated the create-alert endpoint of the removed Agent API; v2's alert_write gates on `agent:delivery:write`.
+;; Gates the Metabot create-alert tool; v2's alert_write gates on `agent:delivery:write`.
 (api-scope/defscope agent-alert-create "agent:alert:create"
   (deferred-tru "Create alerts"))
 

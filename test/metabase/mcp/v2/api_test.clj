@@ -1556,7 +1556,9 @@
 (deftest removed-agent-api-scopes-reach-nothing-test
   (testing "BOT-2656: a stored OAuth client or token can still hold a scope that an endpoint of the Agent API declared.
             The API was removed in 0.67. No REST endpoint declares one of these scopes and the MCP surface accepts
-            none, so such a scope gives no access."
+            none, so such a scope gives no access.
+            These names are never used again for a new scope: a stored token that still holds the name would get the
+            access of the new scope without a new consent. If this test fails, give the new scope another name."
     (require 'metabase.api-routes.routes)
     (when config/ee-available?
       (require 'metabase-enterprise.api-routes.routes))

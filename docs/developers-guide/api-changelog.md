@@ -48,15 +48,19 @@ summary: Breaking changes to the Metabase API, listed by release.
   Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
   `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
   `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
-  `agent:collection:create`.
-  `POST /oauth/register` refuses a `scope` that names one with `invalid_client_metadata`. `GET /oauth/authorize` and a
-  refresh that names a `scope` drop them from the grant, and return `invalid_scope` when no other scope is requested.
+  `agent:collection:create`. The OAuth server treats them as any other scope that is not registered:
+
+  - `POST /oauth/register` now drops a scope that is not registered from `scope`, registers the client with the other
+    scopes, and returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the
+    whole request. A `scope` in which no scope is registered still gets `invalid_client_metadata`.
+  - `GET /oauth/authorize` drops them, and returns `invalid_scope` when the request names no other scope.
+  - A refresh that names a `scope` drops them, and returns `invalid_scope` when it names no other scope. A refresh
+    without `scope` returns the scopes that the refresh token holds, as before.
 
   The other four stay registered, because Metabot tools use them: `agent:search`, `agent:resource:read`,
   `agent:question:create` and `agent:dashboard:create`. A client whose registration holds one of them can still be
   granted it, and it gives no access. As before, when such a client sends no `resource` parameter and names one of them
-  together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope. Request only
-  the scopes in `scopes_supported`.
+  together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
