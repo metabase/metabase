@@ -132,6 +132,19 @@ describe("showScrollContent", () => {
     expect(children[1]).toHaveStyle({ flex: "0 0 28px" });
   });
 
+  it("leaves the width of a chart that hides nothing sideways", () => {
+    const { chart } = setup({ scrollHeight: 900, clientHeight: 300 });
+    chart.style.width = "50%";
+
+    showScrollContent(
+      chart,
+      { width: 400, height: 900 },
+      { hiddenWidth: 0, hiddenHeight: 600, childHeights: [] },
+    );
+
+    expect(chart).toHaveStyle({ width: "50%", height: "900px" });
+  });
+
   it("keeps the position of a chart that already has one", () => {
     const { chart } = setup({ scrollHeight: 900, clientHeight: 300 });
     chart.style.position = "absolute";

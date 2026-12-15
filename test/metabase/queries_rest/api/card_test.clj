@@ -45,6 +45,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.middleware.constraints :as qp.constraints]
+   [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.test-util :as revisions.tu]
@@ -7047,6 +7048,24 @@
             (is (== retained (count people)))
             (testing "each of them once"
               (is (== retained (count (distinct (map #(nth % person-idx) people))))))))))))
+
+(deftest ^:parallel product-analysis-date-range-bounds-test
+  (testing "the planner finds the bounds of the date ranges the API turns into conditions"
+    (let [mp         (mt/metadata-provider)
+          query      (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          created-at (lib/ref (lib.metadata/field mp (mt/id :orders :created_at)))
+          bounds     (fn [date-range]
+                       (lib.analysis/date-range-bounds
+                        query (params.dates/date-string->filter date-range created-at)))]
+      (doseq [date-range ["past30days" "past30days~" "next2weeks" "thismonth" "past3months-from-1years"
+                          "2024-01-01~2024-03-31" "2024-01-01"]]
+        (testing date-range
+          (is (=? {:start some?, :end some?, :unit keyword?}
+                  (bounds date-range)))))
+      (testing "but for a range that is open on a side, or isn't one span"
+        (doseq [date-range ["~2024-01-01" "2024-01-01~" "exclude-days-Mon"]]
+          (testing date-range
+            (is (nil? (bounds date-range)))))))))
 
 (deftest card-write-entity-id-test
   (testing "PUT and DELETE /api/card/:id accept an entity id"

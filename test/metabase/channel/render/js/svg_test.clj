@@ -233,3 +233,37 @@
   (testing "Characters discouraged or not permitted by the xml 1.0 specification are removed. (#"
     (#'js.svg/parse-svg-string
      "<svg xmlns=\"http://www.w3.org/2000/svg\">\u001F</svg>")))
+
+(defn- small-multiples-series
+  "People per week for three plans, drawn as a line chart with `settings`."
+  [settings]
+  (let [column (fn [column-name base-type source]
+                 {:name           column-name
+                  :display_name   column-name
+                  :base_type      base-type
+                  :effective_type base-type
+                  :source         source})]
+    [{:card {:display                "line"
+             :visualization_settings settings}
+      :data {:cols [(column "plan" :type/Text "breakout")
+                    (column "week" :type/Text "breakout")
+                    (column "people" :type/Integer "aggregation")]
+             :rows (for [[plan people] [["Free" 5] ["Pro" 3] ["Team" 1]]
+                         week          ["Week 1" "Week 2" "Week 3"]]
+                     [plan week people])}}]))
+
+(defn- rendered-png-size
+  "The `[width height]` of the PNG that `settings` render to."
+  [settings]
+  (let [{:keys [content]} (js.svg/*javascript-visualization* (small-multiples-series settings) settings)
+        image             (ImageIO/read (ByteArrayInputStream. (js.svg/svg-string->bytes content)))]
+    [(.getWidth image) (.getHeight image)]))
+
+(deftest ^:parallel small-multiples-render-test
+  (testing "a chart per group, one above another, renders to one PNG that is taller than the card's single chart"
+    (let [settings         {"graph.dimensions" ["week" "plan"]
+                            "graph.metrics"    ["people"]}
+          [width height]   (rendered-png-size settings)
+          [width' height'] (rendered-png-size (assoc settings "small_multiples.column" "plan"))]
+      (is (= width width'))
+      (is (< (* 1.5 height) height')))))

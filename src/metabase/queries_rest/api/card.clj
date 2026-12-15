@@ -518,30 +518,27 @@
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
-;; TODO: this belongs in the planner, because it's modifying the base query, but
-;; presently it depends on a JVM-specific namespace of params.dates. we should
-;; factor out the jvm-specific bits because they aren't relevant to what we need
-;; and move this functionality into lib.analysis.
-(defn- add-date-range-filter [base-query date-range timestamp-key]
-  (let [mp (lib-be/application-database-metadata-provider (:database base-query))
-        query (lib/query mp base-query)
-        timestamp (api/check-400 (lib.metadata.column/column-with-unique-key query
-                                                                             timestamp-key)
-                                 (tru "columns.timestamp must refer to column in query"))
-        filter (api/check-400 (try
-                                (params.dates/date-string->filter date-range
-                                                                  (lib/ref timestamp))
-                                (catch Exception _))
-                              (tru "unsupported date_range"))]
-    (lib/filter query filter)))
+;; TODO: parsing the date range belongs in the planner too, but presently it depends on a JVM-specific namespace of
+;; params.dates. we should factor out the jvm-specific bits because they aren't relevant to what we need and move
+;; this functionality into lib.analysis.
+(defn- date-range-filter
+  "The condition that keeps the rows of `base-query` in `date-range`, by its column with the key `timestamp-key`."
+  [base-query date-range timestamp-key]
+  (let [timestamp (api/check-400 (lib.metadata.column/column-with-unique-key base-query timestamp-key)
+                                 (tru "columns.timestamp must refer to column in query"))]
+    (api/check-400 (try
+                     (params.dates/date-string->filter date-range (lib/ref timestamp))
+                     (catch Exception _))
+                   (tru "unsupported date_range"))))
 
 (defn- maybe-update-analysis-query [{analysis :product_analysis :as card-update} old-card]
   (if (and analysis (= :product-analysis (or (:type card-update) (:type old-card))))
-    (let [analysis (update analysis :base-query
-                           add-date-range-filter
-                           (:date-range analysis)
-                           (:columns.timestamp analysis))]
-      (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
+    (let [base-query (:base-query analysis)
+          base-query (lib/query (lib-be/application-database-metadata-provider (:database base-query)) base-query)
+          date-range (date-range-filter base-query (:date-range analysis) (:columns.timestamp analysis))]
+      (assoc card-update :dataset_query (lib.analysis/->mbql (assoc analysis
+                                                                    :base-query base-query
+                                                                    :date-range date-range))))
     card-update))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

@@ -142,7 +142,7 @@ describe("SmallMultiplesVisualization", () => {
       expect(getChartLabels()).toHaveLength(MAX_SMALL_MULTIPLES);
       expect(
         screen.getByText(
-          `Showing the first ${MAX_SMALL_MULTIPLES} of ${groupCount} groups`,
+          `Showing the first ${MAX_SMALL_MULTIPLES} of ${groupCount} charts`,
         ),
       ).toBeInTheDocument();
     });

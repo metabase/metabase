@@ -162,6 +162,15 @@ describe("getAnalysisState", () => {
     ]);
   });
 
+  it("gives the planner the date range as its own condition, not as a filter of the base query", () => {
+    const state = setup();
+
+    expect(Lib.filters(state.base_query, -1)).toHaveLength(0);
+    expect(
+      Lib.displayInfo(state.base_query, -1, state.date_range).displayName,
+    ).toBe("Created At is in the previous 90 days");
+  });
+
   it("keeps the base query's filters, before the date range's", () => {
     const baseQuery = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [

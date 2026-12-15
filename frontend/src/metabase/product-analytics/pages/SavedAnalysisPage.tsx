@@ -2,10 +2,11 @@ import { t } from "ttag";
 
 import { skipToken, useGetCardQuery } from "metabase/api";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import { NotFound } from "metabase/common/components/ErrorPages";
+import { NotFound, Unauthorized } from "metabase/common/components/ErrorPages";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { Navigate, useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
+import { is403Error, isResourceNotFoundError } from "metabase/utils/errors";
 
 import { AnalysisWorkspace } from "../components/AnalysisWorkspace";
 
@@ -22,8 +23,11 @@ export const SavedAnalysisPage = () => {
     id !== undefined ? { id } : skipToken,
   );
 
-  if (id === undefined) {
+  if (id === undefined || isResourceNotFoundError(error)) {
     return <NotFound />;
+  }
+  if (is403Error(error)) {
+    return <Unauthorized />;
   }
   if (card === undefined) {
     return (

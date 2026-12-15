@@ -81,6 +81,7 @@ const setup = async ({
   const renderSidesheet = (card: Card) => (
     <AnalysisInfoSidesheet
       card={card}
+      canRevert
       onReverted={onReverted}
       onClose={onClose}
     />

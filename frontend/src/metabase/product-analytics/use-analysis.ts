@@ -4,6 +4,7 @@ import { getErrorMessage } from "metabase/api/utils";
 import { useMetadataProvider } from "metabase/metadata-store";
 import * as Lib from "metabase-lib";
 import type {
+  Card,
   CardDisplayType,
   CardId,
   Dataset,
@@ -131,6 +132,12 @@ type UseAnalysisOptions<K extends ProductAnalyticsKind> = {
    * the saved one.
    */
   cardId?: CardId;
+  /**
+   * The saved card of a viewer who can't load the table. With no table to
+   * build the analysis from, its result is drawn with the card's own display
+   * and viz settings.
+   */
+  viewOnlyCard?: Card;
 };
 
 type UseAnalysisResult<K extends ProductAnalyticsKind> = {
@@ -174,6 +181,7 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
   table,
   storedSettings,
   cardId,
+  viewOnlyCard,
 }: UseAnalysisOptions<K>): UseAnalysisResult<K> => {
   const metadataProvider = useMetadataProvider(table?.db_id ?? null);
   const build = useMemo(
@@ -200,27 +208,28 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
     isRunning,
   } = useAnalysisRun({ cardId, datasetQuery });
 
-  const rawSeries = useMemo(
-    (): RawSeries | null =>
-      build?.query !== undefined &&
-      datasetQuery !== undefined &&
-      dataset?.data !== undefined &&
-      dataset.error === undefined
-        ? [
-            {
-              card: {
-                id: cardId,
-                name: build.title,
-                display: build.display,
-                visualization_settings: build.vizSettings,
-                dataset_query: datasetQuery,
-              },
-              data: dataset.data,
-            },
-          ]
-        : null,
-    [build, datasetQuery, dataset, cardId],
-  );
+  const rawSeries = useMemo((): RawSeries | null => {
+    if (dataset?.data === undefined || dataset.error !== undefined) {
+      return null;
+    }
+    if (build?.query !== undefined && datasetQuery !== undefined) {
+      return [
+        {
+          card: {
+            id: cardId,
+            name: build.title,
+            display: build.display,
+            visualization_settings: build.vizSettings,
+            dataset_query: datasetQuery,
+          },
+          data: dataset.data,
+        },
+      ];
+    }
+    return viewOnlyCard !== undefined
+      ? [{ card: viewOnlyCard, data: dataset.data }]
+      : null;
+  }, [build, datasetQuery, dataset, cardId, viewOnlyCard]);
 
   // A query that fails still answers 202, with its error in the body.
   const error = build?.error ?? requestError ?? dataset?.error;

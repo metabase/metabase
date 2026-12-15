@@ -1,5 +1,6 @@
 import Color from "color";
-import { c, t } from "ttag";
+import { match } from "ts-pattern";
+import { t } from "ttag";
 
 import { alpha, getTextColorForBackground } from "metabase/ui/colors";
 import { formatNumber } from "metabase/utils/formatting";
@@ -221,9 +222,16 @@ export const formatPeriodHeader = (
   if (unit === undefined) {
     return String(offset);
   }
-  const unitName = Lib.describeTemporalUnit(unit);
-  return c("{0} is a time unit such as Week, {1} is how many of them")
-    .t`${unitName} ${offset}`;
+  // A whole phrase per unit, since a translation can't be made of placeholders alone.
+  return match(unit)
+    .with("minute", () => t`Minute ${offset}`)
+    .with("hour", () => t`Hour ${offset}`)
+    .with("day", () => t`Day ${offset}`)
+    .with("week", () => t`Week ${offset}`)
+    .with("month", () => t`Month ${offset}`)
+    .with("quarter", () => t`Quarter ${offset}`)
+    .with("year", () => t`Year ${offset}`)
+    .otherwise(() => `${Lib.describeTemporalUnit(unit)} ${offset}`);
 };
 
 export const formatCellValue = (

@@ -35,6 +35,9 @@
   [:map {:decode/normalize lib.schema.common/normalize-map}
    [:kind         [:ref ::lib.schema.common/keyword]]
    [:granularity  [:ref ::lib.schema.common/keyword]]
+   ;; A condition on the timestamp column. The base query doesn't have it: the planner adds it, and reads the
+   ;; range's bounds from it.
+   [:date-range   {:optional true} [:maybe [:ref ::lib.schema.expression/boolean]]]
    [:drill        {:optional true} [:maybe [:ref ::drill]]]
    [:breakout     {:optional true} ::lib.schema/breakout]
    [:habit.values {:optional true} [:ref ::lib.schema.common/keyword]]
@@ -73,6 +76,43 @@
     (let [query (add-events query {event-name (:conditions event)})]
       (lib/filter query (lib/expression-ref query event-name)))
     query))
+
+(defn- in-date-range
+  "The rows of `base-query` that `date-range` keeps. Every row when there is none."
+  [base-query date-range]
+  (cond-> base-query
+    date-range (lib/filter date-range)))
+
+(defn- relative-bounds
+  [{:keys [value unit offset-value offset-unit options]}]
+  (let [current?    (:include-current options)
+        [start end] (cond
+                      (neg? value) [value (if current? 0 -1)]
+                      (pos? value) [(if current? 0 1) value]
+                      :else        [0 0])
+        moment      (fn [units-from-now]
+                      (cond-> (lib/relative-datetime units-from-now unit)
+                        (and offset-value offset-unit) (lib/+ (lib/interval offset-value offset-unit))))]
+    {:start (moment start), :end (moment end), :unit unit}))
+
+(defn- specific-bounds
+  [[operator _options _column from to] with-time?]
+  (when-let [to (case operator
+                  :=       from
+                  :between to
+                  nil)]
+    {:start from, :end to, :unit (if with-time? :minute :day)}))
+
+(defn date-range-bounds
+  "The first and the last unit of time that `date-range` keeps. `date-range` is a condition on a temporal column of
+  `query`. `:start` and `:end` are each an expression for a moment, and the range is every `:unit` from the one
+  `:start` is in to the one `:end` is in.
+
+  nil for a range that is open on a side or isn't one span, like one that leaves out the weekends."
+  [query date-range]
+  (or (some-> (lib/relative-date-filter-parts query -1 date-range) relative-bounds)
+      (when-let [{:keys [with-time?]} (lib/specific-date-filter-parts query -1 date-range)]
+        (specific-bounds date-range with-time?))))
 
 (defmulti ->mbql
   "Convert the given analysis state into MBQL."
@@ -142,11 +182,12 @@
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
 (defmethod ->mbql :habit
-  [{:keys [base-query granularity drill breakout]
+  [{:keys [base-query date-range granularity drill breakout]
     habit-values :habit.values
     habit-active :habit.active
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
-  (let [timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
+  (let [base-query (in-date-range base-query date-range)
+        timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
         person-column (column/column-with-unique-key base-query person-column-key)
         actors-query (-> (event-rows base-query "habit.active" habit-active)
                          (cond-> breakout (add-breakout-window breakout person-column
@@ -189,7 +230,9 @@
   `fields`. A CTE that `joined-query` declares moves to `query`, where other joins can read it too."
   [query joined-query join-alias strategy conditions fields]
   (lib/join (with-ctes-of query joined-query)
-            (-> (lib/join-clause (dissoc joined-query :ctes) conditions strategy)
+            ;; The CTEs leave the clause, not the joined query: on its own, a query has to declare the CTEs it reads.
+            (-> (lib/join-clause joined-query conditions strategy)
+                (dissoc :ctes)
                 ;; The joined query shares clauses with `query`, and a query can't repeat a `:lib/uuid`.
                 lib/fresh-uuids
                 (lib/with-join-alias join-alias)
@@ -464,14 +507,15 @@
                     {:status-code 400, :missing-features (vec missing)}))))
 
 (defmethod ->mbql :cohorts
-  [{:keys [base-query granularity drill]
+  [{:keys [base-query date-range granularity drill]
     start                :cohorts.start
     return               :cohorts.return
     return-rule          :cohorts.return-rule
     person-column-key    :columns.person
     timestamp-column-key :columns.timestamp}]
   (check-cohorts-features base-query)
-  (let [person-column   (column/column-with-unique-key base-query person-column-key)
+  (let [base-query      (in-date-range base-query date-range)
+        person-column   (column/column-with-unique-key base-query person-column-key)
         period          (-> (column/column-with-unique-key base-query timestamp-column-key)
                             (lib/with-temporal-bucket granularity))
         or-later?       (case return-rule
