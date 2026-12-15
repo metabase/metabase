@@ -141,8 +141,7 @@
   only when the entity holds a value, and leaving out the columns imported after insert. A transform imports the value
   the file holds, not the normalized one."
   [model store entities opts]
-  (let [defaults   (serialization.spec/boolean-defaults model)
-        transforms (serialization.spec/transforms model)
+  (let [transforms (serialization.spec/transforms model)
         raw-keys   (into [] (keep (fn [[k transform]] (when (:import transform) (:as transform k)))) transforms)
         query-keys (into #{} (keep (fn [[k transform]] (when (:validates-query? transform) (:as transform k)))) transforms)
         check    (fn [entity]
@@ -160,8 +159,7 @@
                             (transformed store entities (:as transform k) opts (:import transform))]))
         row      (fn [i]
                    (reduce (fn [row [k exported values]]
-                             (let [v (nth values i)
-                                   v (if (some? v) v (get defaults k))]
+                             (let [v (nth values i)]
                                (cond-> row
                                  (or (some? v) exported) (assoc k v))))
                            {}
