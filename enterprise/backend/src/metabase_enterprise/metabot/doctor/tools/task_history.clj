@@ -159,9 +159,10 @@
                        "has a channel-send row in the same run, so a failed handler with no channel-send row failed "
                        "before the send. A success means the channel accepted the message, not that it arrived: with "
                        "no SMTP host, an email channel-send shows success although no email went out. With no Slack "
-                       "app token, the send fails with \"Assert failed: (channel.settings/slack-configured?)\". "
-                       "notification_channels shows both. Errors outside one send show only in read_logs, namespace "
-                       "metabase.notification.")
+                       "app token, a send with a chart or a table for Slack fails with \"Slack is not connected: no "
+                       "Slack app token is set\", and a Slack message of text only shows success although nothing "
+                       "went out. notification_channels shows both. Errors outside one send show only in read_logs, "
+                       "namespace metabase.notification.")
      :scope       doctor.common/agent-doctor-read
      :args        (into [:map {:closed true}] filter-args)})
   (handle [_ args _ctx]
