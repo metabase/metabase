@@ -243,6 +243,9 @@
                                          saml-enabled                       true]
         (testing "it gives the end of validity of the identity provider certificate"
           (is (str/includes? (status-out) "SAML identity provider certificate: valid until 2032-02-05T21:00:23Z\n")))
-        (testing "after that time, it says that the certificate expired"
+        (testing "after that time, it says that the certificate expired, but not that the expiry stops sign-in"
           (mt/with-clock #t "2032-03-01T00:00:00Z"
-            (is (str/includes? (status-out) "2032-02-05T21:00:23Z, so it expired."))))))))
+            (let [out (status-out)]
+              (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check the dates"))
+              (is (str/includes? out "so the expiry alone does not stop sign-in"))
+              (is (not (str/includes? out "signs with a new one"))))))))))
