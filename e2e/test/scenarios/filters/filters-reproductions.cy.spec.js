@@ -814,26 +814,25 @@ describe("issue 58923", () => {
     H.tableHeaderClick("Name");
 
     H.popover().findByText("Filter by this column").click();
-    H.popover().findByText("Is").click();
-    H.popover().should("have.length", 2).last().findByText("Contains").click();
+    cy.findByLabelText("Filter operator").should("have.text", "Is").click();
+    H.menu().findByText("Contains").click();
 
-    H.popover().findByText("Contains").click();
-    H.popover().should("have.length", 2).last().findByText("Is").click();
+    cy.findByLabelText("Filter operator")
+      .should("have.text", "Contains")
+      .click();
+    H.menu().findByText("Is").click();
+    cy.findByLabelText("Filter operator").should("have.text", "Is");
 
-    H.popover()
-      .first()
-      .within(() => {
-        cy.findByPlaceholderText("Search by Name").then((input) => {
-          cy.button("Add filter")
-            .parent()
-            .then((footer) => {
-              const { bottom } = input[0].getBoundingClientRect();
-              const { top } = footer[0].getBoundingClientRect();
+    cy.findByPlaceholderText("Search by Name").then((input) => {
+      cy.button("Add filter")
+        .parent()
+        .then((footer) => {
+          const { bottom } = input[0].getBoundingClientRect();
+          const { top } = footer[0].getBoundingClientRect();
 
-              cy.wrap(top - bottom).should("be.gt", 16);
-            });
+          cy.wrap(top - bottom).should("be.gt", 16);
         });
-      });
+    });
   });
 });
 
