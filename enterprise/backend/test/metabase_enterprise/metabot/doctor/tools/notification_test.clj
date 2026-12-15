@@ -249,6 +249,23 @@
         (is (< (str/index-of out (str "(subscription id " pulse-id ")"))
                (str/index-of out (str "(subscription id " archived-id ")"))))))))
 
+(deftest alerts-and-subscriptions-deleted-webhook-test
+  (testing "an alert whose only webhook was deleted is turned off with no channels, and the output says why"
+    (mt/with-temp [:model/Channel {hook-id :id} {:name "Gannet hook" :type :channel/http :details hook-details}]
+      (notification.tu/with-card-notification
+        [notification {:card     {:name "Gannet sightings"}
+                       :handlers [{:channel_type :channel/http :channel_id hook-id}]}]
+        ;; the delete of Admin > Settings > Webhooks
+        (mt/user-http-request :crowberto :put 200 (str "channel/" hook-id) {:active false})
+        (let [out (setup-out "Gannet sightings")]
+          (is (str/includes? out (str "- alert id " (:id notification) " on question "
+                                      (quoting/quoted "Gannet sightings"))))
+          (is (re-find (re-pattern (str "alert id " (:id notification)
+                                        " [^\\n]*, turned off, [^\\n]*\\n  - no channels"))
+                       out))
+          (is (str/includes? out (str "Deleting a webhook in Admin > Settings > Webhooks removes it from each alert "
+                                      "and subscription."))))))))
+
 (deftest alerts-and-subscriptions-no-match-test
   (testing "a query that matches nothing says so in both lists"
     (let [out (setup-out "no such bird")]

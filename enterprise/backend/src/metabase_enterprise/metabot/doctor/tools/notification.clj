@@ -116,8 +116,10 @@
      (or (seq (map webhook-line webhooks)) ["- none"])
      (when (some (complement :active) webhooks)
        [(str "An inactive webhook was deleted in Admin > Settings > Webhooks, which no longer lists it, so it cannot "
-             "be turned back on there. Metabase adds DEACTIVATED_<id> to its name. The admin adds the webhook again, "
-             "and sets each alert that sent to the old one to send to the new one.")])
+             "be turned back on there. Metabase adds DEACTIVATED_<id> to its name and removes it from each alert and "
+             "subscription. It turns off each alert, and archives each subscription, that it leaves with nothing to "
+             "send to, and it emails nobody about it. The admin adds the webhook again, and sets each alert and "
+             "subscription that sent to the old one to send to the new one.")])
      [(str "Webhook network policy: " (name (channel.settings/http-channel-allowed-networks))
            ". `external-only` refuses hosts on a private network and on the Metabase server (localhost). "
            "`allow-private` refuses only hosts on the Metabase server. `allow-all` refuses no host. The environment "
@@ -311,6 +313,9 @@
       (section "Alerts on questions" alerts alert-lines query)
       [(str "A subscription, an alert or a channel that is turned off sends nothing. An alert that sends only once "
             "turns itself off after it sends.")
+       (str "Deleting a webhook in Admin > Settings > Webhooks removes it from each alert and subscription. Metabase "
+            "turns off each alert, and archives each subscription, that it leaves with nothing to send to, and it "
+            "emails nobody about it. Such an alert shows no channels.")
        (str "An archived subscription sends nothing. Metabase archives a subscription when a change to its dashboard "
             "removes a filter that the subscription uses, and it emails the creators of the subscription and of the "
             "dashboard. A subscription of a dashboard in the trash is not listed.")
