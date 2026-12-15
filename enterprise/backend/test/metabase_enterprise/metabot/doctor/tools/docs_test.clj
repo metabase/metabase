@@ -131,26 +131,67 @@
           (is (str/starts-with? output "Page: Filters\n"))
           (is (= "questions/filters.md" (:path structured-output))))))))
 
+(defn- long-page
+  "A page with `length` characters of text and then a `## Tail` section."
+  [length]
+  (str "# Long\n\n" (str/join (repeat length "x")) "\n\n## Tail\n\nEnd."))
+
 (deftest ^:parallel read-doc-long-page-test
   (testing "a page longer than the limit is cut, and the output lists its sections"
-    (docs-test/with-docs {"long.md" (str "# Long\n\n" (str/join (repeat 41000 "x")) "\n\n## Tail\n\nEnd.")}
+    (docs-test/with-docs {"long.md" (long-page 41000)}
       (fn []
         (let [out (read-output "long.md")]
-          (is (str/includes? out "[The page is cut here, at 40000 characters.]\n"))
+          (is (re-find #"\[The page is cut here, at \d+ characters\.\]\n" out))
           (is (str/ends-with? out "- tail: Tail\n</doc>"))
-          (is (not (str/includes? out "End."))))
+          (is (not (str/includes? out "End.")))
+          (is (<= (count out) 40000)))
         (testing "the section that the cut leaves out can still be read"
-          (is (str/ends-with? (read-output "long.md#tail") "## Tail\n\nEnd.\n</doc>")))
-        (testing "the paths of one call share the limit"
-          (let [out (read-output "long.md" "long.md#tail")]
-            (is (str/includes? out "[The page is cut here, at 20000 characters.]\n"))
-            (is (str/includes? out "## Tail\n\nEnd.\n</doc>")))))))
+          (is (str/ends-with? (read-output "long.md#tail") "## Tail\n\nEnd.\n</doc>"))))))
   (testing "a section longer than the limit is cut, and the note names the section, not the page"
     (docs-test/with-docs {"long.md" (str "# Long\n\n## Big\n\n" (str/join (repeat 41000 "x")) "\n\n## Tail\n\nEnd.")}
       (fn []
         (let [out (read-output "long.md#big")]
-          (is (str/includes? out "[The section #big is cut here, at 40000 characters."))
+          (is (re-find #"\[The section #big is cut here, at \d+ characters\. The text after this point cannot be read\." out))
           (is (not (str/includes? out "The page is cut"))))))))
+
+(deftest ^:parallel read-doc-shared-limit-test
+  (docs-test/with-docs {"long.md" (long-page 30000), "other.md" (long-page 30000)}
+    (fn []
+      (testing "a path with a short output leaves the rest of the limit to the other paths"
+        (doseq [other ["nope.md" "long.md#nope" "long.md#tail"]]
+          (let [out (read-output "long.md" other)]
+            (is (str/includes? out "End.\n</doc>") other)
+            (is (not (str/includes? out "is cut here")) other)
+            (is (<= (count out) 40000) other))))
+      (testing "paths that do not fit together share the limit, and the note says that each one fits alone"
+        (let [out (read-output "long.md" "other.md")]
+          (is (= 2 (count (re-seq #"because the paths of this call share the length limit\. Read this path alone" out))))
+          (is (<= 39000 (count out) 40000))
+          (is (str/includes? (read-output "long.md") "End.\n</doc>")))))))
+
+(defn- many-sections-page
+  "A page with `n` sections, as `configuring-metabase/environment-variables.md` has 391."
+  [n]
+  (str "# Many\n\n" (str/join (repeat 30000 "y")) "\n\n"
+       (str/join "\n\n" (for [i (range n)] (str "## Environment variable number " i "\n\nText " i ".")))))
+
+(deftest ^:parallel read-doc-section-list-limit-test
+  (testing "the section list takes at most half of the limit, so the whole output fits in it"
+    (docs-test/with-docs {"many.md" (many-sections-page 1000), "long.md" (long-page 30000)}
+      (fn []
+        (doseq [paths [["many.md"] ["many.md#nope"] ["many.md" "many.md#nope"] ["many.md#nope" "long.md"]]]
+          (let [out (apply read-output paths)]
+            (is (<= (count out) 40000) (pr-str paths))
+            (is (re-find #"more sections are not listed: search for the one that you need\.\)" out)
+                (pr-str paths))))
+        (testing "the text of a cut page comes before its list"
+          (is (re-find #"(?s)yyy.*\[The page is cut here.*Sections of this page.*environment-variable-number-0"
+                       (read-output "many.md"))))))))
+
+(deftest ^:parallel fair-shares-test
+  (is (= [10 45 45] (#'doctor.tools.docs/fair-shares [10 100 200] 100)))
+  (is (= [10 20 30] (#'doctor.tools.docs/fair-shares [10 20 30] 100)))
+  (is (= [33 33 34] (#'doctor.tools.docs/fair-shares [50 50 50] 100))))
 
 (deftest ^:parallel no-docs-test
   (docs-test/with-docs {}

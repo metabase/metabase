@@ -419,6 +419,27 @@
                                                                "#south-america-s%C3%A3o-paulo---sa-east-1")))
                              "18.228.120.123")))))))
 
+(deftest ^:parallel table-padding-test
+  (testing "the alignment padding of a table row goes, and the cells keep their text"
+    (with-docs {"table.md" (str/join "\n" ["# Table"
+                                           ""
+                                           "## Props"
+                                           ""
+                                           "| Property                 | Type      |"
+                                           "| :----------------------- | :-------: |"
+                                           "| `withTitle`              | `boolean` |"
+                                           ""
+                                           "Text  with  two  spaces."])}
+      (fn []
+        (is (= (str/join "\n" ["## Props"
+                               ""
+                               "| Property | Type |"
+                               "| :--- | :---: |"
+                               "| `withTitle` | `boolean` |"
+                               ""
+                               "Text  with  two  spaces."])
+               (:text (doctor.docs/read-doc "table.md#props"))))))))
+
 (deftest ^:parallel same-page-links-test
   (with-docs {"questions/start.md" (str/join "\n" ["# Start"
                                                    ""

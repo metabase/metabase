@@ -170,6 +170,16 @@
       (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)#"
                    (fn [[_ prefix]] (str prefix path "#")))))
 
+(defn- compact-table-rows
+  "`text` with the alignment padding of its Markdown table rows removed: runs of spaces become one space, and the
+  dashes of a delimiter row become `---`. The cells keep their text."
+  [text]
+  (str/replace text #"(?m)^[ \t]*\|.*$"
+               (fn [row]
+                 (-> row
+                     (str/replace #" {2,}" " ")
+                     (str/replace #"-{3,}" "---")))))
+
 (defn- frontmatter-title
   "The `title` of the frontmatter of the page at `path`, or nil. Frontmatter that is not valid YAML gives nil and a
   warning, so one bad page does not stop the index."
@@ -327,7 +337,7 @@
   - `:title-tokens`, `:path-tokens` and `:heading-tokens`: the token sets that [[section-score]] reads."
   [files path text]
   (let [[frontmatter body] (split-frontmatter text)
-        lines (str/split-lines (root-links path (render-liquid files path body)))
+        lines (str/split-lines (root-links path (compact-table-rows (render-liquid files path body))))
         heads (headings lines)
         title (or (frontmatter-title path frontmatter)
                   (some #(when (= 1 (:level %)) (:heading %)) heads)
