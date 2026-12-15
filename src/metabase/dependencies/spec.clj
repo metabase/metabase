@@ -68,9 +68,9 @@
   - `:reads-default-schema-of`, a fn of Database ids returning `{entity-type #{entity-id}}`: the entities whose
     dependencies read the default schema of one of those Databases. A change of that default schema has the dependency
     job compute their dependencies again.
-  - `:named-by`, a fn of a vector of rows of the model, created or deleted, returning `{entity-type #{entity-id}}`:
-    every entity that names one of the rows without a foreign key, and possibly others. The dependency job computes
-    their dependencies again.
+  - `:named-by`, a fn of a vector of created rows of the model returning `{entity-type #{entity-id}}`: every entity
+    that names one of the rows without a foreign key, and possibly others. The dependency job computes their
+    dependencies again, and those of the entities whose edges end at a deleted row of the model.
   - `:usage-groups`, a fn of a vector of ids of entities of the model returning `{entity-id group}`: the group, a
     keyword, under which each counts among the dependents of what it depends on, in place of its entity type.
   - `:reported-clause`, a fn of the alias of the model's table returning Honey SQL that holds for the entities the

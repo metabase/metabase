@@ -65,9 +65,9 @@
   an entity of `via-type` have their dependencies computed again; `:analysis-upstream-changes`, in the shape of
   `:dependents-of-changes`, the entities whose dependents of `dependent-type`, direct or transitive, are analyzed
   again; `:analysis-databases`, as `{entity-type #{database-id}}`, the Databases whose entities of `entity-type` are
-  analyzed again; `:default-schema-databases`, the ids of the
-  Databases whose default schema changed; `:named`, as `{model [row]}`, the created and deleted rows of the models with
-  `:named-by`; `:remapped-tables` and `:remap-targets`."
+  analyzed again; `:default-schema-databases`, the ids of the Databases whose default schema changed; `:named`, as
+  `{model [row]}`, the created rows of the models with `:named-by`; `:named-deleted`, as `{entity-type #{entity-id}}`, the deleted entities of those models; `:remapped-tables` and
+  `:remap-targets`."
   [:fn {:error/message "an atom"} #(instance? clojure.lang.IAtom %)])
 
 (def ^:private Lookups
@@ -313,10 +313,17 @@
     (boolean (or (seq marked) (seq via-types)))))
 
 (defn- mark-named!
-  "Add `row`, a created or deleted row of `model`, to what `batched` marks when the spec of `model` has `:named-by`."
+  "Add `row`, a created row of `model`, to what `batched` marks when the spec of `model` has `:named-by`."
   [batched model row]
   (when (:named-by (dependencies/spec model))
     (swap! batched update-in [:named model] (fnil conj []) row)))
+
+(defn- mark-named-deleted!
+  "Add `row`, a deleted row of `model`, to what `batched` marks when the spec of `model` has `:named-by`: the entities
+  whose edges end at it."
+  [batched model row]
+  (when (:named-by (dependencies/spec model))
+    (swap! batched update-in [:named-deleted (dependencies/model-type model)] (fnil conj #{}) (:id row))))
 
 (mu/defn- mark-analysis-databases! :- :boolean
   "Mark the analysis of the entities of each type on the Database of the update `event` whose analysis reads a column
@@ -414,11 +421,11 @@
   the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
   resource collections, the dependents of changes, directly or through another entity, for their dependencies, and
   directly or transitively for their analysis, the entities on Databases whose change they analyze, the entities that
-  read default schemas, the entities that name the created and deleted rows, the remapped Tables and the remap
-  targets."
+  read default schemas, the entities that name the created rows, the entities whose edges end at the deleted rows of
+  models with `:named-by`, the remapped Tables and the remap targets."
   [{:keys [dependency analysis transitive dependents data-app-collections dependents-of-changes dependents-via-changes
            analysis-dependents-of-changes analysis-upstream-changes analysis-databases default-schema-databases named
-           remapped-tables remap-targets]}]
+           named-deleted remapped-tables remap-targets]}]
   (when (seq dependency)
     (models.dependency-status/mark-dependency-statuses-stale! dependency))
   (when (seq analysis)
@@ -464,6 +471,9 @@
           :let         [type->ids ((:named-by (dependencies/spec model)) rows)]
           :when        (seq type->ids)]
     (models.dependency-status/mark-dependency-statuses-stale! type->ids))
+  ;; the edges to a deleted row are still stored: they are deleted after the row is
+  (doseq [[entity-type entity-ids] named-deleted]
+    (models.dependency-status/mark-dependents-dependency-statuses-stale! nil entity-type entity-ids nil))
   (doseq [[entity-type entity-ids] dependents]
     (models.result-metadata-status/mark-dependents-result-metadata-statuses-stale! entity-type entity-ids)
     (models.analysis-finding-status/mark-dependents-analysis-finding-statuses-stale! entity-type entity-ids))
@@ -500,7 +510,7 @@
    row     :- [:map]]
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
-  (mark-named! batched model row)
+  (mark-named-deleted! batched model row)
   (case model
     (:model/Action :model/Card) (mark-data-apps! batched [(:collection_id row)])
     :model/Dimension            (mark-dimension! batched lookups row)

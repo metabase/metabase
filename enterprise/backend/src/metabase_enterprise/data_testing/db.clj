@@ -148,6 +148,13 @@
   []
   (t2/select [:model/Database :id :engine]))
 
+(mu/defn database-default-schemas :- [:sequential [:map
+                                                   [:id             ::lib.schema.id/database]
+                                                   [:default_schema [:maybe :string]]]]
+  "The id and default schema of each of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (app-db/select-batched #(t2/select [:model/Database :id :default_schema] :id [:in %]) database-ids))
+
 (mu/defn synced-measure-tests-clause :- [:fn vector?]
   "The clause over the MeasureTest table aliased `alias` selecting the tests of the measures remote sync syncs."
   [alias :- :keyword
@@ -386,17 +393,6 @@
    subject-column :- :keyword
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
-
-(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
-  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
-  [database-ids :- [:sequential ::lib.schema.id/database]]
-  (let [action (t2/table-name :model/Action)]
-    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
-                                                                      [:= :card.id (u/qualified-key action :model_id)]]
-                                                              :where [:and
-                                                                      [:= (u/qualified-key action :type) "implicit"]
-                                                                      [:in :card.database_id %]]})
-                           database-ids)))
 
 (mu/defn saved-test-names-of-subjects :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
   "The `:id`, `:name` and `subject-column` of each test of `model` whose `subject-column` holds one of `subject-ids`."

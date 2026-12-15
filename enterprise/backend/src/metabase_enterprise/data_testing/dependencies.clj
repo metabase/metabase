@@ -11,7 +11,6 @@
    [metabase.dependencies.core :as dependencies]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.queries.core :as queries]
@@ -57,9 +56,15 @@
   [{:keys [subject-key subjects]} saved-tests]
   (u/index-by :id (subjects (into [] (comp (keep subject-key) (distinct)) saved-tests))))
 
-(defn- metadata-providers-by-database-id
+(defn- databases-by-id
   [database-ids]
-  (u/index-by identity lib-be/application-database-metadata-provider database-ids))
+  (u/index-by :id (data-testing.db/database-default-schemas (vec database-ids))))
+
+(defn- metadata-providers-by-database-id
+  "A delay of the metadata provider of each of the Databases `database-ids`, so that only the Databases of SQL inputs
+  read their metadata."
+  [database-ids]
+  (into {} (map (fn [id] [id (delay (lib-be/application-database-metadata-provider id))])) database-ids))
 
 (defn- tables-by-database-id
   [database-ids saved-tests]
@@ -81,18 +86,17 @@
 
 (defn- test-dependencies
   [{:keys [test-type subject-key]}
-   {:keys [database-id metadata-provider tables fixture-ids]}
+   {:keys [database metadata-provider tables fixture-ids]}
    {:keys [inputs] :as saved-test}]
   (dependencies/merge-dependencies
    (when-let [subject-id (subject-key saved-test)]
      {test-type #{subject-id}})
    {:test-fixture (into #{} (keep fixture-ids) (data-testing.fixture/fixture-ids inputs))}
-   (when metadata-provider
-     (let [database (lib.metadata.protocols/database metadata-provider)]
-       (dependencies/merge-dependencies
-        {:table (input-table-ids inputs (get tables database-id []) (:default-schema database))}
-        (when database
-          (sql-input-dependencies inputs metadata-provider)))))))
+   {:table (if database
+             (input-table-ids inputs (get tables (:id database) []) (:default_schema database))
+             #{})}
+   (when (and database (some #(= :sql (:format %)) inputs))
+     (sql-input-dependencies inputs @metadata-provider))))
 
 (mu/defn- hydrate :- ::saved-tests
   "The saved tests `saved-tests`, of the model whose saved-test spec is `test-spec`, each carrying its dependencies or
@@ -101,14 +105,15 @@
    saved-tests                                     :- ::saved-tests]
   (let [id->subject (subjects-by-id test-spec saved-tests)
         test-db-id  #(some-> (id->subject (subject-key %)) database-id)
-        db-id->mp   (metadata-providers-by-database-id (into #{} (keep test-db-id) saved-tests))
-        context     {:tables      (tables-by-database-id (keys db-id->mp) saved-tests)
-                     :fixture-ids (fixture-ids-by-entity-id saved-tests)}]
+        id->database (databases-by-id (into #{} (keep test-db-id) saved-tests))
+        db-id->mp    (metadata-providers-by-database-id (keys id->database))
+        context      {:tables      (tables-by-database-id (keys id->database) saved-tests)
+                      :fixture-ids (fixture-ids-by-entity-id saved-tests)}]
     (dependencies/with-row-values saved-tests ::dependencies
       (fn [saved-test]
         (let [db-id (test-db-id saved-test)]
           (test-dependencies test-spec
-                             (assoc context :database-id db-id :metadata-provider (db-id->mp db-id))
+                             (assoc context :database (id->database db-id) :metadata-provider (db-id->mp db-id))
                              saved-test))))))
 
 (mu/defn- saved-test-dependencies :- :metabase.dependencies.schema/dependencies
@@ -133,8 +138,8 @@
     (data-testing.db/dependency-test-fixture-items)))
 
 (mu/defn saved-tests-naming-fixtures :- [:map-of :keyword [:set ms/PositiveInt]]
-  "Returns, as `{entity-type #{id}}`, every saved test whose inputs name one of the TestFixtures `fixtures`, and
-  possibly other saved tests."
+  "Returns, as `{entity-type #{id}}`, every saved test whose inputs name one of the created TestFixtures `fixtures`,
+  and possibly other saved tests."
   [fixtures :- [:sequential ::data-testing.schema/stored-test-fixture]]
   (let [entity-ids (into [] (comp (map :entity_id) (distinct)) fixtures)]
     (into {}

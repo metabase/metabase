@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.actions.models :as actions.models]
    [metabase.test :as mt]
    [metabase.util :as u]
    [methodical.core :as methodical]
@@ -100,7 +101,7 @@
           named     (mapv card-test! texts)]
       (card-test! "fixture-z")
       (testing "the implicit actions of the models of several databases, over partitions"
-        (let [read #(data-testing.db/model-implicit-action-ids-of-databases db-ids)]
+        (let [read #(actions.models/model-implicit-action-ids-of-databases db-ids)]
           (is (= (set (map :model-action subjects))
                  (set (read))
                  (set (mt/with-partition-size 2 (read)))))))

@@ -3882,6 +3882,7 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
            funnysql

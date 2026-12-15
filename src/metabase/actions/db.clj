@@ -228,6 +228,17 @@
                                                         :where [:in :table.db_id %]})
                                     database-ids))))
 
+(mu/defn model-implicit-action-ids-of-databases :- [:vector ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [action (t2/table-name :model/Action)]
+    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
+                                                                      [:= :card.id (u/qualified-key action :model_id)]]
+                                                              :where [:and
+                                                                      [:= (u/qualified-key action :type) "implicit"]
+                                                                      [:in :card.database_id %]]})
+                           database-ids)))
+
 (mu/defn implicit-action-ids-of-tables
   "The ids of the Actions whose ImplicitAction writes to one of the Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]

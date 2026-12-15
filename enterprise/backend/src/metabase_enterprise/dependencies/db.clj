@@ -673,10 +673,10 @@
   (mark-stale! :model/DependencyStatus type->ids))
 
 (mu/defn mark-dependents-dependency-statuses-stale!
-  "Mark stale the DependencyStatuses of the entities of `dependent-type` that directly depend on one of the entities
-  `entity-type` `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. With `via-type`, mark instead those that
+  "Mark stale the DependencyStatuses of the entities of `dependent-type`, or of any type when it is nil, that directly
+  depend on one of the entities `entity-type` `entity-ids`, in one UPDATE per 1,000 of `entity-ids`. With `via-type`, mark instead those that
   directly depend on an entity of `via-type` that directly depends on one of the entities `entity-ids`."
-  [dependent-type :- ::dependencies.schema/entity-type
+  [dependent-type :- [:maybe ::dependencies.schema/entity-type]
    entity-type    :- ::dependencies.schema/entity-type
    entity-ids     :- [:set ms/PositiveInt]
    via-type       :- [:maybe ::dependencies.schema/entity-type]]

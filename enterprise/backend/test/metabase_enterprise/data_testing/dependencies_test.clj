@@ -398,6 +398,42 @@
                                                     :columns    id-columns
                                                     :rows       [{"id" 1}]}]))))
 
+(deftest ^:synchronized unused-tables-agree-with-unreferenced-tables-test
+  (testing "GET /api/table?unused-only=true and GET /graph/unreferenced agree that a test's edge to a table is no use"
+    (mt/with-premium-features #{:dependencies :transforms-testing}
+      (mt/with-temp [:model/Table    {tested :id}  {:db_id (mt/id) :schema "PUBLIC" :name "UNUSED_QU_TESTED"
+                                                    :active true}
+                     :model/Table    {read-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "UNUSED_QU_READ" :active true}
+                     :model/Table    {idle-id :id} {:db_id (mt/id) :schema "PUBLIC" :name "UNUSED_QU_IDLE" :active true}
+                     :model/Card     {card-id :id} {:dataset_query {:database (mt/id)
+                                                                    :type     :native
+                                                                    :native   {:query "SELECT * FROM UNUSED_QU_READ"}}}
+                     :model/CardTest {test-id :id} {:card_id      card-id
+                                                    :inputs       [(rows-input {:schema "PUBLIC"
+                                                                                :name   "UNUSED_QU_TESTED"})]
+                                                    :expectations []}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (deps.test/synchronously-run-dependency-job!)
+          (testing "premise: a card reads one table, and only the card's test reads the other"
+            (is (= #{[:card-test test-id]}
+                   (t2/select-fn-set (juxt :from_entity_type :from_entity_id) :model/Dependency
+                                     :to_entity_type "table" :to_entity_id tested)))
+            (is (contains? (t2/select-fn-set (juxt :from_entity_type :from_entity_id) :model/Dependency
+                                             :to_entity_type "table" :to_entity_id read-id)
+                           [:card card-id])))
+          (let [unused       (set (map :id (mt/user-http-request :crowberto :get 200 "table"
+                                                                 :unused-only true :term "UNUSED_QU")))
+                unreferenced (set (map second (unreferenced :crowberto :types "table" :query "Unused Qu")))]
+            (testing "control: a table that nothing reads is in both lists"
+              (is (contains? unreferenced idle-id))
+              (is (contains? unused idle-id)))
+            (testing "a table that only a saved test reads is unused in both lists"
+              (is (contains? unreferenced tested))
+              (is (contains? unused tested)))
+            (testing "control: a table that a card reads is in neither list"
+              (is (not (contains? unreferenced read-id)))
+              (is (not (contains? unused read-id))))))))))
+
 (deftest ^:synchronized fixture-created-after-test-edge-test
   (mt/with-premium-features #{:dependencies :transforms-testing}
     (mt/with-temp [:model/Card {card-id :id} {:dataset_query (data-testing.test-util/table-query :orders)}]

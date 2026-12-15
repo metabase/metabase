@@ -218,7 +218,7 @@
   "The ids of the Actions that run against one of the Databases with `database-ids`."
   [database-ids]
   (vec (into (set (actions.models/action-ids-of-databases database-ids))
-             (data-testing.db/model-implicit-action-ids-of-databases database-ids))))
+             (actions.models/model-implicit-action-ids-of-databases database-ids))))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 

@@ -42,4 +42,5 @@
   entity-spec
   entity-types
   model-type
-  type->model])
+  type->model
+  use-types])

@@ -58,7 +58,7 @@
 
 (mu/defn mark-dependents-dependency-statuses-stale!
   "[[dependencies.db/mark-dependents-dependency-statuses-stale!]]."
-  [dependent-type :- ::dependencies.schema/entity-type
+  [dependent-type :- [:maybe ::dependencies.schema/entity-type]
    entity-type    :- ::dependencies.schema/entity-type
    entity-ids     :- [:set ms/PositiveInt]
    via-type       :- [:maybe ::dependencies.schema/entity-type]]
