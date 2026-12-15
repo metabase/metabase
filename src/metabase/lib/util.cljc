@@ -411,9 +411,12 @@
 
 (mu/defn query-for-join :- ::lib.schema/query
   "A workable query whose shape is the stages of `join` executed in the scope of `outer-query`. The join's `:ctes`
-  extend the outer query's, so `:source-cte` refs inside the join resolve against either scope."
+  extend the outer query's, so `:source-cte` refs inside the join resolve against either scope. `join` may lack its
+  `:alias`, as one does before [[metabase.lib.join/join]] gives it a default."
   [outer-query :- ::lib.schema/query
-   join        :- ::lib.schema.join/join]
+   join        :- [:merge
+                   [:ref ::lib.schema.join/join]
+                   [:map [:alias {:optional true} [:ref ::lib.schema.join/alias]]]]]
   (let [join-cte-names (into #{} (map :cte-name) (:ctes join))
         visible-outer-ctes (filterv (complement (comp join-cte-names :cte-name)) (:ctes outer-query))
         all-ctes (into visible-outer-ctes (:ctes join))]

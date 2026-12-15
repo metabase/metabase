@@ -6,8 +6,9 @@
   Some primitives below are duplicated from [[metabase.util.malli.schema]] since that's not `.cljc`. Other stuff is
   copied from [[metabase.legacy-mbql.schema]] so this can exist completely independently; hopefully at some point in the
   future we can deprecate that namespace and eventually do away with it entirely."
-  (:refer-clojure :exclude [ref every? some select-keys empty? get-in update-keys])
+  (:refer-clojure :exclude [ref every? some select-keys empty? get-in update-keys run!])
   (:require
+   [clojure.set :as set]
    [medley.core :as m]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema.actions :as actions]
@@ -37,7 +38,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? select-keys some empty? get-in update-keys]]))
+   [metabase.util.performance :refer [every? select-keys some empty? get-in update-keys run!]]))
 
 (comment metabase.lib.schema.expression.arithmetic/keep-me
          metabase.lib.schema.expression.conditional/keep-me
@@ -812,6 +813,32 @@
    [:create-row {:optional true} [:ref ::actions/row]]
    [:update-row {:optional true} [:ref ::actions/row]]])
 
+(defn- unresolvable-source-ctes
+  "The `:source-cte`s in `query` that point at none of the CTEs declared in it, at any depth."
+  [query]
+  (let [declared   (volatile! (transient #{}))
+        referenced (volatile! (transient #{}))
+        walk       (fn walk [q]
+                     (when (map? q)
+                       (doseq [cte (:ctes q)]
+                         (vswap! declared conj! (:lib/uuid cte))
+                         (walk (:query cte)))
+                       (doseq [stage (:stages q)]
+                         (when-some [cte-uuid (:source-cte stage)]
+                           (vswap! referenced conj! cte-uuid))
+                         (run! walk (:joins stage)))
+                       (run! walk (-> q :set-operation :branches))))]
+    (walk query)
+    (set/difference (persistent! @referenced) (persistent! @declared))))
+
+(mr/def ::source-ctes-resolvable
+  [:fn
+   {:error/message "every :source-cte must point at a CTE of the query"
+    :error/fn      (fn [{:keys [value]} _]
+                     (str "Unresolvable :source-cte " (pr-str (unresolvable-source-ctes value))))}
+   (fn [query]
+     (empty? (unresolvable-source-ctes query)))])
+
 (mr/def ::query.map
   query-map)
 
@@ -824,6 +851,7 @@
     {:error/message "A query must have exactly one of :stages or :set-operation"}
     (fn [q] (= 1 (count (filter #(contains? q %) [:stages :set-operation]))))]
    [:ref ::lib.schema.util/unique-uuids]
+   [:ref ::source-ctes-resolvable]
    [:ref ::pivot-only-on-last-stage]
    (common/disallowed-keys
     {:expressions  ":expressions is not allowed in the top level of a query, only in MBQL stages"

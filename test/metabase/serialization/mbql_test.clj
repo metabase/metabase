@@ -400,3 +400,12 @@
                         {:cte-name "unused" :lib/uuid (every-pred string? (complement #{(fake-uuid 1)}))}]
                :stages [{:source-cte (-> query :ctes first :lib/uuid)}]}
               imported)))))
+
+(deftest ^:parallel import-mbql-refuses-dangling-source-cte-test
+  (testing "a query whose `:source-cte` points at no CTE of the query cannot be imported"
+    (let [query    (lib/wrap-as-cte (lib/query meta/metadata-provider (meta/table-metadata :venues)) "v")
+          exported (update-in (export-one database-stubs query) [:ctes 0] dissoc :lib/uuid)]
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"does not match this Metabase's query schema"
+           (import-one {:database (constantly 1) :table (constantly 2) :field (constantly 3)} exported))))))
