@@ -544,7 +544,18 @@ describe("scenarios > dashboard > tabs", () => {
 
     cy.findByRole("tab", { name: "Tab 3" })
       .dblclick()
-      .type(`${longName}{enter}`)
+      .type(`${longName}{enter}`);
+
+    cy.findByRole("tab", { name: longName })
+      .find("input")
+      .should(($input) => {
+        const { clientWidth, scrollWidth } = $input[0];
+        expect($input).to.be.disabled;
+        expect(clientWidth).to.be.greaterThan(0);
+        expect(scrollWidth).to.be.at.most(clientWidth);
+      });
+
+    cy.findByRole("tab", { name: longName })
       .trigger("mousedown", { button: 0, force: true })
       .trigger("mousemove", {
         button: 0,
@@ -560,9 +571,14 @@ describe("scenarios > dashboard > tabs", () => {
         button: 0,
         clientX: 11,
         clientY: 0,
-      })
-      // UI requires time to update, causes flakiness without the delay
-      .wait(100);
+      });
+
+    cy.findAllByTestId("tab-button-input-wrapper").should(($tabs) => {
+      expect($tabs).to.have.length(3);
+      const firstTab = $tabs[0].getBoundingClientRect();
+      const draggedTab = $tabs[2].getBoundingClientRect();
+      expect(draggedTab.left).to.be.lessThan(firstTab.left);
+    });
 
     // After a drop, dnd-kit stops propagation of every document click until a
     // 50ms setTimeout ends. A "Save" click in that window never reaches React.
