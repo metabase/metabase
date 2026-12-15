@@ -96,10 +96,27 @@
   This value is used when loading old revision records that predate the schema versioning system."
   20)
 
+(def current-card-schema-version
+  "Latest schema version number. This is an increasing integer stored in each card's `:card_schema` column.
+  It is used to guide `after-select` logic in how to modernize a card correctly.
+
+  `20` is the \"legacy\" version - that was the default value given to all cards that existed when the `card_schema`
+  column was added.
+
+  Update process:
+  - Increment this number.
+  - Update `before-insert` and `before-update` if necessary, so they are storing upgraded cards.
+  - Add a new [[upgrade-card-schema-to]] implementation, that upgrades the immediately previous version to your new
+    version.
+
+  The core `after-select` logic compares each row's `card_schema` and runs the upgrade functions for all versions up to
+  and including [[current-card-schema-version]]."
+  24)
+
 (defmulti ^:private upgrade-card-schema-to
   "Upgrades a card on read, so that it fits the given schema version number.
 
-  The number is the **target** revision - if we read a row with `:card_schema` 22 and the [[card-schema/current-card-schema-version]]
+  The number is the **target** revision - if we read a row with `:card_schema` 22 and the [[current-card-schema-version]]
   is 25, then the `after-select` logic will effectively call
 
       (-> card
@@ -113,15 +130,11 @@
 
 (declare update-cards!)
 
-;; A metric stores its dimension list as curated dimensions. A list in the earlier format, in `dimensions` and
-;; `dimension_mappings`, is replaced by the curated list that the edit of it gives.
 (mu/defmethod metrics/save-curated-dimensions! :metadata/metric
   [metric             :- [:map [:id ::lib.schema.id/card]]
    curated-dimensions :- ::lib-metric.schema/curated-dimensions]
   (update-cards! [{:id                 (:id metric)
-                   :curated_dimensions curated-dimensions
-                   :dimensions         nil
-                   :dimension_mappings nil}]))
+                   :curated_dimensions curated-dimensions}]))
 
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
@@ -587,9 +600,7 @@
   (#74954).
 
   Column-restricted SELECTs are skipped too. `:query_description` is derived, not a column, so a caller that named
-  its columns cannot have been asking for it — and building the Lib query to compute it is expensive. This matters
-  because [[card-schema/schema-upgrade-triggers]] forces `:type` into every projection that reads a schema-governed column,
-  which would otherwise opt all of them in to a field none of them read."
+  its columns cannot have been asking for it — and building the Lib query to compute it is expensive."
   [card]
   (if-not (and (map? card)
                (empty? (:columns t2.pipeline/*parsed-args*))
@@ -636,28 +647,14 @@
   card)
 
 ;; Schema upgrade: 23 to 24 ==========================================================================================
-;; Curated metric dimensions. A metric created before curated dimensions shipped (a pre-curation metric) implicitly
-;; exposed every breakoutable column (own-table + implicitly-joined), and may store all of them as its `:dimensions`.
-;;
-;; This schema upgrade modernizes the `:dimensions` a pre-curation metric stores. They do not have the correct
-;; `:default` set, and the representation differs slightly from the current form. The `:default` is inferred from the
-;; single breakout on the metric's query, or left unset if there's no breakout.
-;;
-;; A metric that stores no `:dimensions` is left as it is, whenever it was created: it shows its curated list, or else
-;; its default dimension list, which is computed when a reader needs it, is never stored, and holds the own-table and
-;; explicitly joined columns only.
-;; See [[metabase.lib-metric.core/default-dimensions]]. Nothing is computed here, so a reader that loads many metrics
-;; and does not use their dimensions pays nothing for them (#83937).
+;; Curated metric dimensions. This upgrade modernized the dimension list that a metric created before curated
+;; dimensions stored in `dimensions`: joined columns got their group's display name in front of their display name,
+;; and the dimension of the first breakout that maps to a dimension became the default. The migration that moved
+;; every stored list to `curated_dimensions` applied the same fixes once (see
+;; [[metabase.app-db.custom-migrations.curated-dimensions]]), so this upgrade is now a no-op.
 (defmethod upgrade-card-schema-to 24
-  [{dataset-query :dataset_query, :keys [dimensions] :as card} _schema-version]
-  (if (or (not= :metric (keyword (:type card)))
-          (empty? dataset-query)
-          (nil? dimensions))
-    card
-    (update card :dimensions #(-> %
-                                  metrics/modernize-pre-curation-dimensions
-                                  (metrics/recover-pre-curation-default-dimension (:dimension_mappings card)
-                                                                                  dataset-query)))))
+  [card _schema-version]
+  card)
 
 (defn- schema-governed-select?
   "Whether `card` is a Card row SELECTed with any [[card-schema/schema-governed-columns]], and therefore holds a
@@ -703,7 +700,7 @@
          :else
          (loop [card card]
            ;; Use >= to allow for downgrades.
-           (if (>= (:card_schema card) card-schema/current-card-schema-version)
+           (if (>= (:card_schema card) current-card-schema-version)
              card
              (let [new-version (inc (:card_schema card))]
                (recur (assoc (upgrade-card-schema-to card new-version)
@@ -721,9 +718,9 @@
                       (queries.db/card-schema-versions (into [] (comp (filter triggering?) (map :id)) updates)))]
     (mapv (fn [{:keys [id] :as update}]
             (let [stored-schema (get stored id)]
-              (if (and stored-schema (< stored-schema card-schema/current-card-schema-version) (triggering? update))
+              (if (and stored-schema (< stored-schema current-card-schema-version) (triggering? update))
                 (merge (select-keys (get before id) card-schema/schema-governed-columns)
-                       {:card_schema card-schema/current-card-schema-version}
+                       {:card_schema current-card-schema-version}
                        update)
                 update)))
           updates)))
@@ -784,10 +781,12 @@
   ;; +===============================================================================================+
   ;; |   DO NOT EDIT THIS FUNCTION DIRECTLY!                                                         |
   ;; |   Future revisions to the shapes of cards should be handled via [[upgrade-card-schema-to]].   |
-  ;; |   See [[card-schema/current-card-schema-version]] for details on the schema versioning.                        |
+  ;; |   See [[current-card-schema-version]] for details on the schema versioning.                        |
   ;; +===============================================================================================+
   (-> card
-      (dissoc :dataset_query_metrics_v2_migration_backup)
+      ;; Columns kept only for a downgrade: `dimensions` and `dimension_mappings` hold a Metric's list in the format
+      ;; before `curated_dimensions` (see [[metabase.app-db.custom-migrations.curated-dimensions]]).
+      (dissoc :dataset_query_metrics_v2_migration_backup :dimensions :dimension_mappings)
       (m/assoc-some :source_card_id (-> card :dataset_query source-card-id))
       public-sharing/remove-public-uuid-if-public-sharing-is-disabled
       add-query-description-to-metric-card
@@ -1607,7 +1606,7 @@
   [card]
   (let [card (-> (merge {:parameters [] :parameter_mappings []} card)
                  (assoc :metabase_version config/mb-version-string
-                        :card_schema      card-schema/current-card-schema-version)
+                        :card_schema      current-card-schema-version)
                  (u/assoc-default :entity_id (u/generate-nano-id))
                  (u/assoc-default :type :question))]
     (check-model-query card)
@@ -3039,6 +3038,9 @@
                          ;; exported for them
                          :dimensions             queries.serialization/dimensions-transform
                          :dimension_mappings     queries.serialization/dimension-mappings-transform}
+   :defaults            {:archived          false
+                         :archived_directly false
+                         :enable_embedding  false}
    :storage-paths       queries.serialization/storage-paths
    :before-load         queries.serialization/before-load
    :import-dependencies queries.serialization/import-dependencies
@@ -3101,7 +3103,7 @@
    :dependencies queries.dependencies/dependencies
    :analysis     queries.dependencies/analysis
 
-   :dependency-columns       #{:type :dataset_query :curated_dimensions :dimension_mappings :parameters
+   :dependency-columns       #{:type :dataset_query :curated_dimensions :parameters
                                :visualization_settings}
    ;; the dynamic goal sources are the only dependencies viz settings hold
    :dependency-column-values {:visualization_settings queries.dependencies/goal-dependencies}

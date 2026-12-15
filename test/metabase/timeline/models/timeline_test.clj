@@ -50,7 +50,7 @@
     (mt/with-temp [:model/Timeline a {}
                    :model/Timeline b {:icon "cake"}]
       (t2/query-one {:update (t2/table-name :model/Timeline) :set {:icon "balloons"} :where [:= :id (u/the-id a)]})
-      (is (= timeline.schema/default-icon
+      (is (= timeline-event/default-icon
              (t2/select-one-fn :icon :model/Timeline :id (u/the-id a))))
       (is (= "cake"
              (t2/select-one-fn :icon :model/Timeline :id (u/the-id b)))))))
@@ -64,7 +64,7 @@
   (mt/with-temp [:model/Timeline {timeline-id :id} {}]
     (testing "a Timeline without an icon gets the default icon"
       (let [id (t2/insert-returning-pk! :model/Timeline {:name "Icons" :creator_id (mt/user->id :rasta)})]
-        (is (= timeline.schema/default-icon (t2/select-one-fn :icon :model/Timeline :id id)))
+        (is (= timeline-event/default-icon (t2/select-one-fn :icon :model/Timeline :id id)))
         (t2/delete! :model/Timeline :id id)))
     (testing "the Timeline schema refuses a blank name and an icon outside the allowed set"
       (is (not (mr/validate ::timeline.schema/timeline.update {:id 1 :name ""})))

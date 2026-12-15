@@ -49,17 +49,17 @@
 
 (mr/def ::segment
   "A saved Segment a test can run, with its MBQL 5 definition."
-  [:and
+  [:merge
    ::segments.schema/segment
-   [:map
+   [:map {:closed true}
     [:name       :string]
     [:definition ::lib.schema/query]]])
 
 (mr/def ::measure
   "A saved Measure a test can run, with its MBQL 5 definition."
-  [:and
+  [:merge
    ::measures.schema/measure
-   [:map
+   [:map {:closed true}
     [:name       :string]
     [:definition ::lib.schema/query]]])
 

@@ -264,18 +264,25 @@
    :type    :channel/http
    :details {:url "https://example.com/hook" :auth-method "none"}})
 
-(deftest channel-schema-checks-type-and-details-test
+(deftest channel-type-is-registered-test
   (let [row (assoc http-channel :id 1 :created_at (t/offset-date-time) :updated_at (t/offset-date-time))]
-    (testing "registered type with details of its shape is valid"
-      (is (mr/validate ::channel.schema/channel row)))
-    (testing "unregistered type is invalid"
-      (is (not (mr/validate ::channel.schema/channel (assoc row :type :channel/nonexistent)))))
-    (testing "details of another type's shape are invalid"
-      (is (not (mr/validate ::channel.schema/channel (assoc row :details {:channel "#general"})))))
-    (testing "HTTP channel without details is invalid"
-      (is (not (mr/validate ::channel.schema/channel (dissoc row :details)))))
-    (testing "email channel needs no details"
-      (is (mr/validate ::channel.schema/channel (-> row (assoc :type :channel/email) (dissoc :details)))))))
+    (is (mr/validate ::channel.schema/channel row))
+    (is (not (mr/validate ::channel.schema/channel (assoc row :type :channel/nonexistent))))))
+
+(deftest channel-type-and-details-are-checked-on-create-test
+  (mt/with-model-cleanup [:model/Channel]
+    (let [create! (fn [channel]
+                    (first (models.channel/create-channels! [(assoc channel :name (mt/random-name))])))]
+      (testing "registered type with details of its shape is created"
+        (is (=? {:id pos-int?} (create! http-channel))))
+      (testing "details of another type's shape are a 400"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must fit its type"
+                              (create! (assoc http-channel :details {:channel "#general"})))))
+      (testing "HTTP channel without details is a 400"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must fit its type"
+                              (create! (dissoc http-channel :details)))))
+      (testing "email channel needs no particular details"
+        (is (=? {:id pos-int?} (create! (assoc http-channel :type :channel/email :details {}))))))))
 
 (deftest channel-type-and-details-are-checked-on-update-test
   (mt/with-temp [:model/Channel {id :id} http-channel]

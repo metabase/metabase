@@ -556,7 +556,8 @@
               mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
           (is (seq (:dimension_ids mine))
               "response includes the computed dimensions")
-          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+          (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+                 (metrics.tu/stored-dimension-list (:id metric)))
               "the computed dimensions are not stored"))))))
 
 (deftest exploration-data-computes-default-dimensions-sql-model-test
@@ -581,7 +582,8 @@
           (is (= #{"ID" "NAME" "CATEGORY_ID"}
                  (into #{} (map :name) (:dimensions (metrics.tu/metric-with-dimensions (:id metric)))))
               "the default dimensions match the model's result_metadata columns")
-          (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+          (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+                 (metrics.tu/stored-dimension-list (:id metric)))
               "the computed dimensions are not stored"))))))
 
 (deftest exploration-data-uncomputable-metric-does-not-break-test
@@ -602,7 +604,8 @@
                 mine (first (filter #(= (:id %) (:id metric)) (:metrics res)))]
             (is (some? mine) "metric still appears in the response")
             (is (empty? (:dimension_ids mine)))
-            (is (nil? (:dimensions (t2/select-one :model/Card :id (:id metric))))
+            (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+                   (metrics.tu/stored-dimension-list (:id metric)))
                 "nothing is stored, and a later read computes the dimensions again")))))))
 
 ;;; --------------------------------------- metric search matching ---------------------------------------

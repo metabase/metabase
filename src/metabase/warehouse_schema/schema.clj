@@ -25,188 +25,204 @@
     (throw (ex-info (tru "Foreign key based remappings require a human readable field id") {:status-code 400})))
   dimension)
 
-(mr/def ::dimension.row
-  "Every column of a Dimension, with its default if it has one. The schemas of a Dimension select theirs from it and
-  say which they require."
-  [:map {:closed           true
-         :decode/normalize {:leave check-external-dimension-field}}
-   [:id                      ::lib.schema.id/dimension]
-   [:field_id                [:maybe ::lib.schema.id/field]]
-   [:name                    :string]
-   [:type                    ::dimension.type]
-   [:human_readable_field_id [:maybe ::lib.schema.id/field]]
-   [:created_at              [:maybe ms/TemporalInstant]]
-   [:updated_at              [:maybe ms/TemporalInstant]]
-   [:entity_id               ms/NanoIdString]])
+(def ^:private dimension-properties
+  "The schema of each property of a Dimension, with the keys that hydration and serialization add."
+  {:id                      ::lib.schema.id/dimension
+   :field_id                ::lib.schema.id/field
+   :name                    :string
+   :type                    ::dimension.type
+   :human_readable_field_id ::lib.schema.id/field
+   :created_at              ms/TemporalInstant
+   :updated_at              ms/TemporalInstant
+   :entity_id               ms/NanoIdString
+   :field                   [:ref ::field]
+   :human_readable_field    [:ref ::field]
+   :serdes/meta             ::models.schema/external-meta})
 
 (mr/def ::dimension
   "A Dimension as selected from the app DB: every column of `:dimension`."
   [:merge
-   [:require-only ::dimension.row [:id]]
-   [:map {:closed true}
-    [:field                {:optional true} [:maybe [:ref ::field]]]
-    [:human_readable_field {:optional true} [:maybe [:ref ::field]]]]])
+   [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
+   (models.schema/map-of
+    dimension-properties
+    {:required [:id]
+     :optional [:field_id :name :human_readable_field_id :created_at :updated_at :entity_id :field
+                :human_readable_field]
+     :non-nil  [:type]})])
 
 (mr/def ::dimension.update
   "What an update of a Dimension takes: its `:id` and the columns of `:dimension` to change, each optional; an
   external Dimension names the Field its human-readable values come from."
-  [:partial
-   [:select-keys ::dimension.row
-    [:id :field_id :name :type :human_readable_field_id :created_at :updated_at :entity_id]]
-   [:id]
-   [:type]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
+   (models.schema/map-of
+    dimension-properties
+    {:required [:id]
+     :optional [:field_id :name :human_readable_field_id :created_at :updated_at :entity_id]
+     :non-nil  [:type]})])
 
 (mr/def ::dimension.create
   "What a caller gives to create a Dimension: the columns of an update without the `:id`, and its Field and type."
-  [:partial
-   [:select-keys ::dimension.row
-    [:field_id :name :type :human_readable_field_id :created_at :updated_at :entity_id]]
-   [:field_id :type]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
+   (models.schema/map-of
+    dimension-properties
+    {:required [:field_id :type]
+     :optional [:name :human_readable_field_id :created_at :updated_at :entity_id]})])
 
 (mr/def ::field.settings
   "The `:settings` column of a Field, decoded."
   ::lib.schema.visualization/visualization-settings)
 
-(mr/def ::field.row
-  "Every column of a Field, with its default if it has one. The schemas of a Field select theirs from it and say
-  which they require."
-  [:map {:closed true}
-   [:id                         ::lib.schema.id/field]
-   [:created_at                 [:maybe ms/TemporalInstant]]
-   [:updated_at                 [:maybe ms/TemporalInstant]]
-   [:name                       :string]
-   [:base_type                  ::lib.schema.common/keyword]
-   [:semantic_type              [:maybe ::lib.schema.common/keyword]]
-   [:active                     [:boolean {:default true}]]
-   [:description                [:maybe :string]]
-   [:preview_display            [:boolean {:default true}]]
-   [:position                   [:int {:default 0}]]
-   [:table_id                   ::lib.schema.id/table]
-   [:parent_id                  [:maybe ::lib.schema.id/field]]
-   [:display_name               [:maybe :string]]
-   [:visibility_type            [:and {:default "normal"} ::lib.schema.common/keyword]]
-   [:fk_target_field_id         [:maybe ::lib.schema.id/field]]
-   [:last_analyzed              [:maybe ms/TemporalInstant]]
-   [:points_of_interest         [:maybe :string]]
-   [:caveats                    [:maybe :string]]
-   [:fingerprint                [:maybe ::lib.schema.metadata.fingerprint/fingerprint]]
-   [:fingerprint_version        [:maybe :int]]
-   [:database_type              [:string {:decode/normalize lib.schema.common/normalize-string-key}]]
-   [:has_field_values           [:maybe ::lib.schema.common/keyword]]
-   [:settings                   [:maybe ::field.settings]]
-   [:database_position          [:int {:default 0}]]
-   [:custom_position            [:maybe :int]]
-   [:effective_type             [:maybe ::lib.schema.common/keyword]]
-   [:coercion_strategy          [:maybe ::lib.schema.common/keyword]]
-   [:nfc_path                   [:maybe [:sequential [:or :string :keyword]]]]
-   [:database_required          [:boolean {:default false}]]
-   [:json_unfolding             [:boolean {:default false}]]
-   [:database_is_auto_increment [:boolean {:default false}]]
-   [:database_indexed           [:maybe :boolean]]
-   [:database_partitioned       [:maybe :boolean]]
-   [:is_defective_duplicate     [:maybe :boolean]]
-   [:database_is_pk             [:maybe :boolean]]
-   [:database_is_nullable       [:maybe :boolean]]
-   [:database_is_generated      [:maybe :boolean]]
-   [:database_default           [:maybe :string]]
-   [:dimension_interestingness  [:maybe number?]]
-   [:data_sensitivity           [:maybe ::lib.schema.common/keyword]]])
+(def ^:private field-properties
+  "The schema of each property of a Field, with the keys that hydration and serialization add."
+  {:id                         ::lib.schema.id/field
+   :created_at                 ms/TemporalInstant
+   :updated_at                 ms/TemporalInstant
+   :name                       :string
+   :base_type                  ::lib.schema.common/keyword
+   :semantic_type              ::lib.schema.common/keyword
+   :active                     [:boolean {:default true}]
+   :description                :string
+   :preview_display            [:boolean {:default true}]
+   :position                   :int
+   :table_id                   ::lib.schema.id/table
+   :parent_id                  ::lib.schema.id/field
+   :display_name               :string
+   :visibility_type            ::lib.schema.common/keyword
+   :fk_target_field_id         ::lib.schema.id/field
+   :last_analyzed              ms/TemporalInstant
+   :points_of_interest         :string
+   :caveats                    :string
+   :fingerprint                ::lib.schema.metadata.fingerprint/fingerprint
+   :fingerprint_version        :int
+   :database_type              [:string {:decode/normalize lib.schema.common/normalize-string-key}]
+   :has_field_values           ::lib.schema.common/keyword
+   :settings                   ::field.settings
+   :database_position          :int
+   :custom_position            :int
+   :effective_type             ::lib.schema.common/keyword
+   :coercion_strategy          ::lib.schema.common/keyword
+   :nfc_path                   [:sequential [:or :string :keyword]]
+   :database_required          [:boolean {:default false}]
+   :json_unfolding             [:boolean {:default false}]
+   :database_is_auto_increment [:boolean {:default false}]
+   :database_indexed           :boolean
+   :database_partitioned       :boolean
+   :is_defective_duplicate     :boolean
+   :database_is_pk             :boolean
+   :database_is_nullable       :boolean
+   :database_is_generated      :boolean
+   :database_default           :string
+   :dimension_interestingness  number?
+   :data_sensitivity           ::lib.schema.common/keyword
+   :unique_field_helper        :int
+   :dimensions                 [:sequential [:ref ::dimension]]
+   :name_field                 :metabase.queries.schema/param-field.name-field
+   :target                     [:ref ::field]
+   :table                      [:ref ::table]
+   :serdes/meta                ::models.schema/external-meta})
 
 (mr/def ::field
   "A Field as selected from the app DB: every column of `:metabase_field`."
-  [:merge
-   [:require-only ::field.row [:id]]
-   [:map {:closed true}
-    [:unique_field_helper {:optional true} [:maybe :int]]
-    [:dimensions          {:optional true} [:maybe [:sequential [:ref ::dimension]]]]
-    [:name_field          {:optional true} [:maybe :metabase.queries.schema/param-field.name-field]]
-    [:target              {:optional true} [:maybe [:ref ::field]]]
-    [:table               {:optional true} [:maybe [:ref ::table]]]]])
+  (models.schema/map-of
+   field-properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :base_type :semantic_type :active :description :preview_display
+               :position :table_id :parent_id :display_name :visibility_type :fk_target_field_id :last_analyzed
+               :points_of_interest :caveats :fingerprint :fingerprint_version :database_type :has_field_values
+               :settings :database_position :custom_position :effective_type :coercion_strategy :nfc_path
+               :database_required :json_unfolding :database_is_auto_increment :database_indexed
+               :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
+               :database_is_generated :database_default :dimension_interestingness :data_sensitivity
+               :unique_field_helper :dimensions :name_field :target :table]}))
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."
-  [:partial
-   [:select-keys ::field.row
-    [:id :created_at :updated_at :name :base_type :semantic_type :active :description :preview_display :position
-     :table_id :parent_id :display_name :visibility_type :fk_target_field_id :last_analyzed :points_of_interest
-     :caveats :fingerprint :fingerprint_version :database_type :has_field_values :settings :database_position
-     :custom_position :effective_type :coercion_strategy :nfc_path :database_required :json_unfolding
-     :database_is_auto_increment :database_indexed :database_partitioned :is_defective_duplicate :database_is_pk
-     :database_is_nullable :database_is_generated :database_default :dimension_interestingness :data_sensitivity]]
-   [:id]])
+  (models.schema/map-of
+   field-properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :base_type :semantic_type :active :description :preview_display
+               :position :table_id :parent_id :display_name :visibility_type :fk_target_field_id :last_analyzed
+               :points_of_interest :caveats :fingerprint :fingerprint_version :database_type :has_field_values
+               :settings :database_position :custom_position :effective_type :coercion_strategy :nfc_path
+               :database_required :json_unfolding :database_is_auto_increment :database_indexed
+               :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
+               :database_is_generated :database_default :dimension_interestingness :data_sensitivity]}))
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
-  [:partial
-   [:select-keys ::field.row
-    [:created_at :updated_at :name :base_type :semantic_type :active :description :preview_display :position
-     :table_id :parent_id :display_name :visibility_type :fk_target_field_id :last_analyzed :points_of_interest
-     :caveats :fingerprint :fingerprint_version :database_type :has_field_values :settings :database_position
-     :custom_position :effective_type :coercion_strategy :nfc_path :database_required :json_unfolding
-     :database_is_auto_increment :database_indexed :database_partitioned :is_defective_duplicate :database_is_pk
-     :database_is_nullable :database_is_generated :database_default :dimension_interestingness :data_sensitivity]]
-   [:name :table_id]])
+  (models.schema/map-of
+   field-properties
+   {:required [:name :table_id]
+    :optional [:created_at :updated_at :base_type :semantic_type :active :description :preview_display :position
+               :parent_id :display_name :visibility_type :fk_target_field_id :last_analyzed :points_of_interest
+               :caveats :fingerprint :fingerprint_version :database_type :has_field_values :settings
+               :database_position :custom_position :effective_type :coercion_strategy :nfc_path :database_required
+               :json_unfolding :database_is_auto_increment :database_indexed :database_partitioned
+               :is_defective_duplicate :database_is_pk :database_is_nullable :database_is_generated
+               :database_default :dimension_interestingness :data_sensitivity]}))
 
 (mr/def ::field-user-settings.settings
   "The `:settings` column of a FieldUserSettings, decoded."
   ::lib.schema.visualization/visualization-settings)
 
-(mr/def ::field-user-settings.row
-  "Every column of a FieldUserSettings, with its default if it has one. The schemas of a FieldUserSettings select
-  theirs from it and say which they require."
-  [:map {:closed true}
-   [:id                     pos-int?]
-   [:field_id               ::lib.schema.id/field]
-   [:created_at             [:maybe ms/TemporalInstant]]
-   [:updated_at             [:maybe ms/TemporalInstant]]
-   [:semantic_type          [:maybe ::lib.schema.common/keyword]]
-   [:description            [:maybe :string]]
-   [:display_name           [:maybe :string]]
-   [:visibility_type        [:maybe ::lib.schema.common/keyword]]
-   [:fk_target_field_id     [:maybe ::lib.schema.id/field]]
-   [:has_field_values       [:maybe ::lib.schema.common/keyword]]
-   [:effective_type         [:maybe ::lib.schema.common/keyword]]
-   [:coercion_strategy      [:maybe ::lib.schema.common/keyword]]
-   [:caveats                [:maybe :string]]
-   [:points_of_interest     [:maybe :string]]
-   [:json_unfolding         [:maybe :boolean]]
-   [:settings               [:maybe ::field-user-settings.settings]]
-   [:data_sensitivity       [:maybe ::lib.schema.common/keyword]]
-   [:custom_position        [:maybe :int]]
-   [:nfc_path               [:maybe :string]]
-   [:description_set        [:boolean {:default false}]]
-   [:semantic_type_set      [:boolean {:default false}]]
-   [:fk_target_field_id_set [:boolean {:default false}]]])
+(def ^:private field-user-settings-properties
+  "The schema of each property of a FieldUserSettings, with the keys that hydration and serialization add."
+  {:id                     pos-int?
+   :field_id               ::lib.schema.id/field
+   :created_at             ms/TemporalInstant
+   :updated_at             ms/TemporalInstant
+   :semantic_type          ::lib.schema.common/keyword
+   :description            :string
+   :display_name           :string
+   :visibility_type        ::lib.schema.common/keyword
+   :fk_target_field_id     ::lib.schema.id/field
+   :has_field_values       ::lib.schema.common/keyword
+   :effective_type         ::lib.schema.common/keyword
+   :coercion_strategy      ::lib.schema.common/keyword
+   :caveats                :string
+   :points_of_interest     :string
+   :json_unfolding         :boolean
+   :settings               ::field-user-settings.settings
+   :data_sensitivity       ::lib.schema.common/keyword
+   :custom_position        :int
+   :nfc_path               :string
+   :description_set        [:boolean {:default false}]
+   :semantic_type_set      [:boolean {:default false}]
+   :fk_target_field_id_set [:boolean {:default false}]
+   :field                  [:ref ::field]
+   :serdes/meta            ::models.schema/external-meta})
 
 (mr/def ::field-user-settings
   "A FieldUserSettings as selected from the app DB: every column of `:metabase_field_user_settings`."
-  [:merge
-   [:require-only ::field-user-settings.row [:id]]
-   [:map {:closed true}
-    [:field {:optional true} [:maybe [:ref ::field]]]]])
+  (models.schema/map-of
+   field-user-settings-properties
+   {:optional [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
+               :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
+               :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path :field]
+    :non-nil  [:id :description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-user-settings.update
   "What an update of a FieldUserSettings takes: its `:id` and the columns of `:metabase_field_user_settings` to
   change, each optional."
-  [:partial
-   [:select-keys ::field-user-settings.row
-    [:id :field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
-     :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats :points_of_interest
-     :json_unfolding :settings :data_sensitivity :custom_position :nfc_path :description_set :semantic_type_set
-     :fk_target_field_id_set]]
-   [:id]
-   [:description_set :fk_target_field_id_set :semantic_type_set]])
+  (models.schema/map-of
+   field-user-settings-properties
+   {:required [:id]
+    :optional [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
+               :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
+               :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
+    :non-nil  [:description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-user-settings.create
   "What a caller gives to create a FieldUserSettings: the columns of an update without the `:id`, and its Field."
-  [:partial
-   [:select-keys ::field-user-settings.row
-    [:field_id :created_at :updated_at :semantic_type :description :display_name :visibility_type
-     :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats :points_of_interest
-     :json_unfolding :settings :data_sensitivity :custom_position :nfc_path :description_set :semantic_type_set
-     :fk_target_field_id_set]]
-   [:field_id]
-   [:description_set :fk_target_field_id_set :semantic_type_set]])
+  (models.schema/map-of
+   field-user-settings-properties
+   {:required [:field_id]
+    :optional [:created_at :updated_at :semantic_type :description :display_name :visibility_type
+               :fk_target_field_id :has_field_values :effective_type :coercion_strategy :caveats
+               :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position :nfc_path]
+    :non-nil  [:description_set :semantic_type_set :fk_target_field_id_set]}))
 
 (mr/def ::field-values.human-readable-values
   [:sequential [:maybe ms/NonBlankString]])
@@ -224,25 +240,29 @@
                     {:status-code 400})))
   field-values)
 
-(mr/def ::field-values.row
-  "Every column of a FieldValues, with its default if it has one. The schemas of a FieldValues select theirs from it
-  and say which they require."
-  [:map {:closed           true
-         :decode/normalize {:leave check-human-readable-values-cover-values}}
-   [:id                    ms/PositiveInt]
-   [:created_at            [:maybe ms/TemporalInstant]]
-   [:updated_at            [:maybe ms/TemporalInstant]]
-   [:values                [:maybe ms/FieldValues]]
-   [:human_readable_values [:maybe ::field-values.human-readable-values]]
-   [:field_id              ::lib.schema.id/field]
-   [:has_more_values       [:maybe {:default false} :boolean]]
-   [:type                  [:and {:default "full"} ::lib.schema.common/keyword]]
-   [:hash_key              [:maybe :string]]
-   [:last_used_at          [:maybe ms/TemporalInstant]]])
+(def ^:private field-values-properties
+  "The schema of each property of a FieldValues, with the keys that hydration and serialization add."
+  {:id                    ms/PositiveInt
+   :created_at            ms/TemporalInstant
+   :updated_at            ms/TemporalInstant
+   :values                ms/FieldValues
+   :human_readable_values ::field-values.human-readable-values
+   :field_id              ::lib.schema.id/field
+   :has_more_values       [:boolean {:default false}]
+   :type                  ::lib.schema.common/keyword
+   :hash_key              :string
+   :last_used_at          ms/TemporalInstant
+   :serdes/meta           ::models.schema/external-meta})
 
 (mr/def ::field-values
   "A FieldValues as selected from the app DB: every column of `:metabase_fieldvalues`."
-  [:require-only ::field-values.row [:id]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
+   (models.schema/map-of
+    field-values-properties
+    {:required [:id]
+     :optional [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
+                :last_used_at]})])
 
 (defn- value-pairs-agree?
   "Whether either every pair of `value-pairs` has a human-readable value or none does."
@@ -258,232 +278,224 @@
 (mr/def ::field-values.update
   "What an update of a FieldValues takes: its `:id` and the columns of `:metabase_fieldvalues` to change, each
   optional; human-readable values, when given with the values, cover each of them."
-  [:partial
-   [:select-keys ::field-values.row
-    [:id :created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
-     :last_used_at]]
-   [:id]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
+   (models.schema/map-of
+    field-values-properties
+    {:required [:id]
+     :optional [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
+                :last_used_at]})])
 
 (mr/def ::field-values.create
   "What a caller gives to create a FieldValues: the columns of an update without the `:id`, and its Field."
-  [:partial
-   [:select-keys ::field-values.row
-    [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
-     :last_used_at]]
-   [:field_id]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
+   (models.schema/map-of
+    field-values-properties
+    {:required [:field_id]
+     :optional [:created_at :updated_at :values :human_readable_values :has_more_values :type :hash_key
+                :last_used_at]})])
 
-(mr/def ::table-user-settings.row
-  "Every column of a TableUserSettings, with its default if it has one. The schemas of a TableUserSettings select
-  theirs from it and say which they require."
-  [:map {:closed true}
-   [:id                      pos-int?]
-   [:table_id                ::lib.schema.id/table]
-   [:created_at              [:maybe ms/TemporalInstant]]
-   [:updated_at              [:maybe ms/TemporalInstant]]
-   [:display_name            [:maybe :string]]
-   [:description             [:maybe :string]]
-   [:entity_type             [:maybe ::lib.schema.common/keyword]]
-   [:caveats                 [:maybe :string]]
-   [:points_of_interest      [:maybe :string]]
-   [:data_layer              [:maybe ::lib.schema.common/keyword]]
-   [:data_source             [:maybe ::lib.schema.common/keyword]]
-   [:owner_email             [:maybe :string]]
-   [:owner_user_id           [:maybe ::lib.schema.id/user]]
-   [:field_order             [:maybe ::lib.schema.common/keyword]]
-   [:show_in_getting_started [:maybe :boolean]]
-   [:data_authority          [:maybe ::lib.schema.common/keyword]]
-   [:is_published            [:maybe :boolean]]
-   [:collection_id           [:maybe ::lib.schema.id/collection]]
-   [:description_set         [:boolean {:default false}]]
-   [:caveats_set             :boolean]
-   [:points_of_interest_set  :boolean]
-   [:data_layer_set          [:boolean {:default false}]]
-   [:data_source_set         [:boolean {:default false}]]])
+(def ^:private table-user-settings-properties
+  "The schema of each property of a TableUserSettings, with the keys that hydration and serialization add."
+  {:id                      pos-int?
+   :table_id                ::lib.schema.id/table
+   :created_at              ms/TemporalInstant
+   :updated_at              ms/TemporalInstant
+   :display_name            :string
+   :description             :string
+   :entity_type             ::lib.schema.common/keyword
+   :caveats                 :string
+   :points_of_interest      :string
+   :data_layer              ::lib.schema.common/keyword
+   :data_source             ::lib.schema.common/keyword
+   :owner_email             :string
+   :owner_user_id           ::lib.schema.id/user
+   :field_order             ::lib.schema.common/keyword
+   :show_in_getting_started :boolean
+   :data_authority          ::lib.schema.common/keyword
+   :is_published            :boolean
+   :collection_id           ::lib.schema.id/collection
+   :description_set         [:boolean {:default false}]
+   :caveats_set             :boolean
+   :points_of_interest_set  :boolean
+   :data_layer_set          [:boolean {:default false}]
+   :data_source_set         [:boolean {:default false}]
+   :table                   [:ref ::table]
+   :collection              :metabase.collections.schema/collection-or-root
+   :serdes/meta             ::models.schema/external-meta})
 
 (mr/def ::table-user-settings
   "A TableUserSettings as selected from the app DB: every column of `:metabase_table_user_settings`."
-  [:merge
-   [:require-only ::table-user-settings.row [:id]]
-   [:map {:closed true}
-    [:table      {:optional true} [:maybe [:ref ::table]]]
-    [:collection {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]]])
+  (models.schema/map-of
+   table-user-settings-properties
+   {:optional [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
+               :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
+               :show_in_getting_started :data_authority :is_published :collection_id :table :collection]
+    :non-nil  [:id :description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
 
 (mr/def ::table-user-settings.update
   "What an update of a TableUserSettings takes: its `:id` and the columns of `:metabase_table_user_settings` to
   change, each optional."
-  [:partial
-   [:select-keys ::table-user-settings.row
-    [:id :table_id :created_at :updated_at :display_name :description :entity_type :caveats :points_of_interest
-     :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started :data_authority
-     :is_published :collection_id :description_set :caveats_set :points_of_interest_set :data_layer_set
-     :data_source_set]]
-   [:id]
-   [:points_of_interest_set :caveats_set :data_layer_set :data_source_set :description_set]])
+  (models.schema/map-of
+   table-user-settings-properties
+   {:required [:id]
+    :optional [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
+               :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order
+               :show_in_getting_started :data_authority :is_published :collection_id]
+    :non-nil  [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
 
 (mr/def ::table-user-settings.create
   "What a caller gives to create a TableUserSettings: the columns of an update without the `:id`, and its Table."
-  [:partial
-   [:select-keys ::table-user-settings.row
-    [:table_id :created_at :updated_at :display_name :description :entity_type :caveats :points_of_interest
-     :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started :data_authority
-     :is_published :collection_id :description_set :caveats_set :points_of_interest_set :data_layer_set
-     :data_source_set]]
-   [:table_id]
-   [:points_of_interest_set :caveats_set :data_layer_set :data_source_set :description_set]])
+  (models.schema/map-of
+   table-user-settings-properties
+   {:required [:table_id]
+    :optional [:created_at :updated_at :display_name :description :entity_type :caveats :points_of_interest
+               :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
+               :data_authority :is_published :collection_id]
+    :non-nil  [:description_set :caveats_set :points_of_interest_set :data_layer_set :data_source_set]}))
 
-(mr/def ::table.row
-  "Every column of a Table, with its default if it has one. The schemas of a Table select theirs from it and say
-  which they require."
-  [:map {:closed true}
-   [:id                      ::lib.schema.id/table]
-   [:created_at              [:maybe ms/TemporalInstant]]
-   [:updated_at              [:maybe ms/TemporalInstant]]
-   [:name                    :string]
-   [:description             [:maybe :string]]
-   [:entity_type             [:maybe ::lib.schema.common/keyword]]
-   [:active                  :boolean]
-   [:db_id                   ::lib.schema.id/database]
-   [:display_name            [:maybe :string]]
-   [:schema                  [:maybe :string]]
-   [:points_of_interest      [:maybe :string]]
-   [:caveats                 [:maybe :string]]
-   [:show_in_getting_started [:boolean {:default false}]]
-   [:field_order             [:and {:default "database"} ::lib.schema.common/keyword]]
-   [:initial_sync_status     [:maybe [:or :keyword :string]]]
-   [:is_upload               [:boolean {:default false}]]
-   [:database_require_filter [:maybe :boolean]]
-   [:estimated_row_count     [:maybe :int]]
-   [:view_count              [:maybe :int]]
-   [:is_defective_duplicate  [:maybe :boolean]]
-   [:deactivated_at          [:maybe ms/TemporalInstant]]
-   [:archived_at             [:maybe ms/TemporalInstant]]
-   [:is_writable             [:maybe :boolean]]
-   [:data_authority          [:and {:default "unconfigured"} ::lib.schema.common/keyword]]
-   [:data_source             [:maybe ::lib.schema.common/keyword]]
-   [:data_layer              [:and {:default "internal"} ::lib.schema.common/keyword]]
-   [:owner_email             [:maybe :string]]
-   [:owner_user_id           [:maybe ::lib.schema.id/user-or-older-export-id]]
-   [:transform_target        [:maybe :boolean]]])
+(def ^:private table-properties
+  "The schema of each property of a Table, with the keys that hydration and serialization add."
+  {:id                      ::lib.schema.id/table
+   :created_at              ms/TemporalInstant
+   :updated_at              ms/TemporalInstant
+   :name                    :string
+   :description             :string
+   :entity_type             ::lib.schema.common/keyword
+   :active                  :boolean
+   :db_id                   ::lib.schema.id/database
+   :display_name            :string
+   :schema                  :string
+   :points_of_interest      :string
+   :caveats                 :string
+   :show_in_getting_started [:boolean {:default false}]
+   :field_order             ::lib.schema.common/keyword
+   :initial_sync_status     [:or :keyword :string]
+   :is_upload               [:boolean {:default false}]
+   :database_require_filter :boolean
+   :estimated_row_count     :int
+   :view_count              :int
+   :is_defective_duplicate  :boolean
+   :deactivated_at          ms/TemporalInstant
+   :archived_at             ms/TemporalInstant
+   :is_writable             :boolean
+   :data_authority          ::lib.schema.common/keyword
+   :data_source             ::lib.schema.common/keyword
+   :data_layer              ::lib.schema.common/keyword
+   :owner_email             :string
+   :owner_user_id           ::lib.schema.id/user-or-older-export-id
+   :transform_target        :boolean
+   :unique_table_helper     :string
+   :db                      [:ref :metabase.warehouses.schema/database]
+   :fields                  [:sequential ::field]
+   :transform               [:ref :metabase.transforms.schema/transform]
+   :collection              :metabase.collections.schema/collection-or-root
+   :can_query               :boolean
+   :can_write               :boolean
+   :owner                   [:map {:closed true}
+                             [:id          {:optional true} ::lib.schema.id/user]
+                             [:email       {:optional true} :string]
+                             [:first_name  {:optional true} [:maybe :string]]
+                             [:last_name   {:optional true} [:maybe :string]]
+                             [:common_name {:optional true} [:maybe :string]]]
+   :serdes/meta             ::models.schema/external-meta})
 
 (mr/def ::table
   "A Table as selected from the app DB: every column of `:metabase_table`."
-  [:merge
-   [:require-only ::table.row [:id]]
-   [:map {:closed true}
-    [:unique_table_helper {:optional true} [:maybe :string]]
-    [:db                  {:optional true} [:maybe [:ref :metabase.warehouses.schema/database]]]
-    [:fields              {:optional true} [:maybe [:sequential ::field]]]
-    [:transform           {:optional true} [:maybe [:ref :metabase.transforms.schema/transform]]]
-    [:collection          {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
-    [:can_query           {:optional true} [:maybe :boolean]]
-    [:can_write           {:optional true} [:maybe :boolean]]
-    [:owner               {:optional true} [:maybe [:map {:closed true}
-                                                    [:id          {:optional true} ::lib.schema.id/user]
-                                                    [:email       {:optional true} :string]
-                                                    [:first_name  {:optional true} [:maybe :string]]
-                                                    [:last_name   {:optional true} [:maybe :string]]
-                                                    [:common_name {:optional true} [:maybe :string]]]]]]])
+  (models.schema/map-of
+   table-properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
+               :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
+               :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
+               :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
+               :transform_target :unique_table_helper :db :fields :transform :collection :can_query :can_write
+               :owner]}))
 
 (mr/def ::table.update
   "What an update of a Table takes: its `:id` and the columns of `:metabase_table` to change, each optional."
-  [:partial
-   [:select-keys ::table.row
-    [:id :created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
-     :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
-     :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
-     :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-     :transform_target]]
-   [:id]])
+  (models.schema/map-of
+   table-properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
+               :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
+               :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
+               :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
+               :transform_target]}))
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
-  [:partial
-   [:select-keys ::table.row
-    [:created_at :updated_at :name :description :entity_type :active :db_id :display_name :schema
-     :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
-     :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
-     :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-     :transform_target]]
-   [:name :db_id]])
+  (models.schema/map-of
+   table-properties
+   {:required [:name :db_id]
+    :optional [:created_at :updated_at :description :entity_type :active :display_name :schema :points_of_interest
+               :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
+               :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
+               :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
+               :transform_target]}))
 
 (mr/def ::external-dimension
   "A Dimension as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:require-only
-     [:select-keys ::dimension.row [:name :type :entity_id :human_readable_field_id :field_id]]
-     [:entity_id :name :type]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+    [:map {:closed true :decode/normalize {:leave check-external-dimension-field}}]
+    (models.schema/map-of
+     dimension-properties
+     {:required [:name :type :entity_id]
+      :optional [:field_id :human_readable_field_id :serdes/meta]})]])
 
 (mr/def ::external-field
   "A Field as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::field.row
-      [:active :base_type :caveats :coercion_strategy :data_sensitivity :database_default :database_indexed
-       :database_is_auto_increment :database_is_generated :database_is_nullable :database_is_pk
-       :database_partitioned :database_position :database_required :database_type :description :display_name
-       :effective_type :has_field_values :json_unfolding :name :nfc_path :points_of_interest :position
-       :preview_display :semantic_type :settings :visibility_type :table_id :fk_target_field_id :parent_id]]
-     [:name :table_id :base_type :database_type :visibility_type :position :database_position :active
-      :preview_display :database_is_auto_increment :database_required :json_unfolding]]
-    [:map {:closed true}
-     [:dimensions {:optional true} [:maybe [:sequential [:ref ::external-dimension]]]]
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (models.schema/map-of
+    (assoc field-properties :dimensions [:sequential [:ref ::external-dimension]])
+    {:required [:name :base_type :active :preview_display :table_id :database_type :database_required
+                :json_unfolding :database_is_auto_increment]
+     :optional [:semantic_type :description :position :parent_id :display_name :visibility_type
+                :fk_target_field_id :points_of_interest :caveats :has_field_values :settings :database_position
+                :effective_type :coercion_strategy :nfc_path :database_indexed :database_partitioned
+                :database_is_pk :database_is_nullable :database_is_generated :database_default :data_sensitivity
+                :dimensions :serdes/meta]})])
 
 (mr/def ::external-field-user-settings
   "A FieldUserSettings as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::field-user-settings.row [:semantic_type :description :display_name :visibility_type
-                                              :has_field_values :effective_type :coercion_strategy :caveats
-                                              :points_of_interest :json_unfolding :settings :data_sensitivity
-                                              :custom_position :description_set :semantic_type_set
-                                              :fk_target_field_id_set :fk_target_field_id :field_id]]
-     [:field_id :description_set :semantic_type_set :fk_target_field_id_set]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (models.schema/map-of
+    field-user-settings-properties
+    {:required [:field_id :description_set :semantic_type_set :fk_target_field_id_set]
+     :optional [:semantic_type :description :display_name :visibility_type :fk_target_field_id :has_field_values
+                :effective_type :coercion_strategy :caveats :points_of_interest :json_unfolding :settings
+                :data_sensitivity :custom_position :serdes/meta]})])
 
 (mr/def ::external-field-values
   "A FieldValues as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:require-only
-     [:select-keys ::field-values.row
-      [:values :human_readable_values :has_more_values :hash_key :type :field_id]]
-     [:field_id :type :has_more_values]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+    [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
+    (models.schema/map-of
+     field-values-properties
+     {:required [:field_id :has_more_values]
+      :optional [:values :human_readable_values :type :hash_key :serdes/meta]})]])
 
 (mr/def ::external-table-user-settings
   "A TableUserSettings as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::table-user-settings.row [:display_name :description :entity_type :field_order
-                                              :caveats :points_of_interest :show_in_getting_started :data_authority
-                                              :data_source :owner_email :is_published :description_set
-                                              :data_layer_set :data_source_set :collection_id
-                                              :owner_user_id :data_layer :table_id]]
-     [:table_id :description_set :data_layer_set :data_source_set]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (models.schema/map-of
+    table-user-settings-properties
+    {:required [:table_id :description_set :data_layer_set :data_source_set]
+     :optional [:display_name :description :entity_type :caveats :points_of_interest :data_layer :data_source
+                :owner_email :owner_user_id :field_order :show_in_getting_started :data_authority :is_published
+                :collection_id :serdes/meta]})])
 
 (mr/def ::external-table
   "A Table as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::table.row [:name :description :entity_type :active :display_name :schema
-                                :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
-                                :database_require_filter :is_writable
-                                :data_authority :data_source :owner_email :data_layer :db_id
-                                :owner_user_id]]
-     [:name :db_id :active :field_order :data_layer :data_authority :is_upload :show_in_getting_started]]
-    [:map {:closed true}
-     [:serdes/meta    {:optional true} ::models.schema/external-meta]
-     [:archived_at    {:optional true} [:maybe ::models.schema/external-date]]
-     [:deactivated_at {:optional true} [:maybe ::models.schema/external-date]]]]])
+   (models.schema/map-of
+    (assoc table-properties
+           :deactivated_at ::models.schema/external-date
+           :archived_at    ::models.schema/external-date)
+    {:required [:name :active :db_id :show_in_getting_started :is_upload]
+     :optional [:description :entity_type :display_name :schema :points_of_interest :caveats :field_order
+                :database_require_filter :deactivated_at :archived_at :is_writable :data_authority :data_source
+                :data_layer :owner_email :owner_user_id :serdes/meta]})])

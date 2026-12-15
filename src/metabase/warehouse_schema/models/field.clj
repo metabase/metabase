@@ -837,6 +837,11 @@
    :transform     {:table_id           serialization/table-transform
                    :fk_target_field_id serialization/field-transform
                    :parent_id          serialization/field-transform}
+   :defaults      {:active                     true
+                   :database_is_auto_increment false
+                   :database_required          false
+                   :json_unfolding             false
+                   :preview_display            true}
    :entity-ref    warehouse-schema.serialization/field-entity-ref
    :storage-paths warehouse-schema.serialization/field-storage-paths
    :insert!       create-fields!

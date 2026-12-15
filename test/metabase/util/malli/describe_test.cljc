@@ -70,12 +70,3 @@
      ;; literal minutes -- it is not a performance budget. The timeout is generous because this test is `^:parallel`
      ;; and so competes for the thread pool with everything else; actual cost is ~175ms.
      (is (string? (u/with-timeout 30000 (umd/describe :metabase.lib.schema/query))))))
-
-(deftest ^:parallel derived-map-schemas-test
-  (let [properties [:map [:a :int] [:b :string]]]
-    (is (= "map where {:a -> <integer>, :b (optional) -> <string>}"
-           (umd/describe [:require-only properties [:a]])))
-    (is (= "map where {:a -> <integer>, :b (optional) -> <nullable string>}"
-           (umd/describe [:partial properties [:a]])))
-    (is (= "map where {:a -> <integer>, :b (optional) -> <string>}"
-           (umd/describe [:partial properties [:a] [:b]])))))

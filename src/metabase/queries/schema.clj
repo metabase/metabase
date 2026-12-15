@@ -1,6 +1,5 @@
 (ns metabase.queries.schema
   (:require
-   [malli.util :as mut]
    [metabase.content-verification.schema]
    [metabase.documents.schema :as documents.schema]
    [metabase.lib-be.schema :as lib-be.schema]
@@ -13,7 +12,6 @@
    [metabase.models.schema :as models.schema]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.schema :as permissions.schema]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.query-permissions.schema :as query-permissions.schema]
    [metabase.util.log :as log]
    [metabase.util.malli.registry :as mr]
@@ -58,119 +56,133 @@
    [:visibility_type         {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:lib/source_display_name {:optional true} [:maybe :string]]])
 
-(mr/def ::card.row
-  "Every column of a Card, with its default if it has one. The schemas of a Card select theirs from it and say which
-  they require."
-  [:map {:closed true}
-   [:id                                        ::lib.schema.id/card]
-   [:created_at                                [:maybe ms/TemporalInstant]]
-   [:updated_at                                [:maybe [:or ms/TemporalInstant [:= :updated_at]]]]
-   [:name                                      ::card.name]
-   [:description                               [:maybe :string]]
-   [:display                                   [:and {:default "table"} ::lib.schema.common/keyword]]
-   [:dataset_query                             ::card.dataset-query]
-   [:visualization_settings                    [:and {:default {}} ::card.visualization-settings]]
-   [:creator_id                                ::lib.schema.id/user]
-   [:database_id                               [:maybe ::lib.schema.id/database]]
-   [:table_id                                  [:maybe ::lib.schema.id/table]]
-   [:query_type                                [:maybe [:or :keyword :string]]]
-   [:archived                                  [:boolean {:default false}]]
-   [:collection_id                             [:maybe ::lib.schema.id/collection]]
-   [:public_uuid                               [:maybe :string]]
-   [:made_public_by_id                         [:maybe ::lib.schema.id/user]]
-   [:enable_embedding                          [:boolean {:default false}]]
-   [:embedding_params                          [:maybe ms/EmbeddingParams]]
-   [:cache_ttl                                 [:maybe :int]]
-   [:result_metadata                           [:maybe [:or
-                                                        ::card.result-metadata
-                                                        [:sequential ::card.result-metadata.model-override]]]]
-   [:collection_position                       [:maybe [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]]]
-   [:entity_id                                 ms/NanoIdString]
-   [:parameters                                [:maybe {:default []} [:sequential ::card.parameter]]]
-   [:parameter_mappings                        [:maybe {:default []} [:sequential ::card.parameter-mapping]]]
-   [:metabase_version                          [:maybe :string]]
-   [:type                                      [:and {:default "question"} ::lib.schema.metadata/card.type]]
-   [:initially_published_at                    [:maybe ms/TemporalInstant]]
-   [:cache_invalidated_at                      [:maybe ms/TemporalInstant]]
-   [:last_used_at                              [:maybe ms/TemporalInstant]]
-   [:view_count                                [:maybe :int]]
-   [:archived_directly                         [:boolean {:default false}]]
-   [:dataset_query_metrics_v2_migration_backup [:maybe :string]]
-   [:source_card_id                            [:maybe ::lib.schema.id/card]]
-   [:dashboard_id                              [:maybe ::lib.schema.id/dashboard]]
-   [:card_schema                               [:int {:default card-schema/current-card-schema-version}]]
-   [:document_id                               [:maybe ::lib.schema.id/document]]
-   [:legacy_query                              [:maybe :string]]
-   [:embedding_type                            [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
-   [:public_uuid_prefix                        [:maybe :string]]
-   [:dimensions                                [:maybe [:sequential ::card.dimension]]]
-   [:dimension_mappings                        [:maybe [:sequential ::card.dimension-mapping]]]
-   [:curated_dimensions                        [:maybe [:sequential ::card.curated-dimension]]]
-   [:metabot_conversation_id                   [:maybe :string]]
-   [:metabot_chart_id                          [:maybe :string]]])
+(def ^:private properties
+  "The schema of each property of a Card, with the keys that hydration and serialization add."
+  {:id                                        ::lib.schema.id/card
+   :created_at                                ms/TemporalInstant
+   :updated_at                                [:or ms/TemporalInstant [:= :updated_at]]
+   :name                                      ::card.name
+   :description                               :string
+   :display                                   ::lib.schema.common/keyword
+   :dataset_query                             ::card.dataset-query
+   :visualization_settings                    ::card.visualization-settings
+   :creator_id                                ::lib.schema.id/user
+   :database_id                               ::lib.schema.id/database
+   :table_id                                  ::lib.schema.id/table
+   :query_type                                [:or :keyword :string]
+   :archived                                  [:boolean {:default false}]
+   :collection_id                             ::lib.schema.id/collection
+   :public_uuid                               :string
+   :made_public_by_id                         ::lib.schema.id/user
+   :enable_embedding                          [:boolean {:default false}]
+   :embedding_params                          ms/EmbeddingParams
+   :cache_ttl                                 :int
+   :result_metadata                           [:or
+                                               ::card.result-metadata
+                                               [:sequential ::card.result-metadata.model-override]]
+   :collection_position                       [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]
+   :entity_id                                 ms/NanoIdString
+   :parameters                                [:sequential ::card.parameter]
+   :parameter_mappings                        [:sequential ::card.parameter-mapping]
+   :metabase_version                          :string
+   :type                                      ::lib.schema.metadata/card.type
+   :initially_published_at                    ms/TemporalInstant
+   :cache_invalidated_at                      ms/TemporalInstant
+   :last_used_at                              ms/TemporalInstant
+   :view_count                                :int
+   :archived_directly                         [:boolean {:default false}]
+   :dataset_query_metrics_v2_migration_backup :string
+   :source_card_id                            ::lib.schema.id/card
+   :dashboard_id                              ::lib.schema.id/dashboard
+   :card_schema                               :int
+   :document_id                               ::lib.schema.id/document
+   :legacy_query                              :string
+   :embedding_type                            [:string {:decode/normalize lib.schema.common/normalize-string-key}]
+   :public_uuid_prefix                        :string
+   :dimensions                                [:sequential ::card.dimension]
+   :dimension_mappings                        [:sequential ::card.dimension-mapping]
+   :curated_dimensions                        [:sequential ::card.curated-dimension]
+   :metabot_conversation_id                   :string
+   :metabot_chart_id                          :string
+   :verified-result-metadata?                 :boolean
+   :persisted/active                          :boolean
+   :persisted/definition                      :string
+   :persisted/query_hash                      :string
+   :persisted/state                           :string
+   :persisted/table_name                      :string
+   :dashboardcard_id                          ::lib.schema.id/dashcard
+   :collection                                :metabase.collections.schema/collection-or-root
+   :creator                                   :metabase.users.schema/user
+   :dashboard                                 [:ref :metabase.dashboards.schema/dashboard]
+   :document                                  ::documents.schema/document
+   :last-edit-info                            [:map {:closed true}
+                                               [:timestamp  [:maybe ms/TemporalInstant]]
+                                               [:id         [:maybe ms/PositiveInt]]
+                                               [:first_name [:maybe :string]]
+                                               [:last_name  [:maybe :string]]
+                                               [:email      [:maybe :string]]]
+   :moderation_reviews                        [:sequential :metabase.content-verification.schema/moderation-review]
+   :can_delete                                :boolean
+   :can_manage_db                             :boolean
+   :can_restore                               :boolean
+   :can_write                                 :boolean
+   :dashboard_count                           :int
+   :query_description                         :string
+   :parameter_usage_count                     :int
+   :average_query_time                        number?
+   :last_query_start                          ms/TemporalInstant
+   :based_on_upload                           ::lib.schema.id/table
+   :param_fields                              [:map-of :string [:sequential ::param-field]]
+   :is_remote_synced                          :boolean
+   :authority_level                           [:or :keyword :string]
+   :collection_name                           :string
+   :curated                                   :boolean
+   :collection_is_personal                    :boolean
+   :collection_authority_level                [:or :keyword :string]
+   :collection_is_remote_synced               :boolean
+   :dashboard_name                            :string
+   :entity-coll-id                            ::lib.schema.id/collection
+   :moderated-status                          :string
+   :moderated_status                          :string
+   :location                                  :string
+   :dashboard_tab_id                          ms/PositiveInt
+   :in_library                                :boolean
+   :persisted                                 :boolean
+   :query_average_duration                    number?
+   :download_perms                            [:enum :none :limited :full]
+   :in_dashboards                             [:sequential
+                                               [:map {:closed true}
+                                                [:id                ::lib.schema.id/dashboard]
+                                                [:name              :string]
+                                                [:collection_id     [:maybe ::lib.schema.id/collection]]
+                                                [:description       [:maybe :string]]
+                                                [:archived          :boolean]
+                                                [:enable_embedding  :boolean]]]
+   :serdes/meta                               ::models.schema/external-meta})
 
 (mr/def ::card
-  "Schema for an instance of a `:model/Card`: every column of `:report_card`, the `:persisted/*` columns some queries
-  join in from `persisted_info`, and the keys some callers hydrate onto a Card before passing it here."
-  [:merge
-   [:require-only ::card.row []]
-   [:map {:closed true}
-    [:id                          {:optional true} [:maybe ::lib.schema.id/card]]
-    [:dataset_query               {:optional true} [:maybe ::card.dataset-query]]
-    [:persisted/active            {:optional true} [:maybe :boolean]]
-    [:persisted/definition        {:optional true} [:maybe :string]]
-    [:persisted/query_hash        {:optional true} [:maybe :string]]
-    [:persisted/state             {:optional true} [:maybe :string]]
-    [:persisted/table_name        {:optional true} [:maybe :string]]
-    [:dashboardcard_id            {:optional true} [:maybe ::lib.schema.id/dashcard]]
-    [:collection                  {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
-    [:creator                     {:optional true} [:maybe :metabase.users.schema/user]]
-    [:dashboard                   {:optional true} [:maybe [:ref :metabase.dashboards.schema/dashboard]]]
-    [:document                    {:optional true} [:maybe ::documents.schema/document]]
-    [:last-edit-info              {:optional true} [:maybe
-                                                    [:map {:closed true}
-                                                     [:timestamp  [:maybe ms/TemporalInstant]]
-                                                     [:id         [:maybe ms/PositiveInt]]
-                                                     [:first_name [:maybe :string]]
-                                                     [:last_name  [:maybe :string]]
-                                                     [:email      [:maybe :string]]]]]
-    [:moderation_reviews          {:optional true} [:sequential :metabase.content-verification.schema/moderation-review]]
-    [:can_delete                  {:optional true} :boolean]
-    [:can_manage_db               {:optional true} :boolean]
-    [:can_restore                 {:optional true} :boolean]
-    [:can_write                   {:optional true} :boolean]
-    [:dashboard_count             {:optional true} :int]
-    [:query_description           {:optional true} [:maybe :string]]
-    [:parameter_usage_count       {:optional true} :int]
-    [:average_query_time          {:optional true} [:maybe number?]]
-    [:last_query_start            {:optional true} [:maybe ms/TemporalInstant]]
-    [:based_on_upload             {:optional true} [:maybe ::lib.schema.id/table]]
-    [:param_fields                {:optional true} [:maybe [:map-of :string [:sequential ::param-field]]]]
-    [:is_remote_synced            {:optional true} :boolean]
-    [:authority_level             {:optional true} [:maybe [:or :keyword :string]]]
-    [:collection_name             {:optional true} [:maybe :string]]
-    [:curated                     {:optional true} :boolean]
-    [:collection_is_personal      {:optional true} :boolean]
-    [:collection_authority_level  {:optional true} [:maybe [:or :keyword :string]]]
-    [:collection_is_remote_synced {:optional true} [:maybe :boolean]]
-    [:dashboard_name              {:optional true} [:maybe :string]]
-    [:entity-coll-id              {:optional true} [:maybe ::lib.schema.id/collection]]
-    [:moderated-status            {:optional true} [:maybe :string]]
-    [:moderated_status            {:optional true} [:maybe :string]]
-    [:location                    {:optional true} [:maybe :string]]
-    [:dashboard_tab_id            {:optional true} [:maybe ms/PositiveInt]]
-    [:in_library                  {:optional true} :boolean]
-    [:persisted                   {:optional true} :boolean]
-    [:query_average_duration      {:optional true} [:maybe number?]]
-    [:download_perms              {:optional true} [:maybe [:enum :none :limited :full]]]
-    [:in_dashboards               {:optional true} [:maybe [:sequential
-                                                            [:map {:closed true}
-                                                             [:id                ::lib.schema.id/dashboard]
-                                                             [:name              :string]
-                                                             [:collection_id     [:maybe ::lib.schema.id/collection]]
-                                                             [:description       [:maybe :string]]
-                                                             [:archived          :boolean]
-                                                             [:enable_embedding  :boolean]]]]]]])
+  "Schema for an instance of a `:model/Card`: every real column of `:report_card` (see `::card.update`) plus `:id`,
+  the `:persisted/*` columns some queries join in from `persisted_info`, and the keys some callers hydrate onto a
+  Card before passing it here."
+  (models.schema/map-of
+   properties
+   {:optional [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings
+               :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
+               :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+               :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
+               :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
+               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
+               :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
+               :curated_dimensions :metabot_conversation_id :metabot_chart_id :persisted/active
+               :persisted/definition :persisted/query_hash :persisted/state :persisted/table_name
+               :dashboardcard_id :collection :creator :dashboard :document :last-edit-info :query_description
+               :average_query_time :last_query_start :based_on_upload :param_fields :authority_level
+               :collection_name :collection_authority_level :collection_is_remote_synced :dashboard_name
+               :entity-coll-id :moderated-status :moderated_status :location :dashboard_tab_id
+               :query_average_duration :download_perms :in_dashboards]
+    :non-nil  [:verified-result-metadata? :moderation_reviews :can_delete :can_manage_db :can_restore :can_write
+               :dashboard_count :parameter_usage_count :is_remote_synced :curated :collection_is_personal
+               :in_library :persisted]}))
 
 (mr/def ::param-field.name-field
   "A Field trimmed to the columns a parameter widget needs, as the `:name_field` hydration attaches it."
@@ -236,73 +248,72 @@
 (mr/def ::card.name
   ms/NonBlankString)
 
-(mr/def ::card.write-options
-  "The keys a write of a Card takes that are not its columns: `:verified-result-metadata?`, which the hooks of the model
-  consume."
-  [:map {:closed true}
-   [:verified-result-metadata? {:optional true} :boolean]])
-
 (mr/def ::card.update
   "What an update of a Card takes: its `:id` and the columns to change, each optional, plus `:verified-result-metadata?`
   consumed by the model's hooks."
-  [:merge
-   [:partial
-    [:select-keys ::card.row
-     [:id :created_at :updated_at :name :description :display :dataset_query :visualization_settings :creator_id
-      :database_id :table_id :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding
-      :embedding_params :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
-      :metabase_version :type :initially_published_at :cache_invalidated_at :last_used_at :view_count
-      :archived_directly :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema
-      :document_id :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-      :curated_dimensions :metabot_conversation_id :metabot_chart_id]]
-    [:id]]
-   ::card.write-options])
+  (models.schema/map-of
+   properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
+               :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
+               :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+               :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
+               :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
+               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
+               :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
+               :curated_dimensions :metabot_conversation_id :metabot_chart_id]
+    :non-nil  [:verified-result-metadata?]}))
 
 (mr/def ::card.create
   "What a caller gives to create Cards: the columns of `::card.update`, and the `:id` of a Card a caller assigns."
-  [:merge
-   [:partial
-    [:select-keys ::card.row
-     [:created_at :updated_at :name :description :display :dataset_query :visualization_settings :creator_id
-      :database_id :table_id :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding
-      :embedding_params :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
-      :metabase_version :type :initially_published_at :cache_invalidated_at :last_used_at :view_count
-      :archived_directly :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema
-      :document_id :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
-      :curated_dimensions :metabot_conversation_id :metabot_chart_id :id]]
-    []
-    [:id]]
-   ::card.write-options])
+  (models.schema/map-of
+   properties
+   {:optional [:created_at :updated_at :name :description :display :dataset_query :visualization_settings
+               :creator_id :database_id :table_id :query_type :archived :collection_id :public_uuid
+               :made_public_by_id :enable_embedding :embedding_params :cache_ttl :result_metadata
+               :collection_position :entity_id :parameters :parameter_mappings :metabase_version :type
+               :initially_published_at :cache_invalidated_at :last_used_at :view_count :archived_directly
+               :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
+               :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings
+               :curated_dimensions :metabot_conversation_id :metabot_chart_id]
+    :non-nil  [:id :verified-result-metadata?]}))
 
 (mr/def ::card.revision
   "A Card as a Revision stores it: its tracked columns. A snapshot recorded before Metabase 50 holds `:dataset` in place of
   the `:type`, and any Card may hold an empty or a legacy query."
-  [:partial
+  [:select-keys
    {:decode/normalize (fn [snapshot]
                         (cond-> snapshot
                           (and (map? snapshot) (contains? snapshot :dataset))
                           (-> (dissoc :dataset)
                               (assoc :type (if (:dataset snapshot) :model :question)))))}
-   [:select-keys ::card.row
-    [:name :description :display :type :dataset_query :visualization_settings :parameters :parameter_mappings
-     :cache_ttl :result_metadata :card_schema :collection_id :dashboard_id :database_id :table_id :query_type
-     :source_card_id :archived :archived_directly :dataset_query_metrics_v2_migration_backup]]
-   []])
+   ::card.update
+   [:name :description :display :type :dataset_query :visualization_settings :parameters :parameter_mappings :cache_ttl
+    :result_metadata :card_schema :collection_id :dashboard_id :database_id :table_id :query_type :source_card_id
+    :archived :archived_directly :dataset_query_metrics_v2_migration_backup]])
+
+(def ^:private parameter-card-properties
+  "The schema of each property of a ParameterCard."
+  {:id                        ms/PositiveInt
+   :updated_at                ms/TemporalInstant
+   :created_at                ms/TemporalInstant
+   :card_id                   ::lib.schema.id/card
+   :parameterized_object_type [:or :keyword :string]
+   :parameterized_object_id   ms/PositiveInt
+   :parameter_id              :string})
 
 (mr/def ::parameter-card.update
   "A ParameterCard by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                        ms/PositiveInt]
-   [:updated_at                {:optional true} [:maybe ms/TemporalInstant]]
-   [:created_at                {:optional true} [:maybe ms/TemporalInstant]]
-   [:card_id                   {:optional true} [:maybe ::lib.schema.id/card]]
-   [:parameterized_object_type {:optional true} [:maybe [:or :keyword :string]]]
-   [:parameterized_object_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:parameter_id              {:optional true} [:maybe :string]]])
+  (models.schema/map-of
+   parameter-card-properties
+   {:required [:id]
+    :optional [:updated_at :created_at :card_id :parameterized_object_type :parameterized_object_id :parameter_id]}))
 
 (mr/def ::parameter-card.create
   "What a caller gives to create a ParameterCard: the columns of an update without the `:id`."
-  (mut/dissoc ::parameter-card.update :id))
+  (models.schema/map-of
+   parameter-card-properties
+   {:optional [:updated_at :created_at :card_id :parameterized_object_type :parameterized_object_id :parameter_id]}))
 
 (mr/def ::parameter-card
   "A ParameterCard as selected from the app DB: every column of `:parameter_card`."
@@ -312,18 +323,23 @@
   "The `:query` column of a Query, decoded."
   [:ref ::lib-be.schema/maybe-legacy-or-internal-query])
 
+(def ^:private query-properties
+  "The schema of each property of a Query."
+  {:query_hash             [:or bytes? :string]
+   :average_execution_time :int
+   :query                  ::query.query})
+
 (mr/def ::query
   "A Query as selected from the app DB: every column of `:query`."
-  [:merge
-   ::query.update
-   [:map {:closed true}]])
+  (models.schema/map-of
+   query-properties
+   {:optional [:query_hash :average_execution_time :query]}))
 
 (mr/def ::query.update
   "What an update (or insert) of a Query accepts: every column of `:query` except `id`, all optional."
-  [:map {:closed true}
-   [:query_hash             {:optional true} [:maybe [:or bytes? :string]]]
-   [:average_execution_time {:optional true} [:maybe :int]]
-   [:query                  {:optional true} [:maybe ::query.query]]])
+  (models.schema/map-of
+   query-properties
+   {:optional [:query_hash :average_execution_time :query]}))
 
 (mr/def ::query-execution.lens-params
   "The `:lens_params` column of a QueryExecution, decoded."
@@ -335,70 +351,104 @@
   to the execution. Built by the enterprise sandboxing middleware."
   [:sequential [:ref ::lib.schema/sandboxing.details.entry]])
 
+(def ^:private query-execution-properties
+  "The schema of each property of a QueryExecution."
+  {:id                          ms/PositiveInt
+   :hash                        [:or bytes? :string]
+   :started_at                  ms/TemporalInstant
+   :running_time                :int
+   :result_rows                 :int
+   :native                      :boolean
+   :context                     [:or :keyword :string]
+   :error                       :string
+   :executor_id                 ::lib.schema.id/user
+   :card_id                     ::lib.schema.id/card
+   :dashboard_id                ::lib.schema.id/dashboard
+   :pulse_id                    ::lib.schema.id/pulse
+   :database_id                 ::lib.schema.id/database
+   :cache_hit                   :boolean
+   :action_id                   ::lib.schema.id/action
+   :is_sandboxed                :boolean
+   :cache_hash                  [:or bytes? :string]
+   :embedding_client            :string
+   :embedding_sdk_version       :string
+   :parameterized               :boolean
+   :transform_id                ::lib.schema.id/transform
+   :lens_id                     :string
+   :lens_params                 ::query-execution.lens-params
+   :auth_method                 [:or :keyword :string]
+   :tenant_id                   ms/PositiveInt
+   :is_impersonated             :boolean
+   :is_db_routed                :boolean
+   :parameters                  :string
+   :embedding_hostname          :string
+   :embedding_path              :string
+   :user_agent                  :string
+   :ip_address                  :string
+   :sanitized_user_agent        :string
+   :embedding_route             :string
+   :metabase_version            :string
+   :embedding_client_identifier :string
+   :sandbox_details             ::query-execution.sandbox-details
+   :metabot_conversation_id     :string
+   :metabot_message_id          ms/PositiveInt
+   :metabot_tool_call_id        :string
+   :metabot_rerun               :boolean
+   :row_count                   :int})
+
 (mr/def ::query-execution.update
   "A QueryExecution by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                          ms/PositiveInt]
-   [:hash                        {:optional true} [:maybe [:or bytes? :string]]]
-   [:started_at                  {:optional true} [:maybe ms/TemporalInstant]]
-   [:running_time                {:optional true} [:maybe :int]]
-   [:result_rows                 {:optional true} [:maybe :int]]
-   [:native                      {:optional true} [:maybe :boolean]]
-   [:context                     {:optional true} [:maybe [:or :keyword :string]]]
-   [:error                       {:optional true} [:maybe :string]]
-   [:executor_id                 {:optional true} [:maybe ::lib.schema.id/user]]
-   [:card_id                     {:optional true} [:maybe ::lib.schema.id/card]]
-   [:dashboard_id                {:optional true} [:maybe ::lib.schema.id/dashboard]]
-   [:pulse_id                    {:optional true} [:maybe ::lib.schema.id/pulse]]
-   [:database_id                 {:optional true} [:maybe ::lib.schema.id/database]]
-   [:cache_hit                   {:optional true} [:maybe :boolean]]
-   [:action_id                   {:optional true} [:maybe ::lib.schema.id/action]]
-   [:is_sandboxed                {:optional true} [:maybe :boolean]]
-   [:cache_hash                  {:optional true} [:maybe [:or bytes? :string]]]
-   [:embedding_client            {:optional true} [:maybe :string]]
-   [:embedding_sdk_version       {:optional true} [:maybe :string]]
-   [:parameterized               {:optional true} [:maybe :boolean]]
-   [:transform_id                {:optional true} [:maybe ::lib.schema.id/transform]]
-   [:lens_id                     {:optional true} [:maybe :string]]
-   [:lens_params                 {:optional true} [:maybe ::query-execution.lens-params]]
-   [:auth_method                 {:optional true} [:maybe [:or :keyword :string]]]
-   [:tenant_id                   {:optional true} [:maybe ms/PositiveInt]]
-   [:is_impersonated             {:optional true} [:maybe :boolean]]
-   [:is_db_routed                {:optional true} [:maybe :boolean]]
-   [:parameters                  {:optional true} [:maybe :string]]
-   [:embedding_hostname          {:optional true} [:maybe :string]]
-   [:embedding_path              {:optional true} [:maybe :string]]
-   [:user_agent                  {:optional true} [:maybe :string]]
-   [:ip_address                  {:optional true} [:maybe :string]]
-   [:sanitized_user_agent        {:optional true} [:maybe :string]]
-   [:embedding_route             {:optional true} [:maybe :string]]
-   [:metabase_version            {:optional true} [:maybe :string]]
-   [:embedding_client_identifier {:optional true} [:maybe :string]]
-   [:sandbox_details             {:optional true} [:maybe ::query-execution.sandbox-details]]
-   [:metabot_conversation_id     {:optional true} [:maybe :string]]
-   [:metabot_message_id          {:optional true} [:maybe ms/PositiveInt]]
-   [:metabot_tool_call_id        {:optional true} [:maybe :string]]
-   [:metabot_rerun               {:optional true} [:maybe :boolean]]])
+  (models.schema/map-of
+   query-execution-properties
+   {:required [:id]
+    :optional [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
+               :dashboard_id :pulse_id :database_id :cache_hit :action_id :is_sandboxed :cache_hash
+               :embedding_client :embedding_sdk_version :parameterized :transform_id :lens_id :lens_params
+               :auth_method :tenant_id :is_impersonated :is_db_routed :parameters :embedding_hostname
+               :embedding_path :user_agent :ip_address :sanitized_user_agent :embedding_route :metabase_version
+               :embedding_client_identifier :sandbox_details :metabot_conversation_id :metabot_message_id
+               :metabot_tool_call_id :metabot_rerun]}))
 
 (mr/def ::query-execution.create
   "What a caller gives to create a QueryExecution: the columns of an update without the `:id`."
-  (mut/dissoc ::query-execution.update :id))
+  (models.schema/map-of
+   query-execution-properties
+   {:optional [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
+               :dashboard_id :pulse_id :database_id :cache_hit :action_id :is_sandboxed :cache_hash
+               :embedding_client :embedding_sdk_version :parameterized :transform_id :lens_id :lens_params
+               :auth_method :tenant_id :is_impersonated :is_db_routed :parameters :embedding_hostname
+               :embedding_path :user_agent :ip_address :sanitized_user_agent :embedding_route :metabase_version
+               :embedding_client_identifier :sandbox_details :metabot_conversation_id :metabot_message_id
+               :metabot_tool_call_id :metabot_rerun]}))
 
 (mr/def ::query-execution
   "A QueryExecution as selected from the app DB: every column of `:query_execution`, plus `:row_count` added by the model's after-select hook."
-  [:merge
-   ::query-execution.update
-   [:map {:closed true}
-    [:row_count {:optional true} :int]]])
+  (models.schema/map-of
+   query-execution-properties
+   {:required [:id]
+    :optional [:hash :started_at :running_time :result_rows :native :context :error :executor_id :card_id
+               :dashboard_id :pulse_id :database_id :cache_hit :action_id :is_sandboxed :cache_hash
+               :embedding_client :embedding_sdk_version :parameterized :transform_id :lens_id :lens_params
+               :auth_method :tenant_id :is_impersonated :is_db_routed :parameters :embedding_hostname
+               :embedding_path :user_agent :ip_address :sanitized_user_agent :embedding_route :metabase_version
+               :embedding_client_identifier :sandbox_details :metabot_conversation_id :metabot_message_id
+               :metabot_tool_call_id :metabot_rerun]
+    :non-nil  [:row_count]}))
+
+(def ^:private query-table-properties
+  "The schema of each property of a QueryTable."
+  {:id       ms/PositiveInt
+   :card_id  ::lib.schema.id/card
+   :table_id ::lib.schema.id/table
+   :schema   :string
+   :table    :string})
 
 (mr/def ::query-table.update
   "A QueryTable by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id       ms/PositiveInt]
-   [:card_id  {:optional true} [:maybe ::lib.schema.id/card]]
-   [:table_id {:optional true} [:maybe ::lib.schema.id/table]]
-   [:schema   {:optional true} [:maybe :string]]
-   [:table    {:optional true} [:maybe :string]]])
+  (models.schema/map-of
+   query-table-properties
+   {:required [:id]
+    :optional [:card_id :table_id :schema :table]}))
 
 (mr/def ::query-table
   "A QueryTable as selected from the app DB: every column of `:query_table`."
@@ -415,42 +465,60 @@
 (mr/def ::stored-result.resolved-source-ids
   ::query-permissions.schema/resolved-source-ids)
 
+(def ^:private stored-result-properties
+  "The schema of each property of a StoredResult."
+  {:id                  ms/PositiveInt
+   :result_data         [:or bytes? :string]
+   :creator_id          ::lib.schema.id/user
+   :database_id         ::lib.schema.id/database
+   :dataset_query       ::stored-result.dataset-query
+   :data_access_token   ::stored-result.data-access-token
+   :resolved_source_ids ::stored-result.resolved-source-ids
+   :row_count           :int
+   :created_at          ms/TemporalInstant
+   :updated_at          ms/TemporalInstant})
+
 (mr/def ::stored-result.update
   "A StoredResult by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                  ms/PositiveInt]
-   [:result_data         {:optional true} [:maybe [:or bytes? :string]]]
-   [:creator_id          {:optional true} [:maybe ::lib.schema.id/user]]
-   [:database_id         {:optional true} [:maybe ::lib.schema.id/database]]
-   [:dataset_query       {:optional true} [:maybe ::stored-result.dataset-query]]
-   [:data_access_token   {:optional true} [:maybe ::stored-result.data-access-token]]
-   [:resolved_source_ids {:optional true} [:maybe ::stored-result.resolved-source-ids]]
-   [:row_count           {:optional true} [:maybe :int]]
-   [:created_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at          {:optional true} [:maybe ms/TemporalInstant]]])
+  (models.schema/map-of
+   stored-result-properties
+   {:required [:id]
+    :optional [:result_data :creator_id :database_id :dataset_query :data_access_token :resolved_source_ids
+               :row_count :created_at :updated_at]}))
 
 (mr/def ::stored-result.create
   "What a caller gives to create a StoredResult: the columns of an update without the `:id`."
-  (mut/dissoc ::stored-result.update :id))
+  (models.schema/map-of
+   stored-result-properties
+   {:optional [:result_data :creator_id :database_id :dataset_query :data_access_token :resolved_source_ids
+               :row_count :created_at :updated_at]}))
 
 (mr/def ::stored-result
   "A StoredResult as selected from the app DB: every column of `:stored_result`."
   ::stored-result.update)
 
+(def ^:private stored-result-use-properties
+  "The schema of each property of a StoredResultUse."
+  {:id               ms/PositiveInt
+   :stored_result_id ms/PositiveInt
+   :exploration_id   ms/PositiveInt
+   :created_at       ms/TemporalInstant
+   :updated_at       ms/TemporalInstant
+   :card_id          ::lib.schema.id/card})
+
 (mr/def ::stored-result-use.update
   "A StoredResultUse by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id               ms/PositiveInt]
-   [:stored_result_id {:optional true} [:maybe ms/PositiveInt]]
-   [:exploration_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:created_at       {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at       {:optional true} [:maybe ms/TemporalInstant]]
-   [:card_id          {:optional true} [:maybe ::lib.schema.id/card]]])
+  (models.schema/map-of
+   stored-result-use-properties
+   {:required [:id]
+    :optional [:stored_result_id :exploration_id :created_at :updated_at :card_id]}))
 
 (mr/def ::stored-result-use.create
   "What a caller gives to create a StoredResultUse: the columns of an update without the `:id`, exactly one of `card_id`
   and `exploration_id`."
-  (mut/dissoc ::stored-result-use.update :id))
+  (models.schema/map-of
+   stored-result-use-properties
+   {:optional [:stored_result_id :exploration_id :created_at :updated_at :card_id]}))
 
 (mr/def ::stored-result-use
   "A StoredResultUse as selected from the app DB: every column of `:stored_result_use`."
@@ -459,14 +527,10 @@
 (mr/def ::external-card
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::card.row [:archived :archived_directly :collection_position :description :display
-                               :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
-                               :card_schema :result_metadata :database_id :collection_id :dimensions :creator_id
-                               :dataset_query :dimension_mappings :curated_dimensions :parameter_mappings
-                               :visualization_settings :parameters :dashboard_id :made_public_by_id :document_id]]
-     [:entity_id :name :type :display :dataset_query :visualization_settings :parameters
-      :parameter_mappings :card_schema :creator_id :archived :archived_directly :enable_embedding]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (models.schema/map-of
+    properties
+    {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly]
+     :optional [:description :display :visualization_settings :database_id :collection_id :public_uuid
+                :made_public_by_id :embedding_params :result_metadata :collection_position :parameters
+                :parameter_mappings :type :dashboard_id :card_schema :document_id :embedding_type :dimensions
+                :dimension_mappings :curated_dimensions :serdes/meta]})])

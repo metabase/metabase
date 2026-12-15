@@ -365,13 +365,11 @@
    (next-method query-type model parsed-args honeysql)
    {:select    [:card/collection_id
                 :card/created_at   ; Needed for backfilling :entity_id on demand; see [[metabase.queries.models.card]].
-                ;; :card_schema and every column the Card schema upgrade reads must be selected together,
-                ;; or `upgrade-card-schema-to-latest` cannot run. See [[metabase.queries.models.card]].
+                ;; :card_schema, :dataset_query and :result_metadata must be selected together, or
+                ;; [[metabase.queries.models.card/upgrade-card-schema-to-latest]] throws.
                 :card/card_schema
                 :card/database_id
                 :card/dataset_query
-                :card/dimensions
-                :card/dimension_mappings
                 :card/id
                 :card/entity_id
                 :card/name
