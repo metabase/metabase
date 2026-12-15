@@ -27,14 +27,6 @@
   [:map {:closed true}
    [:definitions-path {:optional true} :string]])
 
-(defmethod mjs/accept :require-only
-  [_name schema _children {transform-schema ::mjs/transform, :as options}]
-  (transform-schema (mc/deref schema) options))
-
-(defmethod mjs/accept :partial
-  [_name schema _children {transform-schema ::mjs/transform, :as options}]
-  (transform-schema (mc/deref schema) options))
-
 (def annotation-keys
   "The keys of a JSON Schema node that describe it without constraining what it accepts."
   ;; `:example` is the OpenAPI spelling, which Malli emits for `:json-schema/example`

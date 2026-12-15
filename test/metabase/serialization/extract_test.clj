@@ -12,7 +12,7 @@
                [:serdes/meta {:optional true} :any]
                [:entity_id :string]
                [:name {:optional true} :string]
-               [:archived [:boolean {:default false}]]
+               [:archived {:optional true} :boolean]
                [:card {:optional true} [:maybe :string]]
                [:secret {:optional true} :string]
                [:size {:optional true} :int]]
@@ -26,7 +26,8 @@
                                    (mapv (fn [row v] (when (:public row) v)) rows values))
                          :import serialization/import-unchanged}
                :size    {:export serialization/export-unchanged
-                         :import serialization/import-unchanged}}})
+                         :import serialization/import-unchanged}}
+   :defaults  {:archived false}})
 
 (defn- entity [n card-id & {:as extra}]
   (merge {:entity_id (format "%021d" n) :name (str "Entity " n) :archived false :card_id card-id} extra))

@@ -146,7 +146,7 @@
   [card-ids :- [:set ::lib.schema.id/card]
    new-collection-id-or-nil :- [:maybe ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :card_schema :type
-                                   :entity_id :result_metadata :dimensions :dimension_mappings]
+                                   :entity_id :result_metadata]
                                   {:where [:and [:in :id %]
                                            [:or [:not= :collection_id new-collection-id-or-nil]
                                             (when new-collection-id-or-nil

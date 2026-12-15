@@ -2,7 +2,6 @@
   (:require
    [metabase.queries.cached-result]
    [metabase.queries.card]
-   [metabase.queries.card-schema]
    [metabase.queries.card-write-checks]
    [metabase.queries.curation]
    [metabase.queries.db]
@@ -18,7 +17,6 @@
 
 (comment metabase.queries.cached-result/keep-me
          metabase.queries.card/keep-me
-         metabase.queries.card-schema/keep-me
          metabase.queries.card-write-checks/keep-me
          metabase.queries.curation/keep-me
          metabase.queries.metadata/keep-me
@@ -62,8 +60,6 @@
   card-exposed-timeline-ids
   dashcard-hides-card-events?
   with-copy-source-card]
- [metabase.queries.card-schema
-  current-card-schema-version]
  [metabase.queries.card-write-checks
   actual-collection-id
   check-allowed-to-create-card!
@@ -77,6 +73,7 @@
   batch-fetch-dashboard-metadata
   batch-fetch-query-metadata]
  [metabase.queries.models.card
+  current-card-schema-version
   model?
   native-audit-db-query?
   sole-dashboard-id

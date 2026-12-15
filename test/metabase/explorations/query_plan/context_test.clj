@@ -139,16 +139,12 @@
       (mt/with-temp [:model/Card metric {:type               :metric
                                          :name               "Orders"
                                          :dataset_query      (orders-count-metric-query)
-                                         :dimensions         [{:id             dim-id
-                                                               :display-name   "Order Date"
-                                                               :effective-type :type/DateTimeWithLocalTZ
-                                                               :status         :status/active
-                                                               :default        true
-                                                               :default-temporal-unit :week}]
-                                         :dimension_mappings [{:type         :table
-                                                               :table-id     (mt/id :orders)
-                                                               :dimension-id dim-id
-                                                               :target       [:field {} (mt/id :orders :created_at)]}]}]
+                                         :curated_dimensions [{:id                    dim-id
+                                                               :name                  "CREATED_AT"
+                                                               :column                "CREATED_AT"
+                                                               :display-name          "Order Date"
+                                                               :default               true
+                                                               :default-temporal-unit :week}]}]
         (let [m (-> (qp.context/metric-and-dim-context
                      [{:id 1 :metrics [{:card_id (:id metric)}] :dimensions []}])
                     :blocks first :metrics first)]
@@ -168,15 +164,11 @@
       (mt/with-temp [:model/Card metric {:type               :metric
                                          :name               "Orders"
                                          :dataset_query      query
-                                         :dimensions         [{:id             dim-id
-                                                               :display-name   "Quantity"
-                                                               :effective-type :type/Integer
-                                                               :status         :status/active
-                                                               :default        true}]
-                                         :dimension_mappings [{:type         :table
-                                                               :table-id     (mt/id :orders)
-                                                               :dimension-id dim-id
-                                                               :target       [:field {} (mt/id :orders :quantity)]}]}]
+                                         :curated_dimensions [{:id           dim-id
+                                                               :name         "QUANTITY"
+                                                               :column       "QUANTITY"
+                                                               :display-name "Quantity"
+                                                               :default      true}]}]
         (let [m (-> (qp.context/metric-and-dim-context
                      [{:id 1 :metrics [{:card_id (:id metric)}] :dimensions []}])
                     :blocks first :metrics first)]

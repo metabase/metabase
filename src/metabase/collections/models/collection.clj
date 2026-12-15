@@ -3269,6 +3269,9 @@
                                              :export export-parent-ids
                                              :import import-parent-locations}
                          :personal_owner_id serialization/user-transform}
+   :defaults            {:archived         false
+                         :is_sample        false
+                         :is_remote_synced false}
    :storage-paths       storage-paths
    :import-dependencies import-dependencies
    :export-dependencies export-dependencies
@@ -3295,10 +3298,8 @@
                    :created-at           true
                    ;; intentionally not tracked
                    :updated-at           false}
-    :search-terms [:name]
+    :search-terms [:name :description]
     :render-terms {:archived-directly          true
-                   ;; Why not make this a search term? I suspect it was just overlooked before.
-                   :description                true
                    :collection_authority_level :authority_level
                    :collection_name            :name
                    ;; `:location` is read by the toucan2 effective-location hydration when collection

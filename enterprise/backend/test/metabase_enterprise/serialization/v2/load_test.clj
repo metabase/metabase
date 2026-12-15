@@ -16,12 +16,12 @@
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
@@ -1719,52 +1719,6 @@
                         (take-while some? (iterate ex-cause e)))))
           (is (not (t2/exists? :model/Card :entity_id card-eid))))))))
 
-(deftest minimal-entities-import-test
-  (testing "entities with only the keys that have no default import, and import again after an edit"
-    (mt/with-empty-h2-app-db!
-      (let [db-name       (:name (ts/create! :model/Database :name "my-db" :engine :postgres))
-            email         (:email (ts/create! :model/User))
-            entity        (fn [model m] (assoc m :serdes/meta [{:model model}] :entity_id (u/generate-nano-id)))
-            load!         #(serdes.load/load-metabase! (ts/ingestion-in-memory %))
-            collection    (entity "Collection" {:name "Sales Numbers"})
-            card          (entity "Card" {:name          "Orders"
-                                          :collection_id (:entity_id collection)
-                                          :creator_id    email
-                                          :dataset_query {:lib/type :mbql/query
-                                                          :database db-name
-                                                          :stages   [{:lib/type :mbql.stage/native :native "SELECT 1"}]}})
-            dashboard     (entity "Dashboard" {:name       "Overview"
-                                               :creator_id email
-                                               :dashcards  [{:entity_id   (u/generate-nano-id)
-                                                             :serdes/meta [{:model "DashboardCard"}]
-                                                             :card_id     (:entity_id card)
-                                                             :row 0, :col 0, :size_x 4, :size_y 4}]})
-            select-loaded (fn [model {eid :entity_id}] (t2/select-one model :entity_id eid))]
-        (doseq [edit ["" " (edited)"]]
-          (load! (mapv #(update % :name str edit) [collection card dashboard]))
-          (is (=? {:name (str "Sales Numbers" edit), :slug string?, :archived false}
-                  (select-loaded :model/Collection collection)))
-          (is (=? {:name                   (str "Orders" edit)
-                   :type                   :question
-                   :display                :table
-                   :visualization_settings {}
-                   :parameters             []
-                   :parameter_mappings     []
-                   :card_schema            card-schema/current-card-schema-version}
-                  (select-loaded :model/Card card)))
-          (is (=? {:name (str "Overview" edit), :width "fixed", :parameters [], :auto_apply_filters true}
-                  (select-loaded :model/Dashboard dashboard)))
-          (is (=? {:parameter_mappings [], :visualization_settings {}, :inline_parameters []}
-                  (select-loaded :model/DashboardCard (first (:dashcards dashboard))))))
-        (testing "and the error for a key without a default names the key"
-          (let [e (try
-                    (load! [(dissoc card :creator_id)])
-                    nil
-                    (catch clojure.lang.ExceptionInfo e
-                      e))]
-            (is (=? #"(?s).*Failed to load Card.*" (some-> e ex-message)))
-            (is (=? #"(?s).*creator_id \"missing required key.*" (some-> e ex-cause ex-message)))))))))
-
 (deftest bare-import-test
   ;; If the dependencies of an entity exist in the receiving database, they don't need to be in the export.
   ;; This tests that such an import will succeed, and that it still fails when the dependency is not found in
@@ -2510,11 +2464,13 @@
 (deftest with-dbs-works-as-expected-test
   (ts/with-dbs [source-db dest-db]
     (ts/with-db source-db
+      (is (mdb/db-is-set-up?))
       (mt/with-temp
         [:model/Card _ {:name "MY CARD"}]
         (testing "card is available in the source db"
           (is (some? (t2/select-one :model/Card :name "MY CARD"))))
         (ts/with-db dest-db
+          (is (mdb/db-is-set-up?))
           (testing "card should not be available in the dest db"
             (is (nil? (t2/select-one :model/Card :name "MY CARD")))))))))
 

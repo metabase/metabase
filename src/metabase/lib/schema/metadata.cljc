@@ -873,8 +873,8 @@
    [:dashboard-id           {:optional true} [:maybe pos-int?]]
    [:dimensions             {:optional true} [:maybe [:sequential [:ref ::persisted-dimension]]]]
    [:dimension-mappings     {:optional true} [:maybe [:sequential [:ref ::dimension-mapping]]]]
-   ;; the dimension list a user or an import chose for a Metric; nil when it stores none here, and then
-   ;; `:dimensions` and `:dimension-mappings` hold its list, or it has its default list
+   ;; the dimension list a user or an import chose for a Metric, or that the Metric stored in the earlier format
+   ;; before curated dimensions existed; nil when it stores none, and then it has its default list
    [:curated-dimensions     {:optional true} [:maybe [:sequential [:ref ::curated-dimension]]]]
    [:display-name           {:optional true} [:maybe :string]]
    [:fields                 {:optional true} [:maybe [:ref ::card.result-metadata]]]

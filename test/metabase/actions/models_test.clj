@@ -105,6 +105,21 @@
         (is (not (t2/exists? :model/ImplicitAction :action_id query-id)))
         (is (not (t2/exists? :model/QueryAction :action_id implicit-id)))))))
 
+(deftest action-details-of-other-type-are-ignored-test
+  (testing "an action is created with the columns of the details of its type only"
+    (mt/with-temp [:model/Collection {coll-id :id} {:namespace "data-actions"}]
+      (mt/with-model-cleanup [:model/Action]
+        (let [query      (lib/native-query (mt/metadata-provider) "SELECT 1")
+              [{id :id}] (action/create-actions! [{:type          :implicit
+                                                   :name          "Implicit"
+                                                   :collection_id coll-id
+                                                   :kind          :row/create
+                                                   :table_id      (mt/id :venues)
+                                                   :dataset_query query}])]
+          (is (=? {:kind :row/create, :table_id (mt/id :venues)}
+                  (t2/select-one :model/ImplicitAction :action_id id)))
+          (is (not (t2/exists? :model/QueryAction :action_id id))))))))
+
 (deftest implicit-action-kind-test
   (testing "the ImplicitAction schema takes a row create, update or delete"
     (is (not (mr/validate ::actions.schema/implicit-action.update {:action_id 1 :kind :row/upsert})))

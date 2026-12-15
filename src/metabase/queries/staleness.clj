@@ -18,5 +18,5 @@
   (-> card
       (assoc :fully_parameterized (or (empty? dataset_query) (lib/fully-parameterized-query? dataset_query))
              :model               (if (= (keyword type) :model) "dataset" "card"))
-      (dissoc :dataset_query :type :result_metadata :dimensions :dimension_mappings)
+      (dissoc :dataset_query :type :result_metadata)
       collections/present-collection))

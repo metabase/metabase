@@ -116,10 +116,10 @@
 
 (defn serialize-rows
   "The `rows` of `model` exported as entities by its spec, with their database ids resolved to references in `store`
-  all at once, leaving out the columns that are nil, and the boolean ones at their default, and with their children
-  nested under the keys of its spec's `:children`, but those that are `:import-only?`."
+  all at once, leaving out the columns that are nil or at their default, and with their children nested under the keys
+  of its spec's `:children`, but those that are `:import-only?`."
   [model store rows]
-  (let [defaults (serialization.spec/boolean-defaults model)
+  (let [defaults (serialization.spec/defaults model)
         columns  (concat (for [[k transform] (serialization.spec/transforms model)
                                :when (:export transform)]
                            [(:as transform k) (transformed store rows k {} (:export transform))])
@@ -140,20 +140,19 @@
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through
   [[check-entity]], or only normalized by the `:schema` of its spec when `opts` has `:skip-schema-validation?` or
   `:nested?`, with their references resolved to database ids in `store` with `opts` all at once, setting each column the
-  spec copies or exports to the value of the entity, else the default of its schema, else nil, a column it only imports
-  only when the entity holds a value, and leaving out the columns imported after insert. A transform imports the value
-  the file holds, not the normalized one."
+  spec copies or exports to the value of the entity, else its default, else nil, a column it only imports only when the
+  entity holds a value, and leaving out the columns imported after insert."
   [model store entities opts]
-  (let [transforms (serialization.spec/transforms model)
+  (let [defaults   (serialization.spec/defaults model)
+        transforms (serialization.spec/transforms model)
         raw-keys   (into [] (keep (fn [[k transform]] (when (:import transform) (:as transform k)))) transforms)
         query-keys (into #{} (keep (fn [[k transform]] (when (:validates-query? transform) (:as transform k)))) transforms)
         check    (fn [entity]
                    (let [entity (external-entity model entity)]
                      (if (or (:nested? opts) (:skip-schema-validation? opts))
                        (lib/normalize (serialization.spec/schema model) (apply dissoc entity raw-keys))
-                       (let [unchecked (into #{} (filter #(some? (get entity %))) query-keys)]
-                         (check-entity model (apply dissoc entity unchecked) unchecked)))))
-        entities (mapv #(into (check %) (filter (comp some? val)) (select-keys % raw-keys)) entities)
+                       (apply dissoc (check-entity model (apply dissoc entity query-keys) query-keys) raw-keys))))
+        entities (mapv #(merge (check %) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])
                          (for [[k transform] transforms
@@ -162,7 +161,8 @@
                             (transformed store entities (:as transform k) opts (:import transform))]))
         row      (fn [i]
                    (reduce (fn [row [k exported values]]
-                             (let [v (nth values i)]
+                             (let [v (nth values i)
+                                   v (if (some? v) v (get defaults k))]
                                (cond-> row
                                  (or (some? v) exported) (assoc k v))))
                            {}
@@ -225,7 +225,7 @@
   "The `[model ref]` key of the entity each of `rows`, rows of `model` holding at least its identity columns, exports
   to, with their database ids resolved in `store` all at once."
   [model store rows]
-  (let [defaults (serialization.spec/boolean-defaults model)
+  (let [defaults (serialization.spec/defaults model)
         columns  (for [k (serialization.spec/identity-columns model)
                        :let [{:keys [export as]} (get (serialization.spec/transforms model) k)]]
                    [(or as k) (if export (transformed store rows k {} export) (mapv #(get % k) rows))])]

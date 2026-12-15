@@ -14,42 +14,39 @@
    [:enum "common" "common.py"]
    (deferred-tru "Invalid library path. Only ''common'' is currently supported.")))
 
-(mr/def ::python-library.row
-  "Every column of a PythonLibrary, with its default if it has one. The schemas of a PythonLibrary select theirs
-  from it and say which they require."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:path       :string]
-   [:source     [:maybe {:default ""} [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
-   [:created_at [:maybe ms/TemporalInstant]]
-   [:updated_at [:maybe ms/TemporalInstant]]
-   [:entity_id  ms/NanoIdString]
-   [:is_default [:maybe :boolean]]])
-
-(mr/def ::python-library
-  "A PythonLibrary as selected from the app DB: every column of `:python_library`."
-  [:require-only ::python-library.row [:id]])
+(def ^:private properties
+  "The schema of each property of a PythonLibrary, with the keys that hydration and serialization add."
+  {:id          ms/PositiveInt
+   :path        :string
+   :source      [:string {:decode/normalize lib.schema.common/normalize-string-key}]
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :entity_id   ms/NanoIdString
+   :is_default  :boolean
+   :serdes/meta ::models.schema/external-meta})
 
 (mr/def ::python-library.update
   "What an update of a PythonLibrary takes: its `:id` and the columns to change, every column of `:python_library`."
-  [:partial
-   [:select-keys ::python-library.row
-    [:id :path :source :created_at :updated_at :entity_id :is_default]]
-   [:id]])
+  (models.schema/map-of
+   properties
+   {:required [:id]
+    :optional [:path :source :created_at :updated_at :entity_id :is_default]}))
+
+(mr/def ::python-library
+  "A PythonLibrary as selected from the app DB: every column of `:python_library`."
+  ::python-library.update)
 
 (mr/def ::python-library.create
   "What creating a PythonLibrary takes: its path and source, and the entity id and default flag of a built-in one."
-  [:partial
-   [:select-keys ::python-library.row
-    [:path :source :entity_id :is_default]]
-   [:path :source]])
+  (models.schema/map-of
+   properties
+   {:required [:path :source]
+    :optional [:entity_id :is_default]}))
 
 (mr/def ::external-python-library
   "A PythonLibrary as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::python-library.row [:path :source :entity_id]]
-     [:entity_id :path :source]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (models.schema/map-of
+    properties
+    {:required [:path :entity_id]
+     :optional [:source :serdes/meta]})])

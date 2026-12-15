@@ -23,7 +23,7 @@
   (if (string? ai-context) {:instructions ai-context} ai-context))
 
 (mr/def ::osi-ai-context.ai-context
-  "The `:ai_context` column of an OsiAiContext, decoded."
+  "The `:ai_context` column of a OsiAiContext, decoded."
   [:map {:closed true :decode/normalize normalize-ai-context}
    [:instructions {:optional true} [:maybe [:string {:max entity-retrieval/max-instructions-len}]]]
    [:synonyms     {:optional true} [:sequential {:max max-list-len} [:string {:max max-item-len}]]]
@@ -33,36 +33,37 @@
   [:enum {:decode/normalize (comp entity-retrieval/normalize-entity-type lib.schema.common/normalize-string-key)}
    "card" "table" "measure" "segment"])
 
-(mr/def ::osi-ai-context.row
-  "Every column of an OsiAiContext, with its default if it has one. The schemas of an OsiAiContext select theirs
-  from it and say which they require."
-  [:map {:closed true}
-   [:id              ms/PositiveInt]
-   [:entity_type     ::osi-ai-context.entity-type]
-   [:entity_local_id [:maybe ms/PositiveInt]]
-   [:entity_id       [:maybe ms/NanoIdString]]
-   [:ai_context      ::osi-ai-context.ai-context]
-   [:created_at      [:maybe ms/TemporalInstant]]
-   [:updated_at      [:maybe ms/TemporalInstant]]])
+(def ^:private properties
+  "The schema of each property of an OsiAiContext, with the keys that hydration and serialization add."
+  {:entity_type     ::osi-ai-context.entity-type
+   :entity_local_id ms/PositiveInt
+   :entity_id       ms/NanoIdString
+   :ai_context      ::osi-ai-context.ai-context
+   :created_at      ms/TemporalInstant
+   :updated_at      ms/TemporalInstant
+   :id              pos-int?
+   :serdes/meta     ::models.schema/external-meta})
 
 (mr/def ::osi-ai-context
-  "An OsiAiContext as selected from the app DB: every column of `:osi_ai_context`."
-  [:require-only ::osi-ai-context.row [:id]])
+  "A OsiAiContext as selected from the app DB: every column of `:osi_ai_context`."
+  (models.schema/map-of
+   properties
+   {:optional [:entity_local_id :entity_id :ai_context :created_at :updated_at]
+    :non-nil  [:entity_type :id]}))
 
 (mr/def ::osi-ai-context.update
-  "What an update (or insert) of an OsiAiContext accepts: every column of `:osi_ai_context` except `id`, all optional."
-  [:partial
-   [:select-keys ::osi-ai-context.row
-    [:entity_type :entity_local_id :entity_id :ai_context :created_at :updated_at]]
-   []
-   [:entity_type]])
+  "What an update (or insert) of a OsiAiContext accepts: every column of `:osi_ai_context` except `id`, all optional."
+  (models.schema/map-of
+   properties
+   {:optional [:entity_local_id :entity_id :ai_context :created_at :updated_at]
+    :non-nil  [:entity_type]}))
 
 (mr/def ::osi-ai-context.create
   "What creating an OsiAiContext takes: its entity and its `ai_context`, and for an import its entity id."
-  [:partial
-   [:select-keys ::osi-ai-context.row
-    [:entity_type :entity_local_id :entity_id :ai_context]]
-   [:entity_type :entity_local_id]])
+  (models.schema/map-of
+   properties
+   {:required [:entity_type :entity_local_id]
+    :optional [:entity_id :ai_context]}))
 
 (mr/def ::osi-ai-context.update-by-id
   "What an update of an OsiAiContext by its `:id` takes: the id and the columns to change, each optional."
@@ -74,10 +75,7 @@
 (mr/def ::external-osi-ai-context
   "An OsiAiContext as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::osi-ai-context.row [:ai_context :entity_id :entity_type]]
-     [:entity_type :ai_context]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:entity_local_id [:or :string ::lib.schema.id/table]]]]])
+   (models.schema/map-of
+    (assoc properties :entity_local_id [:or :string ::lib.schema.id/table])
+    {:required [:entity_type :entity_local_id :ai_context]
+     :optional [:entity_id :serdes/meta]})])
