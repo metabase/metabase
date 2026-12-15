@@ -1,11 +1,12 @@
 import {
+  type TestFixtureValues,
   formatFixtureAsCsv,
   formatFixtureAsJson,
   getFixtureDraft,
   getFixtureValues,
 } from "./test-fixtures";
 
-const VALUES = {
+const VALUES: TestFixtureValues = {
   columns: [
     { name: "id", cast_type: "integer" },
     { name: "note", cast_type: "text" },
@@ -36,8 +37,37 @@ describe("test fixture files", () => {
     expect(formatFixtureAsCsv(draft)).toBe("'@x,amount\n'=1+1,-5\n");
   });
 
+  it("escapes a first column name that hides a formula behind a byte order mark", () => {
+    const getCsv = (name: string) =>
+      formatFixtureAsCsv(
+        getFixtureDraft({
+          columns: [{ name, cast_type: "text" }],
+          rows: [],
+        }),
+      );
+
+    const bom = String.fromCharCode(0xfeff);
+
+    expect(getCsv("=1+1")).toBe("'=1+1\n");
+    expect(getCsv(`${bom}=1+1`).slice(0, 2)).not.toBe(`${bom}=`);
+  });
+
+  it("writes text that starts with a quote apart from an escaped formula", () => {
+    const getCsv = (note: string) =>
+      formatFixtureAsCsv(
+        getFixtureDraft({
+          columns: [{ name: "note", cast_type: "text" }],
+          rows: [{ note }],
+        }),
+      );
+
+    expect(getCsv("plain")).not.toBe(getCsv("other"));
+    expect(getCsv("'=SUM(A1)")).not.toBe(getCsv("=SUM(A1)"));
+  });
+
   it("writes JSON with the columns and the rows", () => {
-    expect(JSON.parse(formatFixtureAsJson(VALUES))).toEqual(VALUES);
+    const parsedJson: unknown = JSON.parse(formatFixtureAsJson(VALUES));
+    expect(parsedJson).toEqual(VALUES);
   });
 
   it("reads a missing or inherited key as null", () => {
