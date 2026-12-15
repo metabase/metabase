@@ -288,7 +288,8 @@
 
 (mu/defn users-matching :- [:sequential :map]
   "The `columns` of the personal Users, active or deactivated, whose name or email contains `text`, ignoring case,
-  sorted by first name, at most `limit` of them."
+  sorted by first name, at most `limit` of them. It needs a bound current user. When the current user is sandboxed or
+  impersonated, only the account of the current user can match."
   [columns :- [:sequential :keyword]
    text    :- :string
    limit   :- pos-int?]
