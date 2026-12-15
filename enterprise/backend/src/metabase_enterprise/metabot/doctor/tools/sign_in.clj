@@ -7,9 +7,9 @@
   authentication is set up. It never holds a password, a token, a two-factor secret or a recovery code.
 
   Of the settings, `sign_in_status` holds which methods are on or set up, and what the `settings` tool does not show:
-  whether the license lets Metabase apply the session timeout, the expiry of the SAML certificate, group mappings with
-  group names, and the fields of the OIDC providers that are not secret. Of the client ID and the client secret of an
-  OIDC provider, it holds only whether they are set. The `settings` tool reads every other sign-in setting.
+  whether the license lets Metabase apply the session timeout, the max session age, the expiry of the SAML certificate,
+  group mappings with group names, and the fields of the OIDC providers that are not secret. Of the client ID and the
+  client secret of an OIDC provider, it holds only whether they are set. The `settings` tool reads every other sign-in setting.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -18,6 +18,7 @@
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase-enterprise.metabot.doctor.tools.settings :as doctor.settings]
    [metabase.auth-identity.core :as auth-identity]
+   [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -251,7 +252,25 @@
            (str "signs a person out after " amount " " unit " without activity" (source-note :session-timeout)
                 (when-not (premium-features/enable-session-timeout-config?)
                   ", but the license has no session timeout feature, so Metabase does not apply it"))
-           "none, sessions last until the person signs out"))))
+           "none, so no time without activity signs a person out"))))
+
+(defn- duration-text
+  "`minutes` as text, with the number of days or hours when it is a whole number of them."
+  [minutes]
+  (let [whole (fn [n unit] (str " (" n " " unit (when (not= 1 n) "s") ")"))]
+    (str minutes " minutes"
+         (when (pos? minutes)
+           (cond
+             (zero? (mod minutes 1440)) (whole (quot minutes 1440) "day")
+             (zero? (mod minutes 60))   (whole (quot minutes 60) "hour"))))))
+
+(defn- max-session-age-line
+  "The max session age. It is not a setting: the environment variable `MAX_SESSION_AGE` sets it, and Metabase reads it
+  through `config`."
+  []
+  (str "Max session age: " (duration-text (config/config-int :max-session-age)) ". A session ends this long after "
+       "sign-in, also when the person is active. The environment variable `MAX_SESSION_AGE` sets it in minutes, and "
+       "Metabase reads it at start; the default is " (duration-text 20160)))
 
 (defn- idp-group-name
   "The text of `idp-group`, a key of group mappings. It is a keyword, or for LDAP an UnboundID `DN`, which is not a
@@ -322,7 +341,8 @@
    "\n"
    (concat
     (method-lines)
-    [(session-timeout-line)]
+    [(session-timeout-line)
+     (max-session-age-line)]
     ;; SAML cannot be on when it is not set up, and it is set up only with a certificate.
     (when (setting/read-setting :saml-configured)
       [(certificate-line)])
@@ -341,10 +361,10 @@
     {:name        "sign_in_status"
      :description (str "Read how this instance signs people in: which sign-in methods are on or set up, with the "
                        "`settings` query that reads the settings of each, whether SCIM is on, the two-factor "
-                       "enforcement, the session timeout and whether the license lets Metabase apply it, and, for the "
-                       "methods that are on or set up, the expiry of the SAML certificate, the group mappings with "
-                       "group names, and the OIDC providers. Call this when a person cannot sign in, is signed out, "
-                       "or SSO does not work.")
+                       "enforcement, the session timeout and whether the license lets Metabase apply it, the max "
+                       "session age, and, for the methods that are on or set up, the expiry of the SAML certificate, "
+                       "the group mappings with group names, and the OIDC providers. Call this when a person cannot "
+                       "sign in, is signed out, or SSO does not work.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}]})
   (handle [_ _args _ctx]

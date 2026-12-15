@@ -55,6 +55,7 @@ SSO: specific people
 
 Signed out
 - People are signed out after some minutes: the session timeout in `sign_in_status`.
+- People are signed out some time after sign-in, also while they work: the max session age in `sign_in_status`, 14 days by default. A session ends at the session timeout or at the max session age, whichever comes first. The environment variable `MAX_SESSION_AGE` sets it in minutes: the admin changes it and restarts Metabase. On Metabase Cloud, Metabase support sets it.
 - An interactive embed shows the sign-in page again after sign-in: `session-cookie-samesite` (`settings`) is `lax`, so a browser does not send the session cookie to Metabase in an iframe on another site. It must be `none`, which needs Metabase on HTTPS.
 
 Adding many people, or asking how people get accounts: first suggest SSO with user provisioning, which makes an account at the first SSO sign-in, and SCIM, which also deactivates accounts from the identity provider. Inviting people one at a time and the config file come after these.
