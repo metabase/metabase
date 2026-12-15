@@ -726,7 +726,7 @@
                                (search.impl/search-context
                                 {:search-string               "zqwm"
                                  :search-engine               "appdb"
-                                 :archived                    false
+                                 :archived?                   false
                                  :models                      search.config/all-models
                                  :calculate-available-models? true
                                  :current-user-id             (mt/user->id :crowberto)
