@@ -49,6 +49,9 @@ function AddButtons() {
   const hasModelActionsEnabled = useSelector(getHasModelActionsEnabled);
   const canEdit = Boolean(dashboard?.can_write && !dashboard?.archived);
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  // PROTOTYPE: Version C always has the action button, also when no database has actions enabled
+  const hasActionButton =
+    canEdit && (version === "vc" || hasModelActionsEnabled);
   return (
     <Flex
       className={version === "vc" ? S.PlainAddButtons : S.AddButtons}
@@ -60,7 +63,7 @@ function AddButtons() {
       <AddLinkOrEmbedButton />
       <AddSectionButton />
       <AddFilterParameterButton />
-      {canEdit && hasModelActionsEnabled && <AddActionElementButton />}
+      {hasActionButton && <AddActionElementButton />}
     </Flex>
   );
 }
