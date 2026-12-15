@@ -73,11 +73,15 @@
     (logger/ns-under? ns-name fqns)))
 
 (defn- database-pred
-  "A predicate that is true for an event whose log context names the database with `database-id`. Connection tests,
-  syncs and queries set this context, through [[metabase.driver.util/with-database-log-context]]."
+  "A predicate that is true for an event whose log context names the database with `database-id`, as its `db-id` or
+  as its `destination-db-id`. Connection tests, syncs and queries set `db-id`, through
+  [[metabase.driver.util/with-database-log-context]]. A query that database routing sent to a destination database
+  also has `destination-db-id`."
   [database-id]
   (let [database-id (str database-id)]
-    (fn [{:keys [context]}] (= database-id (get context "db-id")))))
+    (fn [{:keys [context]}]
+      (or (= database-id (get context "db-id"))
+          (= database-id (get context "destination-db-id"))))))
 
 (defn- filters
   "A pair of a predicate and its description for each filter of `args` that the call gives. A namespace with no name
@@ -205,13 +209,15 @@
                     [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
                                                         "in any case.")}]]]
                    [:database_id {:optional true}
-                    [:maybe [:int {:min 1, :description (str "Only events whose log context has this db-id: the "
-                                                             "events of a connection test, a sync or a query of this "
-                                                             "database. With database routing, the events of a query "
-                                                             "have the db-id of the router database, not of the "
-                                                             "destination database. Other events about the database, "
-                                                             "for example a request log line, have no db-id, so read "
-                                                             "also without this filter.")}]]]]})
+                    [:maybe [:int {:min 1, :description (str "Only events whose log context has this id as db-id or "
+                                                             "as destination-db-id: the events of a connection test, "
+                                                             "a sync or a query of this database. With database "
+                                                             "routing, the events of a query have the router "
+                                                             "database as db-id and the destination database that "
+                                                             "the query ran on as destination-db-id, so the id of "
+                                                             "each of the two finds them. Other events about the "
+                                                             "database, for example a request log line, have no "
+                                                             "db-id, so read also without this filter.")}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (logs-text (logger/buffer-snapshot) args))))
 

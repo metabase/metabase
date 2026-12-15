@@ -149,12 +149,14 @@
               (execute-statement! destination-db-1 "DROP TABLE \"my_database_name\"")
               (is (= "failed"
                      (:status (mt/user-http-request :rasta :post 400 (str "card/" (u/the-id card) "/query")))))
-              (let [error-db-ids (into #{}
-                                       (comp (filter #(str/starts-with? (str (:msg %)) "Error processing query"))
-                                             (map #(get (:context %) "db-id")))
-                                       (logger/messages))]
-                (is (contains? error-db-ids (str (u/the-id router-db))))
-                (is (not (contains? error-db-ids (str (u/the-id destination-db-1)))))))))))))
+              (let [error-contexts (into #{}
+                                         (comp (filter #(str/starts-with? (str (:msg %)) "Error processing query"))
+                                               (map #(select-keys (:context %) ["db-id" "destination-db-id"])))
+                                         (logger/messages))]
+                (testing "and with the id of the destination database as destination-db-id"
+                  (is (contains? error-contexts {"db-id"             (str (u/the-id router-db))
+                                                 "destination-db-id" (str (u/the-id destination-db-1))})))
+                (is (not-any? #(= (str (u/the-id destination-db-1)) (get % "db-id")) error-contexts))))))))))
 
 (deftest a-previews-query-goes-to-the-persons-destination-database-test
   (testing "a preview's query reads the destination of the person previewed, not the admin's who started it"

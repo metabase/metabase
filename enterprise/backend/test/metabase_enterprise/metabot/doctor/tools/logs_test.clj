@@ -147,7 +147,15 @@
         (is (= 1 (count (event-lines out))))
         (is (str/includes? out "Error processing query: timeout"))
         (is (not (str/includes? out "Cannot sync Database 3")))
-        (is (str/includes? out "Filters: database 3\n"))))))
+        (is (str/includes? out "Filters: database 3\n"))))
+    (testing "the database filter also matches the destination-db-id of a routed query"
+      (let [routed (assoc (event 4 Level/ERROR "metabase.query-processor.middleware.catch-exceptions"
+                                 "Error processing query: no such table")
+                          :context {"db-id" "3", "db-name" "Toucans", "destination-db-id" "7"})
+            events (conj db-events routed)]
+        (is (= ["Error processing query: no such table"]
+               (keep #(re-find #"Error processing query: .*" %) (event-lines (logs-text events {:database_id 7})))))
+        (is (= 2 (count (event-lines (logs-text events {:database_id 3})))))))))
 
 (deftest ^:parallel read-logs-limits-test
   (testing "at most 50 events, the newest ones"
