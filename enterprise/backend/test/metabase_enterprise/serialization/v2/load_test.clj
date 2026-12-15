@@ -1684,6 +1684,82 @@
             (testing "unpublished table has no published settings and no collection"
               (is (nil? (t2/select-one :model/TableUserSettings :table_id (:id @table2d)))))))))))
 
+(deftest required-filter-and-default-segment-round-trip-test
+  (testing "the required filter field, its default and the default segment survive a round trip into a fresh instance"
+    (let [serialized (atom nil)
+          rule       {:type "relative-date" :value -30 :unit "day"}
+          old-time   (t/offset-date-time 2020 1 1 0 0 0 0 (t/zone-offset 0))]
+      (ts/with-dbs [source-db dest-db]
+        (ts/with-db source-db
+          (let [db      (ts/create! :model/Database :name "my-db")
+                table   (ts/create! :model/Table :name "orders" :db_id (:id db))
+                field   (ts/create! :model/Field :name "created_at" :table_id (:id table)
+                                    :base_type :type/DateTime)
+                segment (ts/create! :model/Segment :name "Not deleted" :table_id (:id table)
+                                    :definition (mbql5-segment-definition (:id db) (:id table) (:id field)))
+                rule-columns {:required_filter_field_id (:id field)
+                              :required_filter_default  rule
+                              :required_filter_set_at   old-time}]
+            (t2/update! :model/Table :id (:id table) rule-columns)
+            (ts/create! :model/TableUserSettings
+                        (assoc rule-columns :table_id (:id table) :default_segment_id (:id segment)))
+            (reset! serialized (into [] (serdes.extract/extract {:include-h2? true})))
+            (testing "the field exports as its path, the segment by entity id, and the time of the rule not at all"
+              (let [field-ref ["my-db" nil "orders" "created_at"]
+                    entity    (m/find-first #(= "orders" (:name %)) (by-model @serialized "Table"))
+                    settings  (m/find-first #(= "orders" (last (:table_id %)))
+                                            (by-model @serialized "TableUserSettings"))]
+                (is (=? {:required_filter_field_id field-ref :required_filter_default rule} entity))
+                (is (=? {:required_filter_field_id field-ref :required_filter_default rule
+                         :default_segment_id       (:entity_id segment)}
+                        settings))
+                (is (not-any? #(contains? % :required_filter_set_at) [entity settings]))))))
+        (ts/with-db dest-db
+          (ts/create! :model/Database :name "other-db")
+          (let [before   (t/minus (t/offset-date-time) (t/seconds 1))
+                _        (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+                table    (t2/select-one :model/Table :name "orders")
+                field-id (t2/select-one-pk :model/Field :table_id (:id table) :name "created_at")
+                settings (t2/select-one :model/TableUserSettings :table_id (:id table))
+                expected {:required_filter_field_id field-id
+                          :required_filter_default  rule
+                          :required_filter_set_at   #(t/after? % before)}]
+            (testing "the import resolves the field and the segment, and sets the time of the rule to the import time"
+              (is (=? expected table))
+              (is (=? (assoc expected :default_segment_id (t2/select-one-pk :model/Segment :name "Not deleted"))
+                      settings)))
+            (testing "an import that keeps the field keeps the time of the rule"
+              (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
+              (is (= (:required_filter_set_at table)
+                     (t2/select-one-fn :required_filter_set_at :model/Table :id (:id table))))
+              (is (= (:required_filter_set_at settings)
+                     (t2/select-one-fn :required_filter_set_at :model/TableUserSettings :table_id (:id table)))))
+            (testing "an import of the Table alone sets the time of the rule when it changes the field"
+              (let [other-id (:id (ts/create! :model/Field :name "updated_at" :table_id (:id table)
+                                              :base_type :type/DateTime))
+                    _        (t2/update! :model/Table :id (:id table) {:required_filter_field_id other-id
+                                                                       :required_filter_set_at   old-time})
+                    before   (t/minus (t/offset-date-time) (t/seconds 1))]
+                (serdes.load/load-metabase!
+                 (ts/ingestion-in-memory (remove #(= "TableUserSettings" (-> % :serdes/meta last :model)) @serialized)))
+                (is (=? {:required_filter_field_id field-id :required_filter_set_at #(t/after? % before)}
+                        (t2/select-one :model/Table :id (:id table))))))
+            (testing "an import that clears the field clears the time of the rule"
+              (let [orders? (fn [entity]
+                              (case (-> entity :serdes/meta last :model)
+                                "Table"             (= "orders" (:name entity))
+                                "TableUserSettings" (= "orders" (last (:table_id entity)))
+                                false))
+                    cleared (mapv #(cond-> %
+                                     (orders? %) (assoc :required_filter_field_id nil :required_filter_default nil))
+                                  @serialized)]
+                (serdes.load/load-metabase! (ts/ingestion-in-memory cleared))
+                (is (=? {:required_filter_field_id nil :required_filter_set_at nil}
+                        (t2/select-one :model/Table :id (:id table))))
+                (let [row (t2/select-one :model/TableUserSettings :table_id (:id table))]
+                  (is (some? row))
+                  (is (=? {:required_filter_field_id nil :required_filter_set_at nil} row)))))))))))
+
 (deftest included-timeline-with-missing-collection-fails-import-test
   (testing "a question cannot import before its included timeline's dependencies, even if the timeline exists locally"
     (mt/with-empty-h2-app-db!
