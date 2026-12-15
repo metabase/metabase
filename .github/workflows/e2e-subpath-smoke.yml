@@ -23,6 +23,7 @@ jobs:
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     env:
+      MB_ANON_TRACKING_ENABLED: false
       MB_JETTY_PORT: 4000
       MB_SITE_URL: http://localhost:4100/metabase
       SUBPATH_ORIGIN: http://localhost:4100
