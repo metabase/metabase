@@ -364,6 +364,7 @@
                                                                           (if-let [handler-id (:notification_handler_id
                                                                                                (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
                                                                             (notification-unsubscribe-url-for-non-user handler-id non-user-email)
+                                                                            ;; serves pulse-built notifications; goes at cutover (GDGT-3668)
                                                                             (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email)))
                                                     :filters            (when-not attachment_only
                                                                           (some-> (seq top_level_parameters)
