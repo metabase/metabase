@@ -86,7 +86,7 @@ jobs:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
           PLAYWRIGHT_CORE: ${{ runner.temp }}/playwright/node_modules/playwright-core
         shell: bash
-        run: node e2e/subpath/smoke.js | tee subpath-logs/report.txt
+        run: node e2e/subpath/smoke.ts | tee subpath-logs/report.txt
 
       - name: Upload logs
         if: ${{ !cancelled() }}

@@ -11,9 +11,94 @@
  *   CHROME_PATH        Chrome or Chromium executable
  *   PLAYWRIGHT_CORE    path to the playwright-core package, default "playwright-core"
  */
-const fs = require("fs");
+import fs from "fs";
+import { createRequire } from "module";
 
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
+// The members of playwright-core that the crawl uses. The workflow installs the package outside the
+// repo, so its own types are out of reach here.
+interface Request {
+  url(): string;
+  resourceType(): string;
+}
+
+interface Frame {
+  url(): string;
+}
+
+interface Locator {
+  fill(value: string): Promise<void>;
+  click(): Promise<void>;
+}
+
+interface Page {
+  on(event: "framenavigated", listener: (frame: Frame) => void): void;
+  on(event: "pageerror", listener: (error: Error) => void): void;
+  mainFrame(): Frame;
+  goto(
+    url: string,
+    options?: { waitUntil?: "load"; timeout?: number },
+  ): Promise<unknown>;
+  waitForLoadState(
+    state: "networkidle",
+    options?: { timeout?: number },
+  ): Promise<void>;
+  waitForURL(
+    predicate: (url: URL) => boolean,
+    options?: { timeout?: number },
+  ): Promise<void>;
+  $$eval<Result>(
+    selector: string,
+    pageFunction: (elements: Element[]) => Result,
+  ): Promise<Result>;
+  getByLabel(text: RegExp): Locator;
+  getByRole(role: "button", options?: { name?: RegExp }): Locator;
+}
+
+interface BrowserContext {
+  on(event: "request", listener: (request: Request) => void): void;
+  newPage(): Promise<Page>;
+}
+
+interface Browser {
+  newContext(options?: {
+    viewport?: { width: number; height: number };
+  }): Promise<BrowserContext>;
+  close(): Promise<void>;
+}
+
+interface PlaywrightCore {
+  chromium: {
+    launch(options?: {
+      executablePath?: string;
+      args?: string[];
+    }): Promise<Browser>;
+  };
+}
+
+type Ids = Record<
+  "database" | "table" | "card" | "model" | "dashboard" | "collection",
+  number
+>;
+
+type RouteRef = { current: string };
+
+type Leak = { route: string; kind: string; problem: Problem; url: string };
+
+type Findings = {
+  routes: string[];
+  leaks: Leak[];
+  pageErrors: { route: string; message: string }[];
+};
+
+/** A line of the proxy's JSON access log. */
+type ProxyLogEntry = {
+  request: { method: string; uri: string };
+  resp_headers?: Record<string, string[]>;
+};
+
+const { chromium }: PlaywrightCore = createRequire(import.meta.url)(
+  process.env.PLAYWRIGHT_CORE || "playwright-core",
+);
 
 const ORIGIN = process.env.SUBPATH_ORIGIN || "http://localhost:4100";
 const PREFIX = (process.env.SUBPATH_PREFIX || "/metabase").replace(/\/$/, "");
@@ -21,7 +106,7 @@ const BASE = ORIGIN + PREFIX;
 const EMAIL = "subpath-smoke@example.com";
 const PASSWORD = "Subpath-smoke-1!";
 
-const AUTHENTICATED_ROUTES = (ids) => [
+const AUTHENTICATED_ROUTES = (ids: Ids) => [
   "/",
   "/collection/root",
   `/collection/${ids.collection}`,
@@ -64,11 +149,13 @@ const ANONYMOUS_ROUTES = [
 const OUTSIDE = "left the subpath";
 const PREFIX_TWICE = "prefix twice";
 
-const isUnder = (pathname, prefix) =>
+type Problem = typeof OUTSIDE | typeof PREFIX_TWICE;
+
+const isUnder = (pathname: string, prefix: string) =>
   pathname === prefix || pathname.startsWith(prefix + "/");
 
 /** What is wrong with a URL: OUTSIDE, PREFIX_TWICE, or null when it is fine. */
-function subpathProblem(url) {
+function subpathProblem(url: string): Problem | null {
   let parsed;
   try {
     parsed = new URL(url, BASE + "/");
@@ -85,7 +172,11 @@ function subpathProblem(url) {
   return isUnder(parsed.pathname, PREFIX + PREFIX) ? PREFIX_TWICE : null;
 }
 
-async function api(method, path, { body, session } = {}) {
+async function api<Result>(
+  method: string,
+  path: string,
+  { body, session }: { body?: unknown; session?: string } = {},
+): Promise<Result> {
   const response = await fetch(BASE + path, {
     method,
     headers: {
@@ -98,11 +189,15 @@ async function api(method, path, { body, session } = {}) {
   if (!response.ok) {
     throw new Error(`${method} ${path} -> ${response.status}: ${text}`);
   }
-  return text ? JSON.parse(text) : null;
+  // The caller names the shape of the response.
+  return (text ? JSON.parse(text) : null) as Result;
 }
 
-async function setUpInstance() {
-  const properties = await api("GET", "/api/session/properties");
+async function setUpInstance(): Promise<string> {
+  const properties = await api<Record<string, unknown>>(
+    "GET",
+    "/api/session/properties",
+  );
   if (!properties["has-user-setup"]) {
     await api("POST", "/api/setup", {
       body: {
@@ -118,42 +213,56 @@ async function setUpInstance() {
       },
     });
   }
-  const { id: session } = await api("POST", "/api/session", {
+  const { id: session } = await api<{ id: string }>("POST", "/api/session", {
     body: { username: EMAIL, password: PASSWORD },
   });
   return session;
 }
 
-async function findIds(session) {
-  const get = (path) => api("GET", path, { session });
+async function findIds(session: string): Promise<Ids> {
+  const get = <Result>(path: string) => api<Result>("GET", path, { session });
   const [cards, dashboards, collections, databases] = await Promise.all([
-    get("/api/card?f=all"),
-    get("/api/dashboard/"),
-    get("/api/collection"),
-    get("/api/database"),
+    get<{ id: number; type: string }[]>("/api/card?f=all"),
+    get<{ id: number }[]>("/api/dashboard/"),
+    get<{ id: number | string }[]>("/api/collection"),
+    get<{ data: { id: number }[] }>("/api/database"),
   ]);
   const database = databases.data[0];
   const metadata =
-    database && (await get(`/api/database/${database.id}/metadata`));
-  const ids = {
+    database &&
+    (await get<{ tables: { id: number }[] }>(
+      `/api/database/${database.id}/metadata`,
+    ));
+  const ids: Partial<Ids> = {
     database: database?.id,
     table: metadata?.tables[0]?.id,
     card: cards.find((card) => card.type === "question")?.id,
     model: cards.find((card) => card.type === "model")?.id,
     dashboard: dashboards[0]?.id,
-    collection: collections.find((c) => typeof c.id === "number")?.id,
+    collection: collections.find(
+      (c): c is { id: number } => typeof c.id === "number",
+    )?.id,
   };
-  const missing = Object.keys(ids).filter((key) => ids[key] == null);
+  // Object.keys types the keys as string.
+  const missing = (Object.keys(ids) as (keyof Ids)[]).filter(
+    (key) => ids[key] == null,
+  );
   if (missing.length > 0) {
     throw new Error(
       `The instance has no ${missing.join(", ")}: the crawl needs one of each.`,
     );
   }
-  return ids;
+  // Nothing is missing, so every id is set.
+  return ids as Ids;
 }
 
 /** Records every request, main-frame navigation and page error of a browser context. */
-function watch(context, page, findings, routeRef) {
+function watch(
+  context: BrowserContext,
+  page: Page,
+  findings: Findings,
+  routeRef: RouteRef,
+) {
   context.on("request", (request) => {
     const problem = subpathProblem(request.url());
     if (problem) {
@@ -184,7 +293,12 @@ function watch(context, page, findings, routeRef) {
   });
 }
 
-async function visit(page, route, findings, routeRef) {
+async function visit(
+  page: Page,
+  route: string,
+  findings: Findings,
+  routeRef: RouteRef,
+) {
   routeRef.current = route;
   findings.routes.push(route);
   await page.goto(BASE + route, { waitUntil: "load", timeout: 60000 });
@@ -205,7 +319,7 @@ async function visit(page, route, findings, routeRef) {
   }
 }
 
-function readProxyLeaks() {
+function readProxyLeaks(): Leak[] {
   const log = process.env.SUBPATH_PROXY_LOG;
   if (!log || !fs.existsSync(log)) {
     return [];
@@ -214,7 +328,7 @@ function readProxyLeaks() {
     .readFileSync(log, "utf8")
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line))
+    .map((line): ProxyLogEntry => JSON.parse(line))
     .map((entry) => ({
       route: "(proxy log)",
       kind: `proxy:${entry.request.method}`,
@@ -225,15 +339,15 @@ function readProxyLeaks() {
           : null,
       url: entry.request.uri,
     }))
-    .filter((leak) => leak.problem);
+    .filter((leak): leak is Leak => leak.problem !== null);
 }
 
 /**
  * One leak per URL that was requested and one per URL that was linked. The browser and the proxy
  * log both record a request, the browser with the origin and the log without.
  */
-function dedupe(leaks) {
-  const seen = new Set();
+function dedupe(leaks: Leak[]): Leak[] {
+  const seen = new Set<string>();
   return leaks.filter((leak) => {
     const { pathname, search } = new URL(leak.url, BASE + "/");
     const key = `${leak.kind === "link"} ${pathname}${search}`;
@@ -248,8 +362,8 @@ function dedupe(leaks) {
 async function main() {
   const session = await setUpInstance();
   const ids = await findIds(session);
-  const findings = { routes: [], leaks: [], pageErrors: [] };
-  const routeRef = { current: "(login)" };
+  const findings: Findings = { routes: [], leaks: [], pageErrors: [] };
+  const routeRef: RouteRef = { current: "(login)" };
 
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH,

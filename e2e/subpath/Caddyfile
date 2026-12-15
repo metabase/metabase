@@ -1,6 +1,6 @@
 # Serves Metabase under /metabase/ the way customers do: the proxy strips the prefix and Metabase
 # serves at the root. Any request outside the prefix is a root-relative URL that escaped it; the
-# catch-all answers 404 with X-Subpath-Leak, and the access log records it for smoke.js.
+# catch-all answers 404 with X-Subpath-Leak, and the access log records it for smoke.ts.
 {
 	auto_https off
 	admin off
