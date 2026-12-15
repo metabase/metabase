@@ -78,8 +78,8 @@ export const commitDraft = (editor: Editor, draft: DraftPos) => {
 type RemoveDraftMode = "rollback" | "commit";
 
 /**
- * Removes the draft. A pill being edited takes the draft's filter on "commit"
- * when it's valid, and goes back to how it was otherwise.
+ * Removes the draft. On "commit", a valid draft becomes its pill. Otherwise a
+ * pill being edited goes back to how it was, and a new filter goes away.
  */
 export const removeDraft = (
   editor: Editor,
@@ -88,22 +88,22 @@ export const removeDraft = (
   mode: RemoveDraftMode,
 ) => {
   const range = getDraftRange(draft);
+  const { schema } = transaction.doc.type;
+  const draftPill = mode === "commit" ? getDraftPill(editor, draft) : null;
+  if (draftPill) {
+    const node = schema.nodeFromJSON(pillContent(draftPill.token));
+    insertAtTree(transaction, range, node, draftPill.targetTree);
+    return transaction;
+  }
   const editedPill = getEditedPill(draft.node);
   if (!editedPill || isEmptyDraft(draft.node)) {
     return transaction.delete(range.from, range.to);
   }
-  const { schema } = transaction.doc.type;
-  const draftPill = mode === "commit" ? getDraftPill(editor, draft) : null;
-  if (!draftPill) {
-    return transaction.replaceWith(
-      range.from,
-      range.to,
-      schema.nodeFromJSON(pillContent(editedPill)),
-    );
-  }
-  const node = schema.nodeFromJSON(pillContent(draftPill.token));
-  insertAtTree(transaction, range, node, draftPill.targetTree);
-  return transaction;
+  return transaction.replaceWith(
+    range.from,
+    range.to,
+    schema.nodeFromJSON(pillContent(editedPill)),
+  );
 };
 
 /** Removes the draft at the caret, as `removeDraft` does */

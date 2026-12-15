@@ -171,6 +171,16 @@ describe("draft actions", () => {
     });
   });
 
+  it("commits a new filter when the caret leaves it", () => {
+    const { editor } = setup(SUBTOTAL, GREATER);
+    type(editor, "10");
+    editor.commands.setTextSelection(0);
+    expect(findDraft(editor)).toBeNull();
+    expect(getTokensByTree(editor)).toEqual([
+      [mockPill(mockFilter("subtotal", ">", "10"))],
+    ]);
+  });
+
   describe("commitDraft", () => {
     it("does not commit a range with an empty end", () => {
       const { editor } = setup(SUBTOTAL, BETWEEN);

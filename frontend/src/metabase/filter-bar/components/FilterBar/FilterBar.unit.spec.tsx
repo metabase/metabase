@@ -485,6 +485,22 @@ describe("FilterBar", () => {
       ]);
     });
 
+    it("commits a new filter when the bar loses the focus", async () => {
+      const { onChange } = await setup();
+      await focusBar();
+      await typeText("subtotal");
+      await userEvent.keyboard("{Enter}");
+      await typeText("greater than");
+      await userEvent.keyboard("{Enter}");
+      await typeText("10");
+
+      await blur();
+
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter("subtotal", ">", "10")),
+      ]);
+    });
+
     it("does not call onChange for an invalid document", async () => {
       const { onChange } = await setup({
         value: [leaf(mockSegment("Active users"))],
