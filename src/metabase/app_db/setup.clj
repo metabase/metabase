@@ -38,7 +38,9 @@
    [toucan2.util :as t2.util])
   (:import
    (com.mchange.v2.c3p0 PoolBackedDataSource WrapperConnectionPoolDataSource)
-   (liquibase.exception LockException)))
+   (java.sql Connection Statement)
+   (liquibase.exception LockException)
+   (org.h2.jdbc JdbcConnection)))
 
 (set! *warn-on-reflection* true)
 
@@ -394,12 +396,27 @@
          :label-fn     u/lower-case-en})
 
 (methodical/defmethod t2.pipeline/transduce-execute-with-connection :around [java.sql.Connection :default :default]
-  "On servers that reject the JDBC timeout, use MySQL's session limits for SELECT execution and lock waits."
-  [rf conn query-type model compiled-query]
+  "Keep query timeouts local to this query even on drivers that implement them as connection state."
+  [rf ^Connection conn query-type model compiled-query]
   (let [timeout (:timeout t2.jdbc.options/*options*)]
-    (if (and (pos-int? timeout) (u.connection/server-rejects-query-timeout? conn))
+    (cond
+      (not (pos-int? timeout))
+      (next-method rf conn query-type model compiled-query)
+
+      (.isWrapperFor conn JdbcConnection)
+      (with-open [^Statement statement (.createStatement conn)]
+        ;; H2's Statement.setQueryTimeout changes the connection, including its next checkout from a pool.
+        (let [previous (.getQueryTimeout statement)]
+          (try
+            (next-method rf conn query-type model compiled-query)
+            (finally
+              (.setQueryTimeout statement previous)))))
+
+      (u.connection/server-rejects-query-timeout? conn)
       (binding [t2.jdbc.options/*options* (assoc t2.jdbc.options/*options* :timeout nil)]
         (mdb.db/do-with-mysql-session-timeouts conn timeout #(next-method rf conn query-type model compiled-query)))
+
+      :else
       (next-method rf conn query-type model compiled-query))))
 
 (methodical/defmethod t2.pipeline/build :around :default
