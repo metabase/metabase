@@ -4,7 +4,6 @@ import path from "node:path";
 import { type Plugin, loadEnv } from "vite";
 
 import { dropInstanceOrigin } from "../config/dev-instance-relay";
-import { toInstanceQuery } from "../config/instance-query";
 import { readManifest } from "../config/read-manifest";
 import { validateDataAppManifest } from "../config/validate-manifest";
 import { DATA_APP_REBUILT_EVENT } from "../constants/bundle";
@@ -17,6 +16,7 @@ import {
 
 import { createAppBundle } from "./app-bundle";
 import { DiagnosticsStore } from "./diagnostics-store";
+import { toInstanceQuery } from "./instance-query";
 import { getAppBundleMiddleware } from "./middlewares/app-bundle-middleware";
 import { getDiagnosticsEndpointMiddleware } from "./middlewares/diagnostics-endpoint-middleware";
 import { getIndexHtmlMiddleware } from "./middlewares/index-html-middleware";
