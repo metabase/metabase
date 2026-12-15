@@ -433,3 +433,70 @@
       (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"names a column the analysis doesn't have"
                             (analysis/->mbql (drill [{:column (column/column-unique-key (result-cols "retained"))
                                                       :value  3}])))))))
+
+(deftest ^:parallel date-range-test
+  (let [created-at (meta/field-metadata :orders :created-at)
+        date-range (lib/time-interval created-at -30 :day)
+        in-range   [:time-interval {} [:field {} (meta/id :orders :created-at)] -30 :day]]
+    (testing "Habit reads only the events in the date range"
+      (is (=? {:filters [in-range]}
+              (first (:stages (analysis/->mbql (assoc (make-analysis) :date-range date-range)))))))
+    (testing "Cohorts reads its periods, starts and returns from the events in the date range"
+      (let [query            (analysis/->mbql (assoc (make-cohorts-analysis) :date-range date-range))
+            [periods actors] (:stages query)]
+        (is (mr/validate ::lib.schema/query query))
+        (is (=? {:filters [in-range]} periods))
+        (is (=? [{:alias "starts", :stages [{:filters [in-range [:not-null {} some?]]}]}
+                 {:alias "returns", :stages [{:filters [in-range]}]}]
+                (:joins actors)))))
+    (testing "the date range comes after the base query's own filters"
+      (let [is-widget (lib/= (meta/field-metadata :orders :product-id) 1)
+            analysis  (-> (make-analysis)
+                          (update :base-query lib/filter is-widget)
+                          (assoc :date-range date-range))]
+        (is (=? {:filters [[:= {} some? 1] in-range]}
+                (first (:stages (analysis/->mbql analysis)))))))
+    (testing "an analysis with no date range reads every event"
+      (is (=? {:filters absent}
+              (first (:stages (analysis/->mbql (make-analysis)))))))))
+
+(deftest ^:parallel date-range-bounds-test
+  (let [query      (orders-query)
+        created-at (meta/field-metadata :orders :created-at)
+        relative   (fn [value unit & [offset-value offset-unit options]]
+                     (lib/relative-date-filter-clause created-at value unit offset-value offset-unit options))
+        bounds     (fn [date-range] (analysis/date-range-bounds query date-range))]
+    (testing "a relative range runs from its first unit to its last"
+      (testing "in the past, up to the unit before the current one"
+        (is (=? {:start [:relative-datetime {} -30 :day], :end [:relative-datetime {} -1 :day], :unit :day}
+                (bounds (relative -30 :day)))))
+      (testing "or up to the current one"
+        (is (=? {:start [:relative-datetime {} -30 :day], :end [:relative-datetime {} 0 :day], :unit :day}
+                (bounds (relative -30 :day nil nil {:include-current true})))))
+      (testing "in the future"
+        (is (=? {:start [:relative-datetime {} 1 :week], :end [:relative-datetime {} 2 :week], :unit :week}
+                (bounds (relative 2 :week))))
+        (is (=? {:start [:relative-datetime {} 0 :week], :end [:relative-datetime {} 2 :week], :unit :week}
+                (bounds (relative 2 :week nil nil {:include-current true})))))
+      (testing "the current unit alone"
+        (is (=? {:start [:relative-datetime {} 0 :month], :end [:relative-datetime {} 0 :month], :unit :month}
+                (bounds (relative 0 :month)))))
+      (testing "moved by an offset"
+        (is (=? {:start [:+ {} [:relative-datetime {} -3 :month] [:interval {} -1 :year]]
+                 :end   [:+ {} [:relative-datetime {} -1 :month] [:interval {} -1 :year]]
+                 :unit  :month}
+                (bounds (relative -3 :month -1 :year))))))
+    (testing "a range between two dates runs from the first day to the last"
+      (is (= {:start "2024-01-01", :end "2024-03-31", :unit :day}
+             (bounds (lib/between created-at "2024-01-01" "2024-03-31"))))
+      (testing "and one day is a range of that day"
+        (is (= {:start "2024-01-01", :end "2024-01-01", :unit :day}
+               (bounds (lib/= created-at "2024-01-01")))))
+      (testing "by the minute when it has times"
+        (is (= {:start "2024-01-01T10:00:00", :end "2024-01-02T12:30:00", :unit :minute}
+               (bounds (lib/between created-at "2024-01-01T10:00:00" "2024-01-02T12:30:00"))))))
+    (testing "a range has no bounds when it is open on a side, or isn't one span, or isn't about dates"
+      (is (nil? (bounds (lib/> created-at "2024-01-01"))))
+      (is (nil? (bounds (lib/< created-at "2024-01-01"))))
+      (is (nil? (bounds (lib/exclude-date-filter-clause :!= created-at :day-of-week [6 7]))))
+      (is (nil? (bounds (lib/> (meta/field-metadata :orders :total) 100)))))))

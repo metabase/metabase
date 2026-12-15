@@ -19,8 +19,6 @@ type AnalysisStateOptions<K extends ProductAnalyticsKind> = {
   baseQuery: Lib.Query;
 };
 
-const STAGE_INDEX = -1;
-
 function getRoleColumn(
   query: Lib.Query,
   roleKey: EditableRoleKey,
@@ -39,7 +37,7 @@ function getRoleColumn(
 
 // A stopgap until the planner can parse date strings in cljc: the server
 // builds the same filter when it compiles a saved analysis
-// (`filter-to-date-range` in `metabase.queries-rest.api.card`), so keep the
+// (`date-range-filter` in `metabase.queries-rest.api.card`), so keep the
 // two in sync.
 function getDateRangeFilter(
   column: Lib.ColumnMetadata,
@@ -53,9 +51,9 @@ function getDateRangeFilter(
 }
 
 /**
- * What the planner builds the analysis's query from: the base query, filtered
- * to the date range. Throws when the query lacks a role column, or the date
- * range isn't one the date picker can produce.
+ * What the planner builds the analysis's query from. Throws when the query
+ * lacks a role column, or the date range isn't one the date picker can
+ * produce.
  */
 export function getAnalysisState<K extends ProductAnalyticsKind>({
   kind,
@@ -73,11 +71,8 @@ export function getAnalysisState<K extends ProductAnalyticsKind>({
     settings["columns.person"],
   );
   return getAnalysisConfig(kind).getPlannerState(settings, {
-    base_query: Lib.filter(
-      baseQuery,
-      STAGE_INDEX,
-      getDateRangeFilter(timestampColumn, settings.date_range),
-    ),
+    base_query: baseQuery,
+    date_range: getDateRangeFilter(timestampColumn, settings.date_range),
     "columns.person": Lib.columnUniqueKey(personColumn),
     "columns.timestamp": Lib.columnUniqueKey(timestampColumn),
     granularity: settings.granularity,

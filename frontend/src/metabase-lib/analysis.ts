@@ -10,6 +10,7 @@ import type {
 import type {
   BreakoutClause,
   ColumnUniqueKey,
+  ExpressionClause,
   FilterClause,
   Query,
 } from "./query/types";
@@ -18,8 +19,13 @@ export type CommonAnalysisState = Pick<
   CommonProductAnalysis,
   "columns.person" | "columns.timestamp" | "granularity"
 > & {
-  /** A query on the event table, with the analysis's filters and date range. */
+  /** A query on the event table, with the analysis's filters. */
   base_query: Query;
+  /**
+   * A condition on the timestamp column. The planner adds it to the base
+   * query, and reads the range's bounds from it.
+   */
+  date_range: ExpressionClause;
   drill: AnalysisDrill | null;
 };
 
@@ -43,7 +49,7 @@ export type AnalysisStateByKind = {
 /**
  * What the product analytics planner builds an analysis's query from: a saved
  * analysis, with its base query and events as `Lib` values, and an optional
- * drill, which isn't saved. The date range is a filter in the base query.
+ * drill, which isn't saved. The date range is a condition, not a string.
  * Every kind only counts people, so the planner doesn't read `counting` yet.
  * The display settings change the chart, not the query.
  */
