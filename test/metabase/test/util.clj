@@ -45,7 +45,7 @@
    [metabase.test.initialize :as initialize]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.test.util.log]
-   [metabase.timeline.models.timeline-event :as timeline-event]
+   [metabase.timeline.schema :as timeline.schema]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
@@ -391,14 +391,14 @@
       {:entity_id (u/generate-nano-id)
        :name "Timeline of bird squawks"
        :default false
-       :icon timeline-event/default-icon
+       :icon timeline.schema/default-icon
        :creator_id (rasta-id)}))
 
    :model/TimelineEvent
    (fn [_]
      (default-timestamped
       {:name "default timeline event"
-       :icon timeline-event/default-icon
+       :icon timeline.schema/default-icon
        :timestamp (t/zoned-date-time)
        :timezone "US/Pacific"
        :time_matters true

@@ -131,6 +131,20 @@
                            (contains? i->allowed i) (assoc k (i->allowed i)))))
           answered)))
 
+(methodical/defmethod t2/batched-hydrate [:model/ActionTest :can_run]
+  "Add whether the current user passes the checks of a run of each action test that the saved-test models share, and
+  its action is a query action."
+  [model k action-tests]
+  (let [answered   (vec (next-method model k action-tests))
+        id->action (u/index-by :id (data-testing.db/actions-by-ids
+                                    (into [] (comp (filter k) (map :action_id) (distinct)) answered)))]
+    (into []
+          (map (fn [action-test]
+                 (cond-> action-test
+                   (get action-test k)
+                   (assoc k (= :query (some-> (id->action (:action_id action-test)) :type keyword))))))
+          answered)))
+
 (defmethod mi/can-create? :model/ActionTest
   [_model instance]
   (boolean (some-> (:action_id instance) can-save-test?)))

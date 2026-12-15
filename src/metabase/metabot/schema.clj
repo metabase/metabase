@@ -299,31 +299,37 @@
    [:cache_creation_tokens [:maybe :int]]
    [:cache_read_tokens     [:maybe :int]]])
 
+(mr/def ::metabot.row
+  "Every column of a Metabot, with its default if it has one. The schemas of a Metabot select theirs from it and say
+  which they require."
+  [:map {:closed true}
+   [:id                   ms/PositiveInt]
+   [:name                 :string]
+   [:description          [:maybe :string]]
+   [:entity_id            ms/NanoIdString]
+   [:created_at           [:maybe ms/TemporalInstant]]
+   [:updated_at           [:maybe ms/TemporalInstant]]
+   [:use_verified_content [:maybe {:default false} :boolean]]
+   [:collection_id        [:maybe ::lib.schema.id/collection]]])
+
 (mr/def ::metabot
   "A Metabot as selected from the app DB: every column of `:metabot`."
-  ::metabot.update)
+  [:require-only ::metabot.row [:id]])
 
 (mr/def ::metabot.update
   "What an update of a Metabot takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id                   ms/PositiveInt]
-   [:name                 {:optional true} [:maybe :string]]
-   [:description          {:optional true} [:maybe :string]]
-   [:entity_id            {:optional true} [:maybe ms/NanoIdString]]
-   [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:use_verified_content {:optional true} [:maybe :boolean]]
-   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+  [:partial
+   [:select-keys ::metabot.row
+    [:id :name :description :entity_id :created_at :updated_at :use_verified_content :collection_id]]
+   [:id]])
 
 (mr/def ::metabot.create
   "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
   only verified content."
-  [:map {:closed true}
-   [:name                 :string]
-   [:description          {:optional true} [:maybe :string]]
-   [:entity_id            {:optional true} [:maybe ms/NanoIdString]]
-   [:use_verified_content {:optional true} [:maybe :boolean]]
-   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+  [:partial
+   [:select-keys ::metabot.row
+    [:name :description :entity_id :use_verified_content :collection_id]]
+   [:name]])
 
 (mr/def ::metabot-conversation
   "A MetabotConversation as selected from the app DB: every column of `:metabot_conversation`."
@@ -491,32 +497,39 @@
    [:map {:closed true}
     [:id ms/PositiveInt]]])
 
+(mr/def ::metabot-prompt.row
+  "Every column of a MetabotPrompt, with its default if it has one. The schemas of a MetabotPrompt select theirs
+  from it and say which they require."
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:model      ::lib.schema.common/keyword]
+   [:card_id    ::lib.schema.id/card]
+   [:entity_id  [:maybe ms/NanoIdString]]
+   [:prompt     :string]
+   [:created_at [:maybe ms/TemporalInstant]]
+   [:updated_at [:maybe ms/TemporalInstant]]
+   [:metabot_id [:maybe ms/PositiveInt]]])
+
 (mr/def ::metabot-prompt
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."
-  ::metabot-prompt.update)
+  [:require-only ::metabot-prompt.row [:id]])
 
 (mr/def ::metabot-prompt.update
   "What an update of a MetabotPrompt takes: its `:id` and the columns to set, each optional.
   The write function sets `:model` and ignores one given here."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:card_id    {:optional true} ::lib.schema.id/card]
-   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]
-   [:prompt     {:optional true} [:maybe :string]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:metabot_id {:optional true} [:maybe ms/PositiveInt]]])
+  [:partial
+   [:select-keys ::metabot-prompt.row
+    [:id :model :card_id :entity_id :prompt :created_at :updated_at :metabot_id]]
+   [:id]
+   [:card_id]])
 
 (mr/def ::metabot-prompt.create
   "What creating a MetabotPrompt takes: its Metabot, its Card and its text, and for an import its entity id and model. Its
   model follows the type of its Card."
-  [:map {:closed true}
-   [:metabot_id ms/PositiveInt]
-   [:card_id    ::lib.schema.id/card]
-   [:prompt     :string]
-   [:model      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:entity_id  {:optional true} [:maybe ms/NanoIdString]]])
+  [:partial
+   [:select-keys ::metabot-prompt.row
+    [:metabot_id :card_id :prompt :model :entity_id]]
+   [:metabot_id :card_id :prompt]])
 
 (mr/def ::metabot-source-feedback
   "A MetabotSourceFeedback as selected from the app DB: every column of `:metabot_source_feedback`."
@@ -647,7 +660,9 @@
   "A Metabot as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::metabot [:name :description :entity_id :use_verified_content :collection_id]]
+    [:require-only
+     [:select-keys ::metabot.row [:name :description :entity_id :use_verified_content :collection_id]]
+     [:entity_id :name :use_verified_content]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:prompts {:optional true} [:maybe [:sequential [:ref ::external-metabot-prompt]]]]]]])
@@ -656,6 +671,8 @@
   "A MetabotPrompt as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::metabot-prompt [:entity_id :prompt :model :card_id]]
+    [:require-only
+     [:select-keys ::metabot-prompt.row [:entity_id :prompt :model :card_id]]
+     [:card_id :prompt :model]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])

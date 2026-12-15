@@ -35,7 +35,7 @@ export function SyncTypeRadioGroup({
     hasSyncedContent,
   });
   const { url: docsUrl, showMetabaseLinks } = useDocsUrl(
-    "data-modeling/semantic-layer/remote-sync",
+    "data-modeling/semantic-layer/git-integration",
   );
 
   return (

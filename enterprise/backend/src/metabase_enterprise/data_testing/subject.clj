@@ -2,12 +2,15 @@
   "What a test run needs from the entity it tests, its subject: [[subject-plan]], one method per subject type."
   (:require
    [clojure.string :as str]
+   [malli.util :as mut]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.workspaces.core :as ws]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
+   [metabase.database-routing.core :as database-routing]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -35,9 +38,8 @@
 (mr/def ::card
   "A saved Card a test can run, with its MBQL 5 query."
   [:merge
-   ::queries.schema/card
+   (mut/dissoc ::queries.schema/card :dataset_query)
    [:map {:closed true}
-    [:id            ::lib.schema.id/card]
     [:name          :string]
     [:dataset_query ::lib.schema/query]]])
 
@@ -48,7 +50,7 @@
 (mr/def ::segment
   "A saved Segment a test can run, with its MBQL 5 definition."
   [:merge
-   ::segments.schema/segment
+   (mut/dissoc ::segments.schema/segment :definition)
    [:map {:closed true}
     [:name       :string]
     [:definition ::lib.schema/query]]])
@@ -56,7 +58,7 @@
 (mr/def ::measure
   "A saved Measure a test can run, with its MBQL 5 definition."
   [:merge
-   ::measures.schema/measure
+   (mut/dissoc ::measures.schema/measure :definition)
    [:map {:closed true}
     [:name       :string]
     [:definition ::lib.schema/query]]])
@@ -109,6 +111,17 @@
   (fn [subject-type _subject _definition]
     subject-type))
 
+(defmulti check-database
+  "Throws the typed refusal that every test of a `subject-type` gets on the Database with `db-id` for how the Database
+  is configured, beyond the refusals of [[testable-database]]; nil when it has none. Reads only the app DB."
+  {:arglists '([subject-type db-id])}
+  (fn [subject-type _db-id]
+    subject-type))
+
+(defmethod check-database :default
+  [_subject-type _db-id]
+  nil)
+
 (mu/defn ensure-no-parameters :- :nil
   "Throw `::data-testing.errors/parameters-not-taken`, naming `subject-type` and the parameters, when `definition`
   sets a parameter value."
@@ -136,6 +149,11 @@
                                      :measure (tru "The measure is archived. Restore it to test it.")
                                      (tru "The subject of this test is archived. Restore it to test it."))
                                    {}))))
+
+(mu/defn workspace-database? :- :boolean
+  "Whether the Database with `db-id` has a workspace schema, which keeps its writes away from its real tables."
+  [db-id :- ::lib.schema.id/database]
+  (some? (ws/db-workspace-namespace db-id)))
 
 (mu/defn check-not-impersonated :- :nil
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
@@ -200,7 +218,8 @@
 
 (mu/defn testable-database :- ::lib.schema.metadata/database
   "The Database with `database-id`, if its driver can run a test. 404 when there is no such Database. Throws
-  `::data-testing.errors/unsupported-driver` when its driver cannot."
+  `::data-testing.errors/unsupported-driver` when its driver cannot, and `::data-testing.errors/routing-database` when
+  it is a router or a destination of database routing."
   [database-id :- [:maybe ::lib.schema.id/database]]
   (api/check-404 (some-> database-id data-testing.db/database-exists?))
   (let [database (driver.u/lib-database database-id)
@@ -210,4 +229,9 @@
               ::data-testing.errors/unsupported-driver
               (tru "This database ({0}) does not support tests." (name driver))
               {:driver driver})))
+    (when (database-routing/db-routing-enabled? database)
+      (throw (data-testing.errors/ex
+              ::data-testing.errors/routing-database
+              (tru "Data tests are not available on databases that use database routing.")
+              {})))
     database))

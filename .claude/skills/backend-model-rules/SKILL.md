@@ -245,15 +245,61 @@ the Document's function calls `create-cards!` / `update-cards!`.
 
 ## Schemas
 
-`<module>/schema.clj` holds, per model, only these and schemas shared between files (see `metabase.segments.schema`):
+`<module>/schema.clj` holds, per model, only these, in this order, and schemas shared between files (see
+`metabase.segments.schema`):
 
 | Schema | Holds |
 |---|---|
-| `::segment` | the row: primary key required, other columns and hydrated keys optional; what `db.clj` reads return |
-| `::segment.create` | one row of what `create-segments!` takes, built from `(mut/dissoc ::segment.update :id)` |
-| `::segment.update` | one row of what `update-segments!` takes: required `:id`, every column optional |
+| `::segment.row` | every column, with its value schema and its `:default`; no `:optional`, no hydrated key |
+| `::segment` | what `db.clj` reads return: the id and the columns `mi/can-read?` and `mi/can-write?` use required, every other column and the hydrated keys optional |
+| `::segment.update` | one row of what `update-segments!` takes: required `:id`, every other column it may change optional |
 | `::segment.revision` | a snapshot as a Revision stores it; a parent's nests its children's (`::dashboard.revision`) |
+| `::segment.create` | one row of what `create-segments!` takes: the columns a caller may give, those it must give required |
+| `::external-segment` | the entity as SerDes writes it, with portable references in place of ids |
 
+A column is defined once, in `.row`. Every other schema selects its columns from `.row` and says which are required:
+
+```clojure
+(mr/def ::segment.row
+  [:map {:closed true}
+   [:id         ::lib.schema.id/segment]
+   [:table_id   [:maybe ::lib.schema.id/table]]
+   [:name       ::segment.name]
+   [:archived   [:boolean {:default false}]]
+   [:definition ::segment.definition]])
+
+(mr/def ::segment
+  [:merge
+   [:require-only ::segment.row [:id :table_id]]
+   [:map {:closed true}
+    [:table {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])
+
+(mr/def ::segment.update
+  [:partial [:select-keys ::segment.row [:id :name :archived :definition]] [:id]])
+
+(mr/def ::segment.create
+  [:partial [:select-keys ::segment.row [:name :archived :definition]] [:name :definition]])
+
+(mr/def ::external-segment
+  [:schema {:registry lib-be.schema/external-registry}
+   [:merge
+    [:require-only [:select-keys ::segment.row [:name :archived :definition :table_id]] [:name :definition]]
+    [:map {:closed true}
+     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+```
+
+- `[:require-only schema ks]` requires `ks` and makes the other keys optional, keeping value schemas and defaults.
+  `[:partial schema required non-nil]` is for writes: it drops the defaults, and a key that is not required may be
+  nil unless it is in the optional `non-nil` list. Both take maps, not a `:multi`.
+- List the keys of `.create` and `.update` in full. A new column reaches a write only when someone adds it there.
+- Write each schema out in full, so that its definition shows every key it holds.
+- When columns depend on a type (a Channel's `:details`, an Action's kind), `.row` and the main schema stay flat. The
+  schemas that check input merge an explicit `:multi` on the type, with one closed map per type
+  (`::channel.details-by-type`, `::actions.schema/action.create-request`).
+- Do not give a query column again in a map merged over a schema that has it: merging two MBQL query schemas can
+  overflow the stack. `mut/dissoc` the column first.
+- A `db.clj` read that selects some columns selects the required ones too. Code that works on rows without them takes
+  a schema of its own, above its function; do not loosen the main schema for it. Tests pass the required keys as well.
 - A write-function variant with non-column keys, or a `db.clj` function whose input fits neither, has its schema
   right above it in its own file. A request schema sits above its endpoint in the API file.
 - An endpoint uses `.create` / `.update` when they fit. The API may be stricter than other entry points: Card's
@@ -366,7 +412,8 @@ What the shared keys mean, wherever they appear:
   revisions, `:track`, `:track-redacted` or `:skip` of the audit log, `:copy`, `:skip` or `:transform` of SerDes;
   `spec-columns-test` in `metabase.change-log.events-test`, `metabase.revisions.spec-test` and
   `metabase.audit-app.spec-test`, and `specs-declare-exactly-table-columns-test` in `metabase.serialization.spec-test`
-  fail until you do. Add it to the model's schemas too: `::model`, `.create`, `.update`, and `.revision` if tracked.
+  fail until you do. Define it in the model's `.row` schema with its default, then list
+  it in those of `.create`, `.update`, `.revision` and the external schema that take it.
 - **A new child of an entity** (a dashcard, a pulse card, a suite member). Write it from the parent's functions with
   plain writes that publish nothing, nest it under the parent's SerDes `:children` and in the parent's `.revision`
   schema, and set `:written-with-parts? true` in the parent's dependencies spec so that every update of the parent

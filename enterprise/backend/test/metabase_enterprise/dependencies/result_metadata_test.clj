@@ -91,7 +91,7 @@
   [field-id display-name thunk]
   (mt/with-temp-vals-in-db :model/Field field-id {:display_name (t2/select-one-fn :display_name :model/Field :id field-id)}
     (try
-      (field-user-settings/upsert-field-user-settings! {:id field-id} {:display_name display-name})
+      (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id field-id) {:display_name display-name})
       (thunk)
       (finally
         (field-user-settings/delete-field-user-settings! (field-user-settings/ids-of-fields [field-id]))))))

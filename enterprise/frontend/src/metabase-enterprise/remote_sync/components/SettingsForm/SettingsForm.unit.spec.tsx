@@ -289,7 +289,9 @@ describe("SettingsForm", () => {
       }),
     ).toHaveAttribute(
       "href",
-      expect.stringContaining("/data-modeling/semantic-layer/remote-sync.html"),
+      expect.stringContaining(
+        "/data-modeling/semantic-layer/git-integration.html",
+      ),
     );
   });
 

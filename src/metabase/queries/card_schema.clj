@@ -6,6 +6,23 @@
   low-level `db.clj` namespaces that need these helpers sit *below* it in the load graph — requiring the module's
   main API namespace from them is a cyclic load. Nothing here needs more than Toucan.")
 
+(def current-card-schema-version
+  "Latest schema version number. This is an increasing integer stored in each card's `:card_schema` column.
+  It is used to guide `after-select` logic in how to modernize a card correctly.
+
+  `20` is the \"legacy\" version - that was the default value given to all cards that existed when the `card_schema`
+  column was added.
+
+  Update process:
+  - Increment this number.
+  - Update `before-insert` and `before-update` if necessary, so they are storing upgraded cards.
+  - Add a new [[metabase.queries.models.card/upgrade-card-schema-to]] implementation, that upgrades the immediately previous version to your new
+    version.
+
+  The core `after-select` logic compares each row's `card_schema` and runs the upgrade functions for all versions up to
+  and including [[current-card-schema-version]]."
+  24)
+
 (def schema-governed-columns
   "The columns of `:model/Card` whose stored representation is relevant to `:card_schema`. These columns must be
   read together, and will be written back together.

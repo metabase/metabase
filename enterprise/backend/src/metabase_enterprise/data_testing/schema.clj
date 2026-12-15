@@ -160,24 +160,19 @@
   entity id of an import. Every row carries exactly the declared columns."
   [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
 
-(def ^:private fixture-fields
-  "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
-  not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
-  [[:entity_id  ms/NanoIdString]
-   [:name       ::lib.schema.common/non-blank-string]
-   [:columns    ::fixture-columns]
-   [:rows       ::fixture-row-list]
-   [:creator_id ::lib.schema.id/user]])
-
 (mr/def ::test-fixture
   "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
   the input that uses it does."
-  (into [:map {:closed true}
-         [:id         ms/PositiveInt]
-         [:format     fixture-format]
-         [:created_at ms/TemporalInstant]
-         [:updated_at ms/TemporalInstant]]
-        fixture-fields))
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:entity_id  ms/NanoIdString]
+   [:name       ::lib.schema.common/non-blank-string]
+   [:format     [:and {:default "rows"} fixture-format]]
+   [:columns    ::fixture-columns]
+   [:rows       ::fixture-row-list]
+   [:creator_id ::lib.schema.id/user]
+   [:created_at ms/TemporalInstant]
+   [:updated_at ms/TemporalInstant]])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
@@ -188,10 +183,10 @@
 (mr/def ::external-test-fixture
   "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
   [:schema {:registry lib.schema.id/external-registry}
-   (into [:map {:closed true}
-          [:format      [:enum :rows "rows"]]
-          [:serdes/meta {:optional true} ::models.schema/external-meta]]
-         fixture-fields)])
+   [:merge
+    [:select-keys ::test-fixture [:entity_id :name :format :columns :rows :creator_id]]
+    [:map {:closed true}
+     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."
@@ -562,49 +557,59 @@
    [:total  :int]])
 
 (mr/def ::transform-test.response
-  "A transform test as the read endpoints return it, with its newest run."
+  "A transform test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a transform what `::card-test.response` says they mean for a card."
   [:merge
    ::transform-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::card-test.response
-  "A card test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
-  permissions that a run needs, the card is not archived, and the user may read the test fixtures that the inputs
-  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the card reads."
+  "A card test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`.
+  `database_refusal` is nil, or the refusal that every run on the card's Database gets for how the Database is
+  configured. `can_run` is whether the current user has the permissions that a run needs, the card is not archived,
+  `database_refusal` is nil, and the user may read the test fixtures that the inputs name, all of which exist. A run
+  of a test with `can_run` true can still be refused for other reasons, such as a default login that may change a
+  table, or an input that lacks a column the card reads."
   [:merge
    ::card-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::action-test.response
-  "An action test as the read endpoints return it, with its newest run."
+  "An action test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for an action what `::card-test.response` says they mean for a card. `database_refusal` also gives the refusal of a
+  database with actions turned off, and `can_run` is also false for an action that is not a query action."
   [:merge
    ::action-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::segment-test.response
-  "A segment test as the read endpoints return it, with its newest run and `can_run`: whether the current user has the
-  permissions that a run needs, the segment is not archived, and the user may read the test fixtures that the inputs
-  name, all of which exist. A run of a test with `can_run` true can still be refused for other reasons, such as an
-  input that lacks a column the segment reads."
+  "A segment test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a segment what `::card-test.response` says they mean for a card."
   [:merge
    ::segment-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::measure-test.response
-  "A measure test as the read endpoints return it, with its newest run and `can_run`. `can_run` means for a measure
-  what `::segment-test.response` says it means for a segment."
+  "A measure test as the read endpoints return it, with its newest run, `database_refusal` and `can_run`, which mean
+  for a measure what `::card-test.response` says they mean for a card."
   [:merge
    ::measure-test
    [:map {:closed true}
-    [:last_run [:maybe ::data-test-run]]
-    [:can_run  :boolean]]])
+    [:last_run         [:maybe ::data-test-run]]
+    [:database_refusal [:maybe ::database-refusal]]
+    [:can_run          :boolean]]])
 
 (mr/def ::test-suite.member.request
   "A test in a suite, as a client names it: by its type and either its id or its entity id."
@@ -735,6 +740,13 @@
    [:expectations [:sequential ::expectation-result]]
    [:tables       (ms/string-keyed-map :string)]])
 
+(mr/def ::database-refusal
+  "The refusal that every run of a test on a Database gets from the app-DB checks of the Database: the message, and the
+  `:error-code` naming the refusal."
+  [:map {:closed true}
+   [:message    :string]
+   [:error-code :string]])
+
 (mr/def ::run-refusal
   "A run refused after it started: the message, and the `:error-code` naming the refusal."
   [:map {:closed true}
@@ -845,13 +857,15 @@
   under `subject-key`, the `extra-keys` of `saved-test-schema` its subject type adds, and its `now` as an ISO-8601
   string when its test type has one."
   [saved-test-schema subject-key & extra-keys]
-  [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys saved-test-schema (into [:entity_id :name :description :inputs :expectations subject-key :creator_id]
-                                          extra-keys)]
-    (with-now [:map {:closed true}
-               [:serdes/meta {:optional true} ::models.schema/external-meta]]
-      subject-key ::now-string)]])
+  (let [required-keys [:entity_id :name :inputs :expectations subject-key :creator_id]]
+    [:schema {:registry lib.schema.id/external-registry}
+     [:merge
+      [:require-only
+       [:select-keys saved-test-schema (into (conj required-keys :description) extra-keys)]
+       required-keys]
+      (with-now [:map {:closed true}
+                 [:serdes/meta {:optional true} ::models.schema/external-meta]]
+        subject-key ::now-string)]]))
 
 (mr/def ::external-transform-test
   "A TransformTest as serialization writes it, with references in place of ids."

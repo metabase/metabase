@@ -169,9 +169,9 @@
   (mdb/select-batched #(t2/select [:model/Field :id :name] :table_id table-id :name [:in %]) field-names))
 
 (mu/defn cards-by-id
-  "A map of Card ID to the query-related columns of the Cards with `card-ids`."
+  "A map of Card ID to the query-related columns and the collection of the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]
-  (u/index-by :id (queries/cards-queries-info card-ids)))
+  (u/index-by :id (queries/cards-queries-info card-ids :include [:collection_id])))
 
 (mu/defn cards-result-metadata :- [:map-of ::lib.schema.id/card [:maybe ::queries.schema/card.result-metadata]]
   "The result metadata of each Card with an id among `card-ids`, by Card id."

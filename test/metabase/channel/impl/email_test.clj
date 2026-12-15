@@ -139,6 +139,7 @@
                                   :top_level_parameters dashboard-params
                                   :dashboard_parts [{:type :card
                                                      :card {:id card-id
+                                                            :collection_id nil
                                                             :name "Test Card"}
                                                      :dashcard (test-dashcard dashcard-id dashboard-id card-id)
                                                      :result empty-result}]
@@ -162,8 +163,8 @@
     (let [notification {:payload_type :notification/dashboard
                         :payload {:dashboard       {:id 1 :name "Test Dashboard"}
                                   :parameters      []
-                                  :dashboard_parts [{:type :card :card {:id 1 :name "Good Card"} :dashcard {:id 10 :dashboard_id 1}}
-                                                    {:type :card :card {:id 2 :name "Bad Card"}  :dashcard {:id 20 :dashboard_id 1}}]
+                                  :dashboard_parts [{:type :card :card {:id 1 :collection_id nil :name "Good Card"} :dashcard {:id 10 :dashboard_id 1}}
+                                                    {:type :card :card {:id 2 :collection_id nil :name "Bad Card"}  :dashcard {:id 20 :dashboard_id 1}}]
                                   :dashboard_subscription {:id 9 :dashboard_subscription_dashcards []}}}
           recipients   [{:type :notification-recipient/user :user {:email "test@example.com"}}]]
       (mt/with-temporary-setting-values [site-url "http://example.com"]
@@ -314,7 +315,7 @@
         dashcards (mapv #(test-dashcard (+ 1000 %) 1 (+ 2000 %)) (range n))
         parts     (mapv (fn [dashcard]
                           {:type      :card
-                           :card      {:id (:card_id dashcard) :name "Venues" :dataset_query query}
+                           :card      {:id (:card_id dashcard) :collection_id nil :name "Venues" :dataset_query query}
                            :dashcard  dashcard
                            :result    result})
                         dashcards)

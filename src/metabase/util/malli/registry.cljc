@@ -4,6 +4,7 @@
    #?@(:clj ([malli.experimental.time :as malli.time]
              [metabase.util.malli.registry.validator-cache :as mr.validator-cache]
              [net.cgrand.macrovich :as macros]))
+   [clojure.string :as str]
    [malli.core :as mc]
    [malli.registry]
    [malli.util :as mut]
@@ -190,9 +191,70 @@
            (mc/-into-schema (mc/-ref-schema) properties children options))))
      #?@(:cljs [IPrintWithWriter (-pr-writer [this writer opts] (mc/pr-writer-into-schema this writer opts))]))))
 
+(defn- transform-properties
+  "The map `schema` with only the keys `required`, which it must have, required, and the value schema of each entry
+  replaced with that `f` returns for its key and value schema."
+  [schema required options f]
+  (let [required (set required)
+        missing  (reduce disj required (mut/keys (mc/deref-all schema)))]
+    (when (seq missing)
+      (throw (ex-info (str "No such keys in the schema: " (str/join ", " (sort missing)))
+                      {:keys missing})))
+    (mut/transform-entries schema
+                           (fn [entries]
+                             (for [[k entry-options value] entries]
+                               [k
+                                (if (contains? required k)
+                                  (not-empty (dissoc entry-options :optional))
+                                  (assoc entry-options :optional true))
+                                (f k value)]))
+                           options)))
+
+(defn- require-only
+  "The map `schema` with only the keys `required` required."
+  [schema required options]
+  (transform-properties schema required options (fn [_k value] value)))
+
+(defn- without-default
+  "The value `schema` without its `:default`."
+  [schema options]
+  (let [properties (mc/properties schema)]
+    (if-not (contains? properties :default)
+      schema
+      (let [properties (not-empty (dissoc properties :default))
+            children   (mc/children schema)]
+        (if (and (= :and (mc/type schema)) (nil? properties) (= 1 (count children)))
+          (first children)
+          (mc/into-schema (mc/type schema) properties children options))))))
+
+(defn- partial-map
+  "The map `schema` as a write takes it: the keys `required` are required and not nil, the keys `non-nil` can be missing
+  but not nil, each of the others can be missing or nil, and none has a default."
+  ([schema required options]
+   (partial-map schema required [] options))
+  ([schema required non-nil options]
+   (let [non-nil (into (set required) non-nil)]
+     (transform-properties schema required options
+                           (fn [k value]
+                             (let [value     (without-default value options)
+                                   nullable? (= :maybe (mc/type value))
+                                   nil-ok?   (not (contains? non-nil k))]
+                               (cond
+                                 (and nullable? (not nil-ok?)) (first (mc/children value))
+                                 (and nil-ok? (not nullable?)) (mc/schema [:maybe value] options)
+                                 :else                      value)))))))
+
+(defn- map-transform-schema
+  "The schema type `type` of `[type schema & args]`, the map `schema` transformed by `f` with `args`, at most
+  `max-args` of them, resolved like `:select-keys` in the registry of the schema that holds it."
+  [type max-args f]
+  (mut/-util-schema {:type type, :childs 1, :min 2, :max (inc max-args), :fn (mut/-applying f)}))
+
 (defonce ^:private registry*
   (atom (merge (mc/default-schemas)
-               {:ref (cached-ref-schema)}
+               {:ref          (cached-ref-schema)
+                :require-only (map-transform-schema :require-only 1 require-only)
+                :partial      (map-transform-schema :partial 2 partial-map)}
                (mut/schemas)
                #?(:clj (malli.time/schemas)))))
 
@@ -298,7 +360,9 @@
                      schema
 
                      (mc/-ref-schema? schema)
-                     (deref-all-preserving-properties (mc/-set-children schema children))
+                     ;; a walk visits only the children that are schemas, not e.g. the keys of a `:select-keys`
+                     (deref-all-preserving-properties
+                      (mc/-set-children schema (into (vec children) (drop (count children)) (mc/children schema))))
 
                      :else
                      (mc/-set-children schema children)))

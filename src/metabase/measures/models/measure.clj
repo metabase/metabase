@@ -289,7 +289,6 @@
    :skip                [:dimensions :dimension_mappings :table_id]
    :transform           {:creator_id serialization/user-transform
                          :definition measures.serialization/definition-transform}
-   :defaults            {:archived false}
    :import-dependencies measures.serialization/import-dependencies
    :storage-paths       measures.serialization/storage-paths
    :insert!             create-measures!

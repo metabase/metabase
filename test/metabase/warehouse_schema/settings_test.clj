@@ -75,7 +75,7 @@
       (mt/with-temp [:model/Field {user-set-id :id} {:name "toucansare_cool", :display_name "Toucansare Cool"}
                      :model/Field {custom-id :id} {:name "fussybird_sightings", :display_name "Some Other Name"}
                      :model/Field {synced-id :id} {:name "bird_watchers", :display_name "Bird Watchers"}]
-        (field-user-settings/upsert-field-user-settings! {:id user-set-id} {:display_name "User's Name"})
+        (field-user-settings/upsert-field-user-settings! (t2/select-one :model/Field :id user-set-id) {:display_name "User's Name"})
         (warehouse-schema.settings/humanization-strategy! "none")
         (testing "the user-set Field keeps the user's name"
           (is (= "User's Name" (t2/select-one-fn :display_name :model/Field, :id user-set-id))))
