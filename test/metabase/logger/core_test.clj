@@ -187,7 +187,29 @@
              (map #(re-find #"cause \d+" %) (rest heads))))))
   (testing "an exception without causes keeps 20 frames"
     (let [lines (#'logger/exception-lines (caught "no cause"))]
-      (is (= (+ 1 20 1) (count lines))))))
+      (is (= (+ 1 20 1) (count lines)))))
+  (testing "a message line that starts with a tab is a message line, not a frame"
+    (let [lines (logger/exception-lines (caught "line 1\n\tline 2\n\tline 3"))]
+      (is (= ["\tline 2" "\tline 3 {}"] (subvec lines 1 3)))
+      (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))
+  (testing "a message line that starts with 'Caused by:' does not start a cause"
+    (let [lines (logger/exception-lines (caught "outer exception\nCaused by: a quoted error" (caught "real cause")))]
+      (is (= "Caused by: a quoted error {}" (second lines)))
+      (is (= 10 (count (filter #(str/starts-with? % "\tat ") (take-while #(not (re-find #"real cause" %)) lines)))))
+      (is (re-find #"^Caused by: .*real cause" (nth lines (+ 2 10 1))))))
+  (testing "a cause chain with a cycle ends before the cycle, so its deepest cause is the innermost cause"
+    (let [innermost (Exception. "innermost cause")
+          middle    (caught "middle cause" innermost)
+          _         (.initCause innermost middle)
+          lines     (logger/exception-lines (caught "outer exception" middle))]
+      (is (re-find #"^Caused by: .*innermost cause" (last (filter #(str/starts-with? % "Caused by:") lines))))
+      (is (not-any? #(str/includes? % "CIRCULAR REFERENCE") lines))))
+  (testing "it keeps the first line of each suppressed exception"
+    (let [e (caught "outer exception")]
+      (.addSuppressed ^Throwable e (caught "suppressed error\nsecond line"))
+      (let [lines (logger/exception-lines e)]
+        (is (= "\tSuppressed: clojure.lang.ExceptionInfo: suppressed error" (last lines)))
+        (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))))
 
 (deftest ^:parallel buffer-with-test
   (let [entry  (fn [n chars] {:msg (apply str n (repeat (dec chars) "x"))})

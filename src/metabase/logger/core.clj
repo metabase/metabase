@@ -3,6 +3,7 @@
   logging options are set in [[metabase.core.bootstrap]]: the context locator for log4j2 and ensuring log4j2 is the
   logger that clojure.tools.logging uses."
   (:require
+   [clojure.string :as str]
    ;; this ns wires tools.logging to log4j2 and reads *logger-factory*; util.log sits on top of it
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [clojure.tools.logging :as log]
@@ -47,6 +48,19 @@
   "How many causes between the outer exception and the innermost cause the buffer keeps at most. It keeps the causes
   that are nearest to the innermost cause."
   8)
+
+(def ^:private ^:const max-outer-frames
+  "How many frames of the outer exception of a cause chain the buffer keeps at most."
+  10)
+
+(def ^:private ^:const max-middle-frames
+  "How many frames of each cause between the outer exception and the innermost cause the buffer keeps at most."
+  3)
+
+(def ^:private ^:const max-innermost-frames
+  "How many frames of the innermost cause the buffer keeps at most. An exception without causes is its own innermost
+  cause."
+  20)
 
 (def ^:private empty-buffer
   "A log buffer with no events: the events from oldest to newest, the number of characters that they hold, and how
@@ -96,49 +110,65 @@
     (str (subs s 0 (- max-length 3)) "...")
     s))
 
-(defn- cause-blocks
-  "The lines of a printed stack trace, split into one block for the outer exception and one for each of its causes.
-  Each block starts with the line that names the exception and its message. A `Caused by:` line of a suppressed
-  exception starts with a tab, so it stays in the block of its exception."
-  [lines]
-  (reduce (fn [blocks ^String line]
-            (if (or (empty? blocks) (.startsWith line "Caused by:"))
-              (conj blocks [line])
-              (conj (pop blocks) (conj (peek blocks) line))))
-          []
-          lines))
+(defn- text-lines
+  "The lines of `text`. It splits at each line end: `\\r\\n`, `\\r` or `\\n`."
+  [text]
+  (str/split (str text) #"\r\n|\r|\n"))
 
-(defn- kept-block-lines
-  "At most [[max-exception-message-lines]] lines of the message of `block`, and at most `max-frames` of its other
-  lines. The other lines start with a tab: frames, suppressed exceptions and `... N more` lines. When it cuts lines, a
-  last line tells how many."
-  [block max-frames]
-  (let [[message-lines frames] (split-with #(not (.startsWith ^String % "\t")) block)
-        kept                   (-> []
-                                   (into (take max-exception-message-lines) message-lines)
-                                   (into (take max-frames) frames))
-        cut                    (- (count block) (count kept))]
-    (cond-> kept
-      (pos? cut) (conj (str "\t... " cut " more lines cut")))))
+(defn- frames-in-common
+  "How many of the last frames of `frames` are the same as the last frames of `enclosing-frames`, as Java counts them
+  for the `... N more` line of a printed cause."
+  ^long [frames enclosing-frames]
+  (count (take-while true? (map = (rseq frames) (rseq enclosing-frames)))))
+
+(defn- throwable-lines
+  "The lines of `throwable` in its stack trace, cut to the limits of the buffer:
+  - at most [[max-exception-message-lines]] lines of its message, with `prefix` before the first line;
+  - at most `max-frames` of its frames, with no frames in common with `enclosing-frames`;
+  - a line that tells how many lines it cut, when it cut lines;
+  - the first line of each of its suppressed exceptions, at most `max-frames` of them."
+  [^Throwable throwable prefix enclosing-frames max-frames]
+  (let [frames                     (vec (.getStackTrace throwable))
+        in-common                  (frames-in-common frames (vec enclosing-frames))
+        [first-line & other-lines] (text-lines throwable)
+        message-lines              (cons (str prefix first-line) other-lines)
+        frame-lines                (cond-> (mapv #(str "\tat " %) (subvec frames 0 (- (count frames) in-common)))
+                                     (pos? in-common) (conj (str "\t... " in-common " more")))
+        suppressed-lines           (map #(str "\tSuppressed: " (first (text-lines %))) (.getSuppressed throwable))
+        kept                       (concat (take max-exception-message-lines message-lines)
+                                           (take max-frames frame-lines))
+        kept-suppressed            (take max-frames suppressed-lines)
+        cut                        (- (+ (count message-lines) (count frame-lines) (count suppressed-lines))
+                                      (count kept)
+                                      (count kept-suppressed))]
+    (concat kept
+            (when (pos? cut) [(str "\t... " cut " more lines cut")])
+            kept-suppressed)))
 
 (defn exception-lines
   "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
-  It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. For each
-  of these exceptions, it keeps the message and some frames. The outer exception keeps 10 frames, the innermost cause
-  20 and each cause between them 3. When it cuts causes, a line after the outer exception tells how many. It cuts
-  each line to [[max-exception-line-length]] characters."
+  It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. A cause
+  chain with a cycle ends before the cycle. The outer exception keeps [[max-outer-frames]] frames, each cause between
+  [[max-middle-frames]] and the innermost cause [[max-innermost-frames]]. [[throwable-lines]] tells what each
+  exception keeps. When it cuts causes, a line after the outer exception tells how many. It cuts each line to
+  [[max-exception-line-length]] characters."
   [^Throwable throwable]
-  (let [[outer & causes] (cause-blocks (ExceptionUtils/getStackFrames throwable))
-        middles          (take-last max-middle-causes (butlast causes))
-        cut              (- (count causes) 1 (count middles))]
+  (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
+        lines   (fn [i max-frames]
+                  (if (zero? i)
+                    (throwable-lines (chain i) nil nil max-frames)
+                    (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i))) max-frames)))
+        last-i  (dec (count chain))
+        middles (range (max 1 (- last-i max-middle-causes)) last-i)
+        cut     (- last-i 1 (count middles))]
     (into []
           (map #(elide-string % max-exception-line-length))
-          (if (empty? causes)
-            (kept-block-lines outer 20)
-            (concat (kept-block-lines outer 10)
+          (if (zero? last-i)
+            (lines 0 max-innermost-frames)
+            (concat (lines 0 max-outer-frames)
                     (when (pos? cut) [(str "\t... " cut " more causes cut")])
-                    (mapcat #(kept-block-lines % 3) middles)
-                    (kept-block-lines (last causes) 20))))))
+                    (mapcat #(lines % max-middle-frames) middles)
+                    (lines last-i max-innermost-frames))))))
 
 (defn message-text
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
