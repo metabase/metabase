@@ -16,8 +16,6 @@ const ENTITY_FILE_EXTENSION = ".yaml";
 
 const DATA_APPS_DIRECTORY = "data_apps";
 
-const DATA_ACTIONS_DIRECTORY = "data_actions";
-
 const isEntity = (value: unknown): value is Entity =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -108,8 +106,7 @@ type ReadRepositoryResourceOptions = {
 };
 
 /**
- * The question or implicit action with `entityId` that the published app may run: a question of the app's
- * collection, or an action there or in the data actions collections.
+ * The question or implicit action with `entityId` that the published app may run: one of the app's collection.
  */
 export async function readRepositoryResource({
   collectionsPath,
@@ -125,29 +122,19 @@ export async function readRepositoryResource({
   }
 
   const dataAppsPath = path.join(collectionsPath, DATA_APPS_DIRECTORY);
-  const dataActionsPath = path.join(collectionsPath, DATA_ACTIONS_DIRECTORY);
-  const found = findEntity(
-    [...listEntityFiles(dataAppsPath), ...listEntityFiles(dataActionsPath)],
-    entityId,
-  );
+  const found = findEntity(listEntityFiles(dataAppsPath), entityId);
 
   if (!found) {
     throw new Error(
-      `No YAML file in ${dataAppsPath} or ${dataActionsPath} has the entity_id ${entityId}.`,
+      `No YAML file in ${dataAppsPath} has the entity_id ${entityId}.`,
     );
   }
 
-  const { file, entity } = found;
-  const isInAppCollection =
-    appCollection !== undefined && entity.collection_id === appCollection;
-  const isDataAction =
-    model === "action" && file.startsWith(dataActionsPath + path.sep);
+  const { entity } = found;
 
-  if (!isInAppCollection && !isDataAction) {
+  if (appCollection === undefined || entity.collection_id !== appCollection) {
     throw new Error(
-      model === "card"
-        ? `${entityId} is not in the app's collection, so the published app can't run it.`
-        : `${entityId} is not in the app's collection or the data actions, so the published app can't run it.`,
+      `${entityId} is not in the app's collection, so the published app can't run it.`,
     );
   }
 

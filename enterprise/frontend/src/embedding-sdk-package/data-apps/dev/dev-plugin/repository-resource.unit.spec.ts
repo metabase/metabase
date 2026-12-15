@@ -112,46 +112,32 @@ describe("readRepositoryResource", () => {
     },
   );
 
-  it.each([
-    {
-      where: "the app's collection",
-      file: `${APP_FOLDER}/add_team.yaml`,
-      yaml: APP_ACTION_YAML,
-    },
-    {
-      where: "the data actions",
-      file: "data_actions/teams/add_team.yaml",
-      yaml: ACTION_YAML,
-    },
-  ])(
-    "returns the kind and table id of an action in $where",
-    async ({ file, yaml }) => {
-      const { resource, toInstanceQuery } = setup({
-        files: { [file]: yaml },
-        model: "action",
-        entityId: ACTION_ENTITY_ID,
-      });
+  it("returns the kind and table id of an action of the app's collection", async () => {
+    const { resource, toInstanceQuery } = setup({
+      files: { [`${APP_FOLDER}/add_team.yaml`]: APP_ACTION_YAML },
+      model: "action",
+      entityId: ACTION_ENTITY_ID,
+    });
 
-      await expect(resource).resolves.toEqual({
-        kind: "row/create",
-        table_id: 15,
-      });
-      expect(toInstanceQuery.mock.calls).toEqual([
-        [
-          {
-            "lib/type": "mbql/query",
-            database: "Warehouse",
-            stages: [
-              {
-                "lib/type": "mbql.stage/mbql",
-                "source-table": TABLE_REFERENCE,
-              },
-            ],
-          },
-        ],
-      ]);
-    },
-  );
+    await expect(resource).resolves.toEqual({
+      kind: "row/create",
+      table_id: 15,
+    });
+    expect(toInstanceQuery.mock.calls).toEqual([
+      [
+        {
+          "lib/type": "mbql/query",
+          database: "Warehouse",
+          stages: [
+            {
+              "lib/type": "mbql.stage/mbql",
+              "source-table": TABLE_REFERENCE,
+            },
+          ],
+        },
+      ],
+    ]);
+  });
 
   it.each([
     {
@@ -182,7 +168,7 @@ describe("readRepositoryResource", () => {
     },
   );
 
-  it("refuses an action in another app's collection, which the published app can't run", async () => {
+  it("refuses an action of another app's collection, which the published app can't run", async () => {
     const { resource } = setup({
       files: {
         "data_apps/data_app__other/add_team.yaml":
@@ -193,7 +179,21 @@ describe("readRepositoryResource", () => {
     });
 
     await expect(resource).rejects.toThrow(
-      `${ACTION_ENTITY_ID} is not in the app's collection or the data actions, so the published app can't run it.`,
+      `${ACTION_ENTITY_ID} is not in the app's collection, so the published app can't run it.`,
+    );
+  });
+
+  it("refuses an action of a data actions collection, which the published app can't run", async () => {
+    const { resource } = setup({
+      files: {
+        "data_actions/teams/add_team.yaml": `collection_id: teamsActionsCollection\n${ACTION_YAML}`,
+      },
+      model: "action",
+      entityId: ACTION_ENTITY_ID,
+    });
+
+    await expect(resource).rejects.toThrow(
+      `No YAML file in ${path.join(collectionsPath, "data_apps")} has the entity_id ${ACTION_ENTITY_ID}.`,
     );
   });
 
@@ -208,7 +208,7 @@ describe("readRepositoryResource", () => {
     });
 
     await expect(resource).rejects.toThrow(
-      `No YAML file in ${path.join(collectionsPath, "data_apps")} or ${path.join(collectionsPath, "data_actions")} has the entity_id ${QUESTION_ENTITY_ID}.`,
+      `No YAML file in ${path.join(collectionsPath, "data_apps")} has the entity_id ${QUESTION_ENTITY_ID}.`,
     );
   });
 
