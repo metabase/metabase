@@ -95,11 +95,44 @@
                                                  :sso_source :jwt}
                        :model/AuthIdentity _ {:user_id jwt-id :provider "jwt" :last_used_at (t/instant)}]
           (let [out (user-status "wren")]
-            (is (str/includes? (account-block out "wren.scim@example.com") "  - Made or managed by: SCIM."))
+            (is (str/includes? (account-block out "wren.scim@example.com") "  - Made or managed by: SCIM"))
+            (is (not (str/includes? out "SCIM is on")))
             (let [jwt (account-block out "wren.jwt@example.com")]
               (is (str/includes? jwt "  - Made or managed by: JWT SSO"))
               (is (re-find #"Sign-in methods: JWT \(added [^,]+, last used \S+\)" jwt))
-              (is (str/includes? jwt "  - Signs in only with JWT SSO: a password reset email")))))))))
+              (is (str/includes? jwt "  - Signs in only with SSO: a password reset email")))))))))
+
+(deftest user-status-scim-on-test
+  (mt/with-premium-features #{:scim :sso-jwt}
+    (mt/with-temporary-setting-values [scim-enabled true]
+      (mt/with-temp [:model/User _ {:first_name "Crane" :last_name "Scim" :email "crane.scim@example.com"
+                                    :sso_source :scim}
+                     :model/User _ {:first_name "Crane" :last_name "Jwt" :email "crane.jwt@example.com"
+                                    :sso_source :jwt}]
+        (let [out (user-status "crane")]
+          (testing "an account that SCIM made and that has not signed in names no sign-in method"
+            (is (str/includes? (account-block out "crane.scim@example.com") "  - Signs in only with SSO: ")))
+          (testing "an SSO sign-in replaces SCIM as the source, so the output says once that SCIM is on"
+            (is (= 1 (count (re-seq #"SCIM is on, " out))))))))))
+
+(deftest sign-in-providers-test
+  (testing (str "Each AuthIdentity provider is a sign-in method in `sign-in-providers`, or is in `other-providers`. Add "
+                "the new provider to one of them.")
+    (is (= (into #{}
+                 (comp (map name) (remove #(str/starts-with? % "test-")))
+                 (auth-identity/descendants :metabase.auth-identity.provider/provider))
+           (into (set (keys @#'doctor.sign-in/sign-in-providers)) @#'doctor.sign-in/other-providers)))))
+
+(deftest user-status-providers-test
+  (mt/with-temp [:model/User {user-id :id} {:first_name "Egret" :last_name "Oidc" :email "egret.oidc@example.com"
+                                            :sso_source :oidc}
+                 :model/AuthIdentity _ {:user_id user-id :provider "custom-oidc" :last_used_at (t/instant)}]
+    (testing "an OIDC sign-in shows"
+      (is (re-find #"Sign-in methods: OIDC \(added [^,]+, last used \S+\)" (user-status "egret.oidc")))))
+  (testing "a provider with no name shows as it is stored, and one that is not a sign-in method does not show"
+    (is (re-find #"Sign-in methods: okta \(added [^,]+, last used never\)$"
+                 (#'doctor.sign-in/sign-in-method-line [{:provider "okta" :created_at (t/offset-date-time)}
+                                                        {:provider "totp" :created_at (t/offset-date-time)}])))))
 
 (deftest user-status-slack-account-test
   (mt/with-temp [:model/User {user-id :id} {:first_name "Swift" :last_name "Alpine" :email "swift.alpine@example.com"}
@@ -123,7 +156,7 @@
         (let [out (status-out)]
           (is (str/includes? out "- Password: off\n"))
           (is (str/includes? out "- Google sign-in: on, set up. `settings` with query \"google-auth\" reads its settings"))
-          (is (str/includes? out "- SAML: off, not set up\n"))
+          (is (str/includes? out "- SAML: off, the license has no `sso-saml` feature."))
           (is (str/includes? out "Session timeout: signs a person out after 10 minutes without activity"))
           (testing "a method that is off and not set up shows no details"
             (is (not (str/includes? out "certificate"))))))))
@@ -135,7 +168,8 @@
   (testing "with no SSO method on, password sign-in is on whatever its setting is"
     (mt/with-premium-features #{:disable-password-login}
       (mt/with-temporary-setting-values [google-auth-enabled false enable-password-login false]
-        (is (str/includes? (status-out) "- Password: on\n"))))))
+        (is (str/includes? (status-out) (str "- Password: on (saved in Metabase; the stored value is false, but "
+                                             "Metabase computes the value in effect from it and from other settings)\n")))))))
 
 (deftest sign-in-status-slack-test
   (mt/with-temporary-setting-values [slack-connect-client-id     "123.456"
@@ -158,7 +192,24 @@
     (mt/with-premium-features #{:scim}
       (mt/with-temp-env-var-value! [mb-scim-enabled "true"]
         (is (str/includes? (status-out) (str "- SCIM user provisioning: on (set by the environment variable "
-                                             "MB_SCIM_ENABLED on this node")))))))
+                                             "MB_SCIM_ENABLED on this node"))))))
+  (testing "it says when Metabase does not use the value of the environment variable"
+    (mt/with-premium-features #{:sso-saml}
+      (mt/with-temp-env-var-value! [mb-saml-enabled "true"]
+        (is (str/includes? (status-out) (str "- SAML: off (set by the environment variable MB_SAML_ENABLED on this "
+                                             "node, so it cannot be changed in Admin settings; the stored value is "
+                                             "true, but Metabase computes the value in effect from it and from other "
+                                             "settings), not set up")))))))
+
+(deftest sign-in-status-license-test
+  (testing "a method whose feature the license does not have is not shown as a method that nobody set up"
+    (mt/with-premium-features #{:sso-saml}
+      (mt/with-temporary-setting-values [saml-identity-provider-uri         "https://idp.example.com/saml"
+                                         saml-identity-provider-certificate (slurp "test_resources/sso/auth0-public-idp.cert")
+                                         saml-enabled                       true]
+        (mt/with-premium-features #{}
+          (is (str/includes? (status-out) (str "- SAML: off, the license has no `sso-saml` feature. `settings` with "
+                                               "query \"saml\" reads its settings\n"))))))))
 
 (deftest sign-in-status-group-mappings-test
   (testing "the group mappings of a method that is on, by group name"

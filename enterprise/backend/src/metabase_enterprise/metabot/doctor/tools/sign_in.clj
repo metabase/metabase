@@ -68,16 +68,27 @@
                    (m/distinct-by :id))]
     [(take max-accounts found) (> (count found) max-accounts)]))
 
-(def ^:private provider-names
-  {"password" "password"
-   "ldap"     "LDAP"
-   "google"   "Google"
-   "saml"     "SAML"
-   "jwt"      "JWT"
-   "oidc"     "OIDC"
-   ;; the name of an AuthIdentity provider, then of an SSO source
-   "slack-connect" "Slack"
-   "slack"         "Slack"})
+(def ^:private sign-in-providers
+  "The AuthIdentity providers that sign a person in, each with the name that the output shows."
+  {"password"             "password"
+   "ldap"                 "LDAP"
+   "google"               "Google"
+   "saml"                 "SAML"
+   "jwt"                  "JWT"
+   "oidc"                 "OIDC"
+   "custom-oidc"          "OIDC"
+   "slack-connect"        "Slack"
+   "support-access-grant" "support access grant"})
+
+(def ^:private other-providers
+  "The AuthIdentity providers that are not a sign-in method. The output leaves them out of the sign-in methods."
+  #{"totp" "mcp" "emailed-secret" "emailed-secret-password-reset"})
+
+(def ^:private sso-sources
+  "The values of `sso_source` of an account that an SSO method made or signed in last, each with the name that the
+  output shows. They are not the names of the AuthIdentity providers. `scim` also is an `sso_source`, but it signs
+  nobody in."
+  {"ldap" "LDAP", "google" "Google", "saml" "SAML", "jwt" "JWT", "oidc" "OIDC", "slack" "Slack"})
 
 (defn- slack-links-only?
   "Whether Slack only links the Slack accounts of people who are signed in, and signs nobody in."
@@ -86,12 +97,12 @@
 
 (defn- sign-in-method-line
   "The sign-in methods of an account, from its `identities`: each with the time it was last used. A Slack account that
-  is only linked is not a sign-in method."
+  is only linked is not a sign-in method. A provider that has no name in [[sign-in-providers]] shows as it is stored."
   [identities]
   (let [methods (keep (fn [{:keys [provider created_at last_used_at]}]
-                        (when-let [method (when-not (and (= "slack-connect" provider) (slack-links-only?))
-                                            (provider-names provider))]
-                          (str method " (added " (doctor.common/format-time created_at)
+                        (when-not (or (other-providers provider)
+                                      (and (= "slack-connect" provider) (slack-links-only?)))
+                          (str (get sign-in-providers provider provider) " (added " (doctor.common/format-time created_at)
                                ", last used " (if last_used_at (doctor.common/format-time last_used_at) "never") ")")))
                       identities)]
     (str "  - Sign-in methods: " (if (seq methods) (str/join ", " methods) "none recorded"))))
@@ -109,7 +120,7 @@
            :else                "not set up"))))
 
 (defn- sso-only?
-  "Whether an account signs in only with its SSO method: the SSO method that made it is on, and it never used a
+  "Whether an account signs in only with SSO: the SSO method or the SCIM that made it is on, and it never used a
   password. An account that the LDAP directory finds also signs in only with LDAP, which this does not check."
   [{:keys [sso_source]} identities]
   (and sso_source
@@ -134,11 +145,11 @@
                                       nil    "an admin or an invite, not by SSO"
                                       "scim" (str "SCIM. The identity provider deactivates, reactivates and changes "
                                                   "this account through SCIM, also after an admin changes it")
-                                      (str (get provider-names (name sso_source) (name sso_source)) " SSO")))]
+                                      (str (get sso-sources (name sso_source) (name sso_source)) " SSO")))]
    [(sign-in-method-line identities)]
    (when (sso-only? user identities)
-     [(str "  - Signs in only with " (get provider-names (name sso_source)) " SSO: a password reset email tells this "
-           "person to sign in with SSO, and has no reset link")])
+     [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
+           "reset link")])
    (when (auth-identity/password-reset-required? id)
      [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set a "
            "new one from a reset link")])
@@ -164,6 +175,9 @@
               "or a mistyped address.")])
       (when more?
         ["(More accounts match. Call again with a longer part of the name or the email address.)"])
+      (when (setting/read-setting :scim-enabled)
+        [(str "SCIM is on, so the identity provider can change, deactivate or reactivate an account through SCIM, also "
+              "one that an SSO method or an admin made.")])
       [(str "An account matches by its email address, ignoring case. An SSO sign-in with an address that no account "
             "has makes a new account when user provisioning of that SSO method is on, else it is refused.")]))))
 
@@ -189,10 +203,10 @@
 ;;; -------------------------------------------------- sign_in_status --------------------------------------------------
 
 (defn- source-note
-  "A note when an environment variable sets the setting `k`, else nil."
+  "A note when an environment variable sets the setting `k`, or when its stored value is not in effect, else nil."
   [k]
-  (when (= :env (setting/get-raw-value-source k))
-    (str " (" (doctor.settings/source-text (setting/resolve-setting k)) ")")))
+  (when-let [note (doctor.settings/origin-note (setting/resolve-setting k))]
+    (str " (" note ")")))
 
 (defn- on-off [k]
   (str (if (setting/read-setting k) "on" "off") (source-note k)))
@@ -214,13 +228,18 @@
   (concat
    ["Sign-in methods:"
     (str "- Password: " (on-off :enable-password-login))]
-   (for [{:keys [title enabled configured query]} sso-methods]
-     (str "- " title ": " (on-off enabled)
-          (when (and (= :slack-connect-enabled enabled) (setting/read-setting enabled) (slack-links-only?))
-            ", but it only links the Slack accounts of people who are signed in, so nobody signs in with it")
-          (if (setting/read-setting configured)
-            (str ", set up. `settings` with query " (pr-str query) " reads its settings")
-            ", not set up")))
+   (for [{:keys [title enabled configured query]} sso-methods
+         :let [settings-query (str ". `settings` with query " (pr-str query) " reads its settings")]]
+     (str "- " title ": "
+          ;; Without its feature a method is off and not set up, also when its settings are saved.
+          (if-let [feature (doctor.settings/missing-feature (setting/resolve-setting enabled))]
+            (str "off, the license has no `" feature "` feature" settings-query)
+            (str (on-off enabled)
+                 (when (and (= :slack-connect-enabled enabled) (setting/read-setting enabled) (slack-links-only?))
+                   ", but it only links the Slack accounts of people who are signed in, so nobody signs in with it")
+                 (if (setting/read-setting configured)
+                   (str ", set up" settings-query)
+                   ", not set up")))))
    [(str "- SCIM user provisioning: " (on-off :scim-enabled))
     (str "- Two-factor authentication: enforcement " (name (setting/read-setting :mfa-enforcement))
          (source-note :mfa-enforcement))]))
