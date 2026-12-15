@@ -301,14 +301,36 @@ describe("command palette", () => {
     cy.button("Sign in").click();
     cy.findByTestId("greeting-message").should("be.visible");
 
-    // The palette stays disabled until its own effect sees the logged-in user,
-    // and the greeting renders independently of the app bar, so wait for the
-    // shell that hosts the palette before reaching for the keybinding.
     H.commandPaletteButton().should("be.visible");
-    H.openCommandPalette();
+    pressCommandPaletteShortcutUntilOpen();
     H.commandPalette().should("be.visible");
   });
 });
+
+// After login, kbar attaches its $mod+k listener some effects after the app bar
+// renders, and the DOM does not show when. Press the shortcut again on each
+// retry until the palette opens. Do not press it when the palette is open,
+// because a second press closes it.
+function pressCommandPaletteShortcutUntilOpen() {
+  cy.window().should((win) => {
+    const isOpen = () =>
+      win.document.querySelector("[data-testid='command-palette']") != null;
+
+    if (!isOpen()) {
+      [{ ctrlKey: true }, { metaKey: true }].forEach((modifier) =>
+        win.document.body.dispatchEvent(
+          new win.KeyboardEvent("keydown", {
+            key: "k",
+            bubbles: true,
+            ...modifier,
+          }),
+        ),
+      );
+    }
+
+    expect(isOpen(), "command palette is open").to.be.true;
+  });
+}
 
 describe("shortcuts", () => {
   beforeEach(() => {
