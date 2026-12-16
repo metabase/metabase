@@ -2329,3 +2329,25 @@
               (mt/user-http-request :rasta :post 403 "notification" body))
             (testing "a superuser sends"
               (mt/user-http-request :crowberto :post 200 "notification/send" body))))))))
+
+(deftest update-notification-keeps-disable-links-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (doseq [[kind body] {:card (card-body card-id) :dashboard (dashboard-body dashboard-id dashcards)}]
+           (testing kind
+             (let [created (mt/user-http-request :crowberto :post 200 "notification"
+                                                 {:request-options {:headers {"x-metabase-client" "embedding-sdk-react"}}}
+                                                 body)
+                   url     (format "notification/%d" (:id created))
+                   stored  #(-> (mt/user-http-request :crowberto :get 200 url) :payload :disable_links)]
+               (is (true? (stored)))
+               (testing "PUT does not change it, whether the body sets it, echoes the notification or leaves it out"
+                 (mt/user-http-request :crowberto :put 200 url (assoc-in created [:payload :disable_links] false))
+                 (is (true? (stored)))
+                 (mt/user-http-request :crowberto :put 200 url (mt/user-http-request :crowberto :get 200 url))
+                 (is (true? (stored)))
+                 (mt/user-http-request :crowberto :put 200 url (update created :payload dissoc :disable_links))
+                 (is (true? (stored))))))))))))

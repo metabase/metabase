@@ -442,6 +442,8 @@
     (check-notification-shape! (assoc body :payload_type (:payload_type existing-notification)))
     (check-dashboard-id-unchanged! body existing-notification)
     (let [body (-> body
+                   ;; set on create, from the request that made the notification, and not by an update
+                   (m/update-existing :payload dissoc :disable_links)
                    (body-with-authoritative-ids existing-notification)
                    (recipients/restore-hidden-recipients existing-notification))]
       (models.notification/update-notification! id body {:notifications [existing-notification]})
