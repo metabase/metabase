@@ -210,17 +210,14 @@
 
 (mr/def ::action.create-request
   "Schema for the REST API body that creates an Action, without the columns the server populates."
-  [:and
-   (mu/map-of
-    request-properties
-    {:required         [:name :type]
-     :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-                        :table_id]
-     :optional-not-nil [:archived :archived_directly :dataset_query :kind]})
-   [:fn {:error/message "a query action needs a query"
-         :error/path    [:dataset_query]}
-    (fn [{action-type :type, query :dataset_query}]
-      (or (some? query) (not= :query (keyword action-type))))]])
+  (let [optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings :table_id]]
+    [:multi {:dispatch #(= :query (keyword (:type %)))}
+     [true  (mu/map-of request-properties {:required         [:name :type :dataset_query]
+                                           :optional         optional
+                                           :optional-not-nil [:archived :archived_directly :kind]})]
+     [false (mu/map-of request-properties {:required         [:name :type]
+                                           :optional         optional
+                                           :optional-not-nil [:archived :archived_directly :dataset_query :kind]})]]))
 
 (mr/def ::action.adhoc
   "Schema for an ad-hoc Action, which runs without being saved, as its create request would describe it."

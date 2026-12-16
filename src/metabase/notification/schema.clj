@@ -27,10 +27,7 @@
 
 (mr/def ::notification.update
   "What an update of a Notification takes: its `:id` and the columns to change, every column of `:notification`."
-  (mu/map-of
-   notification-properties
-   {:required [:id]
-    :optional [:payload_type :active :created_at :updated_at :internal_id :payload_id :creator_id]}))
+  ::notification)
 
 (def ^:private notification-card-properties
   "The schema of each property of a NotificationCard."

@@ -136,10 +136,7 @@
 (mr/def ::source-dimension-daily.update
   "What an update of a SourceDimensionDaily takes: its `:id` and the columns of `:source_dimension_daily` to change,
   each optional."
-  (mu/map-of
-   source-dimension-daily-properties
-   {:required [:id]
-    :optional [:source_type :source_id :ownership_mode :field_id :temporal_unit :binning :bucket_date :count]}))
+  ::source-dimension-daily)
 
 (mr/def ::source-dimension-daily.create
   "What creating a SourceDimensionDaily takes: the columns of an update without the `:id`, every one of them given."
@@ -170,11 +167,7 @@
 (mr/def ::source-dimension-profile-daily.update
   "What an update of a SourceDimensionProfileDaily takes: its `:id` and the columns of `:source_dimension_profile_daily`
   to change, each optional."
-  (mu/map-of
-   source-dimension-profile-daily-properties
-   {:required [:id]
-    :optional [:source_type :source_id :field_id :source_basis :observation_type :observation_value :bucket_date
-               :count]}))
+  ::source-dimension-profile-daily)
 
 (mr/def ::source-dimension-profile-daily.create
   "What creating a SourceDimensionProfileDaily takes: the columns of an update without the `:id`, every one of them
@@ -208,11 +201,7 @@
 (mr/def ::source-metric-daily.update
   "What an update of a SourceMetricDaily takes: its `:id` and the columns of `:source_metric_daily` to change, each
   optional."
-  (mu/map-of
-   source-metric-daily-properties
-   {:required [:id]
-    :optional [:source_type :source_id :ownership_mode :agg_type :agg_field_id :temporal_field_id :temporal_unit
-               :bucket_date :count]}))
+  ::source-metric-daily)
 
 (mr/def ::source-metric-daily.create
   "What creating a SourceMetricDaily takes: the columns of an update without the `:id`, every one of them given."
@@ -243,10 +232,7 @@
 (mr/def ::source-segment-composite-daily.update
   "What an update of a SourceSegmentCompositeDaily takes: its `:id` and the columns of `:source_segment_composite_daily`
   to change, each optional."
-  (mu/map-of
-   source-segment-composite-daily-properties
-   {:required [:id]
-    :optional [:source_type :source_id :ownership_mode :clause :atom_fingerprints :atom_count :bucket_date :count]}))
+  ::source-segment-composite-daily)
 
 (mr/def ::source-segment-composite-daily.create
   "What creating a SourceSegmentCompositeDaily takes: the columns of an update without the `:id`, every one of them
@@ -276,10 +262,7 @@
 (mr/def ::source-segment-daily.update
   "What an update of a SourceSegmentDaily takes: its `:id` and the columns of `:source_segment_daily` to change, each
   optional."
-  (mu/map-of
-   source-segment-daily-properties
-   {:required [:id]
-    :optional [:source_type :source_id :ownership_mode :field_id :predicate :bucket_date :count]}))
+  ::source-segment-daily)
 
 (mr/def ::source-segment-daily.create
   "What creating a SourceSegmentDaily takes: the columns of an update without the `:id`, every one of them given."

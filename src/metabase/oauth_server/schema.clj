@@ -107,12 +107,7 @@
 
 (mr/def ::oauth-client.update
   "What an update of an OAuthClient takes: its `:id` and every other column of `:oauth_client`, all optional."
-  (mu/map-of
-   oauth-client-properties
-   {:required [:id]
-    :optional [:client_id :client_secret_hash :redirect_uris :grant_types :response_types :scopes
-               :token_endpoint_auth_method :client_name :client_uri :logo_uri :contacts :registration_type
-               :client_type :application_type :registration_access_token_hash :created_at :updated_at]}))
+  ::oauth-client)
 
 (mr/def ::oauth-client.create
   "What registering an OAuthClient takes: the columns of an update without the `:id` and the timestamps, and its client

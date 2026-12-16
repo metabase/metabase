@@ -338,9 +338,7 @@
 
 (mr/def ::query.update
   "What an update (or insert) of a Query accepts: every column of `:query` except `id`, all optional."
-  (mu/map-of
-   query-properties
-   {:optional [:query_hash :average_execution_time :query]}))
+  ::query)
 
 (mr/def ::query-execution.lens-params
   "The `:lens_params` column of a QueryExecution, decoded."

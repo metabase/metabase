@@ -80,11 +80,7 @@
 
 (mr/def ::auth-identity.update
   "What an update of an AuthIdentity takes: its `:id` and every other column of `:auth_identity`, all optional."
-  (mu/map-of
-   properties
-   {:required [:id]
-    :optional [:user_id :provider :credentials :metadata :provider_id :last_used_at :expires_at :created_at
-               :updated_at :confirmed_at]}))
+  ::auth-identity)
 
 (mr/def ::auth-identity.create
   "What [[metabase.auth-identity.models.auth-identity/create-auth-identity!]] takes: the columns of an update a caller

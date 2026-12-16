@@ -26,10 +26,7 @@
 
 (mr/def ::database-router.update
   "What an update of a DatabaseRouter takes: its `:id` and the columns to change, each optional."
-  (mu/map-of
-   properties
-   {:required         [:id]
-    :optional-not-nil [:database_id :user_attribute :anonymous_access_granted]}))
+  ::database-router)
 
 (mr/def ::database-router.create
   "What creating a DatabaseRouter takes: the columns of an update without the `:id`, and the Database it routes and

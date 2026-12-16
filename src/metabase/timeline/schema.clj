@@ -87,11 +87,7 @@
 
 (mr/def ::timeline-event.update
   "A TimelineEvent by its `id` with the columns to change, each optional."
-  (mu/map-of
-   timeline-event-properties
-   {:required         [:id]
-    :optional         [:description :timezone :archived :creator_id :entity_id :created_at :updated_at]
-    :optional-not-nil [:timeline_id :name :timestamp :time_matters :icon]}))
+  ::timeline-event)
 
 (mr/def ::timeline-event.create
   "What a caller gives to create a TimelineEvent: the columns of an update without the `:id`, and the timeline, name and

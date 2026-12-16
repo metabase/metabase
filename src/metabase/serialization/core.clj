@@ -88,16 +88,10 @@
   lint-all]
  [serialization.error
   error-type
-  extract-error
-  extract-error?
-  load-error
   load-error?
+  missing-entity-error?
   read-error
-  read-error?
-  schema-error
-  schema-error?
-  missing-entity-error
-  missing-entity-error?]
+  schema-error?]
  [serialization.writes
   delete!
   insert!

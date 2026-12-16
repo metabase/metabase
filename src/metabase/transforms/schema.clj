@@ -299,11 +299,7 @@
 
 (mr/def ::transform-job.update
   "What an update of a TransformJob takes: its `:id` and the columns to change, every column of `:transform_job`."
-  (mu/map-of
-   transform-job-properties
-   {:required [:id]
-    :optional [:name :description :schedule :entity_id :created_at :updated_at :built_in_type :ui_display_type
-               :active]}))
+  ::transform-job)
 
 (mr/def ::transform-job.update-with-tags
   "What the update of one TransformJob takes: the columns to change and the `:tag_ids` the job has afterwards."
@@ -432,9 +428,7 @@
 
 (mr/def ::transform-run-cancelation.update
   "What an update (or insert) of a TransformRunCancelation accepts: every column of `:transform_run_cancelation` except `id`, all optional."
-  (mu/map-of
-   transform-run-cancelation-properties
-   {:optional [:run_id :time]}))
+  ::transform-run-cancelation)
 
 (def ^:private transform-tag-properties
   "The schema of each property of a TransformTag, with the keys that hydration and serialization add."
@@ -455,10 +449,7 @@
 
 (mr/def ::transform-tag.update
   "What an update of a TransformTag takes: its `:id` and the columns to change, every column of `:transform_tag`."
-  (mu/map-of
-   transform-tag-properties
-   {:required [:id]
-    :optional [:name :entity_id :created_at :updated_at :built_in_type]}))
+  ::transform-tag)
 
 (mr/def ::transform-tag.create
   "What creating a TransformTag takes: its name, and for an import its entity id and built-in type."

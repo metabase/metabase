@@ -20,9 +20,7 @@
 
 (mr/def ::setting.update
   "What an update (or insert) of a Setting accepts: every column of `:setting` except `id`, all optional."
-  (mu/map-of
-   properties
-   {:optional [:key :value :value_with_aad]}))
+  ::setting)
 
 (mr/def ::external-setting
   "A Setting as serialization writes it: its key, and its value as a string."

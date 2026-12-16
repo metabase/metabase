@@ -14,18 +14,20 @@
 
 (def ^:private rules
   "The rule of each `::v2.schema/lint-rule-id`."
-  {:read-error       {:severity    :error
-                      :description "The file does not read as an entity of a model that serialization supports."}
-   :schema-error     {:severity    :error
-                      :description "The entity does not match the schema of its model."}
-   :missing-entity   {:severity    :error
-                      :description "The entity refers to an entity by an entity id that no other file has."}
-   :missing-database {:severity    :warning
-                      :description "The entity refers to a database that no other file has."}
-   :missing-table    {:severity    :warning
-                      :description "The entity refers to a table that no other file has."}
-   :missing-field    {:severity    :warning
-                      :description "The entity refers to a field that no other file has."}})
+  {:read-error          {:severity    :error
+                         :description "The file does not read as an entity of a model that serialization supports."}
+   :schema-error        {:severity    :error
+                         :description "The entity does not match the schema of its model."}
+   :missing-entity      {:severity    :error
+                         :description "The entity refers to an entity by an entity id that no other file has."}
+   :circular-dependency {:severity    :error
+                         :description "The entity is in a dependency cycle that an import cannot break."}
+   :missing-database    {:severity    :warning
+                         :description "The entity refers to a database that no other file has."}
+   :missing-table       {:severity    :warning
+                         :description "The entity refers to a table that no other file has."}
+   :missing-field       {:severity    :warning
+                         :description "The entity refers to a field that no other file has."}})
 
 (defn- rule-id
   "The `::v2.schema/lint-rule-id` that the serialization error `e` breaks."
