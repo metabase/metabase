@@ -13,6 +13,8 @@ import {
   useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
+import { getDimensionDescriptors } from "metabase/common/metrics/utils/dimension-descriptors";
+import { useMetricDefinition } from "metabase/metrics/common/hooks";
 import { MetricDimensionGrid } from "metabase/metrics/components/MetricDimensionGrid";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
 import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
@@ -36,7 +38,16 @@ import type { CardId } from "metabase-types/api";
 import S from "../definition_variants/DefinitionVariantBar.module.css";
 import { useChosenExample } from "../definition_variants/exampleChoice";
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
-import { v5SideBySideExample } from "../dimension_side_by_side/data";
+import {
+  autoMatches,
+  isEmptyDimension,
+  v5SideBySideExample,
+  withTimeDimension,
+} from "../dimension_side_by_side/data";
+import {
+  useDefaultDimension,
+  useSavedMapping,
+} from "../dimension_side_by_side/savedMappings";
 import { InvestigationCanvas } from "../investigation_v3/InvestigationModePrototype";
 import { FiltersInPillDefinition } from "../pill_filters_v3/MetricEditorPrototype";
 
@@ -89,9 +100,42 @@ export function withMainAppBar(Page: ComponentType) {
 }
 
 /** The Overview tab's charts, one per dimension, under V7's Overview card. */
+/**
+ * One chart per dimension of the metric, as its Dimensions tab maps them,
+ * without the default one: that's the chart at the top. A scripted mapping's
+ * names rarely exist on the card's table, so the rest are its other columns.
+ */
 function OverviewCharts({ cardId }: { cardId: CardId }) {
   const { data: metric } = useGetMetricQuery(cardId);
-  const dimensions = metric?.dimensions ?? [];
+  const [exampleId] = useChosenExample("v5-dimensions", String(cardId));
+  const savedMapping = useSavedMapping(String(cardId));
+  const mapped =
+    exampleId === undefined && savedMapping
+      ? savedMapping.dimensions
+      : (() => {
+          const { terms } = v5SideBySideExample(exampleId);
+          return withTimeDimension(terms, autoMatches(terms));
+        })();
+  const [defaultId] = useDefaultDimension(String(cardId), mapped);
+  const names = mapped
+    .filter(
+      (dimension) => !isEmptyDimension(dimension) && dimension.id !== defaultId,
+    )
+    .map(({ name }) => name.toLowerCase());
+  const { definition } = useMetricDefinition(cardId);
+  // Only what the grid can chart: it drops the rest without a word.
+  const chartable = definition ? getDimensionDescriptors(definition) : null;
+  const available = (metric?.dimensions ?? []).filter(({ id, status }) => {
+    const type = chartable?.get(id)?.dimensionType;
+    return status !== "status/orphaned" && type != null && type !== "time";
+  });
+  const byName = available.filter(({ display_name }) =>
+    names.includes(display_name.toLowerCase()),
+  );
+  const dimensions = [
+    ...byName,
+    ...available.filter((dimension) => !byName.includes(dimension)),
+  ].slice(0, names.length);
   return dimensions.length > 0 ? (
     <MetricDimensionGrid metricId={cardId} dimensions={dimensions} />
   ) : null;

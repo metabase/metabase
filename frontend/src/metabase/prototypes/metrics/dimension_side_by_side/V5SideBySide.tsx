@@ -39,6 +39,7 @@ import {
   isEmptyDimension as isEmpty,
   isUnmatchable,
   namesakesOf,
+  withTimeDimension,
 } from "./data";
 import { useDefaultDimension } from "./savedMappings";
 
@@ -89,7 +90,7 @@ export function V5SideBySide({
   const terms = example.terms;
   const isReadOnly = useIsReadOnly();
   const [ownDimensions, setOwnDimensions] = useState(
-    () => saved?.dimensions ?? autoMatches(terms),
+    () => saved?.dimensions ?? withTimeDimension(terms, autoMatches(terms)),
   );
   const allDimensions = mapping?.dimensions ?? ownDimensions;
   const setDimensions = (dimensions: MetricDimension[]) => {

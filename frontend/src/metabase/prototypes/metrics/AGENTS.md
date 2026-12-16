@@ -122,6 +122,10 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 - Default dimension (star by each row's X; filled and always shown when set, also read-only in the
   main app): `useDefaultDimension` in `savedMappings.ts`, a `SessionStore` by card id. It starts as the
   metric's time (`date`) dimension, none if it has none.
+- Time dimension: `withTimeDimension` in `data.ts` maps each term's own date as one Time row when
+  their names differ (Date Received, Timestamp), for every scripted example.
+- V7 non-admin Overview charts (`OverviewCharts`): one per mapped dimension minus the default, picked
+  from the card's real API dimensions by name, else its other non-date columns.
 - Variants picked only on this tab: `V3SideBySide`, `V4SideBySide`, `V4AlienSpaceship` in the same folder.
 - Router between them: `EE/components/SideBySideDimensions`.
 

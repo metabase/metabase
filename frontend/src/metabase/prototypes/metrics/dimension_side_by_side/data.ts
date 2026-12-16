@@ -347,6 +347,35 @@ export function autoMatches(
   return first.dimensions.flatMap(({ id }) => matches.get(id) ?? []);
 }
 
+/**
+ * Each term's own date, mapped as one Time dimension when the names differ
+ * (Date Received, Timestamp), so every metric over dated terms has a time axis.
+ */
+export function withTimeDimension(
+  terms: Term[],
+  dimensions: MetricDimension[],
+): MetricDimension[] {
+  const ownDates = terms.map((term) =>
+    term.dimensions.find(
+      (dimension) =>
+        dimension.kind === "date" && columnOf(dimension)?.via === undefined,
+    ),
+  );
+  const hasTime = dimensions.some((dimension) => dimension.kind === "date");
+  if (hasTime || ownDates.some((date) => date === undefined)) {
+    return dimensions;
+  }
+  const time: MetricDimension = {
+    id: "time",
+    name: "Time",
+    kind: "date",
+    members: Object.fromEntries(
+      terms.map((term, index) => [term.id, ownDates[index]?.id ?? ""]),
+    ),
+  };
+  return [time, ...dimensions];
+}
+
 /** Columns of other components with the same name and type, not matched yet. */
 export const namesakesOf = (
   terms: Term[],
