@@ -235,6 +235,19 @@
                                  (mt/mbql-query people {:aggregation [[:count]], :breakout [$source], :limit 1})
                                  :question-id card-id))))))))))
 
+(deftest client-sent-exemption-test
+  (testing "a query whose own :info names a pre-existing question gets the 400"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (unfiltered-orders-query), :created_at (a-day-ago)}]
+      (do-with-orders-rule!
+       (fn []
+         (let [query (assoc (unfiltered-orders-query) :info {:card-id card-id})]
+           ;; the export endpoint rejects a query whose :info has keys
+           (doseq [[endpoint body] [["dataset" query]
+                                    ["dataset/pivot" (assoc query :pivot_rows [0] :pivot_cols [])]]]
+             (testing (str "POST /api/" endpoint)
+               (is (=? (missing-filter-response "Orders")
+                       (http-error :rasta endpoint body)))))))))))
+
 (deftest agent-api-query-test
   (testing "the Agent API runs an unfiltered query on orders with the check"
     (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
