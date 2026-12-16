@@ -39,11 +39,7 @@
   normalize-target-ref
   normalize-dimension-mapping
   transform-dimensions
-  transform-dimension-mappings
-  walk-export-dimensions
-  walk-import-dimensions
-  walk-export-dimension-mappings
-  walk-import-dimension-mappings])
+  transform-dimension-mappings])
 
 ;;; ------------------------------------------------- Re-exported schemas -------------------------------------------
 

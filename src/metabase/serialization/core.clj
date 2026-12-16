@@ -168,6 +168,7 @@
   copy-columns
   identity-columns
   parent
+  select-columns
   spec
   spec-of
   transforms]

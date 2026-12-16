@@ -1958,13 +1958,9 @@
            permissions
            query-processor
            request
-           serialization
            server
            util}
-   :model-imports #{:model/Card
-                    :model/Field
-                    :model/Measure
-                    :model/Table}}
+   :model-imports #{:model/Card :model/Field :model/Measure}}
 
   mfa
   {:team "Security"

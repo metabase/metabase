@@ -27,6 +27,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 - With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
   with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled".
 
+- Serialization exports no longer hold `card_schema`, `dimensions` and `dimension_mappings` in a Card, and an import
+  ignores them in an export made before this release. An imported Metric that is new to the instance starts with its
+  default dimensions, and one that exists keeps the dimensions it has.
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where

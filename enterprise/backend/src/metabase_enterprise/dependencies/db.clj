@@ -1171,7 +1171,7 @@
   (let [pk (first (t2/primary-keys model))]
     (into {}
           (map (juxt #(get % pk) identity))
-          (mdb/select-batched #(t2/select (into [model] (serialization/columns model)) pk [:in %]) ids))))
+          (mdb/select-batched #(t2/select (into [model] (serialization/select-columns model)) pk [:in %]) ids))))
 
 (mu/defn record-remote-sync-object-failure! :- :boolean
   "Record that the job failed to export the row of `model` with `entity-id`, giving up on it until a write changes it

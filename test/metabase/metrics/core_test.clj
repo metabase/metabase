@@ -179,8 +179,8 @@
       (uncurate! (:id metric))
       (let [extract #(first (serialization/export-batch :model/Card [(t2/select-one :model/Card :id (:id metric))]))
             before  (extract)]
-        (is (seq (:dimensions before))
-            "the backfilled dimensions are part of what a metric serializes to")
+        (is (= {} (select-keys before [:card_schema :dimensions :dimension_mappings]))
+            "the backfilled dimensions are not part of what a metric serializes to")
         (is (= before (extract))
             "two extractions of the same un-curated metric agree")
         (metrics/sync-dimensions! :metadata/metric [(:id metric)])

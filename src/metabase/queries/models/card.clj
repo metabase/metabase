@@ -3068,11 +3068,12 @@
 (defmethod serialization/spec :model/Card [_]
   {:schema              ::queries.schema/external-card
    :copy                [:archived :archived_directly :collection_position :description :display
-                         :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
-                         :card_schema]
+                         :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
                          :dataset_query_metrics_v2_migration_backup :cache_ttl :legacy_query :query_type :table_id
-                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix]
+                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix
+                         :card_schema :dimensions :dimension_mappings]
+   :select              [:card_schema :dimensions :dimension_mappings]
    :transform           {:database_id            queries.serialization/database-id-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :dashboard_id           (serialization/fk-transform :model/Dashboard)
@@ -3083,9 +3084,7 @@
                          :parameters             serialization/parameters-transform
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform
-                         :result_metadata        queries.serialization/result-metadata-transform
-                         :dimensions             queries.serialization/dimensions-transform
-                         :dimension_mappings     queries.serialization/dimension-mappings-transform}
+                         :result_metadata        queries.serialization/result-metadata-transform}
    :defaults            {:archived          false
                          :archived_directly false
                          :enable_embedding  false}

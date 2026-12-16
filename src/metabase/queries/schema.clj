@@ -518,4 +518,4 @@
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
                 :result_metadata :collection_position :dashboard_id :document_id :embedding_type
-                :card_schema :dimensions :dimension_mappings :serdes/meta]})])
+                :serdes/meta]})])

@@ -3,7 +3,6 @@
   (:require
    [medley.core :as m]
    [metabase.lib.core :as lib]
-   [metabase.metrics.core :as metrics]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.serialization.core :as serialization]
@@ -134,50 +133,14 @@
   {:export export-result-metadata
    :import import-result-metadata})
 
-(defn- export-dimensions
-  "Exports the `dimensions` values `xs` of metrics with references in place of ids."
-  [store _cards xs _opts]
-  (serialization/export-in-bulk store xs metrics/walk-export-dimensions))
-
-(defn- import-dimensions
-  "Imports the exported `dimensions` values `xs` of metrics with ids in place of references."
-  [store _entities xs opts]
-  (serialization/import-in-bulk store xs opts metrics/walk-import-dimensions))
-
-(def dimensions-transform
-  "The transform of the `dimensions` of Cards."
-  {:export export-dimensions
-   :import import-dimensions})
-
-(defn- export-dimension-mappings
-  "Exports the `dimension_mappings` values `xs` of metrics with references in place of ids."
-  [store _cards xs _opts]
-  (serialization/export-in-bulk store xs metrics/walk-export-dimension-mappings))
-
-(defn- import-dimension-mappings
-  "Imports the exported `dimension_mappings` values `xs` of metrics with ids in place of references."
-  [store _entities xs opts]
-  (serialization/import-in-bulk store xs opts metrics/walk-import-dimension-mappings))
-
-(def dimension-mappings-transform
-  "The transform of the `dimension_mappings` of Cards."
-  {:export export-dimension-mappings
-   :import import-dimension-mappings})
-
-(defn- dimension-mappings-dependencies
-  "The dependencies of a Card's `:dimension_mappings`: what their targets refer to, found with `mbql`."
-  [mappings {:keys [mbql]}]
-  (into #{} (comp (keep :target) (mapcat mbql)) mappings))
-
 (defn- card-dependencies
   "The dependencies of a Card, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
-  [{:keys [collection_id dataset_query dimension_mappings parameter_mappings result_metadata source_card_id
-           dashboard_id document_id] :as card}
+  [{:keys [collection_id dataset_query parameter_mappings result_metadata source_card_id dashboard_id
+           document_id] :as card}
    {:keys [mbql parameters visualization-settings] :as walkers}]
   (set
    (concat
     (mapcat mbql parameter_mappings)
-    (dimension-mappings-dependencies dimension_mappings walkers)
     (parameters (:parameters card))
     (when source_card_id #{[:model/Card source_card_id]})
     (when collection_id #{[:model/Collection collection_id]})
