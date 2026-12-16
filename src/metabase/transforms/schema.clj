@@ -35,15 +35,15 @@
 
 (mr/def ::query-source
   "The `:source` of a query transform: its MBQL 5 query, normalized from legacy MBQL where a client or a serdes export
-  still writes it."
-  [:map {:closed true}
+  still writes it, without the keys of a Python source."
+  [:map {:closed true, :decode/normalize #(cond-> % (map? %) (dissoc :body :source-database :source-tables))}
    [:type {:decode/normalize lib.schema.common/normalize-keyword} [:= :query]]
    [:query ::lib-be.schema/maybe-legacy-query]
    [:source-incremental-strategy {:optional true} ::source-incremental-strategy]])
 
 (mr/def ::python-source
-  "The `:source` of a Python transform: its script and the tables it reads."
-  [:map {:closed true}
+  "The `:source` of a Python transform: its script and the tables it reads, without the `:query` of a query source."
+  [:map {:closed true, :decode/normalize #(cond-> % (map? %) (dissoc :query))}
    [:source-database {:optional true} [:maybe ::lib.schema.id/database-or-older-export-id]]
    ;; NB: if source is checkpoint, only one table allowed
    [:source-tables   {:decode/normalize #(cond-> % (map? %) (-> (update-keys name) transforms-base.u/source-tables-map->vec))}

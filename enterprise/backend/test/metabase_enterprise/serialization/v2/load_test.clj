@@ -2791,6 +2791,24 @@
                 (is (some? transform))
                 (is (= (:id db) (:source_database_id transform)))))))))))
 
+(deftest transform-source-other-type-keys-test
+  (testing "keys of other source type are dropped on import"
+    (mt/with-premium-features #{:transforms-basic :transforms-python}
+      (doseq [[source other-keys] [[{:type            :python
+                                     :source-database (mt/id)
+                                     :source-tables   []
+                                     :body            "pass"}
+                                    {:query {}}]
+                                   [{:type  :query
+                                     :query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}
+                                    {:source-database nil :source-tables [] :body ""}]]]
+        (mt/with-temp [:model/Transform {id :id} {:source source}]
+          (let [transform #(t2/select-one :model/Transform :id id)
+                before    (:source (transform))
+                entity    (u/rfirst (serialization/export :model/Transform [(transform)]))]
+            (serdes.load/load-metabase! (ts/ingestion-in-memory [(update entity :source merge other-keys)]))
+            (is (= before (:source (transform))))))))))
+
 (deftest transform-unresolved-source-skipped-test
   (testing "Transform exported without its deleted source database is skipped on load"
     (mt/with-premium-features #{:transforms-basic}
