@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import {
   useGetFieldValuesQuery,
+  useGetRemappedFieldValueQuery,
   useSearchFieldValuesQuery,
 } from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
@@ -11,7 +12,10 @@ import {
   canShowListPicker,
   canShowSearchPicker,
 } from "metabase/querying/common/components/FieldValuePicker/utils";
-import { getFieldOptions } from "metabase/querying/common/utils";
+import {
+  getFieldOption,
+  getFieldOptions,
+} from "metabase/querying/common/utils";
 import { Center, Ellipsified, Loader } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { FieldId, FieldValue } from "metabase-types/api";
@@ -61,6 +65,8 @@ type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
   /** Differs from `fieldId` when values are remapped, e.g. product title for product ID */
   searchFieldId: FieldId | null;
+  /** The field with the display values, e.g. product title for product ID */
+  remappedFieldId: FieldId | null;
   canListValues: boolean;
   canSearchValues: boolean;
   baseQuery: Lib.Query;
@@ -125,8 +131,36 @@ const useFieldValues = ({
   };
 };
 
+type RemappedLabelProps = {
+  fieldId: FieldId;
+  remappedFieldId: FieldId;
+  value: string;
+};
+
+const RemappedLabel = ({
+  fieldId,
+  remappedFieldId,
+  value,
+}: RemappedLabelProps) => {
+  const { data } = useGetRemappedFieldValueQuery({
+    fieldId,
+    remappedFieldId,
+    value,
+  });
+  return data ? getFieldOption(data).label : value;
+};
+
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, baseQuery, stageIndex, onChange } = props;
+  const {
+    parts,
+    query,
+    keys,
+    baseQuery,
+    stageIndex,
+    fieldId,
+    remappedFieldId,
+    onChange,
+  } = props;
   const {
     values,
     isLoading,
@@ -152,15 +186,30 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     return <PickerMessage>{t`Search by ${parts.column.label}`}</PickerMessage>;
   }
 
+  const options = getFieldOptions(values);
+  const loadedValues = new Set(options.map(({ value }) => value));
+
   return (
     <CheckboxValueList
-      options={getFieldOptions(values)}
+      options={options}
       selectedValues={parts.values.map(String)}
       query={query}
       keys={keys}
       allowSelectAll={canSelectAll}
       counts={counts}
       emptyMessage={<FreeTextMessage query={query} />}
+      renderLabel={({ value, label }) =>
+        // the selected values we have no label for, e.g. of an edited filter
+        remappedFieldId != null && !loadedValues.has(value) ? (
+          <RemappedLabel
+            fieldId={fieldId}
+            remappedFieldId={remappedFieldId}
+            value={value}
+          />
+        ) : (
+          label
+        )
+      }
       onChange={(newValues) =>
         onChange({ values: newValues, shouldCommit: false })
       }

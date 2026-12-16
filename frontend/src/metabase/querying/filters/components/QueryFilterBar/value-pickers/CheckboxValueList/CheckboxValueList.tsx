@@ -36,6 +36,8 @@ type CheckboxValueListProps = {
   allowSelectAll: boolean;
   counts: ReadonlyMap<string, number> | null;
   emptyMessage: ReactNode;
+  /** Renders the label of an option (instead of its plain value) */
+  renderLabel?: (option: CheckboxValueOption) => ReactNode;
   onChange: (values: string[]) => void;
 };
 
@@ -47,6 +49,7 @@ type RowCount = { label: string; share: number };
 
 type RowProps = {
   label: string;
+  labelContent?: ReactNode;
   isChecked: boolean;
   isIndeterminate?: boolean;
   isStacked?: boolean;
@@ -57,6 +60,7 @@ type RowProps = {
 
 const Row = ({
   label,
+  labelContent = label,
   isChecked,
   isIndeterminate,
   isStacked,
@@ -80,7 +84,7 @@ const Row = ({
           aria-hidden
           tabIndex={-1}
         />
-        <Ellipsified>{label}</Ellipsified>
+        <Ellipsified>{labelContent}</Ellipsified>
         {countsType === "inline" && count && (
           <Text className={S.count} fz="sm">
             {count.label}
@@ -136,6 +140,7 @@ export const CheckboxValueList = ({
   allowSelectAll,
   counts,
   emptyMessage,
+  renderLabel,
   onChange,
 }: CheckboxValueListProps) => {
   const store = useCombobox();
@@ -224,6 +229,7 @@ export const CheckboxValueList = ({
                   <Row
                     key={value}
                     label={label}
+                    labelContent={renderLabel?.({ value, label })}
                     isChecked={isChecked}
                     countsType={countsType}
                     count={
