@@ -15,6 +15,7 @@
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.util :as u]
+   [metabase.warehouse-schema.models.field :as field]
    [toucan2.core :as t2])
   (:import
    (com.mchange.v2.resourcepool CannotAcquireResourceException)
@@ -517,7 +518,7 @@
       (mt/with-clock #t "2026-01-01T21:04:05-06:00[America/Chicago]"
         (binding [sync.fingerprint/*refingerprint?* true]
           (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues)))))
-      (let [origin (t2/select-one-fn :fingerprint_origin :model/Field :id (mt/id :venues :name))]
+      (let [origin (get (field/fingerprint-origins [(mt/id :venues :name)]) (mt/id :venues :name))]
         (testing "a sample read with table-rows-sample, whose method sync cannot know"
           (is (=? {:source :sample, :method :unspecified} origin)))
         (testing "with the row count estimate of the Table at that time"

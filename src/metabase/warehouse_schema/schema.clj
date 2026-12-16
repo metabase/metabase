@@ -97,11 +97,11 @@
   when the fingerprint was taken (nil when the Table has none). `:collected-at` is the time the fingerprint was taken,
   as an ISO-8601 instant in UTC.
 
-  The map is open, so that later sample methods can add keys. A nil origin means that the origin is unknown, as for a
-  fingerprint taken before origins were recorded or copied by a metadata seed. A Metabase version that does not record
-  origins leaves the stored origin in place when it saves a fingerprint, so an origin can describe an older
-  fingerprint."
-  [:map
+  The map is closed: a write with a key that this schema does not name is refused. A read drops such a key, so an
+  origin that a newer version wrote reads as the part this version knows. A nil origin means that the origin is
+  unknown, as for a fingerprint taken before origins were recorded. A Metabase version that does not record origins
+  leaves the stored origin in place when it saves a fingerprint, so an origin can describe an older fingerprint."
+  [:map {:closed true}
    [:source       :keyword]
    [:method       {:optional true} [:maybe :keyword]]
    [:fraction     {:optional true} [:maybe number?]]
@@ -173,7 +173,9 @@
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
                :database_is_generated :database_default :dimension_interestingness :data_sensitivity
-               :unique_field_helper :dimensions :name_field :target :table]}))
+               :unique_field_helper :dimensions :name_field :target :table
+               ;; the model does not return it; `fingerprint-origins` in the Field model reads it
+               :fingerprint_origin]}))
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."

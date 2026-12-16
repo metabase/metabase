@@ -1,6 +1,9 @@
 (ns metabase.warehouse-schema.models.field
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
+   [malli.error :as me]
+   [malli.transform :as mtx]
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -122,20 +125,59 @@
   {:in  mi/json-in
    :out (comp update-semantic-numeric-values mi/json-out-with-keywordization)})
 
+(defn- fingerprint-origin-decoder []
+  (mr/cached ::fingerprint-origin-decoder ::warehouse-schema.schema/field.fingerprint-origin
+             #(mc/decoder ::warehouse-schema.schema/field.fingerprint-origin
+                          (mtx/transformer (mtx/json-transformer) (mtx/strip-extra-keys-transformer)))))
+
+(defn read-fingerprint-origin
+  "The origin in `origin`, a fingerprint origin decoded from JSON, as this version reads it: without the keys that
+  [[warehouse-schema.schema/field.fingerprint-origin]] does not name, whatever their values, and with its keyword
+  values as keywords. Returns nil when what is left does not match the schema."
+  [origin]
+  (let [decoded (try
+                  ((fingerprint-origin-decoder) origin)
+                  (catch Exception _
+                    nil))]
+    (when (mr/validate ::warehouse-schema.schema/field.fingerprint-origin decoded)
+      decoded)))
+
+(defn fingerprint-origins
+  "The fingerprint origin of each of the Fields with `field-ids` that has one, by Field id, as
+  [[read-fingerprint-origin]] reads it. The Field model does not return the origin: this is how to read it. A stored
+  origin that cannot be read is logged and left out, as an unknown origin."
+  [field-ids]
+  (into {}
+        (keep (fn [{field-id :id stored :fingerprint_origin}]
+                (let [origin (some-> (try
+                                       (json/decode+kw stored)
+                                       (catch Exception _
+                                         nil))
+                                     read-fingerprint-origin)]
+                  (if origin
+                    [field-id origin]
+                    (log/warnf "The fingerprint origin of Field %d does not match its schema; it is read as unknown"
+                               field-id)))))
+        (warehouse-schema.db/fingerprint-origin-rows (vec field-ids))))
+
+(defn with-fingerprint-origins
+  "Each of `fields`, Field rows, with its `:fingerprint_origin` from [[fingerprint-origins]], nil when it has none."
+  [fields]
+  (let [origins (fingerprint-origins (mapv :id fields))]
+    (mapv #(assoc % :fingerprint_origin (origins (:id %))) fields)))
+
 (def ^:private transform-fingerprint-origin
-  "The transform of `:fingerprint_origin`: a stored origin that is not JSON, or does not match its schema, reads as
-  nil, an unknown origin."
-  (let [{:keys [in out]} (mi/transform-json-with-schema "metabase_field.fingerprint_origin"
-                                                        ::warehouse-schema.schema/field.fingerprint-origin)]
-    {:in  in
-     :out (fn [s]
-            (let [origin (out s)]
-              (if (or (nil? origin)
-                      (mr/validate ::warehouse-schema.schema/field.fingerprint-origin origin))
-                origin
-                (do (log/warnf "metabase_field.fingerprint_origin %s does not match its schema; returning nil"
-                               (u/truncate (pr-str origin) 200))
-                    nil))))}))
+  "The transform of `:fingerprint_origin`, for writes: an origin that does not match its schema, such as one with a key
+  that the schema does not name, is refused. The model does not return the column: [[fingerprint-origins]] reads it."
+  (let [{json-in :in} (mi/transform-json-with-schema "metabase_field.fingerprint_origin"
+                                                     ::warehouse-schema.schema/field.fingerprint-origin)]
+    {:in (fn [origin]
+           (when (some? origin)
+             (when-not (mr/validate ::warehouse-schema.schema/field.fingerprint-origin origin)
+               (throw (ex-info "A fingerprint origin must match its schema"
+                               {:errors (me/humanize (mr/explain ::warehouse-schema.schema/field.fingerprint-origin
+                                                                 origin))})))
+             (json-in origin)))}))
 
 (def ^:private field-transforms
   {:base_type          transform-field-base-type
@@ -164,7 +206,9 @@
 (t2/define-after-select :model/Field
   [field]
   (dissoc field :is_defective_duplicate :unique_field_helper :worktree_id
-          :field_fk_target_field_id :settings_fk_target_field_id))
+          :field_fk_target_field_id :settings_fk_target_field_id
+          ;; read through `fingerprint-origins`, which drops what this version does not know
+          :fingerprint_origin))
 
 (defn- enforce-effective-type-invariant
   "GHY-3388 invariant: a Field row with no coercion_strategy must have effective_type=base_type.
