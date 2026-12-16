@@ -72,10 +72,9 @@
   default dimension taken from the breakout. It is also the list a user gets by adding every column that can be
   added."
   [owner-key query]
-  (let [pairs (lib-metric/compute-dimension-pairs (lib-metric/metadata-provider) owner-key query)
-        {:keys [dimensions dimension-mappings]} (lib-metric/reconcile-dimensions-and-mappings pairs nil nil)]
-    {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
-     :dimension-mappings dimension-mappings}))
+  (let [pairs (lib-metric/compute-dimension-pairs (lib-metric/metadata-provider) owner-key query)]
+    {:dimensions         (mapv #(assoc (:dimension %) :status :status/active) pairs)
+     :dimension-mappings (mapv #(assoc (:mapping %) :dimension-id (get-in % [:dimension :id])) pairs)}))
 
 (defn every-reachable-dimension-list-of-card
   "[[every-reachable-dimension-list]] of the query of the metric Card with `card-id`, with its `:entity_id` seeding

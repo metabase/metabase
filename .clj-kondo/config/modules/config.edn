@@ -1721,7 +1721,6 @@
    :api  #{metabase.measures.schema}
    :uses #{lib
            lib.be
-           lib.metric
            lib.schema
            models
            users.schema
@@ -4644,6 +4643,7 @@
            driver
            lib.schema
            metabot
+           metabot.llm
            metabot.slackbot
            permissions
            query-processor

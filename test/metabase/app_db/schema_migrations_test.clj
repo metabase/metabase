@@ -6721,3 +6721,45 @@
         (testing (str "the schedule of " (pr-str schedule) " as cron " cron)
           (is (= (schedule-columns (str "pulse_" pulse-id))
                  (schedule-columns (str "notification_" notification-id)))))))))
+
+(deftest rename-measure-dimension-columns-for-downgrade-test
+  (testing "hv7qe3 and nd4xk9 rename dimensions and dimension_mappings with their values, and the rollback renames them
+            back"
+    (impl/test-migrations ["hv7qe3" "nd4xk9"] [migrate!]
+      (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                            :last_name   "User"
+                                                            :email       "user@example.com"
+                                                            :password    "superstrong"
+                                                            :entity_id   (u/generate-nano-id)
+                                                            :date_joined [:now]})
+            db-id      (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                    :engine     "postgres"
+                                                                    :created_at [:now]
+                                                                    :updated_at [:now]
+                                                                    :details    "{}"})
+            table-id   (t2/insert-returning-pk! :metabase_table {:db_id      db-id
+                                                                 :name       "t"
+                                                                 :active     true
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]})
+            measure-id (t2/insert-returning-pk! :measure {:name               "Measure"
+                                                          :entity_id          (u/generate-nano-id)
+                                                          :creator_id         user-id
+                                                          :table_id           table-id
+                                                          :definition         "{}"
+                                                          :dimensions         "[1]"
+                                                          :dimension_mappings "[2]"
+                                                          :created_at         [:now]
+                                                          :updated_at         [:now]})
+            stored     #(select-keys (t2/select-one :measure :id measure-id)
+                                     [:dimensions :dimension_mappings
+                                      :dimensions_for_downgrade :dimension_mappings_for_downgrade])
+            boundary   (with-open [conn (.getConnection (mdb/data-source))]
+                         (liquibase/with-liquibase [liquibase conn]
+                           (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (is (= {:dimensions_for_downgrade "[1]", :dimension_mappings_for_downgrade "[2]"} (stored)))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (is (= {:dimensions "[1]", :dimension_mappings "[2]"} (stored)))))))

@@ -7,6 +7,7 @@
    [malli.core :as mc]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -196,6 +197,42 @@
   (mu/map-of
    fixture-properties
    {:required [:id :entity_id :name :format :columns :fixture_rows :creator_id :created_at :updated_at]}))
+
+(mr/def ::test-fixture.using-test.table
+  "The table of the segment or measure of a test that names a test fixture, nil when that table is gone."
+  [:maybe [:map {:closed true}
+           [:id     ::lib.schema.id/table]
+           [:db_id  ::lib.schema.id/database]
+           [:schema [:maybe :string]]]])
+
+(defn- using-test-schema
+  [test-type subject-id-schema & details]
+  (into [:map {:closed true}
+         [:test_type  [:= test-type]]
+         [:id         ms/PositiveInt]
+         [:name       :string]
+         [:subject_id subject-id-schema]]
+        details))
+
+(mr/def ::test-fixture.using-test
+  "A saved test whose inputs name a test fixture, with the id of the thing it tests. A card test carries the type of
+  its card, and a segment or measure test the table of its segment or measure."
+  [:multi {:dispatch (comp keyword :test_type)}
+   [:transform (using-test-schema :transform ::lib.schema.id/transform)]
+   [:action    (using-test-schema :action ::lib.schema.id/action)]
+   [:card      (using-test-schema :card ::lib.schema.id/card
+                                  [:card_type [:maybe ::lib.schema.metadata/card.type]])]
+   [:segment   (using-test-schema :segment ::lib.schema.id/segment
+                                  [:table ::test-fixture.using-test.table])]
+   [:measure   (using-test-schema :measure ::lib.schema.id/measure
+                                  [:table ::test-fixture.using-test.table])]])
+
+(mr/def ::test-fixture.usage
+  "The saved tests that name a test fixture in an input: those the current user can read, by type and then by name,
+  and the number of the others."
+  [:map {:closed true}
+   [:tests                 [:sequential ::test-fixture.using-test]]
+   [:unreadable_test_count ms/IntGreaterThanOrEqualToZero]])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
