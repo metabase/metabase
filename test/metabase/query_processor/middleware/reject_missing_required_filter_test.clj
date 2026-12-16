@@ -113,6 +113,19 @@
     (mt/with-current-user (mt/user->id :crowberto)
       (is (= 1 (count (run (mt/metadata-provider) (mt/mbql-query orders {:limit 1}))))))))
 
+(deftest ^:parallel no-rule-app-db-statement-test
+  (testing "with no rule, the check runs no app DB statement"
+    (mt/with-current-user (mt/user->id :rasta)
+      (let [query       (mt/mbql-query orders {:limit 1})
+            count-calls (fn []
+                          (t2/with-call-count [call-count]
+                            (qp/process-query query)
+                            (call-count)))]
+        (count-calls)
+        (is (= (binding [qp.i/*skip-required-filter-check* true]
+                 (count-calls))
+               (count-calls)))))))
+
 (deftest ^:parallel users-and-system-queries-test
   (let [mp    (orders-rule-provider)
         query (mt/mbql-query orders {:limit 1})]
