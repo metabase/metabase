@@ -14,6 +14,9 @@ export const isPlainObject = (
   return prototype === Object.prototype || prototype === null;
 };
 
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  isObject(value) && !Array.isArray(value);
+
 export const isFunction = (
   value: unknown,
 ): value is (...args: unknown[]) => unknown => {

@@ -24,6 +24,12 @@ export type DataTestColumn = {
   cast_type: string;
 };
 
+export type DataTestDatabaseRefusal = {
+  message: string;
+  error_code: string;
+  database_id: DatabaseId;
+};
+
 export type DataTestRowValue = string | number | boolean | null;
 export type DataTestRow = Record<string, DataTestRowValue>;
 
@@ -75,11 +81,14 @@ export type TransformTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
+  can_run: boolean;
   transform?: Transform;
 };
 
@@ -154,11 +163,13 @@ export type CardTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
   can_run: boolean;
   card?: Card;
 };
@@ -185,6 +196,8 @@ export type ActionTest = {
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
+  can_run: boolean;
   action?: WritebackAction;
 };
 
@@ -204,11 +217,13 @@ export type SegmentTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
   can_run: boolean;
   segment?: Segment;
 };
@@ -235,6 +250,7 @@ export type MeasureTest = {
   created_at: string;
   updated_at: string;
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
   can_run: boolean;
   measure?: Measure;
 };

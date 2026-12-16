@@ -170,14 +170,10 @@
         bundles))
 
 (defn- import-bundles
-  "Imports the bundles of data app `entities` from the `files` at their bundle paths."
+  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file."
   [_store entities files _opts]
   (mapv (fn [app files]
-          (let [path (entity-bundle-path app)]
-            (file->bundle
-             (or (get files path)
-                 (throw (ex-info (tru "Bundle file \"{0}\" not found." path)
-                                 {:status-code 400}))))))
+          (some-> (get files (entity-bundle-path app)) file->bundle))
         entities
         files))
 
@@ -296,11 +292,11 @@
                            :after-create  #(events/publish-event! :event/data-app-create (events/create-event %))}))
 
 (defn- without-held-bundles
-  "The `updates` of an import without the bundle that the stored app of the row already holds."
+  "The `updates` of an import without the bundles that the stored apps already have."
   [updates id->stored]
   (mapv (fn [{:keys [id bundle] :as row}]
           (cond-> row
-            (some-> ^bytes bundle bytes-hash (= (:bundle_hash (id->stored id)))) (dissoc :bundle)))
+            (= (some-> bundle bytes-hash) (:bundle_hash (id->stored id))) (dissoc :bundle)))
         updates))
 
 (defn- check-data-app-updates
@@ -352,11 +348,6 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- default-versions
-  "The load `items` of data apps, each with version 1 when its file declares none."
-  [items]
-  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
-
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
    :copy                [:entity_id :slug :name :description :version :allowed_hosts]
@@ -368,7 +359,6 @@
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}
-   :before-load         default-versions
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!

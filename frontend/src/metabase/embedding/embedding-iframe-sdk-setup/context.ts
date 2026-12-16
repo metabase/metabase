@@ -86,7 +86,7 @@ export interface SdkIframeEmbedSetupContextType {
 
   // guest embed
   guestEmbedSignedTokenForSnippet: string | null;
-  guestEmbedSignedTokenForPreview: string | null;
+  guestEmbedUnsignedPreviewToken: string | null;
 
   // modal handlers
   onClose: () => void;

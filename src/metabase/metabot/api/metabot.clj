@@ -97,6 +97,7 @@
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/prompt-suggestions"
   "Return the prompt suggestions for a Metabot primary key or entity ID."
+  {:paging [:limit :offset]}
   [{:keys [id]} :- [:map {:closed true} [:id [:or pos-int? :string]]]
    {:keys [sample model model_id]} :- [:map {:closed true}
                                        [:sample {:optional true} :boolean]
@@ -104,8 +105,9 @@
                                        [:model_id {:optional true} pos-int?]]]
   (let [id      (:id (api/check-404 (metabot.config/find-metabot id) "Unknown Metabot."))
         offset  (when-not sample (request/offset))
-        total   (metabot.db/prompt-count id model model_id)
-        prompts (metabot.db/prompts id model model_id sample (request/limit) offset)]
+        gates   (metabot.curation/feature-gates)
+        total   (metabot.db/prompt-count id gates model model_id)
+        prompts (metabot.db/prompts id gates model model_id sample (request/limit) offset)]
     {:prompts prompts
      :limit   (request/limit)
      :offset  offset

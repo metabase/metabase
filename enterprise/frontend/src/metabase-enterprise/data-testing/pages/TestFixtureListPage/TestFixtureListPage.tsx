@@ -80,6 +80,7 @@ function TestFixtureTable({ fixtures }: TestFixtureTableProps) {
       <Flex gap="lg">
         <TextInput
           placeholder={t`Search...`}
+          aria-label={t`Search test fixtures`}
           leftSection={<Icon name="search" />}
           bdrs="sm"
           flex="1"

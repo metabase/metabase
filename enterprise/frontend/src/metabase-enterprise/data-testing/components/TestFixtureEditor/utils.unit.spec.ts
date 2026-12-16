@@ -149,7 +149,7 @@ describe("parseCsvDraft", () => {
 });
 
 describe("parseCsvDraft with a written leading quote", () => {
-  it("reads '=1+1 typed in a cell back as =1+1, because the export leaves a leading quote as it is", () => {
+  it("reads '=1+1 typed in a cell back as typed, because the export quotes it once more", () => {
     const draft: TestFixtureDraft = {
       columns: [{ name: "note", cast_type: "text" }],
       rows: [["'=1+1"]],
@@ -157,7 +157,7 @@ describe("parseCsvDraft with a written leading quote", () => {
 
     expect(
       parseCsvDraft(formatFixtureAsCsv(draft), draft.columns).draft?.rows,
-    ).toEqual([["=1+1"]]);
+    ).toEqual([["'=1+1"]]);
   });
 
   it("keeps the quote of a value that would not be escaped without it", () => {

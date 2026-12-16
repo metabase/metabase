@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useDeepCompareEffect } from "react-use";
 
 import type { SdkIframeEmbedSetupContextType } from "metabase/embedding/embedding-iframe-sdk-setup/context";
@@ -7,9 +7,9 @@ import { isQuestionOrDashboardSettings } from "metabase/embedding/embedding-ifra
 import { useSetting } from "metabase/settings";
 
 import { getSignedToken } from "../../lib/auth/get-signed-token";
+import { getUnsignedPreviewToken } from "../../lib/auth/get-unsigned-preview-token";
 
 const SIGNED_TOKEN_FOR_SNIPPET_EXPIRATION_MINUTES = 10;
-const SIGNED_TOKEN_FOR_PREVIEW_EXPIRATION_MINUTES = 60;
 
 export const useGetGuestEmbedSignedToken = ({
   settings,
@@ -25,14 +25,9 @@ export const useGetGuestEmbedSignedToken = ({
 >) => {
   const secretKey = useSetting("embedding-secret-key");
 
-  const [{ signedTokenForSnippet, signedTokenForPreview }, setSignedTokens] =
-    useState<{
-      signedTokenForSnippet: string | null;
-      signedTokenForPreview: string | null;
-    }>({
-      signedTokenForSnippet: null,
-      signedTokenForPreview: null,
-    });
+  const [signedTokenForSnippet, setSignedTokenForSnippet] = useState<
+    string | null
+  >(null);
 
   const isGuestEmbed = !!settings.isGuest;
   const isQuestionOrDashboard = isQuestionOrDashboardSettings(
@@ -58,21 +53,8 @@ export const useGetGuestEmbedSignedToken = ({
             SIGNED_TOKEN_FOR_SNIPPET_EXPIRATION_MINUTES,
           )
         : "";
-      const signedTokenForPreview = resourceType
-        ? await getSignedToken(
-            resourceType,
-            settings.dashboardId ?? settings.questionId ?? "",
-            previewParameterValuesBySlug,
-            secretKey,
-            embeddingParameters,
-            SIGNED_TOKEN_FOR_PREVIEW_EXPIRATION_MINUTES,
-          )
-        : "";
 
-      setSignedTokens({
-        signedTokenForSnippet,
-        signedTokenForPreview,
-      });
+      setSignedTokenForSnippet(signedTokenForSnippet);
     };
 
     generate();
@@ -87,5 +69,26 @@ export const useGetGuestEmbedSignedToken = ({
     embeddingParameters,
   ]);
 
-  return { signedTokenForSnippet, signedTokenForPreview };
+  const unsignedPreviewToken = useMemo(() => {
+    const resourceType = getResourceTypeFromExperience(experience);
+
+    return isGuestEmbed && isQuestionOrDashboard && resourceType
+      ? getUnsignedPreviewToken(
+          resourceType,
+          settings.dashboardId ?? settings.questionId ?? "",
+          previewParameterValuesBySlug,
+          embeddingParameters,
+        )
+      : null;
+  }, [
+    isGuestEmbed,
+    isQuestionOrDashboard,
+    experience,
+    settings.dashboardId,
+    settings.questionId,
+    previewParameterValuesBySlug,
+    embeddingParameters,
+  ]);
+
+  return { signedTokenForSnippet, unsignedPreviewToken };
 };

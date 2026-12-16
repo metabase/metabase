@@ -17,6 +17,7 @@ import {
   BaseCell,
   type ColumnOptions,
   DataGrid,
+  type DataGridStylesProps,
   HeaderCellWrapper,
   useDataGridInstance,
 } from "metabase/data-grid";
@@ -31,13 +32,14 @@ import {
 } from "metabase/ui";
 import type { DataTestColumn, DataTestRowValue } from "metabase-types/api";
 
+import type { TestFixtureDraft } from "../../test-fixtures";
 import { formatValue } from "../../utils";
 
 import { TestFixtureColumnLabel } from "./TestFixtureColumnLabel";
 import { TestFixtureColumnMenu } from "./TestFixtureColumnMenu";
 import S from "./TestFixtureGrid.module.css";
 
-type TestFixtureCells = DataTestRowValue[];
+type TestFixtureCells = TestFixtureDraft["rows"][number];
 
 export type TestFixtureGridEditing = {
   onCellChange: (rowIndex: number, columnIndex: number, text: string) => void;
@@ -65,7 +67,7 @@ const EDITING_COLUMN_SIZING = {
 const GRID_STYLES = {
   headerContainer: { height: GRID_HEADER_HEIGHT, flexShrink: 0 },
   headerCell: { height: GRID_HEADER_HEIGHT },
-};
+} satisfies DataGridStylesProps["styles"];
 
 export function TestFixtureGrid({
   columns,
@@ -143,15 +145,15 @@ export function TestFixtureGrid({
   );
 
   return (
-    <Card ref={ref} withBorder p={0}>
-      <Box h={height}>
+    <Card withBorder p={0}>
+      <Box ref={ref} h={height}>
         <DataGrid
           {...instance}
           styles={GRID_STYLES}
           isColumnReorderingDisabled
           classNames={editing ? { row: S.editableRow } : undefined}
           emptyState={
-            <Text c="text-secondary" px="md" py="sm">
+            <Text c="text-secondary" px="md" lh={`${GRID_ROW_HEIGHT}px`}>
               {t`This fixture has no rows.`}
             </Text>
           }

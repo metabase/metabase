@@ -269,7 +269,7 @@ describe("theme scales", () => {
           shadow: "sm",
         },
         {
-          file: "frontend/src/metabase/common/components/Toaster/Toaster.module.css",
+          file: "frontend/src/metabase/ui/components/feedback/Toast/Toast.module.css",
           selector: ".toast",
           shadow: "sm",
         },

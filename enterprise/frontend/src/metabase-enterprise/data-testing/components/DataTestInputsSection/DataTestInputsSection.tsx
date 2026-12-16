@@ -29,9 +29,11 @@ export function DataTestInputsSection({
   inputs,
 }: DataTestInputsSectionProps) {
   const hasFixtureInput = inputs.some((input) => input.format === "fixture");
-  const { data: fixtures, isLoading } = useListTestFixturesQuery(
-    hasFixtureInput ? undefined : skipToken,
-  );
+  const {
+    data: fixtures,
+    isLoading,
+    error,
+  } = useListTestFixturesQuery(hasFixtureInput ? undefined : skipToken);
   const formatNumber = useNumberFormatter();
 
   return (
@@ -49,12 +51,12 @@ export function DataTestInputsSection({
             icon="table2"
             description={getInputDescription({
               input,
-              fixtures,
               fixture,
               isLoading,
+              hasLoadError: error !== undefined,
               formatNumber,
             })}
-            data={fixture != null ? getFixtureData(fixture) : input}
+            data={fixture !== undefined ? getFixtureData(fixture) : input}
           />
         );
       })}
@@ -68,24 +70,24 @@ function getFixtureData({ columns, rows }: TestFixture): DataTestInputData {
 
 type InputDescriptionOpts = {
   input: DataTestInput;
-  fixtures: TestFixture[] | undefined;
   fixture: TestFixture | undefined;
   isLoading: boolean;
+  hasLoadError: boolean;
   formatNumber: NumberFormatter;
 };
 
 function getInputDescription({
   input,
-  fixtures,
   fixture,
   isLoading,
+  hasLoadError,
   formatNumber,
 }: InputDescriptionOpts) {
   switch (input.format) {
     case "sql":
       return t`Rows returned by a query`;
     case "fixture":
-      if (fixture != null) {
+      if (fixture !== undefined) {
         const rowCount = formatRowCount(fixture.rows.length, formatNumber);
         const fixtureLink = (
           <Link
@@ -103,10 +105,10 @@ function getInputDescription({
       if (isLoading) {
         return t`Loading test fixture…`;
       }
-      if (fixtures != null) {
-        return t`Missing test fixture ${input.fixture_id}`;
+      if (hasLoadError) {
+        return t`Couldn't load test fixture ${input.fixture_id}`;
       }
-      return t`Couldn't load test fixture ${input.fixture_id}`;
+      return t`Missing test fixture ${input.fixture_id}`;
     case "rows":
       return formatRowCount(input.rows.length, formatNumber);
   }

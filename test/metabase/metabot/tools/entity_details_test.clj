@@ -16,6 +16,7 @@
    [metabase.parameters.field-values :as params.field-values]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.warehouse-schema.models.field-values :as field-values]
@@ -1621,3 +1622,23 @@
           (is (seq venues))
           (is (< (count checkins) (count all-checkins)))
           (is (empty? users)))))))
+
+(deftest verified-review-follows-mark-official-test
+  (mt/with-temp [:model/Card {verified-card :id} {}
+                 :model/Card {plain-card :id}    {}
+                 :model/ModerationReview _       {:moderated_item_id   verified-card
+                                                  :moderated_item_type "card"
+                                                  :moderator_id        (mt/user->id :crowberto)
+                                                  :status              "verified"
+                                                  :most_recent         true}]
+    (let [ids          [verified-card plain-card]
+          verified     #(into #{} (filter (fn [id] (entity-details/verified-review? id "card"))) ids)
+          verified-ids #(#'entity-details/verified-review-ids ids "card")]
+      (testing "while synced content is official, no card is verified"
+        (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly true)]
+          (is (= #{} (verified)))
+          (is (= #{} (verified-ids)))))
+      (testing "while synced content isn't official, the card whose latest review is verified is verified"
+        (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
+          (is (= #{verified-card} (verified)))
+          (is (= #{verified-card} (verified-ids))))))))

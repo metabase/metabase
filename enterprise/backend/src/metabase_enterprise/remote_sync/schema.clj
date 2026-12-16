@@ -110,6 +110,11 @@
    [:status [:= :success]]
    [:task_id [:maybe pos-int?]]])
 
+(mr/def ::has-synced-content-response
+  "Schema for GET /has-synced-content response."
+  [:map
+   [:has_synced_content :boolean]])
+
 (mr/def ::is-dirty-response
   "Schema for GET /is-dirty response."
   [:map

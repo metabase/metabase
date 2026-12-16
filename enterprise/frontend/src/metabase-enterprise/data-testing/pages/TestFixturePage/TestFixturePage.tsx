@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { skipToken } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { ConfirmModal } from "metabase/common/components/ConfirmModal";
+import { EntityIdCopyButton } from "metabase/common/components/EntityIdFooter";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -99,17 +100,14 @@ function TestFixtureContent({ fixture, tab }: TestFixtureContentProps) {
       fixture={fixture}
       tab={tab}
       actions={
-        isRemoteSyncReadOnly ? (
-          <TestFixtureExportMenu fixture={fixture} />
-        ) : (
-          <Group gap="sm" wrap="nowrap">
-            <TestFixtureExportMenu fixture={fixture} />
+        !isRemoteSyncReadOnly && (
+          <>
             <Button
               leftSection={<Icon name="pencil" />}
               onClick={startEditing}
             >{t`Edit`}</Button>
             <TestFixtureMenu fixture={fixture} />
-          </Group>
+          </>
         )
       }
     />
@@ -119,7 +117,7 @@ function TestFixtureContent({ fixture, tab }: TestFixtureContentProps) {
 type TestFixtureViewProps = {
   fixture: TestFixture;
   tab: TestFixtureTab;
-  actions: ReactNode;
+  actions?: ReactNode;
 };
 
 function TestFixtureView({ fixture, tab, actions }: TestFixtureViewProps) {
@@ -131,7 +129,20 @@ function TestFixtureView({ fixture, tab, actions }: TestFixtureViewProps) {
         breadcrumbs={
           <TestFixtureBreadcrumbs>{fixture.name}</TestFixtureBreadcrumbs>
         }
-        actions={actions}
+        actions={
+          <Group
+            h="var(--mantine-h3-line-height)"
+            gap="lg"
+            align="center"
+            wrap="nowrap"
+          >
+            <TestFixtureEntityId entityId={fixture.entity_id} />
+            <Group gap="sm" wrap="nowrap">
+              {tab === "rows" && <TestFixtureExportMenu fixture={fixture} />}
+              {actions}
+            </Group>
+          </Group>
+        }
         tabs={<TestFixtureTabs fixtureId={fixture.id} />}
       />
       {tab === "rows" ? (
@@ -140,6 +151,19 @@ function TestFixtureView({ fixture, tab, actions }: TestFixtureViewProps) {
         <TestFixtureTestList fixtureId={fixture.id} />
       )}
     </PageContainer>
+  );
+}
+
+type TestFixtureEntityIdProps = {
+  entityId: TestFixture["entity_id"];
+};
+
+function TestFixtureEntityId({ entityId }: TestFixtureEntityIdProps) {
+  return (
+    <Group gap="sm" align="center" wrap="nowrap">
+      <Text size="sm" lh="1rem" c="text-secondary">{t`Entity ID`}</Text>
+      <EntityIdCopyButton entityId={entityId} />
+    </Group>
   );
 }
 
