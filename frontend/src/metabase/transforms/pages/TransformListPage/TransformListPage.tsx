@@ -303,7 +303,7 @@ export const TransformListPage = () => {
             return <FolderOutputTableCell row={row} />;
           }
           return row.original.target?.name ? (
-            <Code bg="background_page-tertiary" display="block" maw="100%">
+            <Code bg="transparent" p={0} display="block" maw="100%">
               <Ellipsified ff="inherit" fz="inherit" lh="inherit">
                 {row.original.target.name}
               </Ellipsified>
