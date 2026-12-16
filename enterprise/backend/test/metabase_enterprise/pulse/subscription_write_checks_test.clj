@@ -398,22 +398,29 @@
   (testing "Unsubscribing works while another stored address is outside the allow-list, and undoing the unsubscribe
             adds an address back only if the allow-list lets it in"
     (mt/with-premium-features #{:email-allow-list}
-      (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+      (mt/with-temporary-setting-values [subscription-allowed-domains nil]
         (do-with-dashboard!
          :rasta nil
          (fn [{:keys [dash-id card-id]}]
-           (let [pulse    (pulse.test-util/create-pulse!
-                           (subscription-body dash-id card-id [(email-channel [{:email "old@disallowed-domain.com"}
-                                                                               {:email "a@metabase.com"}])]))
-                 pulse-id (:id pulse)
-                 post!    (fn [url status email]
-                            (mt/client :post status url {:pulse-id pulse-id
-                                                         :email    email
-                                                         :hash     (messages/generate-pulse-unsubscribe-hash pulse-id email)}))
-                 emails   #(set (t2/select-one-fn (comp :emails :details) :model/PulseChannel :pulse_id pulse-id))]
-             (post! "pulse/unsubscribe" 200 "a@metabase.com")
-             (is (= #{"old@disallowed-domain.com"} (emails)))
-             (is (= "The following email addresses are not allowed: new@disallowed-domain.com"
-                    (post! "pulse/unsubscribe/undo" 403 "new@disallowed-domain.com")))
-             (post! "pulse/unsubscribe/undo" 200 "a@metabase.com")
-             (is (= #{"old@disallowed-domain.com" "a@metabase.com"} (emails))))))))))
+           (let [pulse        (pulse.test-util/create-pulse!
+                               (subscription-body dash-id card-id [(email-channel [{:email "old@disallowed-domain.com"}
+                                                                                   {:email "new@disallowed-domain.com"}
+                                                                                   {:email "a@metabase.com"}])]))
+                 pulse-id     (:id pulse)
+                 unsubscribe! (fn [email]
+                                (:undo_token
+                                 (mt/client :post 200 "pulse/unsubscribe"
+                                            {:pulse-id pulse-id
+                                             :email    email
+                                             :hash     (messages/generate-pulse-unsubscribe-hash pulse-id email)})))
+                 undo!        (fn [status token]
+                                (mt/client :post status "pulse/unsubscribe/undo" {:undo_token token}))
+                 emails       #(set (t2/select-one-fn (comp :emails :details) :model/PulseChannel :pulse_id pulse-id))]
+             (mt/with-temporary-setting-values [subscription-allowed-domains "metabase.com"]
+               (let [allowed-token    (unsubscribe! "a@metabase.com")
+                     disallowed-token (unsubscribe! "new@disallowed-domain.com")]
+                 (is (= #{"old@disallowed-domain.com"} (emails)))
+                 (is (= "The following email addresses are not allowed: new@disallowed-domain.com"
+                        (undo! 403 disallowed-token)))
+                 (undo! 200 allowed-token)
+                 (is (= #{"old@disallowed-domain.com" "a@metabase.com"} (emails))))))))))))
