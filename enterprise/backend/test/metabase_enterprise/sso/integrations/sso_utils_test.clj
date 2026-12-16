@@ -14,13 +14,20 @@
       (are [uri] (sso-utils/check-sso-redirect uri)
         "/"
         "/test"
-        "localhost"
         "http://localhost:3000"
         "http://localhost:3000/dashboard/1-test-dashboard?currency=British%20Pound"))
     (testing "check-sso-redirect- throws an error for invalid redirect URIs"
       (are [uri] (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid redirect URL" (sso-utils/check-sso-redirect uri))
         "http://example.com"
         "//example.com"
+        ;; `java.net.URI` finds no host in these, but browsers resolve them to `evil.com` / `evil_x.com`
+        "///evil.com"
+        "//%65vil.com"
+        "//evil%2Ecom"
+        "//evil_x.com"
+        "/\\evil.com"
+        ;; relative values must start with `/`
+        "localhost"
         "not a url"
         "localhost:3000" ; URI thinks `localhost` here is scheme
         "http://localhost:3000?a=not a param"))))

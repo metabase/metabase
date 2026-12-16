@@ -5,6 +5,7 @@
    [metabase-enterprise.sso.settings :as ee-sso-settings]
    [metabase.api.common :as api]
    [metabase.appearance.core :as appearance]
+   [metabase.sso.core :as sso]
    [metabase.sso.settings :as sso-settings]
    [metabase.system.core :as system]
    [metabase.util :as u]
@@ -67,7 +68,8 @@
     (let [redirect (some-> redirect-url (URI.))
           our-host (some-> (system/site-url) (URI.) (.getHost))]
       (api/check-400 (or (nil? redirect-url)
-                         (relative-uri? redirect)
+                         (and (relative-uri? redirect)
+                              (sso/valid-redirect-url? redirect-url))
                          (and our-host (= (.getHost redirect) our-host))))
       redirect-url)
     (catch Exception e
