@@ -375,7 +375,7 @@
         (is (false? (matching/execute-matching-query!
                      {:default {:select [1] :where [:= [:effective_setting "sc-matching-json-setting"] "{\"a\":[1]}"]}}))))))
   (testing "a value that does not fit the setting's type fails the query"
-    (with-redefs [setting/get (constantly {:not "a boolean"})]
+    (mt/with-dynamic-fn-redefs [setting/get (constantly {:not "a boolean"})]
       (is (= :error (matching/execute-matching-query!
                      {:default {:select [1] :where [:= [:effective_setting "sc-matching-boolean-setting"] "true"]}}))))))
 
