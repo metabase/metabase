@@ -48,7 +48,7 @@
   [model entity]
   (reduce-kv (fn [entity k child-model]
                (cond-> entity
-                 (sequential? (get entity k)) (update k (partial mapv #(external-entity child-model %)))))
+                 (sequential? (get entity k)) (update k (partial mapv #(cond->> % (map? %) (external-entity child-model))))))
              (select-keys entity (external-keys model))
              (serialization.spec/children model)))
 

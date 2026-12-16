@@ -40,6 +40,12 @@
                             :database "db"
                             :stages   [{:lib/type "mbql.stage/mbql" :source-table ["db" "PUBLIC" "ORDERS"]}]}})
 
+(def ^:private serialized-dashboard
+  {:serdes/meta [{:model "Dashboard"}]
+   :entity_id   (u/generate-nano-id)
+   :name        "dashboard"
+   :creator_id  "user@example.com"})
+
 (defn- lint-entities
   "The [[lint]] of `entities`, each by its key."
   [entities]
@@ -47,7 +53,9 @@
 
 (deftest lint-valid-entities-test
   (testing "returns no error for entities that match the schemas of their models"
-    (is (= [] (lint-entities [serialized-collection serialized-card])))))
+    (is (= [] (lint-entities [serialized-collection serialized-card]))))
+  (testing "ignores keys that import drops"
+    (is (= [] (lint-entities [(assoc serialized-collection :created_at "2020-01-01T00:00:00Z" :descriptoin "typo")])))))
 
 (deftest lint-read-error-test
   (testing "returns the error of an entity that fails to read"
@@ -64,11 +72,11 @@
                               :error error}]
                             (lint {[(serialization/model-of entity) (:entity_id entity)] entity}))
       (assoc serialized-collection :name 42)                                       {:name some?}
-      (assoc serialized-collection :descriptoin "typo")                            {:descriptoin some?}
       (assoc serialized-collection :entity_id (apply str (repeat 21 \!)))          {:entity_id some?}
       (assoc serialized-collection :entity_id "short")                             {:entity_id some?}
       (assoc serialized-card :collection_id "short")                               {:collection_id some?}
       (assoc-in serialized-card [:dataset_query :stages] [{:lib/type "nonsense"}]) some?
+      (assoc serialized-dashboard :dashcards ["not a map"])                        {:dashcards some?}
       (assoc-in serialized-card [:dataset_query :stages 0 :source-card] "short")   some?)))
 
 (deftest lint-missing-entity-test

@@ -15,7 +15,7 @@
   [[model :as k] read-batch]
   (try
     (let [[entity] (read-batch [k])]
-      (serialization.entity/check-entity model entity)
+      (serialization.entity/check-entity model (serialization.entity/external-entity model entity))
       nil)
     (catch Exception e
       (if (or (serialization.error/read-error? e) (serialization.error/schema-error? e))
@@ -59,7 +59,8 @@
   Errors:
 
   - [[serialization.error/read-error]]: the entity does not read.
-  - [[serialization.error/schema-error]]: the entity does not match the schema of its model.
+  - [[serialization.error/schema-error]]: the entity does not match the schema of its model. The keys that an import drops
+    are not checked.
   - [[serialization.error/missing-entity-error]]: the entity refers to an entity id that is neither among the entities
     nor built in.
 
