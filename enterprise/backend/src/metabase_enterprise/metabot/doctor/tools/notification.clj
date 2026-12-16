@@ -186,9 +186,7 @@
   (if on? "on" "turned off"))
 
 (defn- cron-text
-  "A cron schedule as the words of the alert email, and the cron string. As in the alert email, the words name the
-  report timezone, else UTC. With no report timezone, the trigger runs in the time zone of the JVM, which can differ
-  from UTC."
+  "A cron schedule as the words of the alert email, with the time zone that it runs in, and the cron string."
   [cron]
   (str "schedule: " (or (try (channel/friendly-cron-description cron) (catch Exception _ nil))
                         "a custom schedule")
