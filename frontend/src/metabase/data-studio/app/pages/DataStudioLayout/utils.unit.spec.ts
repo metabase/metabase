@@ -32,6 +32,10 @@ describe("getCurrentTab", () => {
     ${"/data-studio/schema-viewer"}                | ${"schema-viewer"}
     ${"/data-studio"}                              | ${"guide"}
     ${"/data-studio/settings"}                     | ${"settings"}
+    ${"/data-studio/test-suites"}                  | ${"test-suites"}
+    ${"/data-studio/test-suites/3"}                | ${"test-suites"}
+    ${"/data-studio/test-suites/3/runs"}           | ${"test-suites"}
+    ${"/data-studio/test-suites/3/runs/9"}         | ${"test-suites"}
   `(
     "should return '$expectedTab' for pathname '$pathname'",
     ({ pathname, expectedTab }) => {

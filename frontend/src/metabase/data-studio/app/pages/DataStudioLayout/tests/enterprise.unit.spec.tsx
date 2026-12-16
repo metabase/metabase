@@ -187,4 +187,49 @@ describe("DataStudioLayout", () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  describe("test suites tab", () => {
+    const enterprisePlugins = [
+      ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+      "data-testing" as const,
+    ];
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("hides Test suites without the transforms-testing feature", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
+
+      const tools = await screen.findByRole("region", { name: "Tools" });
+      expect(
+        within(tools).getByRole("link", { name: "Dependency graph" }),
+      ).toBeInTheDocument();
+      expect(
+        within(tools).queryByRole("link", { name: "Test suites" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows Test suites in Tools, selected on a suite page, with the transforms-testing feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins,
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-testing": true,
+        },
+        initialRoute: "/data-studio/test-suites/3/runs/9",
+      });
+
+      const tools = await screen.findByRole("region", { name: "Tools" });
+      const suitesTab = within(tools).getByRole("link", {
+        name: "Test suites",
+      });
+      expect(suitesTab).toHaveAttribute("href", "/data-studio/test-suites");
+      expect(suitesTab).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("link", { name: "Guide" })).not.toHaveAttribute(
+        "aria-current",
+      );
+    });
+  });
 });

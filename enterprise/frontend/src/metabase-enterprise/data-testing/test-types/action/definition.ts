@@ -68,12 +68,8 @@ const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
     Urls.dataStudioActionTestRuns(test.action_id, test.id, params),
 };
 
-function useListAllActionTestsQuery() {
-  return useListActionTestsQuery({ "include-archived": true });
-}
-
-function useActionName(test: ActionTest) {
-  return useGetActionQuery({ id: test.action_id }).data?.name;
+function useActionName(actionId: WritebackActionId) {
+  return useGetActionQuery({ id: actionId }).data?.name;
 }
 
 export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
@@ -83,8 +79,8 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useReadOnly: useActionReadOnly,
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
-  useListAllTestsQuery: useListAllActionTestsQuery,
-  getTestUrlOutsideSubject: ACTION_TEST_URLS.getTestUrl,
+  getSuiteMemberUrl: (member) =>
+    Urls.dataStudioActionTest(member.subject_id, member.test_id),
   useSubjectName: useActionName,
   testType: "action",
   icon: modelIconMap.action,

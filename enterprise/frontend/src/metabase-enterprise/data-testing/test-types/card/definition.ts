@@ -30,12 +30,8 @@ const CARD_TEST_URLS: DataTestUrls<CardTest> = {
     Urls.dataStudioMetricTestRuns(test.card_id, test.id, params),
 };
 
-function useListAllCardTestsQuery() {
-  return useListCardTestsQuery({ "include-archived": true });
-}
-
-function useCardName(test: CardTest) {
-  return useGetCardQuery({ id: test.card_id }).data?.name;
+function useCardName(cardId: CardId) {
+  return useGetCardQuery({ id: cardId }).data?.name;
 }
 
 export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
@@ -45,8 +41,8 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.card_id,
   useTestUrls: () => CARD_TEST_URLS,
-  useListAllTestsQuery: useListAllCardTestsQuery,
-  getTestUrlOutsideSubject: CARD_TEST_URLS.getTestUrl,
+  getSuiteMemberUrl: (member) =>
+    Urls.dataStudioMetricTest(member.subject_id, member.test_id),
   useSubjectName: useCardName,
   testType: "card",
   icon: modelIconMap.metric,

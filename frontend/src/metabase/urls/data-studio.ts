@@ -16,7 +16,11 @@ import type {
   WritebackActionId,
 } from "metabase-types/api";
 
-import { type DataTestRunListParams, dataTestRuns } from "./data-testing";
+import {
+  type DataTestRunListParams,
+  dataTestRun,
+  dataTestRuns,
+} from "./data-testing";
 
 const ROOT_URL = "/data-studio";
 
@@ -480,5 +484,5 @@ export function dataStudioTestSuiteRun(
   suiteId: TestSuiteId,
   runId: TestSuiteRunId,
 ) {
-  return `${dataStudioTestSuiteRuns(suiteId)}/${runId}`;
+  return dataTestRun(dataStudioTestSuite(suiteId), runId);
 }

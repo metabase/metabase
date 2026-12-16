@@ -54,12 +54,8 @@ const TRANSFORM_TEST_URLS: DataTestUrls<TransformTest> = {
     Urls.transformTestRuns(test.transform_id, test.id, params),
 };
 
-function useListAllTransformTestsQuery() {
-  return useListTransformTestsQuery({});
-}
-
-function useTransformName(test: TransformTest) {
-  return useGetTransformQuery(test.transform_id).data?.name;
+function useTransformName(transformId: TransformId) {
+  return useGetTransformQuery(transformId).data?.name;
 }
 
 export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
@@ -69,8 +65,8 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useReadOnly: useTransformReadOnly,
   getSubjectId: (test) => test.transform_id,
   useTestUrls: () => TRANSFORM_TEST_URLS,
-  useListAllTestsQuery: useListAllTransformTestsQuery,
-  getTestUrlOutsideSubject: TRANSFORM_TEST_URLS.getTestUrl,
+  getSuiteMemberUrl: (member) =>
+    Urls.transformTest(member.subject_id, member.test_id),
   useSubjectName: useTransformName,
   testType: "transform",
   icon: modelIconMap.transform,
