@@ -279,6 +279,20 @@
         (testing "the namespace filter of read_logs applies too"
           (is (str/includes? (run-task-logs {:task_id sync-id :namespace "metabase.sync"}) "No event matches.")))))))
 
+(deftest read-task-logs-not-ended-test
+  (mt/with-temp [:model/TaskHistory {started-id :id} {:task "sync" :db_id nil :status :started}
+                 :model/TaskHistory {unknown-id :id} {:task "sync" :db_id nil :status :unknown}
+                 :model/TaskHistory {success-id :id} {:task "sync" :db_id nil :status :success :logs []}]
+    (testing "a task that has not ended has no log lines yet"
+      (is (str/includes? (run-task-logs {:task_id started-id}) "This task has not ended, so it has no log lines yet.")))
+    (testing "a task whose node stopped has no log lines"
+      (is (str/includes? (run-task-logs {:task_id unknown-id})
+                         "This task did not end: the node that ran it stopped. So it has no log lines.")))
+    (testing "a task that ended has no such line"
+      (let [out (run-task-logs {:task_id success-id})]
+        (is (not (str/includes? out "has not ended")))
+        (is (not (str/includes? out "did not end")))))))
+
 (deftest read-task-logs-truncated-test
   (mt/with-temp [:model/TaskHistory {id :id} {:task   "send-pulse"
                                               :db_id  nil
