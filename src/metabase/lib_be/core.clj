@@ -5,6 +5,7 @@
    [metabase.lib-be.metadata.jvm]
    [metabase.lib-be.models.transforms]
    [metabase.lib-be.query]
+   [metabase.lib-be.required-filter]
    [metabase.lib-be.settings]
    [potemkin :as p]))
 
@@ -14,6 +15,7 @@
   metabase.lib-be.metadata.jvm/keep-me
   metabase.lib-be.models.transforms/keep-me
   metabase.lib-be.query/keep-me
+  metabase.lib-be.required-filter/keep-me
   metabase.lib-be.settings/keep-me)
 
 (p/import-vars
@@ -39,4 +41,6 @@
   start-of-week
   time-config]
  [metabase.lib-be.query
-  bulk-load-query-metadata!])
+  bulk-load-query-metadata!]
+ [metabase.lib-be.required-filter
+  pre-existing-question?])
