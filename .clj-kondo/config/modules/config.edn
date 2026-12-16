@@ -1345,7 +1345,8 @@
            models
            remote-sync
            serialization
-           util}
+           util
+           util.config}
    :model-exports #{:model/Glossary}
    :model-imports #{:model/User}}
 
@@ -3524,7 +3525,8 @@
            models
            transforms.base
            transforms.indexes
-           util}
+           util
+           util.config}
    :model-imports #{:model/TransformDagRun :model/TransformJobRun}}
 
   upload
@@ -4980,9 +4982,9 @@
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.serialization.api
-           metabase-enterprise.serialization.cmd
-           metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.init}
+          metabase-enterprise.serialization.cmd
+          metabase-enterprise.serialization.core
+          metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db

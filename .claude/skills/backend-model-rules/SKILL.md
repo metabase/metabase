@@ -245,20 +245,55 @@ the Document's function calls `create-cards!` / `update-cards!`.
 
 ## Schemas
 
-`<module>/schema.clj` holds, per model, only these and schemas shared between files (see `metabase.segments.schema`):
+`<module>/schema.clj` holds one private map of properties per model, from each property to its schema: the columns, the
+keys callers hydrate and the keys serialization adds. Each schema of the model picks its properties from that map with
+`mu/map-of`, which returns a closed `:map` (see `metabase.segments.schema`):
+
+```clojure
+(def ^:private properties
+  "The schema of each property of a Segment: ..."
+  {:id          ::lib.schema.id/segment
+   :name        ::segment.name
+   :description :string
+   :archived    [:boolean {:default false}]
+   ...})
+
+(mr/def ::segment.update
+  "What an update of a segment takes: its `:id` and the columns to change, each optional."
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:name :description :archived ...]}))
+```
+
+The file holds, per model, only these and schemas shared between files:
 
 | Schema | Holds |
 |---|---|
 | `::segment` | the row: primary key required, other columns and hydrated keys optional; what `db.clj` reads return |
-| `::segment.create` | one row of what `create-segments!` takes, built from `(mut/dissoc ::segment.update :id)` |
+| `::segment.create` | one row of what `create-segments!` takes |
 | `::segment.update` | one row of what `update-segments!` takes: required `:id`, every column optional |
 | `::segment.revision` | a snapshot as a Revision stores it; a parent's nests its children's (`::dashboard.revision`) |
+| `::external-segment` | the entity as SerDes writes it, its `map-of` inside `[:schema {:registry ...}]`, which makes ids references |
 
+- `map-of` takes three lists of keys: `:required` (not nil), `:optional` (missing or nil) and
+  `:optional-not-nil` (missing, but not nil). The schema of a property has no `:maybe`, since the list a key is in says
+  whether it can be nil.
+- List the keys of each schema in full, instead of deriving one schema of a model from another with `malli.util` or
+  `:merge`. When two have the same keys, one is the name of the other: `(mr/def ::comment.update "..." ::comment)`.
+- A property whose schema differs in one variant is replaced there: `(assoc properties :format [:enum :rows "rows"])`.
+- A boolean column with a default in the database has it in its property, `[:boolean {:default false}]`. It must equal
+  the `:defaults` of the model's SerDes spec (`specs-match-schema-boolean-defaults-test`).
+- Another column that takes no null has its default in its property too, like `[:schema {:default "fixed"} ::dashboard.width]`,
+  and the external schema requires it, so a file can leave it out (`schemas-require-non-null-columns-test`).
+- When a `schema.clj` has several models, each map is named `<model>-properties`. A model with a single schema
+  needs no map of properties.
+- `.create` and `.update` are for the write functions. An endpoint has its own request schema, right above it in the API
+  file, and may be stricter: Card's takes `::lib-be.schema/maybe-legacy-query` and refuses an empty query, while
+  `::card.create` takes `::lib-be.schema/maybe-legacy-or-empty-query`, since empty queries are stored and a revert may
+  write one.
 - A write-function variant with non-column keys, or a `db.clj` function whose input fits neither, has its schema
-  right above it in its own file. A request schema sits above its endpoint in the API file.
-- An endpoint uses `.create` / `.update` when they fit. The API may be stricter than other entry points: Card's
-  request schema takes `::lib-be.schema/maybe-legacy-query` and refuses an empty query, while `::card.create` takes
-  `::lib-be.schema/maybe-legacy-or-empty-query`, since empty queries are stored and a revert may write one.
+  right above it in its own file.
 - Never `:map`, `[:sequential :map]` or `[:map-of id :map]` for rows; close every map.
 
 ## One pattern for every entry point
@@ -366,7 +401,8 @@ What the shared keys mean, wherever they appear:
   revisions, `:track`, `:track-redacted` or `:skip` of the audit log, `:copy`, `:skip` or `:transform` of SerDes;
   `spec-columns-test` in `metabase.change-log.events-test`, `metabase.revisions.spec-test` and
   `metabase.audit-app.spec-test`, and `specs-declare-exactly-table-columns-test` in `metabase.serialization.spec-test`
-  fail until you do. Add it to the model's schemas too: `::model`, `.create`, `.update`, and `.revision` if tracked.
+  fail until you do. Add it to the model's map of properties too, and to the lists of keys of `::model`, `.create`,
+  `.update`, `::external-model` if copied, and `.revision` if tracked.
 - **A new child of an entity** (a dashcard, a pulse card, a suite member). Write it from the parent's functions with
   plain writes that publish nothing, nest it under the parent's SerDes `:children` and in the parent's `.revision`
   schema, and set `:written-with-parts? true` in the parent's dependencies spec so that every update of the parent

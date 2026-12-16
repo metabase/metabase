@@ -212,7 +212,7 @@
   (mt/with-temp [:model/TestSuite {suite-id :id} {}]
     (let [initiated-by             (mt/user->id :crowberto)
           {run-id :id :as started} (data-testing.run-tracking/start-suite-run! suite-id initiated-by)
-          members                  [{:test_type :card :test_entity_id "abc" :position 0 :status :missing}]]
+          members                  [{:test_type :card :test_entity_id "missingmissingmissing" :position 0 :status :missing}]]
       (testing "a new run is started, with no members yet"
         (is (=? {:suite_id suite-id :initiated_by initiated-by :status :started :end_time nil :members nil}
                 started)))

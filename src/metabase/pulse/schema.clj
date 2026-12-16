@@ -1,10 +1,10 @@
 (ns metabase.pulse.schema
   "Malli schemas for the pulse module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -34,27 +34,37 @@
   "A Pulse as selected from the app DB: every column of `:pulse`."
   ::pulse.update)
 
+(def ^:private pulse-properties
+  "The schema of each property of a Pulse."
+  {:id                  ::lib.schema.id/pulse
+   :creator_id          ::lib.schema.id/user
+   :name                :string
+   :created_at          ms/TemporalInstant
+   :updated_at          ms/TemporalInstant
+   :skip_if_empty       :boolean
+   :alert_condition     :string
+   :alert_first_only    :boolean
+   :alert_above_goal    :boolean
+   :collection_id       ::lib.schema.id/collection
+   :collection_position :int
+   :archived            :boolean
+   :archived_directly   :boolean
+   :dashboard_id        ::lib.schema.id/dashboard
+   :parameters          [:sequential ::pulse.parameter]
+   :entity_id           ms/NanoIdString
+   :disable_links       :boolean})
+
 (mr/def ::pulse.update
   "What an update of a Pulse takes: its `:id` and the columns to change, every column of `:pulse` except `id`, all
   optional, a dashboard subscription leaving the alert columns and the collection position nil when it holds them all."
-  [:map {:closed true :decode/normalize {:leave check-dashboard-subscription}}
-   [:id                  ::lib.schema.id/pulse]
-   [:creator_id          {:optional true} [:maybe ::lib.schema.id/user]]
-   [:name                {:optional true} [:maybe :string]]
-   [:created_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at          {:optional true} [:maybe ms/TemporalInstant]]
-   [:skip_if_empty       {:optional true} [:maybe :boolean]]
-   [:alert_condition     {:optional true} [:maybe :string]]
-   [:alert_first_only    {:optional true} [:maybe :boolean]]
-   [:alert_above_goal    {:optional true} [:maybe :boolean]]
-   [:collection_id       {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:collection_position {:optional true} [:maybe :int]]
-   [:archived            {:optional true} [:maybe :boolean]]
-   [:archived_directly   {:optional true} [:maybe :boolean]]
-   [:dashboard_id        {:optional true} [:maybe ::lib.schema.id/dashboard]]
-   [:parameters          {:optional true} [:maybe [:sequential ::pulse.parameter]]]
-   [:entity_id           {:optional true} [:maybe :string]]
-   [:disable_links       {:optional true} [:maybe :boolean]]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-dashboard-subscription}}]
+   (mu/map-of
+    pulse-properties
+    {:required [:id]
+     :optional [:creator_id :name :created_at :updated_at :skip_if_empty :alert_condition :alert_first_only
+                :alert_above_goal :collection_id :collection_position :archived :archived_directly :dashboard_id
+                :parameters :entity_id :disable_links]})])
 
 (mr/def ::pulse-card.position
   ms/IntGreaterThanOrEqualToZero)
@@ -63,31 +73,34 @@
   "A PulseCard as selected from the app DB: every column of `:pulse_card`."
   ::pulse-card.update)
 
+(def ^:private pulse-card-properties
+  "The schema of each property of a PulseCard."
+  {:id                ms/PositiveInt
+   :pulse_id          ::lib.schema.id/pulse
+   :card_id           ::lib.schema.id/card
+   :position          ::pulse-card.position
+   :include_csv       :boolean
+   :include_xls       :boolean
+   :dashboard_card_id ::lib.schema.id/card
+   :entity_id         ms/NanoIdString
+   :format_rows       :boolean
+   :pivot_results     :boolean})
+
 (mr/def ::pulse-card.update
   "What an update of a PulseCard takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id                ms/PositiveInt]
-   [:pulse_id          {:optional true} [:maybe ::lib.schema.id/pulse]]
-   [:card_id           {:optional true} [:maybe ::lib.schema.id/card]]
-   [:position          {:optional true} ::pulse-card.position]
-   [:include_csv       {:optional true} [:maybe :boolean]]
-   [:include_xls       {:optional true} [:maybe :boolean]]
-   [:dashboard_card_id {:optional true} [:maybe ::lib.schema.id/card]]
-   [:entity_id         {:optional true} [:maybe :string]]
-   [:format_rows       {:optional true} [:maybe :boolean]]
-   [:pivot_results     {:optional true} [:maybe :boolean]]])
+  (mu/map-of
+   pulse-card-properties
+   {:required         [:id]
+    :optional         [:pulse_id :card_id :include_csv :include_xls :dashboard_card_id :entity_id :format_rows
+                       :pivot_results]
+    :optional-not-nil [:position]}))
 
 (mr/def ::pulse-card.create
   "What a caller gives to create a PulseCard."
-  [:map {:closed true}
-   [:pulse_id          ::lib.schema.id/pulse]
-   [:card_id           ::lib.schema.id/card]
-   [:position          ::pulse-card.position]
-   [:include_csv       {:optional true} [:maybe :boolean]]
-   [:include_xls       {:optional true} [:maybe :boolean]]
-   [:format_rows       {:optional true} [:maybe :boolean]]
-   [:pivot_results     {:optional true} [:maybe :boolean]]
-   [:dashboard_card_id {:optional true} [:maybe ::lib.schema.id/dashcard]]])
+  (mu/map-of
+   (assoc pulse-card-properties :dashboard_card_id ::lib.schema.id/dashcard)
+   {:required [:pulse_id :card_id :position]
+    :optional [:include_csv :include_xls :dashboard_card_id :format_rows :pivot_results]}))
 
 (def ^:private subject-max-length
   "Inboxes truncate long before this; it bounds what a client can store."
@@ -166,42 +179,57 @@
   "A PulseChannel as selected from the app DB: every column of `:pulse_channel`."
   ::pulse-channel.update)
 
+(def ^:private pulse-channel-properties
+  "The schema of each property of a PulseChannel."
+  {:id             ms/PositiveInt
+   :pulse_id       ::lib.schema.id/pulse
+   :channel_type   ::pulse-channel.channel-type
+   :details        ::pulse-channel.details
+   :schedule_type  ::pulse-channel.schedule-type
+   :schedule_hour  ::pulse-channel.schedule-hour
+   :schedule_day   ::pulse-channel.schedule-day
+   :created_at     ms/TemporalInstant
+   :updated_at     ms/TemporalInstant
+   :schedule_frame ::pulse-channel.schedule-frame
+   :enabled        :boolean
+   :entity_id      ms/NanoIdString
+   :channel_id     ms/PositiveInt
+   :recipients     [:sequential ::pulse-channel.recipient]})
+
 (mr/def ::pulse-channel.update
   "What an update of a PulseChannel takes: its `:id` and the columns to change, each optional, its schedule fitting its
   type when it holds every schedule column."
-  [:map {:closed true :decode/normalize {:leave check-schedule}}
-   [:id             ms/PositiveInt]
-   [:pulse_id       {:optional true} [:maybe ::lib.schema.id/pulse]]
-   [:channel_type   {:optional true} ::pulse-channel.channel-type]
-   [:details        {:optional true} [:maybe ::pulse-channel.details]]
-   [:schedule_type  {:optional true} ::pulse-channel.schedule-type]
-   [:schedule_hour  {:optional true} [:maybe ::pulse-channel.schedule-hour]]
-   [:schedule_day   {:optional true} [:maybe ::pulse-channel.schedule-day]]
-   [:created_at     {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at     {:optional true} [:maybe ms/TemporalInstant]]
-   [:schedule_frame {:optional true} [:maybe ::pulse-channel.schedule-frame]]
-   [:enabled        {:optional true} [:maybe :boolean]]
-   [:entity_id      {:optional true} [:maybe :string]]
-   [:channel_id     {:optional true} [:maybe ms/PositiveInt]]])
+  [:merge
+   [:map {:closed true :decode/normalize {:leave check-schedule}}]
+   (mu/map-of
+    pulse-channel-properties
+    {:required         [:id]
+     :optional         [:pulse_id :details :schedule_hour :schedule_day :created_at :updated_at :schedule_frame :enabled
+                        :entity_id :channel_id]
+     :optional-not-nil [:channel_type :schedule_type]})])
 
 (mr/def ::pulse-channel-recipient
   "A PulseChannelRecipient as selected from the app DB: every column of `:pulse_channel_recipient`."
   ::pulse-channel-recipient.update)
 
+(def ^:private pulse-channel-recipient-properties
+  "The schema of each property of a PulseChannelRecipient."
+  {:id               ms/PositiveInt
+   :pulse_channel_id ms/PositiveInt
+   :user_id          ::lib.schema.id/user})
+
 (mr/def ::pulse-channel-recipient.update
   "What an update of a PulseChannelRecipient takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id               ms/PositiveInt]
-   [:pulse_channel_id {:optional true} [:maybe ms/PositiveInt]]
-   [:user_id          {:optional true} [:maybe ::lib.schema.id/user]]])
+  (mu/map-of
+   pulse-channel-recipient-properties
+   {:required [:id]
+    :optional [:pulse_channel_id :user_id]}))
 
 (mr/def ::pulse-channel-recipient.create
   "What a caller gives to create a PulseChannelRecipient."
-  [:merge
-   (mut/dissoc ::pulse-channel-recipient.update :id)
-   [:map {:closed true}
-    [:pulse_channel_id ms/PositiveInt]
-    [:user_id          ::lib.schema.id/user]]])
+  (mu/map-of
+   pulse-channel-recipient-properties
+   {:required [:pulse_channel_id :user_id]}))
 
 (mr/def ::pulse-channel.recipient
   "A recipient of a PulseChannel: a raw email address, a User by id, or a User."
@@ -213,18 +241,14 @@
 
 (mr/def ::pulse-channel.create
   "What a caller gives to create a PulseChannel together with its recipients."
-  [:map {:closed true}
-   [:pulse_id       ::lib.schema.id/pulse]
-   [:enabled        :boolean]
-   [:id             {:optional true} :int]
-   [:channel_type   {:optional true} [:or :keyword :string]]
-   [:channel_id     {:optional true} [:maybe ms/PositiveInt]]
-   [:details        {:optional true} ::pulse-channel.details]
-   [:entity_id      {:optional true} [:maybe :string]]
-   [:recipients     {:optional true} [:maybe [:sequential ::pulse-channel.recipient]]]
-   [:schedule_type  {:optional true} [:or :keyword :string]]
-   [:schedule_day   {:optional true} [:maybe :string]]
-   [:schedule_hour  {:optional true} [:maybe :int]]
-   [:schedule_frame {:optional true} [:maybe [:or :keyword :string]]]
-   [:created_at     {:optional true} ms/TemporalInstant]
-   [:updated_at     {:optional true} ms/TemporalInstant]])
+  (mu/map-of
+   (assoc pulse-channel-properties
+          :id             :int
+          :channel_type   [:or :keyword :string]
+          :schedule_type  [:or :keyword :string]
+          :schedule_hour  :int
+          :schedule_day   :string
+          :schedule_frame [:or :keyword :string])
+   {:required         [:pulse_id :enabled]
+    :optional         [:schedule_hour :schedule_day :schedule_frame :entity_id :channel_id :recipients]
+    :optional-not-nil [:id :channel_type :details :schedule_type :created_at :updated_at]}))

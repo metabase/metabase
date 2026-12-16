@@ -66,7 +66,7 @@
   [:map {:closed true}
    [:type      ::lib.schema.validate/source-entity-type]
    [:id        ms/PositiveInt]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:name      [:maybe :string]]])
 
 (mr/def ::error
@@ -79,7 +79,7 @@
   [:map {:closed true}
    [:type          ::analyzed-type]
    [:id            ms/PositiveInt]
-   [:entity_id     :string]
+   [:entity_id     ms/NanoIdString]
    [:name          :string]
    [:collection_id [:maybe ms/PositiveInt]]
    [:errors        [:sequential ::error]]])

@@ -3,6 +3,7 @@
    [clojure.math :as math]
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.secret]))
@@ -88,51 +89,52 @@
    (ms/InstanceOfClass java.time.OffsetDateTime)
    (ms/InstanceOfClass java.time.ZonedDateTime)])
 
-(mr/def ::api-key
-  "Schema for a `:model/ApiKey`; this is based on the `api_key` table as defined in the application database.
+(def ^:private properties
+  "The schema of each property of an ApiKey, with the keys its hooks consume and add."
+  {:id                                  ::id
+   :name                                [:ref ::name]
+   :key                                 [:ref ::key.hashed]
+   :key_prefix                          [:ref ::prefix]
+   :user_id                             ::lib.schema.id/user
+   :creator_id                          ::lib.schema.id/user
+   :updated_by_id                       ::lib.schema.id/user
+   :created_at                          [:ref ::timestamp]
+   :updated_at                          [:ref ::timestamp]
+   :scope                               [:ref ::scope]
+   :single_collection_id                ::lib.schema.id/collection
+   :last_used_at                        [:ref ::timestamp]
+   :masked_key                          :string
+   :metabase.api-keys.core/unhashed-key ::key.unhashed-or-secret
+   :metabase.api-keys.core/group-id     pos-int?})
 
-  This schema corresponds to a row as you would get with `SELECT`."
-  [:map
-   {:closed true}
-   [:id                   {::insert.optional true} ::id]
-   [:user_id              {:optional true} [:maybe pos-int?]]
-   [:key                  [:ref ::key.hashed]]
-   [:key_prefix           [:ref ::prefix]]
-   [:creator_id           pos-int?]
-   [:created_at           {::insert.optional true} [:ref ::timestamp]]
-   [:updated_at           {::insert.optional true} [:ref ::timestamp]]
-   [:name                 [:ref ::name]]
-   [:updated_by_id        pos-int?]
-   [:scope                {:optional true} [:maybe [:ref ::scope]]]
-   [:single_collection_id {:optional true} [:maybe pos-int?]]
-   [:last_used_at         {:optional true} [:maybe [:ref ::timestamp]]]
-   ;; added by the model's after-select hook
-   [:masked_key           {:optional true} :string]])
+(mr/def ::api-key
+  "An ApiKey as selected from the app DB: every column of `:api_key`, plus the `:masked_key` the after-select hook adds."
+  (mu/map-of
+   properties
+   {:required         [:id :name :key :key_prefix :updated_by_id :creator_id :created_at :updated_at]
+    :optional-not-nil [:masked_key]
+    :optional         [:user_id :scope :single_collection_id :last_used_at]}))
 
 (mr/def ::api-key.create
   "What an insert of a ApiKey accepts: every column of `:api_key` except `id`, all optional, plus `:metabase.api-keys.core/unhashed-key` consumed by the model's hooks."
-  [:map {:closed true}
-   [:user_id                             {:optional true} [:maybe ::lib.schema.id/user]]
-   [:key                                 {:optional true} [:maybe :string]]
-   [:key_prefix                          {:optional true} [:maybe :string]]
-   [:creator_id                          {:optional true} [:maybe ::lib.schema.id/user]]
-   [:created_at                          {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at                          {:optional true} [:maybe ms/TemporalInstant]]
-   [:name                                {:optional true} [:maybe :string]]
-   [:updated_by_id                       {:optional true} [:maybe ms/PositiveInt]]
-   [:scope                               {:optional true} [:maybe [:or :keyword :string]]]
-   [:metabase.api-keys.core/unhashed-key {:optional true} ::key.unhashed-or-secret]])
+  (mu/map-of
+   (assoc properties
+          :name       :string
+          :key        :string
+          :key_prefix :string
+          :created_at ms/TemporalInstant
+          :updated_at ms/TemporalInstant
+          :scope      [:or :keyword :string])
+   {:optional         [:name :key :key_prefix :updated_by_id :user_id :creator_id :created_at :updated_at :scope]
+    :optional-not-nil [:metabase.api-keys.core/unhashed-key]}))
 
 (mr/def ::api-key.update
   "What an update of an ApiKey takes: its `:id` and a new name, the group of the User created for the key under
   `:metabase.api-keys.core/group-id`, or a regenerated key."
-  [:map {:closed true}
-   [:id                              ::id]
-   [:name                           {:optional true} ::name]
-   [:metabase.api-keys.core/group-id {:optional true} pos-int?]
-   [:key                             {:optional true} [:ref ::key.hashed]]
-   [:key_prefix                      {:optional true} [:ref ::prefix]]
-   [:updated_by_id                   {:optional true} pos-int?]])
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional-not-nil [:name :metabase.api-keys.core/group-id :key :key_prefix :updated_by_id]}))
 
 (mr/def ::api-key-usage-log.create
   "What recording one ApiKeyUsageLog takes: the request an API key authenticated, as the usage middleware sees it."
