@@ -6,6 +6,7 @@ import type {
   DataTestFixtureData,
   DataTestRowsData,
   DataTestSqlData,
+  MeasureTest,
   SegmentTest,
   TransformTest,
 } from "metabase-types/api";
@@ -78,6 +79,7 @@ export function createMockTransformTest(
     creator_id: 1,
     name: "Test",
     description: null,
+    now: null,
     inputs: [
       {
         table: { schema: "public", name: "orders" },
@@ -88,6 +90,8 @@ export function createMockTransformTest(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
+    can_run: true,
     ...opts,
   };
 }
@@ -100,6 +104,7 @@ export function createMockCardTest(opts?: Partial<CardTest>): CardTest {
     creator_id: 1,
     name: "Test",
     description: null,
+    now: null,
     inputs: [
       {
         table: { schema: "public", name: "orders" },
@@ -110,6 +115,7 @@ export function createMockCardTest(opts?: Partial<CardTest>): CardTest {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
     can_run: true,
     ...opts,
   };
@@ -125,6 +131,7 @@ export function createMockSegmentTest(
     creator_id: 1,
     name: "Test",
     description: null,
+    now: null,
     inputs: [
       {
         table: { schema: "public", name: "orders" },
@@ -135,6 +142,7 @@ export function createMockSegmentTest(
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
     can_run: true,
     ...opts,
   };
@@ -159,6 +167,35 @@ export function createMockActionTest(opts?: Partial<ActionTest>): ActionTest {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     last_run: null,
+    database_refusal: null,
+    can_run: true,
+    ...opts,
+  };
+}
+
+export function createMockMeasureTest(
+  opts?: Partial<MeasureTest>,
+): MeasureTest {
+  return {
+    id: 1,
+    entity_id: "measure-test-1",
+    measure_id: 1,
+    creator_id: 1,
+    name: "Test",
+    description: null,
+    now: null,
+    inputs: [
+      {
+        table: { schema: "public", name: "orders" },
+        ...createMockDataTestRowsData(),
+      },
+    ],
+    expectations: [createMockDataTestEqualsExpectation()],
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    last_run: null,
+    database_refusal: null,
+    can_run: true,
     ...opts,
   };
 }

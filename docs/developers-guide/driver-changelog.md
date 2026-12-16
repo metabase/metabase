@@ -5,7 +5,41 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 # Driver Interface Changelog
 
+## Metabase 0.67.0
+
+- `metabase.driver.sql/unqualified-names-only-in-default-schema?` `[driver details default-schema]` -- new multimethod
+  that says whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only
+  a table of `default-schema`. The default is `false`, and a workspace then refuses native SQL with a name that may be a
+  copied table of another schema. Override it for a warehouse that looks for such a name in one schema only, and return
+  `true` only when the connection is certain to use `default-schema`. ClickHouse does.
+
+- New driver feature `:percentile-aggregations/discrete`: the driver can compute discrete percentiles, i.e.
+  `:percentile` and `:median` clauses whose options carry `:percentile-type :discrete`, which return an actual value
+  from the column instead of interpolating between the two nearest values. It defaults to false for every driver,
+  including `:sql`. A driver that declares it must honor the option in its `:percentile` and `:median`
+  implementations; you can use `metabase.lib.core/percentile-type` to check which type to use when compiling these
+  clauses. The `:sql` default emits `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY x)` for a discrete `:percentile`, and
+  compiles a discrete `:median` as a discrete `:percentile` of 0.5, so a driver whose database has standard
+  `PERCENTILE_DISC` only needs to declare the feature.
+
+- Every driver: if your `:median` implementation delegates to `:percentile`, pass the clause's options through
+  instead of `{}`, whether or not the driver declares `:percentile-aggregations/discrete`. `[:sql :percentile]` now
+  validates the clause, so with `{}` every median fails the schema check in dev and tests. In prod, if the driver
+  declares the feature, a discrete median compiles as a continuous one.
+
+- New registered HoneySQL functions in `metabase.util.honey-sql-2`, used as qualified keywords like
+  `::h2x/percentile-cont`: `[::h2x/percentile-disc expr p]` compiles to
+  `PERCENTILE_DISC(p) WITHIN GROUP (ORDER BY expr)`, and `[::h2x/percentile-within-group fn-name expr p]` compiles to
+  the same form with the SQL function named by the string `fn-name`, for databases whose percentile aggregate has
+  another name, e.g. `"APPROX_PERCENTILE_DISC"`.
+
 ## Metabase 0.66.0
+
+- `metabase.driver/current-user-table-privileges` and `metabase.driver.sql-jdbc.sync/current-user-table-privileges`
+  take an option `:timeout-seconds`: the longest that each statement the method sends may run. Data tests pass 30 when
+  they read the privileges of a database's default login. A method must accept options, as its arglists declare; a
+  method that takes none gets an arity error, and every data test on its databases is refused. Postgres, SQL Server and
+  Oracle honor the option; a driver that supports `:table-privileges` and `:transforms/testing` should too.
 
 - `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
   inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that
@@ -169,6 +203,12 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 - A table returned by `metabase.driver/describe-database` can no longer have a `:visibility_type` key. No bundled
   driver set it. Sync hides tables that match the cruft patterns itself.
+
+- `metabase.driver/connection-hosts` returning an empty list is now a refusal under the `external-only` and
+  `allow-private` values of `MB_WAREHOUSE_ALLOWED_NETWORKS`. Only `:h2`, `:sqlite` and drivers derived from them are
+  exempt, because their database can be a local file. Under `allow-all` nothing changes. If your driver's database is
+  a local file and it returns an empty list, instances that run under one of those two policies will refuse its
+  connections.
 
 ## Metabase 0.65.3
 

@@ -54,13 +54,17 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   tests?: SegmentTest[];
+  isArchived?: boolean;
   location?: "published-table" | "data-model";
+  initialRoute?: string;
   listRequest?: "succeeds" | "fails" | "slow";
 };
 
 function setup({
   tests = [],
+  isArchived = false,
   location = "published-table",
+  initialRoute,
   listRequest = "succeeds",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -84,6 +88,7 @@ function setup({
       id: SEGMENT_ID,
       name: "Paid orders",
       table_id: TABLE_ID,
+      archived: isArchived,
     }),
   );
   if (listRequest === "fails") {
@@ -117,9 +122,10 @@ function setup({
     {
       withRouter: true,
       initialRoute:
-        location === "data-model"
+        initialRoute ??
+        (location === "data-model"
           ? Urls.dataStudioDataModelSegmentTestList(DATA_MODEL_PARAMS)
-          : Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, SEGMENT_ID),
+          : Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, SEGMENT_ID)),
       storeInitialState,
     },
   );
@@ -175,7 +181,7 @@ describe("SegmentTestListPage", () => {
   });
 
   it("asks for the tests of this segment, also when it is archived", async () => {
-    setup();
+    setup({ isArchived: true });
 
     expect(await screen.findByText("No tests yet")).toBeInTheDocument();
     expect(
@@ -188,6 +194,78 @@ describe("SegmentTestListPage", () => {
       }),
     ).toBe(true);
   });
+
+  it("says not found when the database id of the URL is malformed", async () => {
+    setup({
+      tests: [
+        createMockSegmentTest({
+          id: 1,
+          segment_id: SEGMENT_ID,
+          name: "Refunds",
+        }),
+      ],
+      initialRoute: Urls.dataStudioDataModelSegmentTestList(
+        DATA_MODEL_PARAMS,
+      ).replace(`/database/${DATABASE_ID}/`, "/database/not-a-number/"),
+    });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("row", { name: /Refunds/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    {
+      id: "table id",
+      location: "data model",
+      initialRoute: Urls.dataStudioDataModelSegmentTestList(
+        DATA_MODEL_PARAMS,
+      ).replace(`/table/${TABLE_ID}/`, "/table/not-a-number/"),
+    },
+    {
+      id: "segment id",
+      location: "data model",
+      initialRoute: Urls.dataStudioDataModelSegmentTestList(
+        DATA_MODEL_PARAMS,
+      ).replace(`/segments/${SEGMENT_ID}/`, "/segments/not-a-number/"),
+    },
+    {
+      id: "table id",
+      location: "published table",
+      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(
+        TABLE_ID,
+        SEGMENT_ID,
+      ).replace(`/tables/${TABLE_ID}/`, "/tables/not-a-number/"),
+    },
+    {
+      id: "segment id",
+      location: "published table",
+      initialRoute: Urls.dataStudioPublishedTableSegmentTestList(
+        TABLE_ID,
+        SEGMENT_ID,
+      ).replace(`/segments/${SEGMENT_ID}/`, "/segments/not-a-number/"),
+    },
+  ])(
+    "says not found when the $id of a $location URL is malformed",
+    async ({ initialRoute }) => {
+      setup({
+        tests: [
+          createMockSegmentTest({
+            id: 1,
+            segment_id: SEGMENT_ID,
+            name: "Refunds",
+          }),
+        ],
+        initialRoute,
+      });
+
+      expect(await screen.findByText("Not found.")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("row", { name: /Refunds/ }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows a loading indicator while the tests load", async () => {
     setup({ listRequest: "slow" });
@@ -266,7 +344,10 @@ describe("SegmentTestListPage", () => {
     await userEvent.click(await screen.findByText("Refunds"));
 
     expect(router?.location.pathname).toBe(
-      Urls.dataStudioPublishedTableSegmentTest(TABLE_ID, SEGMENT_ID, 5),
+      Urls.dataTest(
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+        5,
+      ),
     );
   });
 
@@ -288,7 +369,12 @@ describe("SegmentTestListPage", () => {
       await screen.findByRole("menuitem", { name: /View runs/ }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioPublishedTableSegmentTestRuns(TABLE_ID, SEGMENT_ID, 5),
+      Urls.dataTestRuns(
+        Urls.dataTest(
+          Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+          5,
+        ),
+      ),
     );
   });
 
@@ -311,11 +397,11 @@ describe("SegmentTestListPage", () => {
     await userEvent.click(await screen.findByText("Refunds"));
 
     expect(router?.location.pathname).toBe(
-      Urls.dataStudioDataModelSegmentTest(DATA_MODEL_PARAMS, 5),
+      Urls.dataTest(Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS), 5),
     );
   });
 
-  it("hides the row menu when the user can run none of the tests", async () => {
+  it('offers "View runs" and not "Run test" when the user can run none of the tests', async () => {
     setup({
       tests: [
         createMockSegmentTest({
@@ -328,8 +414,12 @@ describe("SegmentTestListPage", () => {
     });
 
     const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
     expect(
-      within(row).queryByLabelText("Test options"),
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -353,14 +443,22 @@ describe("SegmentTestListPage", () => {
 
     const runnableRow = await findRow("Refunds");
     const refusedRow = await findRow("Discounts");
-    expect(
-      within(refusedRow).queryByLabelText("Test options"),
-    ).not.toBeInTheDocument();
-
     await userEvent.click(within(runnableRow).getByLabelText("Test options"));
     expect(
       await screen.findByRole("menuitem", { name: /Run test/ }),
     ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryAllByRole("menuitem")).toHaveLength(0),
+    );
+
+    await userEvent.click(within(refusedRow).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /View runs/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /Run test/ }),
+    ).not.toBeInTheDocument();
   });
 });
 

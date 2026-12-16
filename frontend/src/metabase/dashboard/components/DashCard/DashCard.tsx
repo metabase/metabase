@@ -28,7 +28,7 @@ import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
@@ -266,16 +266,16 @@ function DashCardInner({
     );
   }, [isEditing, isAction, mainCard]);
 
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   const headerIcon = useMemo(() => {
     const isOfficialQuestion = isOfficialCollection(
       { authority_level: dashcard.collection_authority_level },
-      { isRemoteSyncEnabled },
+      { isSyncedContentOfficial },
     );
     const isOfficialDashboard = isOfficialCollection(
       { authority_level: dashboard?.collection_authority_level },
-      { isRemoteSyncEnabled },
+      { isSyncedContentOfficial },
     );
     if (isOfficialQuestion && !isOfficialDashboard) {
       const iconSize = 16;
@@ -289,7 +289,11 @@ function DashCardInner({
         targetOffsetX: dashcard.col === 0 ? iconSize : 0,
       };
     }
-  }, [dashcard, dashboard?.collection_authority_level, isRemoteSyncEnabled]);
+  }, [
+    dashcard,
+    dashboard?.collection_authority_level,
+    isSyncedContentOfficial,
+  ]);
 
   const { supportPreviewing } = getVisualizationRaw(series) ?? {};
   const isEditingCardContent = supportPreviewing && !isPreviewingCard;

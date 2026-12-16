@@ -4,11 +4,8 @@
   linter's level is configured and not `:off`, and returns its input unchanged."
   (:require
    [clj-kondo.hooks-api :as hooks]
-   [clojure.string :as str]))
-
-(defn- level-on?
-  [config linter-key]
-  (not= :off (get-in config [:linters linter-key :level] :off)))
+   [clojure.string :as str]
+   [hooks.common :as common]))
 
 (defn- call-name
   "The symbol at the head of list `node`, or nil."
@@ -165,7 +162,7 @@
   "Flag `msg` calls whose lines aren't a literal vector of single-line literal strings, that hold a malformed
   specifier or a conversion other than `%s`, `%d`, or `%%`, or whose arguments don't match the lines' specifiers."
   [{:keys [node config] :as input}]
-  (when (level-on? config msg-linter)
+  (when (common/linter-on? config msg-linter)
     (let [[fn-node lines-node & args] (:children node)]
       (if-not (and lines-node (hooks/vector-node? lines-node))
         (reg-msg-finding! (or lines-node fn-node)
@@ -182,7 +179,7 @@
 
 (defn- exit-enabled?
   [{:keys [config]}]
-  (level-on? config exit-linter))
+  (common/linter-on? config exit-linter))
 
 (defn- reg-exit-finding!
   [node message]

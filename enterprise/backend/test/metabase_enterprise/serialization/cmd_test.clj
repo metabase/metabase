@@ -90,7 +90,7 @@
                 (mt/with-dynamic-fn-redefs [v2.ingest/ingest-file (fn [^java.io.File file]
                                                                     (cond-> (ingest-file file)
                                                                       (= (.getName file) "card.yaml")
-                                                                      (assoc :collection_id "DoesNotExist")))]
+                                                                      (assoc :collection_id "DoesNotExistDoesNotEx")))]
                   (is (thrown? Exception
                                (cmd/import dump-dir)))
                   (testing "Snowplow import event about error was sent"

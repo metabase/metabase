@@ -7,7 +7,7 @@ import {
   isOfficialCollection,
 } from "metabase/common/collections/utils";
 import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
-import type { RemoteSyncOpts } from "metabase/settings";
+import type { OfficialContentOpts } from "metabase/settings";
 import { Box, Icon } from "metabase/ui";
 import {
   collection as collectionUrl,
@@ -23,7 +23,7 @@ export type InfoTextData = {
 
 export const getInfoText = (
   result: SearchResult,
-  opts: RemoteSyncOpts,
+  opts: OfficialContentOpts,
 ): InfoTextData => {
   switch (result.model) {
     case "collection":
@@ -71,7 +71,7 @@ const getDatabaseInfoText = (): InfoTextData => {
 };
 const getCollectionInfoText = (
   result: SearchResult,
-  opts: RemoteSyncOpts,
+  opts: OfficialContentOpts,
 ): InfoTextData => {
   const collection = getCollection(result);
   const authority_level =
