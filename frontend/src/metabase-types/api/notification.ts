@@ -1,8 +1,10 @@
 import type { SortDirection } from "metabase-types/api/sorting";
 
 import type { Card, CardId } from "./card";
+import type { DashCardId, DashboardId } from "./dashboard";
 import type { Channel, SlackChannelId } from "./notification-channels";
 import type { PaginationRequest } from "./pagination";
+import type { Parameter } from "./parameters";
 import type { ScheduleDisplayType } from "./settings";
 import type { UserId, UserInfo } from "./user";
 
@@ -31,7 +33,32 @@ type NotificationCardData = {
   payload_id?: number;
 };
 
-type NotificationData = NotificationCardData; // will be populated with more variants later on
+export type NotificationDashboardCard = {
+  card_id: CardId;
+  dashboard_card_id?: DashCardId | null;
+  include_csv?: boolean | null;
+  include_xls?: boolean | null;
+  format_rows?: boolean | null;
+  pivot_results?: boolean | null;
+};
+
+export type NotificationDashboardPayload = {
+  // the server rejects a change of dashboard_id on update
+  readonly dashboard_id: DashboardId;
+  parameters?: Parameter[] | null;
+  skip_if_empty?: boolean | null;
+  disable_links?: boolean | null;
+  // ordered: a card's position is its index
+  dashboard_subscription_dashcards?: NotificationDashboardCard[];
+
+  id?: number;
+};
+
+type NotificationDashboardData = {
+  payload_type: "notification/dashboard";
+  payload: NotificationDashboardPayload;
+  payload_id?: number;
+};
 
 export type NotificationRecipientUser = {
   type: "notification-recipient/user";
@@ -73,6 +100,13 @@ export type NotificationRecipient =
   | NotificationRecipientRawValue
   | NotificationRecipientGroup;
 
+// an update replaces the details whole, so all keys travel together
+export type NotificationHandlerDetails = {
+  subject: string | null;
+  attachment_only: boolean;
+  include_pdf: boolean;
+};
+
 type NotificationHandlerBase = {
   notification_id?: NotificationId;
   template_id?: number | null;
@@ -80,6 +114,7 @@ type NotificationHandlerBase = {
   channel?: Channel | null;
   template?: unknown | null; // TODO: hydrated template
   active?: boolean;
+  details?: NotificationHandlerDetails | null;
 
   id?: number;
   created_at?: string;
@@ -112,6 +147,16 @@ export type NotificationHandler =
   | NotificationHandlerSlack
   | NotificationHandlerHttp;
 
+export type NotificationDashboardHandlerEmail = {
+  channel_type: "channel/email";
+  recipients: (NotificationRecipientUser | NotificationRecipientRawValue)[];
+} & NotificationHandlerBase;
+
+// dashboard notifications take no group recipients and no http handlers
+export type DashboardNotificationHandler =
+  | NotificationDashboardHandlerEmail
+  | NotificationHandlerSlack;
+
 export type NotificationCronSubscription = {
   type: "notification-subscription/cron";
   event_name: null;
@@ -132,6 +177,13 @@ export type ListNotificationsRequest = PaginationRequest & {
   creator_or_recipient_id?: UserId;
   card_id?: CardId;
   permission_group_id?: number;
+  dashboard_id?: number;
+  payload_type?: Notification["payload_type"];
+};
+
+export type ListDashboardNotificationsRequest = {
+  dashboard_id: number;
+  include_inactive?: boolean;
 };
 
 export type CreateAlertNotificationRequest = NotificationCardData & {
@@ -139,7 +191,15 @@ export type CreateAlertNotificationRequest = NotificationCardData & {
   subscriptions: NotificationCronSubscription[];
 };
 
-export type CreateNotificationRequest = CreateAlertNotificationRequest; // will be populated with more variants later on
+// the server takes exactly one cron subscription on a dashboard notification
+export type CreateDashboardNotificationRequest = NotificationDashboardData & {
+  handlers: DashboardNotificationHandler[];
+  subscriptions: [NotificationCronSubscription];
+};
+
+export type CreateNotificationRequest =
+  | CreateAlertNotificationRequest
+  | CreateDashboardNotificationRequest;
 
 export type UpdateAlertNotificationRequest = NotificationCardData & {
   id: NotificationId;
@@ -149,13 +209,23 @@ export type UpdateAlertNotificationRequest = NotificationCardData & {
   creator_id?: UserId;
 };
 
-export type UpdateNotificationRequest = UpdateAlertNotificationRequest; // will be populated with more variants later on
+export type UpdateDashboardNotificationRequest = NotificationDashboardData & {
+  id: NotificationId;
+  active: boolean;
+  handlers: DashboardNotificationHandler[];
+  subscriptions: [NotificationCronSubscription];
+  creator_id?: UserId;
+};
 
-export type Notification = NotificationData & {
+export type UpdateNotificationRequest =
+  | UpdateAlertNotificationRequest
+  | UpdateDashboardNotificationRequest;
+
+type NotificationCommon<THandler extends NotificationHandler> = {
   id: NotificationId;
   active: boolean;
 
-  handlers: NotificationHandler[];
+  handlers: THandler[];
   subscriptions: NotificationCronSubscription[];
 
   creator_id: UserId;
@@ -164,6 +234,14 @@ export type Notification = NotificationData & {
   updated_at?: string;
   created_at?: string;
 };
+
+export type CardNotification = NotificationCardData &
+  NotificationCommon<NotificationHandler>;
+
+export type DashboardNotification = NotificationDashboardData &
+  NotificationCommon<DashboardNotificationHandler>;
+
+export type Notification = CardNotification | DashboardNotification;
 
 export type NotificationRunStatus = "failing" | "successful";
 
@@ -203,7 +281,11 @@ export type AdminNotificationSortColumn =
 
 // Admin notifications carry a nullable creator: the row may have no creator, or
 // a deactivated one (the "Ownerless" tab). The UI labels the creator as "Owner".
-export type AdminNotification = Omit<Notification, "creator_id" | "creator"> & {
+// The admin endpoints list card notifications only.
+export type AdminNotification = Omit<
+  CardNotification,
+  "creator_id" | "creator"
+> & {
   creator_id: UserId | null;
   creator: UserInfo | null;
   last_check: NotificationRunSummary | null;

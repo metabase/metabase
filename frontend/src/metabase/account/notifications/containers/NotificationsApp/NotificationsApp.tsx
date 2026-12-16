@@ -14,6 +14,7 @@ import type { NotificationListItem } from "metabase/notifications/types";
 import { useSelector } from "metabase/redux";
 import { Outlet, useNavigate } from "metabase/router";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
+import { isCardNotification } from "metabase-types/guards";
 
 import { getArchiveUrl, getHelpUrl, getUnsubscribeUrl } from "../../actions";
 import { NotificationList } from "../../components/NotificationList";
@@ -28,7 +29,7 @@ export const NotificationsApp = (): JSX.Element | null => {
     creator_or_recipient: true,
   });
 
-  const { data: questionNotifications = [] } = useListNotificationsQuery(
+  const { data: notifications = [] } = useListNotificationsQuery(
     user
       ? {
           creator_or_recipient_id: user.id,
@@ -39,7 +40,7 @@ export const NotificationsApp = (): JSX.Element | null => {
 
   const items = useMemo(() => {
     const combinedItems: NotificationListItem[] = [
-      ...questionNotifications.map((alert) => ({
+      ...notifications.filter(isCardNotification).map((alert) => ({
         item: alert,
         type: "question-notification" as const,
       })),
@@ -54,7 +55,7 @@ export const NotificationsApp = (): JSX.Element | null => {
         parseTimestamp(b.item.created_at).unix() -
         parseTimestamp(a.item.created_at).unix(),
     );
-  }, [pulses, questionNotifications]);
+  }, [pulses, notifications]);
 
   const onHelp = () => navigate(getHelpUrl());
   const onUnsubscribe = ({ item, type }: NotificationListItem) =>

@@ -13,7 +13,7 @@ import { useSelector } from "metabase/redux";
 import { Box, FixedSizeIcon, Group, Stack, Text } from "metabase/ui";
 import { isNotFalsy } from "metabase/utils/types";
 import type {
-  Notification,
+  CardNotification,
   NotificationCardSendCondition,
   NotificationChannel,
   NotificationHandlerEmail,
@@ -26,13 +26,13 @@ import S from "./AlertListItem.module.css";
 import { AlertListItemActionButton } from "./AlertListItemActionButton";
 
 type AlertListItemProps = {
-  alert: Notification;
+  alert: CardNotification;
   canEdit: boolean;
   users: User[] | undefined;
   httpChannelsConfig: NotificationChannel[] | undefined;
-  onEdit: (alert: Notification) => void;
-  onUnsubscribe: (alert: Notification) => void;
-  onDelete: (alert: Notification) => void;
+  onEdit: (alert: CardNotification) => void;
+  onUnsubscribe: (alert: CardNotification) => void;
+  onDelete: (alert: CardNotification) => void;
 };
 
 export const AlertListItem = ({

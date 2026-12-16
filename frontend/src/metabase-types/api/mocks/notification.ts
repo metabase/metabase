@@ -1,7 +1,12 @@
 import type {
   AdminNotification,
-  Notification,
+  CardNotification,
+  DashboardNotification,
   NotificationCronSubscription,
+  NotificationDashboardCard,
+  NotificationDashboardHandlerEmail,
+  NotificationDashboardPayload,
+  NotificationHandlerDetails,
   NotificationHandlerEmail,
   NotificationHandlerHttp,
   NotificationHandlerSlack,
@@ -10,8 +15,8 @@ import type {
 import { createMockUserInfo } from "metabase-types/api/mocks/user";
 
 export const createMockNotification = (
-  opts?: Partial<Notification>,
-): Notification => ({
+  opts?: Partial<CardNotification>,
+): CardNotification => ({
   payload_id: 7,
   payload: {
     id: 7,
@@ -29,6 +34,65 @@ export const createMockNotification = (
   updated_at: "2025-01-07T18:40:47.245205+03:00",
   active: true,
   id: 10,
+  created_at: "2025-01-07T18:40:47.245205+03:00",
+  ...opts,
+});
+
+export const createMockNotificationDashboardCard = (
+  opts?: Partial<NotificationDashboardCard>,
+): NotificationDashboardCard => ({
+  card_id: 1,
+  dashboard_card_id: 1,
+  include_csv: false,
+  include_xls: false,
+  format_rows: true,
+  pivot_results: false,
+  ...opts,
+});
+
+export const createMockNotificationDashboardPayload = (
+  opts?: Partial<NotificationDashboardPayload>,
+): NotificationDashboardPayload => ({
+  id: 8,
+  dashboard_id: 1,
+  parameters: [],
+  skip_if_empty: false,
+  disable_links: false,
+  dashboard_subscription_dashcards: [createMockNotificationDashboardCard()],
+  ...opts,
+});
+
+export const createMockNotificationHandlerDetails = (
+  opts?: Partial<NotificationHandlerDetails>,
+): NotificationHandlerDetails => ({
+  subject: null,
+  attachment_only: false,
+  include_pdf: false,
+  ...opts,
+});
+
+export const createMockNotificationDashboardHandlerEmail = (
+  opts?: Partial<NotificationDashboardHandlerEmail>,
+): NotificationDashboardHandlerEmail => ({
+  ...createMockNotificationHandlerEmail(),
+  details: createMockNotificationHandlerDetails(),
+  recipients: [createMockNotificationRecipientUser()],
+  ...opts,
+});
+
+export const createMockDashboardNotification = (
+  opts?: Partial<DashboardNotification>,
+): DashboardNotification => ({
+  payload_id: 8,
+  payload: createMockNotificationDashboardPayload(),
+  creator: createMockUserInfo({ ...opts?.creator }),
+  payload_type: "notification/dashboard",
+  handlers: [createMockNotificationDashboardHandlerEmail()],
+  creator_id: 3,
+  subscriptions: [createMockNotificationCronSubscription()],
+  updated_at: "2025-01-07T18:40:47.245205+03:00",
+  active: true,
+  id: 11,
   created_at: "2025-01-07T18:40:47.245205+03:00",
   ...opts,
 });

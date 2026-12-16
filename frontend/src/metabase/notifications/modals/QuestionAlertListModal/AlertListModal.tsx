@@ -8,17 +8,17 @@ import {
 } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import { Button, Modal, Stack, rem } from "metabase/ui";
-import type { Notification } from "metabase-types/api";
+import type { CardNotification } from "metabase-types/api";
 
 import { AlertListItem } from "./AlertListItem";
 
 type AlertListModalProps = {
-  questionAlerts?: Notification[];
+  questionAlerts?: CardNotification[];
   opened: boolean;
   onCreate: () => void;
-  onEdit: (notification: Notification) => void;
-  onDelete: (notification: Notification) => void;
-  onUnsubscribe: (notification: Notification) => void;
+  onEdit: (notification: CardNotification) => void;
+  onDelete: (notification: CardNotification) => void;
+  onUnsubscribe: (notification: CardNotification) => void;
   onClose: () => void;
 };
 
@@ -42,7 +42,7 @@ export const AlertListModal = ({
     return null;
   }
 
-  const isCreatedByCurrentUser = (alert: Notification) => {
+  const isCreatedByCurrentUser = (alert: CardNotification) => {
     return user ? alert.creator.id === user.id : false;
   };
 

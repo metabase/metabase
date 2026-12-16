@@ -46,8 +46,8 @@ import {
 import type Question from "metabase-lib/v1/Question";
 import type {
   AdminNotification,
+  CardNotification,
   CreateAlertNotificationRequest,
-  Notification,
   NotificationCardSendCondition,
   NotificationCronSubscription,
   NotificationHandler,
@@ -114,7 +114,7 @@ type CreateOrEditQuestionAlertModalProps = {
       onAlertUpdated?: () => void;
     }
   | {
-      editingNotification: Notification | AdminNotification;
+      editingNotification: CardNotification | AdminNotification;
       onAlertUpdated: () => void;
       onAlertCreated?: () => void;
     }
