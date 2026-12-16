@@ -840,6 +840,20 @@
   (cond-> stage
     (= (:lib/type stage) :mbql.stage/native) (update :template-tags #(or % {}))))
 
+(defn- with-positional-cte-refs
+  "`a-query` with each `:source-cte` naming its CTE by position, not by `:lib/uuid`. That uuid is random like any other,
+  but a `:source-cte` holds it as a value, so two builds of one query would differ in it."
+  [a-query]
+  (let [positions (zipmap (->> (tree-seq coll? seq a-query)
+                               (mapcat #(when (map? %) (:ctes %)))
+                               (keep :lib/uuid))
+                          (range))]
+    (cond->> a-query
+      (seq positions) (perf/postwalk (fn [form]
+                                       (cond-> form
+                                         (and (map? form) (:source-cte form))
+                                         (update :source-cte #(get positions % %))))))))
+
 ;; TODO: Only the `:fields` of the last stage are compared without regard to order - does that really suffice?
 (defn- prep-query-for-equals [a-query field-ids]
   (when-let [normalized-query (some-> a-query normalize-to-clj)]
@@ -848,7 +862,8 @@
                         ;; in such a clause are not equal.
                         (lib.convert/without-cleaning #(lib.convert/->mbql5 normalized-query))
                         normalized-query)]
-      (cond-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
+      (cond-> (-> (dissoc mbql5-query :info) ; `:info` once held a random `:card-entity-id`, and says nothing about the query.
+                  with-positional-cte-refs)
         (seq (:stages mbql5-query))
         (update :stages (fn [stages]
                           (-> (mapv prep-stage-for-equals stages)
