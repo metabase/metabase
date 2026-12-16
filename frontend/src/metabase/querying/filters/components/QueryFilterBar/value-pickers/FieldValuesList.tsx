@@ -8,7 +8,7 @@ import {
   useSearchFieldValuesQuery,
 } from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
-import type { ValuePickerProps } from "metabase/filter-bar";
+import type { FilterColumn, ValuePickerProps } from "metabase/filter-bar";
 import {
   canShowListPicker,
   canShowSearchPicker,
@@ -21,6 +21,7 @@ import { Center, Ellipsified, Loader } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { FieldId, FieldValue } from "metabase-types/api";
 
+import { getSearchPlaceholder } from "../../FilterPicker/FilterValuePicker/utils";
 import { useValueCounts } from "../stats/use-value-counts";
 
 import {
@@ -135,6 +136,22 @@ const useFieldValues = ({
   };
 };
 
+const getSearchPrompt = (
+  query: Lib.Query,
+  stageIndex: number,
+  { value: column, label }: FilterColumn,
+  isRemapped: boolean,
+) => {
+  if (isRemapped && Lib.isColumnMetadata(column)) {
+    const { searchField } = Lib.fieldSearchInfo(query, column);
+    if (searchField) {
+      const searchName = Lib.displayInfo(query, stageIndex, searchField);
+      return getSearchPlaceholder(column, searchName.displayName);
+    }
+  }
+  return t`Search by ${label}`;
+};
+
 type RemappedLabelProps = {
   fieldId: FieldId;
   remappedFieldId: FieldId;
@@ -208,7 +225,16 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
   } else if (!canShowList) {
     return <FreeTextMessage query={query} />;
   } else if (shouldShowSearchPrompt) {
-    return <PickerMessage>{t`Search by ${parts.column.label}`}</PickerMessage>;
+    return (
+      <PickerMessage>
+        {getSearchPrompt(
+          baseQuery,
+          stageIndex,
+          parts.column,
+          remappedFieldId != null,
+        )}
+      </PickerMessage>
+    );
   }
 
   const handleChange = (newValues: string[]) => {

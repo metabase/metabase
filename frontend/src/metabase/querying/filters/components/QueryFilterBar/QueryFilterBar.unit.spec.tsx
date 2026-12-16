@@ -950,6 +950,10 @@ describe("QueryFilterBar", () => {
         const { getNewQuery } = await setup(setupRemapped("search"));
         await goToValues("product id", "Is");
 
+        expect(
+          screen.getByText("Search by Title or enter an ID"),
+        ).toBeInTheDocument();
+
         await typeText("rus");
         await userEvent.click(await getValueOption("Rustic Paper Wallet"));
 
