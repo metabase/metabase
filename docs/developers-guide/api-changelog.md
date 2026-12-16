@@ -31,6 +31,42 @@ summary: Breaking changes to the Metabase API, listed by release.
   its cause, such as segments, measures and transforms, not only cards and tables. To keep the old result, pass
   `types` with `card` and `table`. `GET /api/ee/dependencies/counts` without `breaking-types` counts the same way.
 
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
+  and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
+  list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
+  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. Use
+  `GET /api/metric/:id` to get the dimensions of a Metric whether it stores a list or not.
+
+- A Metric now stores the dimension list that a user edited as a list of curated dimensions, each naming its column,
+  in place of `dimensions` and `dimension_mappings`. Endpoints that return a Card do not return the curated list, and
+  return `null` for the `dimensions` and `dimension_mappings` of a Metric whose list was edited or imported in this
+  release or later. A list stored before this release is still returned by these endpoints until it is edited or
+  imported again. `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return `dimensions` and
+  `dimension_mappings` in the same shape as before, computed from the curated list on each request:
+
+  - A dimension shows the display name of its column unless a user or an import gave it one, and the types, group
+    and field values setting that its column has now. Before, these were copies made when the list was stored. A
+    list stored before this release keeps the display names it stored until it is edited or imported again.
+  - With `include-orphaned=true`, a dimension whose column is gone or hidden has its `id`, `name`, `status` and
+    `status_message`, and the display name, description, default temporal unit and default flag that were set for
+    it. Its `effective_type` and `semantic_type` are `null`, it has no `sources` or `group`, and it has no entry in
+    `dimension_mappings`. Only admins get orphaned dimensions.
+  - `GET /api/metric/:id` and `GET /api/metric/:id/dimension` no longer write to the Metric.
+
+- Serialization exports no longer hold `dimensions` and `dimension_mappings` in a Card. A Metric that stores a dimension
+  list holds it in `curated_dimensions`. Exports made by earlier releases still import with their dimension lists. An
+  import ignores `card_schema`, which an export still holds so that 0.66.1 can import it.
+
+- For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
+  default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
+  joins in its query, with no default dimension. Before, such a Metric created before 0.64 also had a dimension for
+  every column reachable through a foreign key, and, as its default dimension, the column of its first breakout that
+  maps to a dimension. Those columns can still be added with `POST /api/metric/:id/dimension/add`.
+
+- The `addable` columns of `GET /api/metric/:id/dimension?with-addable=true` leave out the columns the current user
+  may not see: those of hidden fields, of tables without unrestricted view-data permission, and those a sandbox
+  excludes. Before, `addable` listed them for every user who can read the Metric.
+
 - `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` now return saved data tests and
   test fixtures, as nodes of the new types `transform-test`, `card-test`, `segment-test`, `measure-test`,
   `action-test` and `test-fixture`. To leave them out of `/graph/dependents`, pass `dependent-types` without them.
