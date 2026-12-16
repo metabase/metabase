@@ -165,17 +165,34 @@
     (= 1 match-count)            "1 event matches."
     :else                        (str match-count " events match, oldest first.")))
 
+(defn- filtered-lines
+  "The lines for the events of `events` (newest first) that match all filters of `args`: the filters, how many events
+  match, and the newest of them, oldest first."
+  [events args]
+  (let [active  (filters args)
+        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
+        shown   (shown-events matches)]
+    (concat [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
+             (match-count-line (count matches) (count shown))]
+            shown)))
+
 (defn- logs-text
   "The events of the log buffer `snapshot` that match all filters of `args`, with what the buffer covers, as text for
   the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
   [{:keys [events], :as snapshot} args]
-  (let [active  (filters args)
-        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
-        shown   (shown-events matches)]
-    (str/join "\n" (concat (coverage-lines snapshot)
-                           [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
-                            (match-count-line (count matches) (count shown))]
-                           shown))))
+  (str/join "\n" (concat (coverage-lines snapshot) (filtered-lines events args))))
+
+(def ^:private namespace-arg
+  "The `namespace` argument of the log tools."
+  [:namespace {:optional true}
+   [:maybe [:string {:description (str "Only events of this namespace and of the namespaces under it, for example "
+                                       "'metabase.sync'. It compares whole name parts: 'metabase.task' does not "
+                                       "match 'metabase.task-history'.")}]]])
+
+(def ^:private text-arg
+  "The `text` argument of the log tools."
+  [:text {:optional true}
+   [:maybe [:string {:description "Only events whose message or stack trace holds this text, in any case."}]]])
 
 (defrecord ReadLogsTool []
   tools/Tool
@@ -203,14 +220,8 @@
                     [:maybe [:int {:min         1
                                    :max         1440
                                    :description "Only events of the last N minutes, for example 30."}]]]
-                   [:namespace {:optional true}
-                    [:maybe [:string {:description (str "Only events of this namespace and of the namespaces "
-                                                        "under it, for example 'metabase.sync'. It compares whole "
-                                                        "name parts: 'metabase.task' does not match "
-                                                        "'metabase.task-history'.")}]]]
-                   [:text {:optional true}
-                    [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
-                                                        "in any case.")}]]]
+                   namespace-arg
+                   text-arg
                    [:database_id {:optional true}
                     [:maybe [:int {:min 1, :description (str "Only events whose log context has this id as db-id or "
                                                              "as destination-db-id: the events of a connection test, "
@@ -235,11 +246,14 @@
   "The levels that a task history row keeps its log lines at, from the least severe. The row keeps no DEBUG line."
   ["info" "warn" "error"])
 
-(defn- task-log-event
-  "A kept log line of a task history row as an event of [[event-lines]], with its level in upper case, as the buffer
-  shows it."
-  [entry]
-  (update entry :level #(u/upper-case-en (name %))))
+(defn- task-events
+  "The kept log lines of `logs`, the logs of a task history row, as events of the log buffer: newest first, with each
+  level as a Log4j `Level`. The truncation entry is not a log line, so it is not an event."
+  [logs]
+  ;; a row keeps its lines oldest first
+  (->> (remove :trunc logs)
+       reverse
+       (map (fn [entry] (update entry :level #(Level/toLevel ^String (name %)))))))
 
 (defn- dropped-lines-line
   "The line that tells how many older log lines the row with the truncation entry `trunc` does not keep, at each level,
@@ -251,37 +265,30 @@
                           (str n " " (u/upper-case-en (name level)))))
          ").")))
 
+(defn- task-header-lines
+  "The lines that tell which task the task history row `row` is, and which log lines it covers."
+  [{:keys [id task db_id status started_at ended_at logs]}]
+  (let [node (some :process_uuid logs)]
+    (concat
+     [(str "Task " id ": " task (when db_id (str " of database " db_id)) ", " (name status)
+           ", started " (doctor.common/format-time started_at)
+           ", ended " (doctor.common/format-time ended_at) ".")
+      (str "A task keeps the last " task-history/max-captured-log-lines " log lines at level INFO and above that it "
+           "logged while it ran, on the node that ran it" (when node (str " (process " node ")")) ". A sync "
+           "operation also keeps the lines of its steps.")]
+     (keep #(dropped-lines-line (:trunc %)) logs))))
+
 (defn- task-logs-text
-  "The log lines of the task history row `row` at `min-level` or more severe, with what the row covers, as text for the
-  model."
-  [{:keys [id task db_id status started_at ended_at logs]} min-level]
-  (let [kept      (remove :trunc logs)
-        node      (some :process_uuid kept)
-        min-level (Level/toLevel (u/upper-case-en min-level))
-        ;; a row keeps its lines oldest first
-        matches   (into []
-                        (comp (map task-log-event)
-                              (filter #(.isMoreSpecificThan (Level/toLevel ^String (:level %)) min-level)))
-                        (reverse kept))
-        shown     (shown-events matches)]
-    (str/join "\n" (concat
-                    [(str "Task " id ": " task (when db_id (str " of database " db_id)) ", " (name status)
-                          ", started " (doctor.common/format-time started_at)
-                          ", ended " (doctor.common/format-time ended_at) ".")
-                     (str "A task keeps the last " task-history/max-captured-log-lines " log lines at level INFO and "
-                          "above that it logged while it ran, on the node that ran it"
-                          (when node (str " (process " node ")")) ". A sync operation also keeps the lines of its "
-                          "steps.")]
-                    (keep #(dropped-lines-line (:trunc %)) logs)
-                    [(str "Filter: level " min-level " and above")
-                     (match-count-line (count matches) (count shown))]
-                    shown))))
+  "The log lines of the task history row `row` that match all filters of `args`, with what the row covers, as text for
+  the model."
+  [row args]
+  (str/join "\n" (concat (task-header-lines row) (filtered-lines (task-events (:logs row)) args))))
 
 (defn- task-logs-output
-  "The output of `read_task_logs` for the task history row with `task-id` and the level `level`."
-  [task-id level]
+  "The output of `read_task_logs` for the task history row with `task-id` and the filters `args`."
+  [task-id args]
   (if-let [row (task-history/task-history-with-logs task-id)]
-    (task-logs-text row level)
+    (task-logs-text row args)
     (str "There is no task " task-id ". Call database_status for the task ids of the tasks of a database.")))
 
 (defrecord ReadTaskLogsTool []
@@ -292,7 +299,7 @@
                        "the lines that it logged while it ran, on the node that ran it, so they also cover other "
                        "nodes and older runs than read_logs. A sync operation keeps the lines of its steps too, "
                        "also of a step that failed for one table while the sync says success. It returns the "
-                       "newest lines at the level or more severe, oldest first: at most " max-entries " lines and "
+                       "newest lines that match all filters, oldest first: at most " max-entries " lines and "
                        "about " max-output-chars " characters, in the format of read_logs.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
@@ -300,9 +307,12 @@
                                     :description "The task id, from database_status."}]]
                    [:level {:optional true}
                     [:maybe (into [:enum {:description "Only lines at this level or more severe. The default is warn."}]
-                                  task-log-levels)]]]})
-  (handle [_ {:keys [task_id level]} _ctx]
-    (doctor.common/tool-output (task-logs-output task_id (or level "warn")))))
+                                  task-log-levels)]]
+                   namespace-arg
+                   text-arg]})
+  (handle [_ {:keys [task_id] :as args} _ctx]
+    (doctor.common/tool-output (task-logs-output task_id (-> (dissoc args :task_id)
+                                                             (update :level #(or % "warn")))))))
 
 (def read-task-logs-tool
   "The `read_task_logs` tool."
