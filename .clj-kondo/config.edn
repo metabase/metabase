@@ -771,6 +771,9 @@
    metabase.mq.core/def-listener!                                                                                            hooks.metabase.mq.impl/def-listener
    metabase.models.interface/define-batched-hydration-method                                                                 hooks.metabase.models.interface/define-hydration-method
    metabase.models.interface/define-simple-hydration-method                                                                  hooks.metabase.models.interface/define-hydration-method
+   metabase.notification.dashboard-test-util/checkins-query-card                                                             hooks.metabase.test.data/$ids
+   metabase.notification.dashboard-test-util/with-link-card-fixture-for-dashboard                                            hooks.common/let-second
+   metabase.notification.dashboard-test-util/with-metadata-data-cards                                                        hooks.common/with-three-bindings
    metabase.permissions.core/allow-changing-all-users-group-members                                                          hooks.common/do*
    metabase.permissions.core/disable-perms-cache                                                                             hooks.common/do*
    metabase.premium-features.core/defenterprise                                                                              hooks.metabase.premium-features.defenterprise/defenterprise
