@@ -88,6 +88,29 @@
         ;; field should be reactivated
         (is (t2/select-one-fn :active :model/Field :id age-field-id))))))
 
+(deftest reactivate-field-infers-has-field-values-test
+  (testing "A reactivated Field without `has_field_values` gets the one a newly inserted Field gets"
+    (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery}]
+      (sync-metadata/sync-db-metadata! db)
+      (let [table-id        (fn [table-name] (t2/select-one-pk :model/Table :db_id (:id db) :name table-name))
+            employees-name  (t2/select-one-pk :model/Field :table_id (table-id "employees") :name "name")
+            employees-id    (t2/select-one-pk :model/Field :table_id (table-id "employees") :name "id")
+            toucan          (t2/select-one-pk :model/Field :table_id (table-id "transactions") :name "toucan")
+            toucan-name     (t2/select-one-pk :model/Field :table_id (table-id "transactions") :name "name"
+                                              :parent_id toucan)
+            transactions-id (t2/select-one-pk :model/Field :table_id (table-id "transactions") :name "id")]
+        (t2/update! :model/Field :id [:in [employees-name toucan-name transactions-id]] {:active false :has_field_values nil})
+        (t2/update! :model/Field :id employees-id {:active false :has_field_values "search"})
+        (sync-metadata/sync-db-metadata! db)
+        (is (= {employees-name  {:active true :has_field_values :auto-list}
+                toucan-name     {:active true :has_field_values :auto-list}
+                transactions-id {:active true :has_field_values nil}
+                employees-id    {:active true :has_field_values :search}}
+               (into {}
+                     (map (juxt :id #(select-keys % [:active :has_field_values])))
+                     (t2/select [:model/Field :id :active :has_field_values]
+                                :id [:in [employees-name toucan-name transactions-id employees-id]]))))))))
+
 (deftest reactivate-nested-field-when-parent-is-reactivated-test
   (testing "Nested fields get reactivated if the parent field gets reactivated"
     (mt/test-helpers-set-global-values!
