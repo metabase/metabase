@@ -38,9 +38,11 @@ import type {
   UserListResult,
 } from "metabase-types/api";
 import {
+  createMockAdminDashboardNotification,
   createMockAdminNotification,
   createMockCard,
   createMockCardQueryMetadata,
+  createMockNotificationDashboardPayload,
   createMockNotificationHandlerEmail,
   createMockNotificationHandlerHttp,
   createMockNotificationHandlerSlack,
@@ -131,6 +133,21 @@ const multiHandlerNotification = createMockAdminNotification({
     send_once: false,
     send_condition: "has_result",
   },
+});
+
+const dashboardNotification = createMockAdminDashboardNotification({
+  id: 3,
+  creator: ANN,
+  payload: createMockNotificationDashboardPayload({
+    dashboard_id: 10,
+    dashboard: {
+      id: 10,
+      name: "Sales Dashboard",
+      archived: false,
+      collection_id: null,
+    },
+  }),
+  dashboard_name: "Sales Dashboard",
 });
 
 type SetupOpts = {
@@ -257,6 +274,14 @@ const getBulkPosts = async () =>
     request.url.includes(BULK_PATH),
   );
 
+const getCellInColumn = (row: HTMLElement, columnName: string) => {
+  const headers = screen.getAllByRole("columnheader");
+  const index = headers.findIndex(
+    (header) => header.textContent === columnName,
+  );
+  return within(row).getAllByRole("gridcell")[index];
+};
+
 // Tabs, filters, and the table skeleton render immediately (no page-blocking
 // loader), so tests wait for the real grid to replace the skeleton instead.
 const waitForTableToLoad = () => screen.findByRole("treegrid");
@@ -280,7 +305,7 @@ describe("NotificationsAdminPage", () => {
         screen.getByTestId("notifications-admin-tabs"),
       ).toBeInTheDocument();
       expect(
-        screen.getByPlaceholderText(/Search by question or owner/),
+        screen.getByPlaceholderText(/Search by question, dashboard or owner/),
       ).toBeInTheDocument();
       expect(screen.getByTestId("notifications-admin-table")).toHaveAttribute(
         "aria-busy",
@@ -353,10 +378,28 @@ describe("NotificationsAdminPage", () => {
       expect(screen.getByText("#alerts")).toBeInTheDocument();
     });
 
+    it("shows a dashboard subscription's dashboard in the Dashboard column", async () => {
+      setup({ notifications: [notification1, dashboardNotification] });
+      await waitForTableToLoad();
+
+      const dashboardRow = await screen.findByTestId("notification-row-3");
+      expect(getCellInColumn(dashboardRow, "Dashboard")).toHaveTextContent(
+        "Sales Dashboard",
+      );
+      expect(getCellInColumn(dashboardRow, "Question")).toHaveTextContent("—");
+      expect(
+        within(dashboardRow).queryByText("Unknown"),
+      ).not.toBeInTheDocument();
+
+      const cardRow = screen.getByTestId("notification-row-1");
+      expect(getCellInColumn(cardRow, "Question")).toHaveTextContent("#1");
+      expect(getCellInColumn(cardRow, "Dashboard")).toHaveTextContent("—");
+    });
+
     it("shows an empty state when there are no notifications", async () => {
       setup({ notifications: [] });
       await waitForTableToLoad();
-      expect(await screen.findByText("No alerts")).toBeInTheDocument();
+      expect(await screen.findByText("No notifications")).toBeInTheDocument();
     });
   });
 
@@ -707,7 +750,7 @@ describe("NotificationsAdminPage", () => {
       await waitForTableToLoad();
 
       await userEvent.type(
-        screen.getByPlaceholderText(/Search by question or owner/),
+        screen.getByPlaceholderText(/Search by question, dashboard or owner/),
         "sales",
       );
       act(() => {
@@ -746,6 +789,69 @@ describe("NotificationsAdminPage", () => {
       await waitFor(() => {
         expect(router?.location.search).toContain("sort_column=id");
       });
+    });
+
+    it("sorts by dashboard name from the Dashboard column", async () => {
+      const { router } = setup({
+        notifications: [notification1, dashboardNotification],
+      });
+      await waitForTableToLoad();
+
+      await userEvent.click(
+        screen.getByRole("columnheader", { name: "Dashboard" }),
+      );
+
+      await waitFor(() => {
+        expect(
+          getListCalls().some((call) =>
+            call.url.includes("sort_column=dashboard_name"),
+          ),
+        ).toBe(true);
+      });
+
+      act(() => {
+        jest.advanceTimersByTime(URL_UPDATE_DEBOUNCE_DELAY);
+      });
+      await waitFor(() => {
+        expect(router?.location.search).toContain("sort_column=dashboard_name");
+      });
+    });
+
+    it("filters by notification type and pushes it to the URL", async () => {
+      const { router } = setup({
+        notifications: [notification1, dashboardNotification],
+      });
+      await waitForTableToLoad();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Show filters" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Subscription$/ }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+      await waitFor(() => {
+        const params = new URL(getListCalls().at(-1)?.url ?? "").searchParams;
+        expect(params.get("payload_type")).toBe("notification/dashboard");
+      });
+
+      act(() => {
+        jest.advanceTimersByTime(URL_UPDATE_DEBOUNCE_DELAY);
+      });
+      await waitFor(() => {
+        expect(
+          new URLSearchParams(router?.location.search).get("payload_type"),
+        ).toBe("notification/dashboard");
+      });
+    });
+
+    it("passes a dashboard_id from the URL to the list request", async () => {
+      setup({ initialRoute: `${PATHNAME}?dashboard_id=10` });
+      await waitForTableToLoad();
+
+      const params = new URL(getListCalls()[0].url).searchParams;
+      expect(params.get("dashboard_id")).toBe("10");
     });
 
     it("paginates and refetches with the next offset", async () => {
@@ -816,7 +922,7 @@ describe("NotificationsAdminPage", () => {
       await waitForTableToLoad();
 
       const searchInput = screen.getByPlaceholderText(
-        /Search by question or owner/,
+        /Search by question, dashboard or owner/,
       );
 
       await userEvent.type(searchInput, "sales");
@@ -859,7 +965,9 @@ describe("NotificationsAdminPage", () => {
       await userEvent.click(within(row1).getByRole("checkbox"));
 
       const bar = screen.getByTestId("toast-card");
-      expect(within(bar).getByText("1 alert selected")).toBeInTheDocument();
+      expect(
+        within(bar).getByText("1 notification selected"),
+      ).toBeInTheDocument();
       expect(
         within(bar).getByRole("button", { name: "Delete" }),
       ).toBeInTheDocument();
@@ -877,7 +985,9 @@ describe("NotificationsAdminPage", () => {
       );
 
       expect(
-        within(screen.getByTestId("toast-card")).getByText("2 alerts selected"),
+        within(screen.getByTestId("toast-card")).getByText(
+          "2 notifications selected",
+        ),
       ).toBeInTheDocument();
     });
 
@@ -889,7 +999,9 @@ describe("NotificationsAdminPage", () => {
       await userEvent.keyboard("{ArrowDown} ");
 
       const bar = await screen.findByTestId("toast-card");
-      expect(within(bar).getByText("1 alert selected")).toBeInTheDocument();
+      expect(
+        within(bar).getByText("1 notification selected"),
+      ).toBeInTheDocument();
       const row1 = screen.getByTestId("notification-row-1");
       expect(within(row1).getByRole("checkbox")).toBeChecked();
     });
@@ -983,7 +1095,7 @@ describe("NotificationsAdminPage", () => {
 
       const dialog = await screen.findByRole("dialog");
       expect(
-        within(dialog).getByText("Select new owner of 2 alerts"),
+        within(dialog).getByText("Select new owner of 2 notifications"),
       ).toBeInTheDocument();
 
       await userEvent.click(
@@ -1230,7 +1342,7 @@ describe("NotificationsAdminPage", () => {
 
       const dialog = await screen.findByRole("dialog");
       expect(
-        within(dialog).getByText("Select new owner of 1 alert"),
+        within(dialog).getByText("Select new owner of 1 notification"),
       ).toBeInTheDocument();
       expect(
         within(dialog).getByRole("button", { name: "Change owner" }),
