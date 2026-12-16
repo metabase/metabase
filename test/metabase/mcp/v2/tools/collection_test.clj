@@ -423,8 +423,7 @@
       (is (re-find #"not found"
                    (tool-error (call-tool! :crowberto #{"agent:content:write"}
                                            {:method "update" :id 13371337 :name "x"})))))
-    (testing "the v1 create scope does not reach this tool — it gates POST /api/agent/v1/collection,
-              and collection_write is not that endpoint"
+    (testing "the create scope of the removed Agent API does not reach this tool"
       (is (re-find #"^Insufficient scope to call tool: \"collection_write\"\."
                    (tool-error (call-tool! :crowberto #{"agent:collection:create"}
                                            {:method "create" :name "x"})))))

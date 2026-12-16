@@ -4,6 +4,7 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.parameters.schema :as parameters.schema]
    [metabase.util.json :as json]))
 
 (defn- normalize-external
@@ -47,3 +48,17 @@
                                             :source-table ["Test database" "PUBLIC" "PRODUCTS"]
                                             :condition    [:= 1 1]}]}}]
       (is (= query (normalize-external ::lib-be.schema/maybe-legacy-query query))))))
+
+(deftest ^:parallel normalize-external-action-click-behavior-test
+  (testing "the table and the dashcard of an exported click behavior are kept"
+    (let [settings {:click_behavior {:type                   "action"
+                                     :tableId                ["Test database" "PUBLIC" "ORDERS"]
+                                     :objectDetailDashCardId "DashcardAAAAAAAAAAAAA"}}]
+      (is (= settings (normalize-external ::lib.schema.visualization/visualization-settings settings))))))
+
+(deftest ^:parallel normalize-external-parameter-mapping-test
+  (testing "the entity id of the card of an exported parameter mapping is kept"
+    (let [mapping {:parameter_id "abc"
+                   :card_id      "CardAAAAAAAAAAAAAAAAA"
+                   :target       [:dimension [:field ["Test database" "PUBLIC" "ORDERS" "ID"] nil]]}]
+      (is (= mapping (normalize-external ::parameters.schema/parameter-mapping mapping))))))

@@ -156,6 +156,17 @@
       (is (= #{[:model/Dashboard 1]}
              (serialization/export-visualization-settings-dependencies (link 1 2)))))))
 
+(deftest ^:parallel action-click-behavior-dependencies-test
+  (let [dashcard-eid "dashcard0000000000001"
+        action       (fn [table dashcard]
+                       {:click_behavior {:type "action" :tableId table :objectDetailDashCardId dashcard}})]
+    (testing "import dependencies of an action are the table and the dashcard"
+      (is (= #{[:model/Table ["db" "s" "t"]] [:model/DashboardCard dashcard-eid]}
+             (serialization/import-visualization-settings-dependencies (action ["db" "s" "t"] dashcard-eid)))))
+    (testing "its only export dependency is the table, as the export of the dashboard contains the dashcard"
+      (is (= #{[:model/Table 1]}
+             (serialization/export-visualization-settings-dependencies (action 1 2)))))))
+
 (deftest ^:parallel dynamic-goals-dependencies-test
   (let [card-eid    "card00000000000000001"
         measure-eid "meas00000000000000007"

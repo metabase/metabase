@@ -69,7 +69,9 @@
   [visit {:keys [linkType type] :as click-behavior}]
   (resolve/found-or-nil
    (fn []
-     (cond-> click-behavior
+     (cond-> (-> click-behavior
+                 (u/update-some :tableId #(visit :model/Table %))
+                 (u/update-some :objectDetailDashCardId #(visit :model/DashboardCard %)))
        (= type "link") (-> (u/update-some :targetId
                                           (fn [id]
                                             (if-let [model (link-card-model->toucan-model linkType)]
@@ -86,8 +88,17 @@
     x))
 
 (defn- walk-import-viz-click-behavior-link
+  "The exported `click-behavior` with its references replaced by what `visit` returns for them. The `:tableId` and
+  `:objectDetailDashCardId` that older exports wrote as database ids are dropped, and so is a reference to a
+  DashboardCard that isn't loaded yet."
   [visit {:keys [linkType type] :as click-behavior}]
-  (cond-> click-behavior
+  (cond-> (-> click-behavior
+              (u/update-some :tableId #(when (vector? %) (visit :model/Table %)))
+              (u/update-some :objectDetailDashCardId
+                             (fn [x]
+                               (let [eid (owned-entity-id x)]
+                                 (when (mbql/entity-id? eid)
+                                   (resolve/found-or-nil #(visit :model/DashboardCard eid)))))))
     (= type "link") (-> (u/update-some :targetId (fn [eid]
                                                    (when-let [model (link-card-model->toucan-model linkType)]
                                                      (visit model eid))))

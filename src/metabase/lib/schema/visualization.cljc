@@ -98,7 +98,7 @@
 
 (mr/def ::click-behavior
   "The `:click_behavior` of a visualization or column: what clicking a value does, with the parameters of its
-  destination and the dimensions they map to. Exports keep the `:tableId` and `:objectDetailDashCardId` as they are."
+  destination and the dimensions they map to."
   (settings-map {:description "click behavior"}
                 [:type                   [:enum "action" "actionMenu" "crossfilter" "link"]]
                 [:linkType               [:enum {:decode/normalize normalize-link-type} "question" "dashboard" "url"]]
@@ -108,8 +108,8 @@
                 [:linkTextTemplate       :string]
                 [:parameterMapping       ::click-behavior.parameter-mapping]
                 [:actionType             [:enum "insert" "update" "delete"]]
-                [:tableId                pos-int?]
-                [:objectDetailDashCardId pos-int?]))
+                [:tableId                ::lib.schema.id/table]
+                [:objectDetailDashCardId ::lib.schema.id/dashcard]))
 
 (defn- normalize-time-style
   "The time style `x`, with the deprecated `k:mm` as the `HH:mm` it means (#18112)."
