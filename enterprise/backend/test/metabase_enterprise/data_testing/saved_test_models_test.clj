@@ -50,9 +50,11 @@
                  (f id))
     :segment   (mt/with-temp [:model/Segment {id :id} (data-testing.test-util/from-google-segment)] (f id))
     :measure   (mt/with-temp [:model/Measure {id :id} (data-testing.test-util/from-google-measure)] (f id))
-    :action    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
-                                 {:keys [action-id]} {}]
-                 (f action-id))))
+    ;; Actions are on: a test of an action on a database with actions off cannot run.
+    :action    (mt/with-actions-enabled
+                 (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                                   {:keys [action-id]} {}]
+                   (f action-id)))))
 
 (defn- do-with-subjects!
   "Call `f` with the ids of `n` new subjects of `test-type`."
@@ -67,7 +69,7 @@
   "Call `f` with each of [[test-types]] and the id of a saved test of a new subject, in a `testing` naming the model.
   Rasta has no collection or data permissions and is not a data analyst, so may read no subject."
   [f]
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
@@ -140,7 +142,7 @@
 (deftest a-batch-gives-each-test-the-answer-for-its-own-subject-test
   ;; Card tests only: a card's permissions come from its collection, so one user can be given a writable, a read-only
   ;; and a hidden subject.
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection {writable :id}       {}
                      :model/Collection {read-only :id}      {}
@@ -205,7 +207,7 @@
 (deftest transform-tests-follow-the-read-only-rule-on-their-own-test
   ;; On a read-only instance nobody may write a transform, which alone makes its tests read-only. With the transform
   ;; made writable, what remains is the rule of the tests themselves.
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (mt/with-temp [:model/Transform     {transform-id :id} {}
                      :model/TransformTest {test-id :id}      {:transform_id transform-id :name "A test"}]
@@ -266,7 +268,7 @@
            (is (= [nil newest] (last-run-ids [never-id test-id])))))))))
 
 (deftest lifecycle-topics-and-run-cleanup-test
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (doseq [{:keys [model test-type subject-key]} test-types
             :let [topic   #(keyword "event" (str (name test-type) "-test-" %))
                   creator (mt/user->id :crowberto)]]
@@ -293,21 +295,22 @@
                  (t2/delete! model :id test-id))))))))))
 
 (deftest a-batch-keeps-its-order-and-its-gaps-test
-  (do-with-each-test-type!
-   (fn [{:keys [model subject-key test-id]}]
-     (let [saved-test (t2/select-one model :id test-id)
-           orphan     (t2/instance model {:id Integer/MAX_VALUE subject-key Integer/MAX_VALUE})
-           answers    (fn [k check]
-                        (mt/with-test-user :crowberto
-                          (mapv #(some-> % check boolean) (t2/hydrate [saved-test nil orphan] k))))]
-       (testing "an admin's answer for a test, for no test, and for a test whose subject no longer exists"
-         (is (= [true nil false] (answers :can_read mi/can-read?)))
-         (is (= [true nil false] (answers :can_write mi/can-write?)))
-         (is (= [true nil false] (answers :can_query mi/can-query?)))
-         (is (= [true nil false] (answers :can_run :can_run))))))))
+  (mt/test-driver :postgres
+    (do-with-each-test-type!
+     (fn [{:keys [model subject-key test-id]}]
+       (let [saved-test (t2/select-one model :id test-id)
+             orphan     (t2/instance model {:id Integer/MAX_VALUE subject-key Integer/MAX_VALUE})
+             answers    (fn [k check]
+                          (mt/with-test-user :crowberto
+                            (mapv #(some-> % check boolean) (t2/hydrate [saved-test nil orphan] k))))]
+         (testing "an admin's answer for a test, for no test, and for a test whose subject no longer exists"
+           (is (= [true nil false] (answers :can_read mi/can-read?)))
+           (is (= [true nil false] (answers :can_write mi/can-write?)))
+           (is (= [true nil false] (answers :can_query mi/can-query?)))
+           (is (= [true nil false] (answers :can_run :can_run)))))))))
 
 (deftest hydration-statements-do-not-grow-with-tests-test
-  (mt/with-premium-features #{:transforms-basic :transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-basic :transforms-testing}
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
       (doseq [{:keys [model test-type subject-key subjects]} test-types]
         (testing model
@@ -380,30 +383,32 @@
                    (is (= 2 (loads-of :can_run 6)))))))))))))
 
 (deftest can-run-is-false-for-a-row-loaded-without-its-inputs-column-test
-  (do-with-each-test-type!
-   (fn [{:keys [model test-id]}]
-     (let [saved-test (t2/select-one model :id test-id)
-           can-run    (fn [saved-test]
-                        (mt/with-test-user :crowberto
-                          (:can_run (t2/hydrate saved-test :can_run))))]
-       (testing "control: the whole row"
-         (is (true? (can-run saved-test))))
-       (testing "the row without its `:inputs` column"
-         (is (false? (can-run (dissoc saved-test :inputs)))))))))
+  (mt/test-driver :postgres
+    (do-with-each-test-type!
+     (fn [{:keys [model test-id]}]
+       (let [saved-test (t2/select-one model :id test-id)
+             can-run    (fn [saved-test]
+                          (mt/with-test-user :crowberto
+                            (:can_run (t2/hydrate saved-test :can_run))))]
+         (testing "control: the whole row"
+           (is (true? (can-run saved-test))))
+         (testing "the row without its `:inputs` column"
+           (is (false? (can-run (dissoc saved-test :inputs))))))))))
 
 (deftest can-run-ignores-a-can-query-already-on-the-row-test
-  (do-with-each-test-type!
-   (fn [{:keys [model test-id]}]
-     (let [saved-test (t2/select-one model :id test-id)
-           can-run    (fn [user preset]
-                        (mt/with-test-user user
-                          (:can_run (t2/hydrate (assoc saved-test :can_query preset) :can_run))))]
-       (testing "a user who may run the test, whatever the row says"
-         (is (true? (can-run :crowberto true)))
-         (is (true? (can-run :crowberto false))))
-       (testing "a user who may not, whatever the row says"
-         (is (false? (can-run :rasta true)))
-         (is (false? (can-run :rasta false))))))))
+  (mt/test-driver :postgres
+    (do-with-each-test-type!
+     (fn [{:keys [model test-id]}]
+       (let [saved-test (t2/select-one model :id test-id)
+             can-run    (fn [user preset]
+                          (mt/with-test-user user
+                            (:can_run (t2/hydrate (assoc saved-test :can_query preset) :can_run))))]
+         (testing "a user who may run the test, whatever the row says"
+           (is (true? (can-run :crowberto true)))
+           (is (true? (can-run :crowberto false))))
+         (testing "a user who may not, whatever the row says"
+           (is (false? (can-run :rasta true)))
+           (is (false? (can-run :rasta false)))))))))
 
 (defn- other-inputs
   "Inputs that differ from those of a test made with no inputs."
@@ -453,7 +458,7 @@
                    (answers :lucky :yes :query-builder-and-native)))))))))
 
 (deftest action-test-create-update-and-run-matrix-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection {coll-id :id} {}]

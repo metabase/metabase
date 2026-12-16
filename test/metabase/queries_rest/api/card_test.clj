@@ -46,6 +46,7 @@
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.test-util :as revisions.tu]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.test.data.users :as test.users]
    [metabase.test.http-client :as client]
@@ -305,14 +306,7 @@
       (let [mp           (mt/metadata-provider)
             orders       (lib.metadata/table mp (mt/id :orders))
             created-at   (lib.metadata/field mp (mt/id :orders :created_at))
-            product-id   (lib.metadata/field mp (mt/id :orders :product_id))
-            dimension-id (str (random-uuid))
-            dimension    {:id             dimension-id
-                          :display-name   "Product ID"
-                          :effective-type :type/Integer
-                          :semantic-type  :type/FK
-                          :status         :status/active
-                          :sources        [{:type :field, :field-id (mt/id :orders :product_id)}]}]
+            dimension    {:id (str (random-uuid)), :name "PRODUCT_ID", :column "PRODUCT_ID"}]
         (mt/with-temp [:model/Card {metric-id :id}
                        {:name               "Orders metric"
                         :type               :metric
@@ -322,11 +316,7 @@
                         :dataset_query      (-> (lib/query mp orders)
                                                 (lib/aggregate (lib/count))
                                                 (lib/breakout (lib/with-temporal-bucket created-at :month)))
-                        :dimensions         [dimension]
-                        :dimension_mappings [{:type         :table
-                                              :table-id     (mt/id :orders)
-                                              :dimension-id dimension-id
-                                              :target       (lib/ref product-id)}]}
+                        :curated_dimensions [dimension]}
                        :model/Dashboard {dashboard-id :id} {}]
           (let [path            (format "card/%d/query" metric-id)
                 canonical      (mt/user-http-request :crowberto :post 202 path)
@@ -335,7 +325,7 @@
             (testing "without a curated default, dashboards keep the saved breakout"
               (is (= "CREATED_AT" (-> (mt/user-http-request :crowberto :post 202 path {:dashboard_id dashboard-id})
                                       mt/cols first :name))))
-            (t2/update! :model/Card :id metric-id {:dimensions [(assoc dimension :default true)]})
+            (t2/update! :model/Card :id metric-id {:curated_dimensions [(assoc dimension :default true)]})
             (doseq [query-path [path (format "card/pivot/%d/query" metric-id)]]
               (let [result (mt/user-http-request :crowberto :post 202 query-path {:dashboard_id dashboard-id})]
                 (is (= "PRODUCT_ID" (-> result mt/cols first :name)))
@@ -344,9 +334,10 @@
             (testing "the removed collection preview flag is ignored, so the query keeps its saved breakout"
               (is (= "CREATED_AT" (-> (mt/user-http-request :crowberto :post 202 path {:collection_preview true})
                                       mt/cols first :name))))
-            (t2/update! :model/Card :id metric-id {:dimensions [(assoc dimension
-                                                                       :default true
-                                                                       :status :status/orphaned)]})
+            ;; The default dimension names a column that Orders does not have, as after the column was dropped.
+            (t2/update! :model/Card :id metric-id {:curated_dimensions [(assoc dimension
+                                                                               :default true
+                                                                               :column  "NO_SUCH_COLUMN")]})
             (testing "an orphaned default keeps the saved dashboard breakout"
               (is (= "CREATED_AT" (-> (mt/user-http-request :crowberto :post 202 path {:dashboard_id dashboard-id})
                                       mt/cols first :name))))
@@ -2247,14 +2238,17 @@
                (mt/user-http-request :rasta :put 400 (format "card/%d" (:id card)) {:type :model})))))))
 
 (deftest ^:parallel turn-card-to-model-change-display-test
-  (mt/with-temp [:model/Card card {:display :line}]
-    (is (=? {:display "table"}
-            (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                  {:type :model}))))
-  (mt/with-temp [:model/Card card {:display :line}]
-    (is (=? {:display "table"}
-            (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                  {:type "model"})))))
+  ;; Without an index worker the update writes the search index inside its transaction, which can deadlock with the
+  ;; index writes of concurrent tests on MySQL and MariaDB.
+  (binding [search.ingestion/*disable-updates* true]
+    (mt/with-temp [:model/Card card {:display :line}]
+      (is (=? {:display "table"}
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                    {:type :model}))))
+    (mt/with-temp [:model/Card card {:display :line}]
+      (is (=? {:display "table"}
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                    {:type "model"}))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Updating the positions of stuff                                         |

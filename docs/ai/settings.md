@@ -171,6 +171,8 @@ _Available on both the Internal and Embedded tabs, configured independently._
 
 When turned on, Metabot only uses content that's [verified](../exploration-and-organization/content-verification.md), in an [official collection](../exploration-and-organization/collections.md#official-collections), or published to the [Library](../data-modeling/semantic-layer/library.md). Published tables only count if their [visibility layer](../data-modeling/metadata/managing-tables.md#visibility-layer) is **Final**.
 
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, synced content replaces verified items and Official collections as your official content. Metabot then uses only synced content and content published to the Library. It doesn't use verified items or items in Official collections unless they're also synced. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
+
 ### Collection for natural language querying
 
 _Internal tab._

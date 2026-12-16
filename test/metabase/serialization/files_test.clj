@@ -12,7 +12,6 @@
 (def example-card
   {:source_card_id         "skoPT2xiuEcUV8vFkHE6S",
    :table_id               ["Internal Metabase Database" "public" "v_alerts"],
-   :card_schema            23,
    :database_id            "Internal Metabase Database",
    :collection_id          "vG58R8k-QddHWA7_47umn",
    :query_type             :query,
@@ -120,7 +119,6 @@ visualization_settings:
   column_settings: null
   table.cell_column: recipient_external
   table.pivot_column: name
-card_schema: 23
 serdes/meta:
 - id: JPERH6xYVcj3m2Zw0YVY1
   label: active_alerts
@@ -147,8 +145,7 @@ type: question
                 ["Internal Metabase Database" "public" "v_alerts" "archived"]]
                false]]
              [:Card :dataset_query :stages :filters]))))
-    (is (= #{java.lang.Long
-             java.lang.Boolean
+    (is (= #{java.lang.Boolean
              clojure.lang.PersistentVector
              clojure.lang.PersistentTreeMap                 ; Sorted maps, not unsorted maps
              java.lang.String

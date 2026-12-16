@@ -69,7 +69,7 @@
       (testing (str schema " refuses a key a run does not read")
         (is (not (mr/validate schema (assoc definition :name "a test"))))))))
 
-(deftest ^:parallel validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
+(deftest validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
   (mt/test-driver :postgres
     (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
       (mt/with-test-user :crowberto
@@ -77,23 +77,24 @@
               definition {:inputs       [(data-testing.test-util/people-rows-input "id")]
                           :expectations [{:type :empty :name "none" :sql "SELECT * FROM public.people_summary"}]}]
           (testing "control: the inputs and expectations alone validate"
-            (is (nil? (data-testing.runner/validate-test :transform transform definition))))
+            (is (nil? (data-testing.test-util/validate-test! :transform transform definition))))
           (testing "the body of a request to create the test validates the same, its other keys left out"
-            (is (nil? (data-testing.runner/validate-test
+            (is (nil? (data-testing.test-util/validate-test!
                        :transform transform
                        (data-testing.runner/test-definition
                         (assoc definition :name "a test" :description nil :transform_id transform-id))))))
           (testing "so does the saved test"
-            (is (nil? (data-testing.runner/validate-test
+            (is (nil? (data-testing.test-util/validate-test!
                        :transform transform
                        (data-testing.runner/test-definition
                         (assoc definition
                                :id 1 :name "a test" :transform_id transform-id :creator_id (mt/user->id :crowberto)))))))
           (testing "control: a definition holding a key a run does not read is refused"
             (is (thrown? clojure.lang.ExceptionInfo
-                         (data-testing.runner/validate-test :transform transform (assoc definition :name "a test"))))))))))
+                         (data-testing.test-util/validate-test! :transform transform
+                                                                (assoc definition :name "a test"))))))))))
 
-(deftest ^:parallel parameter-values-for-a-subject-without-parameters-are-refused-test
+(deftest parameter-values-for-a-subject-without-parameters-are-refused-test
   (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (lib/native-query (mt/metadata-provider)
                                                                                        "SELECT ID FROM PUBLIC.PEOPLE")}
                  :model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)
@@ -103,7 +104,7 @@
                                     [:segment (t2/select-one :model/Segment :id segment-id)]]
             :let [refusal (fn [parameters]
                             (data-testing.test-util/refusal
-                             #(data-testing.runner/validate-test
+                             #(data-testing.test-util/validate-test!
                                subject-type subject
                                (cond-> {:inputs [] :expectations []}
                                  parameters (assoc :parameters parameters)))
@@ -580,7 +581,7 @@
             (is (= ::data-testing.errors/duplicate-output-columns (:error-type (ex-data e))))
             (is (re-find #"(?i)named: id\." (ex-message e)))))))))
 
-(deftest ^:parallel validate-test-blank-target-name-gets-typed-refusal-test
+(deftest validate-test-blank-target-name-gets-typed-refusal-test
   (testing "a test missing an input is refused missing-inputs whatever the target is named"
     (mt/test-driver :postgres
       (let [mp                            (mt/metadata-provider)
@@ -592,7 +593,7 @@
                                                                      :query (lib/native-query mp (str "SELECT id FROM " (data-testing.test-util/qualified schema table)))}
                                                             :target {:type "table" :schema schema :name target-name :database (mt/id)}}]
                                               (try (mt/with-current-user (mt/user->id :crowberto)
-                                                     (data-testing.runner/validate-test
+                                                     (data-testing.test-util/validate-test!
                                                       :transform
                                                       transform
                                                       {:inputs       []
@@ -737,8 +738,11 @@
                                {:card_id      card-id
                                 :inputs       [{:table {:schema "public" :name "people"} :format :sql :sql hidden-call}]
                                 :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
-                  (is (= :passed (:status (data-testing.test-util/run-as-admin!
-                                           :card (t2/select-one :model/Card :id card-id) card-test))))
+                  ;; The run needs the read-only default login on this Database too, beside the test database's.
+                  (is (= :passed (:status (data-testing.test-util/do-with-writable-connection!
+                                           db-id
+                                           #(data-testing.test-util/run-as-admin!
+                                             :card (t2/select-one :model/Card :id card-id) card-test)))))
                   (is (= 7 (last-value)))))
               (finally
                 (execute-on-test-data! (str "DROP SEQUENCE " sequence-name))))))))))
@@ -775,7 +779,7 @@
             (let [result (outcome input-sql)]
               (is (refused-or-passed? result) (pr-str result)))))))))
 
-(deftest ^:parallel forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
+(deftest forms-a-rebuild-would-change-are-accepted-in-the-query-under-test-and-expectations-test
   (testing "a Postgres number that SQLGlot would rebuild with another value is accepted: the SQL runs as written"
     (mt/test-driver :postgres
       (let [input   {:table {:schema "public" :name "people"} :format :sql :sql "SELECT 1 AS id"}
@@ -784,7 +788,7 @@
                                                                                                  card-sql)}]
                         (data-testing.test-util/refusal
                          #(mt/with-test-user :crowberto
-                            (data-testing.runner/validate-test
+                            (data-testing.test-util/validate-test!
                              :card (t2/select-one :model/Card :id card-id)
                              {:inputs       [input]
                               :expectations [{:type :empty :name "check" :sql expectation-sql}]})))))]
@@ -796,7 +800,7 @@
           (is (=? {:error-type ::data-testing.errors/unparseable-source}
                   (refusal "SELECT 0o17 AS id FROM public.people" "SELECT * FROM {{output}} WHERE 1 = 0"))))))))
 
-(deftest ^:parallel h2-databases-do-not-support-data-tests-test
+(deftest h2-databases-do-not-support-data-tests-test
   ;; A data test runs its SQL outside the H2 driver's own checks of native SQL, so the H2 driver must not offer
   ;; `:transforms/testing`.
   (testing "a data test whose subject is on an H2 database is refused as an unsupported driver"
@@ -807,10 +811,23 @@
                           :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
               refusal    (data-testing.test-util/refusal
                           #(mt/with-test-user :crowberto
-                             (data-testing.runner/validate-test :card card definition))
+                             (data-testing.test-util/validate-test! :card card definition))
                           :driver)]
           (is (= {:error-type ::data-testing.errors/unsupported-driver
                   :message    "This database (h2) does not support tests."
                   :driver     :h2}
                  refusal))
-          (is (= 422 (data-testing.errors/status-code (:error-type refusal)))))))))
+          (is (= 422 (data-testing.errors/status-code (:error-type refusal))))))))
+  (testing "without a writable connection, the refusal is still the unsupported driver's"
+    (mt/test-driver :h2
+      (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
+                                                        (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
+        (testing "premise: the database has no writable connection"
+          (is (nil? (t2/select-one-fn :write_data_details :model/Database :id (mt/id)))))
+        (is (=? {:error-type ::data-testing.errors/unsupported-driver}
+                (data-testing.test-util/refusal
+                 #(mt/with-test-user :crowberto
+                    (data-testing.runner/validate-test
+                     :card card
+                     {:inputs       [(data-testing.test-util/people-rows-input "ID")]
+                      :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]})))))))))

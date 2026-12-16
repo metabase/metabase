@@ -25,13 +25,16 @@
 (def ^:private export-opts
   "How the walkers read a row: positive integers are database ids, and so are excluded timeline events."
   {:id-ref?    pos-int?
+   :row-ref?   (constantly false)
+   :name-ref?  (constantly false)
    :event-ref? pos-int?
    :event-id   identity})
 
 (def ^:private import-opts
-  "How the walkers read an entity: integers are stray values, and excluded timeline events are entity ids, or the
-  `[timeline-eid eid]` of older exports."
+  "How the walkers read an entity: vectors refer to Tables and Fields, strings to Databases, and integers to nothing."
   {:id-ref?    (constantly false)
+   :row-ref?   vector?
+   :name-ref?  #(and (string? %) (not= "database/__virtual" %))
    :event-ref? mbql/entity-id?
    :event-id   viz/owned-entity-id})
 
@@ -41,10 +44,11 @@
    :segment :model/Segment,    "segment" :model/Segment
    :measure :model/Measure,    "measure" :model/Measure})
 
-(defn- mbql-deps-vector [entity {:keys [id-ref?] :as opts}]
+(defn- mbql-deps-vector [entity {:keys [id-ref? row-ref?] :as opts}]
   (match/match-one entity
-    [#{:field "field"} #'map? #'vector?]
-    nil
+    [#{:field "field"} (opts-map :guard map?) (field :guard (row-ref? field))]
+    (into #{[:model/Field field]}
+          (mbql-deps-map opts-map opts))
 
     [(tag :guard #{:metric "metric" :segment "segment" :measure "measure"})
      (opts-map :guard map?)
@@ -52,8 +56,11 @@
     (into #{[(mbql-ref-tag->model tag) field]}
           (mbql-deps-map opts-map opts))
 
-    [#{:field "field" :field-id "field-id"} (_ref :guard vector?) _opts]
-    nil
+    [#{:field "field" :field-id "field-id"} (field :guard (row-ref? field)) _opts]
+    #{[:model/Field field]}
+
+    [#{:field "field" :field-id "field-id"} (field :guard (row-ref? field))]
+    #{[:model/Field field]}
 
     [(tag :guard #{:metric "metric" :segment "segment" :measure "measure"}) (field :guard mbql/entity-id?)]
     #{[(mbql-ref-tag->model tag) field]}
@@ -80,17 +87,17 @@
               #{}
               entity)))
 
-(defn- mbql-deps-map [m {:keys [id-ref?] :as opts}]
+(defn- mbql-deps-map [m {:keys [id-ref? row-ref? name-ref?] :as opts}]
   (into #{}
         (mapcat (fn [[k v]]
                   (cond
-                    (and (= k :database) (string? v))               nil
-                    (and (= k :source-table) (vector? v))           nil
+                    (and (= k :database) (name-ref? v))             #{[:model/Database v]}
+                    (and (= k :source-table) (row-ref? v))          #{[:model/Table v]}
                     (and (= k :source-table) (mbql/entity-id? v)) #{[:model/Card v]}
                     (and (= k :source-card)  (mbql/entity-id? v)) #{[:model/Card v]}
-                    (and (#{:source-field :field-id} k) (vector? v)) nil
+                    (and (#{:source-field :field-id} k) (row-ref? v)) #{[:model/Field v]}
                     (and (= k :snippet-id)   (mbql/entity-id? v)) #{[:model/NativeQuerySnippet v]}
-                    (and (= k :table-id)     (vector? v))           nil
+                    (and (= k :table-id)     (row-ref? v))          #{[:model/Table v]}
                     (and (#{:card_id :card-id} k) (string? v))      #{[:model/Card v]}
                     (and (= k :database)     (id-ref? v))           #{[:model/Database v]}
                     (and (= k :source-table) (id-ref? v))           #{[:model/Table v]}
@@ -122,19 +129,23 @@
                        (mbql-deps-vector (:value_field config) opts)))))
 
 (defn- viz-link-card-deps
-  [settings {:keys [id-ref?]}]
+  [settings {:keys [id-ref? row-ref? name-ref?]}]
   (when-let [{:keys [model id]} (get-in settings [:link :entity])]
-    (when (or (not (#{"table" "database"} model)) (id-ref? id))
+    (when (case model
+            "table"    (or (id-ref? id) (row-ref? id))
+            "database" (or (id-ref? id) (name-ref? id))
+            true)
       #{[(viz/link-card-model->toucan-model model) id]})))
 
 (defn- viz-click-behavior-deps
+  "The `[model id]` of what the click behavior in `settings` links to, with dashboard tabs only for an entity."
   [settings]
-  (let [{:keys [linkType targetId type]} (:click_behavior settings)
-        model (when linkType (viz/link-card-model->toucan-model linkType))]
-    (case type
-      "link" (when model
-               #{[model targetId]})
-      nil)))
+  (let [{:keys [linkType targetId tabId type]} (:click_behavior settings)
+        model  (when linkType (viz/link-card-model->toucan-model linkType))
+        tab-id (viz/owned-entity-id tabId)]
+    (when (and (= type "link") model)
+      (cond-> #{[model targetId]}
+        (mbql/entity-id? tab-id) (conj [:model/DashboardTab tab-id])))))
 
 (defn- timeline-events-deps
   [settings {:keys [id-ref? event-ref? event-id]}]
@@ -184,8 +195,7 @@
   (mbql-deps form export-opts))
 
 (defn import-mbql-dependencies
-  "The `[model ref]` of the cards, segments, measures and snippets an MBQL form of an entity refers
-  to."
+  "The `[model ref]` dependencies of an MBQL form of an entity."
   [form]
   (mbql-deps form import-opts))
 
@@ -216,8 +226,7 @@
   (serialization.spec/export-dependencies model rows))
 
 (defn import-dependencies
-  "For each of `entities`, entities of `model`, the set of `[model ref]` of the entities it depends on, which an import
-  loads first, by the `:import-dependencies` of the spec of `model`, none by default."
+  "For each of `entities`, entities of `model`, the set of `[model ref]` it depends on."
   [model entities]
   (serialization.spec/import-dependencies model entities))
 
@@ -234,18 +243,26 @@
   [model entity]
   (into [] (keep (fn [[child-model x]] (some->> (:entity_id x) (vector child-model)))) (child-entities model entity)))
 
+(def data-models
+  "The models whose missing rows an import creates."
+  #{:model/Database :model/Table :model/Field})
+
 (defn import-dependencies-with-children
-  "For each of `entities`, entities of `model`, the set of `[model ref]` of the entities it and its child entities
-  depend on."
-  [model entities]
-  (let [children   (mapv #(child-entities model %) entities)
-        child-deps (into {}
-                         (for [[child-model xs] (group-by first (apply concat children))]
-                           [child-model (zipmap (map second xs) (import-dependencies child-model (mapv second xs)))]))]
-    (mapv (fn [deps cs]
-            (into (set deps) (mapcat (fn [[m x]] (get-in child-deps [m x]))) cs))
-          (import-dependencies model entities)
-          children)))
+  "For each of `entities`, entities of `model`, the set of `[model ref]` it and its child entities depend on, with the
+  [[data-models]] only when `:data-model?` is set."
+  ([model entities]
+   (import-dependencies-with-children model entities nil))
+  ([model entities {:keys [data-model?]}]
+   (let [children   (mapv #(child-entities model %) entities)
+         child-deps (into {}
+                          (for [[child-model xs] (group-by first (apply concat children))]
+                            [child-model (zipmap (map second xs) (import-dependencies child-model (mapv second xs)))]))]
+     (mapv (fn [deps cs]
+             (into #{}
+                   (if data-model? identity (remove (comp data-models first)))
+                   (concat deps (mapcat (fn [[m x]] (get-in child-deps [m x])) cs))))
+           (import-dependencies model entities)
+           children))))
 
 (defn- escapes
   "The map from each dependency of the entities of `by-model`, a map of model to a reducible of them, that is not among
@@ -283,11 +300,14 @@
                 :deps (map vector ks (export-dependencies model rows))}))))
 
 (defn import-escapes
-  "The map from each `[model ref]` dependency of the entities of `entities-by-model`, a map of model to a reducible of
-  them, and of their child entities, that is not among them to the set of the keys of the entities depending on it."
-  [entities-by-model]
-  (escapes entities-by-model
-           (fn [model entities]
-             (let [ks (mapv #(vector model (serialization.entity/entity-ref model %)) entities)]
-               {:seen (into ks (mapcat #(child-keys model %)) entities)
-                :deps (map vector ks (import-dependencies-with-children model entities))}))))
+  "The map from each `[model ref]` dependency that is not among the entities of `entities-by-model`, a map of model to a
+  reducible, to the set of the keys of the entities depending on it. Takes the options of
+  [[import-dependencies-with-children]]."
+  ([entities-by-model]
+   (import-escapes entities-by-model nil))
+  ([entities-by-model opts]
+   (escapes entities-by-model
+            (fn [model entities]
+              (let [ks (mapv #(vector model (serialization.entity/entity-ref model %)) entities)]
+                {:seen (into ks (mapcat #(child-keys model %)) entities)
+                 :deps (map vector ks (import-dependencies-with-children model entities opts))})))))

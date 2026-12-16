@@ -41,7 +41,7 @@
 
 (deftest crud-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure {other-id :id}   (data-testing.test-util/from-google-measure)]
         (mt/with-model-cleanup [:model/MeasureTest]
@@ -64,7 +64,7 @@
                       :error-code "measure-test.duplicate-name"}
                      (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body measure-id)))))
             (testing "GET returns the test with the Table of its measure, its newest run and whether the user may run it"
-              (is (= (assoc created :table measure-table :last_run nil :can_run true)
+              (is (= (assoc created :table measure-table :last_run nil :database_refusal nil :can_run true)
                      (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by measure, and gives each test the Table of its measure"
               (is (= [[(:id created) measure-table]]
@@ -102,7 +102,7 @@
 
 (deftest a-test-of-a-missing-measure-is-refused-as-forbidden-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure     {other-id :id}   (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    (body measure-id)]
@@ -119,7 +119,7 @@
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    (body measure-id)]
         (testing "POST refuses a test missing an input, under the measure-test error prefix"
@@ -144,7 +144,7 @@
           (is (= 1 (count (:inputs (t2/select-one :model/MeasureTest :id test-id))))))))))
 
 (deftest measure-test-of-measure-with-no-definition-is-forbidden-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                    :model/MeasureTest {test-id :id}    {:measure_id   measure-id
                                                         :inputs       data-testing.test-util/google-measure-inputs
@@ -165,7 +165,7 @@
 
 (deftest a-test-of-a-measure-with-no-table-to-read-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Table       {table-id :id}   {:db_id (mt/id) :name "DROPPED" :active true}
                      :model/Measure     {measure-id :id} (data-testing.test-util/measure-on table-id "On a dropped table")
                      :model/MeasureTest {test-id :id}    {:measure_id   measure-id
@@ -184,7 +184,7 @@
                   (is (=? refusal (mt/user-http-request :crowberto :post 422 (str path "/run")))))
                 (testing "an edit of the inputs of a saved test of it is refused the same way, and changes nothing"
                   (let [before (t2/select-one :model/MeasureTest :id test-id)]
-                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs data-testing.test-util/google-measure-inputs})))
+                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-measure-inputs)})))
                     (is (= before (t2/select-one :model/MeasureTest :id test-id)))))))
             (testing "a measure whose definition names no table"
               ;; A raw write: the model refuses a definition with no source table.
@@ -199,7 +199,7 @@
 
 (deftest a-revert-cannot-move-a-test-onto-an-archived-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure {archived-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure {active-id :id}   (data-testing.test-util/from-google-measure)]
         (mt/with-model-cleanup [:model/MeasureTest]
@@ -223,7 +223,7 @@
               (is (= archived-id (t2/select-one-fn :measure_id :model/MeasureTest :id test-id))))))))))
 
 (deftest list-needs-data-studio-access-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
@@ -237,7 +237,7 @@
               (is (contains? (set (map :id (mt/user-http-request :lucky :get 200 "ee/measure-test"))) test-id)))))))))
 
 (deftest list-measure-tests-statement-count-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
@@ -268,7 +268,7 @@
                   (is (= (few user) (many user))))))))))))
 
 (deftest run-history-without-a-test-id-lists-measure-test-runs-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
@@ -292,7 +292,7 @@
 
 (deftest permissions-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    (body measure-id)]
@@ -343,7 +343,7 @@
 
 (deftest a-run-needs-permission-to-run-the-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :advanced-permissions)
+    (data-testing.test-util/with-test-features (conj data-testing.test-util/data-analyst-features :advanced-permissions)
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Collection  {coll-id :id}    {:name "Metrics"}
                        :model/Card        {card-id :id}    {:type          :metric
@@ -384,7 +384,7 @@
 
 (deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    (body measure-id)
@@ -420,7 +420,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {one-test-id :id}       (data-testing.test-util/from-google-measure)
                      :model/Measure     {three-tests-id :id}    (data-testing.test-util/from-google-measure)
                      :model/TestFixture {entity-id-1 :entity_id} (people-fixture "people 1")
@@ -441,7 +441,7 @@
 
 (deftest can-run-is-false-for-a-test-of-an-archived-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    (body measure-id)]
         (let [path    (str "ee/measure-test/" test-id)
@@ -458,7 +458,7 @@
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
                      :model/TestFixture {kept-entity-id :entity_id}  (people-fixture "kept people")
                      :model/TestFixture {removed-id        :id
@@ -477,7 +477,7 @@
 
 (deftest tests-of-an-archived-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure     {active-id :id}  (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    {:measure_id   measure-id
@@ -524,7 +524,7 @@
 
 (deftest an-edit-of-a-test-of-an-archived-measure-with-no-definition-is-refused-for-no-query-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure     {empty-id :id}  (assoc (data-testing.test-util/from-google-measure) :archived true)
                      :model/MeasureTest {empty-test :id} {:measure_id empty-id}
                      :model/Measure     {intact-id :id} (assoc (data-testing.test-util/from-google-measure) :archived true)
@@ -539,7 +539,7 @@
 
 (deftest a-revert-to-a-state-that-an-edit-would-refuse-is-refused-measure-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure {subject-id :id} (data-testing.test-util/from-google-measure)]
         ;; Created through the model, which does not validate, so that its creation revision has no inputs. A revision is
         ;; recorded only under a current user.
@@ -576,14 +576,14 @@
                                                (lib/aggregate (lib/count-where (lib/= (lib.metadata/field mp (mt/id :people :name)) "abc")))))})
                 (testing "premise: an edit of the inputs is refused"
                   (is (=? {:error-code "measure-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs data-testing.test-util/google-measure-inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-measure-inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "measure-test" :id test-id :revision_id revision-id})
                 (is (= "No inputs" (t2/select-one-fn :name :model/MeasureTest :id test-id)))))))))))
 
 (deftest run-saved-test-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       ;; A run counts as the test's run only if it started after the test was created. The with-temp default for
       ;; `created_at` is the JVM's clock and the run's start time is the app DB's, so the test is dated in the past.
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
@@ -605,7 +605,7 @@
 
 (deftest now-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
         (mt/with-model-cleanup [:model/MeasureTest]
           (let [created (mt/user-http-request :crowberto :post 200 "ee/measure-test"
@@ -627,7 +627,7 @@
 
 (deftest put-of-only-now-validates-the-test-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [runnable (select-keys (body nil) [:inputs :expectations])]
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {bad-id :id}     (assoc runnable :measure_id measure-id)
@@ -648,7 +648,7 @@
                                                           {:now "2026-10-13T00:00:00Z"})))))))))))
 
 (deftest put-refuses-a-now-without-an-offset-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                    :model/MeasureTest {test-id :id}    {:measure_id   measure-id
                                                         :inputs       data-testing.test-util/google-measure-inputs
@@ -667,7 +667,7 @@
 
 (deftest a-test-with-an-expectation-that-is-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [call    "CALL data_test_no_such_procedure()"
             calls   (fn [sql]
                       [{:type "empty" :name "calls" :sql sql}])
@@ -700,7 +700,7 @@
 
 (deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [one     "SELECT * FROM public.people WHERE source = 'Google' LIMIT 1"
             calling (str one "; CALL data_test_no_such_procedure()")
             refused {:error-code "measure-test.unreadable-statement"
@@ -730,7 +730,7 @@
 (deftest measure-test-on-audit-database-table-is-forbidden-test
   (mt/test-driver :postgres
     (audit-test/with-audit-db-restoration!
-      (mt/with-premium-features #{:audit-app :transforms-testing}
+      (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
         (let [view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
               inputs       [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]
               expectations [{:type "empty" :name "no other rows" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]]
@@ -752,7 +752,7 @@
                 (is (not (t2/exists? :model/DataTestRun :test_type "measure" :test_id audit-test-id)))))))))))
 
 (deftest measure-test-entity-id-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "GET, PUT and DELETE /api/ee/measure-test/:id accept an entity id"
       (mt/with-temp [:model/Measure     {measure-id :id}                    (data-testing.test-util/measure-on
                                                                              (mt/id :people) "A measure")

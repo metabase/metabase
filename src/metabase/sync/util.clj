@@ -29,6 +29,7 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.realize :as t2.realize])
   (:import
+   (java.sql SQLTransientConnectionException)
    (java.time.temporal Temporal)))
 
 (set! *warn-on-reflection* true)
@@ -232,6 +233,8 @@
   entity being synced. Register additional classes with [[register-transient-exception]]."
   [e]
   (or (isa? transient-exception-hierarchy (class e) ::transient-exception)
+      (and (instance? SQLTransientConnectionException e)
+           (= "08006" (.getSQLState ^SQLTransientConnectionException e)))
       (some-> (ex-cause e) recur)))
 
 (defn- customer-environment-sql-exception?
@@ -566,6 +569,7 @@
   "Step-specific stats a `sync-fn` may add to its `StepRunMetadata`, across all of the sync/analyze steps."
   [:map {:closed true}
    [:added-indexes          {:optional true} :int]
+   [:chained-ctes           {:optional true} :boolean]
    [:cloud                  {:optional true} :boolean]
    [:created                {:optional true} :int]
    [:default-schema         {:optional true} [:maybe :string]]

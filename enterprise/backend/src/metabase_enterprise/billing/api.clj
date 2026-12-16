@@ -15,7 +15,7 @@
    [metabase.util.i18n :as i18n]
    [metabase.util.json :as json])
   (:import
-   [com.fasterxml.jackson.core JsonParseException]))
+   (com.fasterxml.jackson.core JsonParseException)))
 
 (set! *warn-on-reflection* true)
 

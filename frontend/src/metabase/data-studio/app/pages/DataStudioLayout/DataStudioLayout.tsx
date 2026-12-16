@@ -13,7 +13,11 @@ import { useDataStudioSettings } from "metabase/data-studio/settings/hooks/use-d
 import { AreaLayout } from "metabase/nav/components/AreaLayout";
 import { AreaLayoutTab } from "metabase/nav/components/AreaLayoutTab";
 import { AreaLayoutTabGroup } from "metabase/nav/components/AreaLayoutTabGroup";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -145,6 +149,15 @@ export function DataStudioLayout() {
           showLabel={isNavbarOpened}
           isGated={!hasDependenciesFeature}
         />
+        {PLUGIN_DATA_TESTING.isEnabled && (
+          <AreaLayoutTab
+            label={t`Test fixtures`}
+            icon="table2"
+            to={Urls.dataStudioTestFixtures()}
+            isSelected={currentTab === "test-fixtures"}
+            showLabel={isNavbarOpened}
+          />
+        )}
       </AreaLayoutTabGroup>
     </>
   );
