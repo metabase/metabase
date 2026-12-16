@@ -1,4 +1,5 @@
 import { formatNumber as appFormatNumber } from "metabase/utils/formatting";
+import type { NumberFormat } from "metabase/utils/formatting/number-format";
 import type {
   CurrencyPosition,
   CurrencyStyle,
@@ -19,6 +20,7 @@ export type NumberFormatOptions = {
   currency_style?: CurrencyStyle;
   currency_position?: CurrencyPosition;
   number_separators?: string;
+  number_format?: NumberFormat;
   decimals?: number;
   duration_precision?: DurationUnit;
   duration_style?: DurationStyle;
