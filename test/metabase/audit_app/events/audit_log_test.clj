@@ -841,7 +841,8 @@
       (mt/with-current-user (mt/user->id :rasta)
         (let [before (or (:id (t2/query-one {:select [[:%max.id :id]] :from [:audit_log]})) 0)]
           (t2/update! :model/User :id user-id {:last_login (java.time.OffsetDateTime/now)})
-          (u.rec/with-unproven-write [:model/Pulse] "test: a pin shift, which writes only collection_position"
+          (u.rec/with-unproven-write [:model/Pulse]
+            "test of the audit log, beneath the sealed types: a pin shift writes only collection_position"
             (t2/update! :model/Pulse :id pulse-id {:collection_position 1}))
           (t2/update! :model/Card :id (t2/select-one-pk :model/Card) {:view_count 3})
           (t2/update! :model/ApiKey :id key-id {:last_used_at (java.time.OffsetDateTime/now)})

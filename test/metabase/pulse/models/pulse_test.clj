@@ -432,10 +432,10 @@
   "Create a Pulse named at random with `overrides`, and return its id."
   [overrides]
   (:id (first (pulse.tu/create-pulses! [(merge {:name       (mt/random-name)
-                                                    :creator_id (mt/user->id :rasta)
-                                                    :cards      []
-                                                    :channels   []}
-                                                   overrides)]))))
+                                                :creator_id (mt/user->id :rasta)
+                                                :cards      []
+                                                :channels   []}
+                                               overrides)]))))
 
 (deftest dashboard-subscription-collection-is-derived-on-insert-test
   (mt/with-temp [:model/Collection {collection-id :id}       {}
@@ -455,14 +455,13 @@
         (let [pulse-id (insert-pulse! {:collection_id other-collection-id})]
           (is (= other-collection-id (t2/select-one-fn :collection_id :model/Pulse :id pulse-id))))))))
 
-
 (deftest dashboard-subscription-update-shape-test
   (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
     (mt/with-model-cleanup [:model/Pulse]
       (testing "update cannot give dashboard subscription the columns of an alert"
         (let [pulse-id (insert-pulse! {:dashboard_id dashboard-id})
               update!  #(u.rec/with-unproven-write [:model/Pulse]
-                          "test: the act; the update hook refuses the columns of an alert"
+                          "test of the Pulse update hook, beneath the sealed types: it refuses the columns of an alert"
                           (t2/update! :model/Pulse :id pulse-id %))]
           (doseq [changes [{:alert_condition "rows"}
                            {:alert_first_only false}
