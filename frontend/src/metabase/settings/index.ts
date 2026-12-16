@@ -17,11 +17,14 @@ export {
 export {
   getCustomIllustrationUrl,
   getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+  getIsSyncedContentOfficial,
   getSetting,
   getSettings,
   getSettingsLoading,
   getTokenFeature,
   type RemoteSyncOpts,
+  type OfficialContentOpts,
 } from "./selectors";
 export { useAdminSetting, useAdminSettings } from "./use-admin-setting";
 export { useEolDate } from "./use-eol-date";

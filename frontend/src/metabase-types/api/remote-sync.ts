@@ -209,6 +209,10 @@ export type RemoteSyncChangesResponse = {
   dirty: RemoteSyncDirtyItem[];
 };
 
+export type RemoteSyncHasSyncedContentResponse = {
+  has_synced_content: boolean;
+};
+
 export type RemoteSyncIsDirtyResponse = {
   is_dirty: boolean;
 };
@@ -280,6 +284,7 @@ export type UpdateRemoteSyncSettingsRequest = {
   "git-sync-branch"?: string | null;
   "git-sync-auto-import"?: boolean | null;
   "git-sync-branch-read-only"?: boolean | null;
+  "git-sync-mark-official"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 

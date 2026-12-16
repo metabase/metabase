@@ -19,7 +19,10 @@ import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Text, Tooltip } from "metabase/ui";
 import { getRelativeTime } from "metabase/utils/time-dayjs";
-import type { Card as CardApiType } from "metabase-types/api";
+import {
+  type Card as CardApiType,
+  DEPENDENCY_TEST_GROUP_TYPES,
+} from "metabase-types/api";
 
 interface DescriptionSectionProps {
   card: CardApiType;
@@ -50,10 +53,10 @@ export function DescriptionSection({
     !isNonAdmin;
 
   const { dependentsCount, dependenciesCount } =
-    PLUGIN_DEPENDENCIES.useGetDependenciesCount({
-      id: Number(card.id),
-      type: "card",
-    });
+    PLUGIN_DEPENDENCIES.useGetDependenciesCount(
+      { id: Number(card.id), type: "card" },
+      { excludedGroupTypes: DEPENDENCY_TEST_GROUP_TYPES },
+    );
 
   const dependenciesUrl = urls.dependencies(card.id);
   const showDescription = !isNonAdmin || Boolean(card.description);

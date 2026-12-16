@@ -156,7 +156,7 @@ function getUpdateRequestBodies(transformId: TransformId) {
 }
 
 function getCheckpointFieldInput() {
-  return screen.getByRole("textbox", {
+  return screen.getByRole("combobox", {
     name: "Field to check for new values",
   });
 }
