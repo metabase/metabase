@@ -7,8 +7,7 @@ import type Question from "metabase-lib/v1/Question";
 import type { NotebookStep } from "../../../types";
 
 import {
-  type ColumnPreviewSpec,
-  type FilterPreviewSpec,
+  type StepPreviewSpec,
   getCustomColumnPreview,
   getFilterPreview,
   getSummaryPreview,
@@ -17,8 +16,7 @@ import { PREVIEW_ROWS_LIMIT } from "./constants";
 
 export type StepPreviewRun = {
   question: Question;
-  columnPreview: ColumnPreviewSpec | null;
-  filterPreview: FilterPreviewSpec | null;
+  columnPreview: StepPreviewSpec | null;
 };
 
 /**
@@ -31,21 +29,15 @@ export const getStepPreviewRun = (
   summaryPrinter: ExpressionPartsPrinter | null,
 ): StepPreviewRun => {
   const columnPreview = getColumnPreviewForStep(step, summaryPrinter);
-  const filterPreview = getFilterPreviewForStep(step);
   return {
-    question: getPreviewQuestion(
-      step,
-      filterPreview ?? columnPreview,
-      buildQuestion,
-    ),
+    question: getPreviewQuestion(step, columnPreview, buildQuestion),
     columnPreview,
-    filterPreview,
   };
 };
 
 const getPreviewQuestion = (
   step: NotebookStep,
-  columnPreview: ColumnPreviewSpec | null,
+  columnPreview: StepPreviewSpec | null,
   buildQuestion: DraftQuestionBuilder,
 ) => {
   if (columnPreview) {
@@ -70,23 +62,10 @@ const buildTableQuestion = (
     .setDisplay("table")
     .setSettings({ "table.pivot": false });
 
-const getFilterPreviewForStep = (step: NotebookStep) => {
-  const { previewQuery, stageIndex } = step;
-  if (step.type !== "filter" || !isNotNull(previewQuery)) {
-    return null;
-  }
-  try {
-    return getFilterPreview(previewQuery, stageIndex);
-  } catch {
-    // as for custom columns, the standard preview still shows the step's rows
-    return null;
-  }
-};
-
 const getColumnPreviewForStep = (
   step: NotebookStep,
   summaryPrinter: ExpressionPartsPrinter | null,
-) => {
+): StepPreviewSpec | null => {
   const { previewQuery, stageIndex } = step;
   if (!isNotNull(previewQuery)) {
     return null;
@@ -97,6 +76,9 @@ const getColumnPreviewForStep = (
     }
     if (step.type === "summarize" && summaryPrinter !== null) {
       return getSummaryPreview(previewQuery, stageIndex, summaryPrinter);
+    }
+    if (step.type === "filter") {
+      return getFilterPreview(previewQuery, stageIndex);
     }
     return null;
   } catch {

@@ -4,7 +4,7 @@ import type { DatasetColumn, RowValues } from "metabase-types/api";
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
 import { sampleRowIndexes } from "./sample-rows";
-import type { ColumnPreviewSpec } from "./types";
+import type { ColumnPreviewSpec, StepPreviewSpec } from "./types";
 
 export type ColumnPreviewData = {
   cols: DatasetColumn[];
@@ -64,7 +64,7 @@ export type PreviewColumnLayout = {
 
 /** Null when a calculated column is missing from the result. */
 export function getPreviewColumnLayout(
-  preview: ColumnPreviewSpec,
+  preview: StepPreviewSpec,
   cols: DatasetColumn[],
 ): PreviewColumnLayout | null {
   const { query, stageIndex, inputColumns, calculatedColumns } = preview;
@@ -102,7 +102,7 @@ export function getPreviewRows(rows: RowValues[], colIndexes: number[]) {
 
 /** The shown result columns, with the titles that the preview sets. */
 export function getPreviewCols(
-  preview: ColumnPreviewSpec,
+  preview: StepPreviewSpec,
   cols: DatasetColumn[],
   { colIndexes, shownColumns }: PreviewColumnLayout,
 ): DatasetColumn[] {

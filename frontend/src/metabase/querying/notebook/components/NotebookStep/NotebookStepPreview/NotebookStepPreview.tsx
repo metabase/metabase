@@ -107,34 +107,30 @@ const StepPreviewContent = ({
   const [crashedRun, setCrashedRun] = useState<StepPreviewRun | null>(null);
   const hasCrashed = crashedRun === activeRun;
 
-  const { columnPreview, filterPreview } = activeRun;
-  const boundaryProps = {
-    hasCrashed,
-    onCrash: () => setCrashedRun(activeRun),
-  };
-  if (filterPreview) {
-    return (
-      <CustomColumnPreviewBoundary {...boundaryProps}>
-        <FilterPreview
-          labelId={labelId}
-          preview={filterPreview}
-          question={activeRun.question}
-          isStale={isStale}
-          onRefresh={refresh}
-        />
-      </CustomColumnPreviewBoundary>
-    );
-  }
+  const { columnPreview } = activeRun;
   if (columnPreview) {
     return (
-      <CustomColumnPreviewBoundary {...boundaryProps}>
-        <CustomColumnPreview
-          labelId={labelId}
-          preview={columnPreview}
-          question={activeRun.question}
-          isStale={isStale}
-          onRefresh={refresh}
-        />
+      <CustomColumnPreviewBoundary
+        hasCrashed={hasCrashed}
+        onCrash={() => setCrashedRun(activeRun)}
+      >
+        {columnPreview.type === "filter" ? (
+          <FilterPreview
+            labelId={labelId}
+            preview={columnPreview}
+            question={activeRun.question}
+            isStale={isStale}
+            onRefresh={refresh}
+          />
+        ) : (
+          <CustomColumnPreview
+            labelId={labelId}
+            preview={columnPreview}
+            question={activeRun.question}
+            isStale={isStale}
+            onRefresh={refresh}
+          />
+        )}
       </CustomColumnPreviewBoundary>
     );
   }
