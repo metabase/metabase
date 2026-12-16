@@ -8,6 +8,7 @@ export const stateToDraft = (state: NotificationsUrlState): FilterDraft => ({
   creator_active: state.creator_active,
   last_send_status: state.last_send_status,
   recipient_email: state.recipient_email,
+  payload_type: state.payload_type,
 });
 
 export const hasActiveFilters = (state: NotificationsUrlState): boolean => {
@@ -18,6 +19,9 @@ export const hasActiveFilters = (state: NotificationsUrlState): boolean => {
     return true;
   }
   if (state.recipient_email !== "") {
+    return true;
+  }
+  if (state.payload_type !== null) {
     return true;
   }
   return state.tab !== "ownerless" && state.creator_active !== null;

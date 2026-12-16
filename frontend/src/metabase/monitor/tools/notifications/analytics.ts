@@ -1,5 +1,5 @@
 import { trackSimpleEvent } from "metabase/analytics";
-import type { CardId, NotificationId } from "metabase-types/api";
+import type { NotificationId } from "metabase-types/api";
 
 import type { NotificationsTab } from "./NotificationsAdminPage/types";
 
@@ -72,12 +72,12 @@ export const trackAlertsManagementOwnerChanged = (
 };
 
 export const trackAlertsManagementRunHistoryViewAllClicked = (
-  cardId: CardId | undefined,
+  entityId: number | undefined,
   runType: "check" | "send",
 ) => {
   trackSimpleEvent({
     event: "alerts_management_run_history_view_all_clicked",
-    target_id: cardId,
+    target_id: entityId,
     event_detail: runType,
   });
 };

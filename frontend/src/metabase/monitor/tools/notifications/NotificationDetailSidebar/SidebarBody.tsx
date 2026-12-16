@@ -6,17 +6,36 @@ import {
 } from "metabase/common/components/DetailSidebar";
 import { summarizeChannels } from "metabase/monitor/tools/notifications/utils";
 import { Flex, Stack, Text } from "metabase/ui";
+import type { AdminNotification } from "metabase-types/api";
+import { isDashboardNotification } from "metabase-types/guards";
 
 import { trackAlertsManagementRunHistoryViewAllClicked } from "../analytics";
 
 import { DetailsSection } from "./DetailsSection";
 import { NotificationRunSummaryLog } from "./NotificationRunSummaryLog";
-import type { SidebarBodyProps } from "./types";
+import type { NotificationRunTarget, SidebarBodyProps } from "./types";
 import {
   getEmailRecipientLabel,
   getEmailRowText,
   getSlackChannelLabel,
 } from "./utils";
+
+const getRunTarget = (notification: AdminNotification): NotificationRunTarget =>
+  isDashboardNotification(notification)
+    ? {
+        runType: "subscription",
+        entityType: "dashboard",
+        // string ids belong to x-ray dashboards, which have no subscriptions
+        entityId:
+          typeof notification.payload.dashboard_id === "number"
+            ? notification.payload.dashboard_id
+            : undefined,
+      }
+    : {
+        runType: "alert",
+        entityType: "card",
+        entityId: notification.payload?.card_id,
+      };
 
 export const SidebarBody = ({
   notification,
@@ -30,7 +49,7 @@ export const SidebarBody = ({
   const slackChannelCount = slackSummary.count;
   const webhookCount = channelSummaries["channel/http"].count;
 
-  const cardId = notification.payload?.card_id;
+  const runTarget = getRunTarget(notification);
 
   return (
     <Stack gap="xxl">
@@ -44,18 +63,24 @@ export const SidebarBody = ({
         title={t`Check history`}
         runs={detail?.check_history}
         isLoading={isDetailFetching}
-        cardId={cardId}
+        runTarget={runTarget}
         onViewAllClick={() =>
-          trackAlertsManagementRunHistoryViewAllClicked(cardId, "check")
+          trackAlertsManagementRunHistoryViewAllClicked(
+            runTarget.entityId,
+            "check",
+          )
         }
       />
       <NotificationRunSummaryLog
         title={t`Send history`}
         runs={detail?.send_history}
         isLoading={isDetailFetching}
-        cardId={cardId}
+        runTarget={runTarget}
         onViewAllClick={() =>
-          trackAlertsManagementRunHistoryViewAllClicked(cardId, "send")
+          trackAlertsManagementRunHistoryViewAllClicked(
+            runTarget.entityId,
+            "send",
+          )
         }
       />
       {emailRecipientCount > 0 && (

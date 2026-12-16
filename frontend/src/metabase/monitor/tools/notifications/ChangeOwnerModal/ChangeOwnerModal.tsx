@@ -43,8 +43,8 @@ export const ChangeOwnerModal = ({
 
   const title =
     count === 1
-      ? t`Select new owner of 1 alert`
-      : t`Select new owner of ${count} alerts`;
+      ? t`Select new owner of 1 notification`
+      : t`Select new owner of ${count} notifications`;
 
   return (
     <Modal opened={opened} onClose={onClose} title={title} size="md">

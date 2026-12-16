@@ -18,13 +18,11 @@ export const NotificationRunSummaryLog = ({
   title,
   runs,
   isLoading,
-  cardId,
+  runTarget,
   onViewAllClick,
 }: NotificationRunSummaryLogProps) => {
   const viewAllUrl = Urls.monitorTasksRunsFor({
-    runType: "alert",
-    entityType: "card",
-    entityId: cardId,
+    ...runTarget,
     startedAt: "past3months",
     includeToday: true,
   });

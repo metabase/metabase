@@ -72,7 +72,7 @@ const isHttpHandler = (
 export const summarizeChannels = (
   notification: AdminNotification,
 ): ChannelSummaries => {
-  const handlers = notification.handlers ?? [];
+  const handlers: NotificationHandler[] = notification.handlers ?? [];
   const email = handlers.filter(isEmailHandler);
   const slack = handlers.filter(isSlackHandler);
   const http = handlers.filter(isHttpHandler);

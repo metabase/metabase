@@ -1,11 +1,12 @@
 import type {
   AdminNotification,
   AdminNotificationDetail,
-  CardId,
   NotificationChannelType,
   NotificationId,
   NotificationRunSummary,
   NotificationTickSendEntry,
+  TaskRunEntityType,
+  TaskRunType,
 } from "metabase-types/api";
 
 export type SidebarProps = {
@@ -42,11 +43,17 @@ export type DetailsSectionProps = {
   webhookCount: number;
 };
 
+export type NotificationRunTarget = {
+  runType: TaskRunType;
+  entityType: TaskRunEntityType;
+  entityId?: number;
+};
+
 export type NotificationRunSummaryLogProps = {
   title: string;
   runs: (NotificationRunSummary | NotificationTickSendEntry)[] | undefined;
   isLoading: boolean;
-  cardId?: CardId;
+  runTarget: NotificationRunTarget;
   onViewAllClick: () => void;
 };
 

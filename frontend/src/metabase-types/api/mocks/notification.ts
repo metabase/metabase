@@ -1,5 +1,6 @@
 import type {
-  AdminNotification,
+  AdminCardNotification,
+  AdminDashboardNotification,
   CardNotification,
   DashboardNotification,
   NotificationCronSubscription,
@@ -189,12 +190,25 @@ export const createMockNotificationCronSubscription = (
 });
 
 export const createMockAdminNotification = (
-  opts?: Partial<AdminNotification>,
-): AdminNotification => ({
+  opts?: Partial<AdminCardNotification>,
+): AdminCardNotification => ({
   ...createMockNotification(),
   creator_id: 1,
   creator: createMockUserInfo({ is_active: true }),
   last_check: null,
   last_send: null,
+  ...opts,
+});
+
+export const createMockAdminDashboardNotification = (
+  opts?: Partial<AdminDashboardNotification>,
+): AdminDashboardNotification => ({
+  ...createMockDashboardNotification(),
+  creator_id: 1,
+  creator: createMockUserInfo({ is_active: true }),
+  last_check: null,
+  last_send: null,
+  card_name: null,
+  dashboard_name: null,
   ...opts,
 });
