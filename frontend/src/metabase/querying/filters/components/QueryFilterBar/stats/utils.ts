@@ -34,23 +34,13 @@ export const getValueCountsQuery = (
   query: Lib.Query,
   stageIndex: number,
   column: Lib.ColumnMetadata,
-): Lib.Query | null => {
+): Lib.Query => {
   const baseQuery = getStatsBaseQuery(query, stageIndex);
-  // `column` belongs to the user's query: find the same column among the
-  // ones the new query can group by
-  const breakoutColumn = Lib.findMatchingColumn(
-    baseQuery,
-    stageIndex,
-    column,
-    Lib.breakoutableColumns(baseQuery, stageIndex),
-  );
   // SELECT source, count(*) FROM orders WHERE total > 10 GROUP BY source
-  return breakoutColumn
-    ? Lib.aggregateByCount(
-        Lib.breakout(baseQuery, stageIndex, breakoutColumn),
-        stageIndex,
-      )
-    : null;
+  return Lib.aggregateByCount(
+    Lib.breakout(baseQuery, stageIndex, column),
+    stageIndex,
+  );
 };
 
 export const parseValueCounts = ({

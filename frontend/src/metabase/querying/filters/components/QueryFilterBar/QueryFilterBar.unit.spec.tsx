@@ -23,6 +23,7 @@ import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import {
   act,
+  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
@@ -981,6 +982,127 @@ describe("QueryFilterBar", () => {
 
         expect(await getValueOption("Rustic Paper Wallet")).toBeChecked();
       });
+    });
+  });
+
+  describe("number slider", () => {
+    const STATS_PATH = "path:/api/dataset/stats";
+
+    const setupHistogram = () =>
+      setupAdhocStatsQueryEndpoint((call) =>
+        createMockDataset({
+          data: {
+            rows: String(call.options.body).includes("stats_bin")
+              ? [
+                  [0, 7],
+                  [40, 3],
+                ]
+              : [[0, 20]],
+          },
+        }),
+      );
+
+    const goToValues = async (column: string, operator: string) => {
+      await focusBar();
+      await typeText(column);
+      await userEvent.keyboard("{Enter}");
+      await typeText(operator);
+      await userEvent.keyboard("{Enter}");
+    };
+
+    it("shows a slider over the range of the column", async () => {
+      setupHistogram();
+      await setup({ query: createAutoRunQuery() });
+      await goToValues("tax", "greater than");
+
+      const slider = await screen.findByRole("slider");
+      expect(slider).toHaveAttribute("aria-valuemin", "0");
+      expect(slider).toHaveAttribute("aria-valuemax", "20");
+    });
+
+    it("moves the slider to the typed value", async () => {
+      setupHistogram();
+      await setup({ query: createAutoRunQuery() });
+      await goToValues("tax", "greater than");
+      await screen.findByRole("slider");
+
+      await typeText("15");
+
+      expect(screen.getByRole("slider")).toHaveAttribute("aria-valuenow", "15");
+    });
+
+    it("sets the value by dragging the slider", async () => {
+      setupHistogram();
+      const { getNewQuery } = await setup({ query: createAutoRunQuery() });
+      await goToValues("tax", "greater than");
+      const track = await screen.findByTestId("histogram-slider");
+      jest
+        .spyOn(track, "getBoundingClientRect")
+        .mockReturnValue(new DOMRect(0, 0, 200, 10));
+
+      fireEvent.mouseDown(track, { clientX: 50, clientY: 5 });
+      fireEvent.mouseMove(document, { clientX: 100, clientY: 5 });
+      fireEvent.mouseUp(document);
+
+      await waitFor(() =>
+        expect(screen.getByRole("slider")).toHaveAttribute(
+          "aria-valuenow",
+          "10",
+        ),
+      );
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Tax is greater than 10",
+      ]);
+    });
+
+    it("shows two thumbs for a range", async () => {
+      setupHistogram();
+      await setup({ query: createAutoRunQuery() });
+      await goToValues("tax", "between");
+
+      expect(await screen.findAllByRole("slider")).toHaveLength(2);
+    });
+
+    it("shows a slider for a number column with a list of values", async () => {
+      setupHistogram();
+      await setup({ query: createAutoRunQuery() });
+      await goToValues("quantity", "=");
+
+      expect(await screen.findByRole("slider")).toBeInTheDocument();
+      expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    });
+
+    it("shows no slider for a coordinate", async () => {
+      setupHistogram();
+      await setup({ query: createAutoRunQuery() });
+      await goToValues("latitude", "greater than");
+
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+    });
+
+    it("shows no slider for a foreign key", async () => {
+      setupHistogram();
+      await setup({ query: createAutoRunQuery() });
+      await goToValues("product id", "greater than");
+
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+    });
+
+    it("shows no slider without stats", async () => {
+      setupHistogram();
+      const { getNewQuery } = await setup();
+      await goToValues("tax", "greater than");
+      await typeText("5");
+      await userEvent.keyboard("{Enter}");
+
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Tax is greater than 5",
+      ]);
     });
   });
 });
