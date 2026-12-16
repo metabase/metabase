@@ -10,7 +10,6 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
-   [metabase.notification.models :as models.notification]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
@@ -85,7 +84,7 @@
               email        {:channel_type :channel/email
                             :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}
               create!      (fn [handlers & {:keys [active] :or {active true}}]
-                             (:id (first (models.notification/create-notifications!
+                             (:id (first (notification.tu/create-notifications!
                                           [{:payload_type  :notification/testing
                                             :active        active
                                             :handlers      handlers
@@ -386,7 +385,7 @@
                               (let [channel #(assoc notification.tu/default-can-connect-channel :name (mt/random-name))
                                     ids     (mapv :id (models.channel/create-channels! (vec (repeatedly n channel))))]
                                 (swap! created into ids)
-                                (models.notification/create-notifications!
+                                (notification.tu/create-notifications!
                                  (vec (mapcat (fn [id]
                                                 [{:payload_type :notification/testing :handlers [(handler id)]}
                                                  {:payload_type :notification/testing :handlers [(handler id) email]}])
@@ -435,7 +434,7 @@
       (mt/with-model-cleanup [:model/Channel]
         (mt/with-temp [:model/Channel {chn :id} (assoc notification.tu/default-can-connect-channel
                                                        :name (mt/random-name))]
-          (let [notification-id (:id (first (models.notification/create-notifications!
+          (let [notification-id (:id (first (notification.tu/create-notifications!
                                              [{:payload_type :notification/testing
                                                :handlers     [{:channel_type notification.tu/test-channel-type
                                                                :channel_id   chn}]}])))]
