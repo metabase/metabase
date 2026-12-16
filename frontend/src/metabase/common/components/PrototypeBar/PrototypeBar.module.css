@@ -83,3 +83,49 @@
 .item[data-active] {
   color: #fff;
 }
+
+.divider {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.switch {
+  margin: 0 12px 0 6px;
+}
+
+.picker .switchBody {
+  align-items: center;
+  column-gap: 8px;
+}
+
+.picker .switchTrack {
+  margin-top: 0;
+  border-color: transparent;
+}
+
+.picker input:not(:checked) + .switchTrack {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.picker .switchLabel {
+  padding: 0;
+  color: rgba(255, 255, 255, 0.55);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 28px;
+  cursor: pointer;
+  transition: color 150ms ease-out;
+}
+
+.picker .switch:has(input:checked) .switchLabel {
+  color: #fff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .picker .switch:not(:has(input:checked)):hover .switchLabel {
+    color: rgba(255, 255, 255, 0.85);
+  }
+}

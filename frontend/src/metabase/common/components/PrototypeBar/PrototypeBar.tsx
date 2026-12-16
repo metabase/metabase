@@ -3,8 +3,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useLocation, useNavigate } from "metabase/router";
+import { Switch } from "metabase/ui";
 
 import S from "./PrototypeBar.module.css";
+import { useRomansVersion } from "./use-romans-version";
 
 const PAGES = [
   { label: "Monitor · Webhooks", path: "/monitor/webhooks" },
@@ -22,6 +24,7 @@ export function PrototypeBar() {
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const highlightRef = useRef<HTMLSpanElement>(null);
   const [isReady, setIsReady] = useState(false);
+  const [isRomansVersion, setIsRomansVersion] = useRomansVersion();
 
   const activeIndex = PAGES.findIndex(
     ({ path }) => pathname === path || pathname.startsWith(`${path}/`),
@@ -87,6 +90,18 @@ export function PrototypeBar() {
           {page.label}
         </button>
       ))}
+      <span className={S.divider} aria-hidden="true" />
+      <Switch
+        classNames={{
+          root: S.switch,
+          body: S.switchBody,
+          track: S.switchTrack,
+          label: S.switchLabel,
+        }}
+        label="Roman's version"
+        checked={isRomansVersion}
+        onChange={(event) => setIsRomansVersion(event.currentTarget.checked)}
+      />
     </nav>
   );
 }
