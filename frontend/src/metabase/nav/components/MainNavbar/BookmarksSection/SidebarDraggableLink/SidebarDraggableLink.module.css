@@ -1,0 +1,17 @@
+.draggable {
+  position: relative;
+
+  &:hover .dragIcon {
+    opacity: 0.3;
+  }
+}
+
+/* Rows cannot be hovered while the bookmarks are being sorted */
+.dragging {
+  pointer-events: none;
+}
+
+.dragIcon {
+  opacity: 0;
+  transform: translateY(-50%);
+}

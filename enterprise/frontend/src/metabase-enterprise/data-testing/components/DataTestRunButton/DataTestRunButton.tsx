@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
+import { Box, Tooltip } from "metabase/ui";
 import type { DataTestType } from "metabase-types/api";
 
 import {
@@ -50,13 +51,21 @@ export function DataTestRunButton({
   };
 
   return (
-    <RunButton
-      id={test.id}
-      run={run}
-      isLoading={isLoading}
-      isDisabled={readOnly}
-      isMetered={isMeteredDataTestType(testType)}
-      onRun={handleRun}
-    />
+    <Tooltip
+      label={test.database_refusal?.message}
+      disabled={test.database_refusal === null}
+    >
+      {/* the span keeps the tooltip working over the disabled button, which emits no pointer events */}
+      <Box component="span" display="inline-flex">
+        <RunButton
+          id={test.id}
+          run={run}
+          isLoading={isLoading}
+          isDisabled={readOnly}
+          isMetered={isMeteredDataTestType(testType)}
+          onRun={handleRun}
+        />
+      </Box>
+    </Tooltip>
   );
 }

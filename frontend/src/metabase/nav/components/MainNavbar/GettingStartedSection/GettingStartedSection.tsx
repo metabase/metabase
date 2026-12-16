@@ -5,12 +5,6 @@ import { t } from "ttag";
 import { isExamplesCollection } from "metabase/common/collections/utils";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import CS from "metabase/css/core/index.css";
-import { AddDataModal } from "metabase/nav/components/AddDataModal";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import {
   getCanAccessOnboardingPage,
@@ -20,15 +14,15 @@ import { Collapse, Group, Icon, UnstyledButton } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { CollectionItem } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
-import {
-  trackAddDataModalOpened,
-  trackOnboardingChecklistOpened,
-} from "../analytics";
-import type { NavbarSelection } from "../types";
+import { AddDataModal } from "../../AddDataModal";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
+import { trackAddDataModalOpened } from "../analytics";
+import type { CollectionTreeSelection, NavbarSelection } from "../types";
+
+import { trackOnboardingChecklistOpened } from "./analytics";
 
 type GettingStartedSectionProps = {
   rootCollections: CollectionItem[];

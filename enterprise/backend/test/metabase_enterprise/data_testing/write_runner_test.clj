@@ -421,8 +421,8 @@
    (fn [card _asked]
      (data-testing.test-util/refusal
       #(mt/with-test-user :crowberto
-         (data-testing.runner/validate-test :card card {:inputs       [(people-rows)]
-                                                        :expectations [(reading refunded-only-1)]}))))))
+         (data-testing.test-util/validate-test! :card card {:inputs       [(people-rows)]
+                                                            :expectations [(reading refunded-only-1)]}))))))
 
 (deftest write-is-not-checked-by-the-parser-test
   (mt/test-drivers (drivers-that-write)
@@ -464,8 +464,8 @@
                       (fn [card _asked]
                         [(data-testing.test-util/refusal
                           #(mt/with-test-user :crowberto
-                             (data-testing.runner/validate-test :card card {:inputs       inputs
-                                                                            :expectations expectations}))
+                             (data-testing.test-util/validate-test! :card card {:inputs       inputs
+                                                                                :expectations expectations}))
                           :statements)
                          (mt/with-dynamic-fn-redefs [data-testing.executor/execute! (fn [driver conn query]
                                                                                       (swap! executed conj (:query query))
@@ -512,8 +512,8 @@
                (is (=? (unreadable word)
                        (data-testing.test-util/refusal
                         #(mt/with-test-user :crowberto
-                           (data-testing.runner/validate-test :card card {:inputs       []
-                                                                          :expectations [reads-no-table]}))
+                           (data-testing.test-util/validate-test! :card card {:inputs       []
+                                                                              :expectations [reads-no-table]}))
                         :statements))))))))
       (testing "with an input, the statement is refused for itself, not for the input it does not read"
         (is (=? [(unreadable "CALL") (unreadable "CALL")]
@@ -539,7 +539,7 @@
            (is (not= ::data-testing.errors/unreadable-statement
                      (:error-type (data-testing.test-util/refusal
                                    #(mt/with-test-user :crowberto
-                                      (data-testing.runner/validate-test
+                                      (data-testing.test-util/validate-test!
                                        :card card
                                        {:inputs       [(people-rows)]
                                         :expectations [(reading {:type :empty :name "no one is left" :sql "SELECT * FROM %s"})]}))))))))))))
@@ -590,7 +590,7 @@
      (fn [card asked]
        (testing "validating a test asks the subject for its plan with the test's parameter values"
          (is (nil? (mt/with-test-user :crowberto
-                     (data-testing.runner/validate-test
+                     (data-testing.test-util/validate-test!
                       :card card
                       {:inputs       [(people-rows)]
                        :expectations [(reading refunded-only-1)]
@@ -683,7 +683,7 @@
 
 (deftest suite-run-of-a-writing-test-test
   (mt/test-drivers (drivers-that-write)
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card      {card-id :id}         (people-card)
                      :model/CardTest  {pass-id  :id
                                        pass-eid :entity_id} {:card_id      card-id
@@ -710,7 +710,7 @@
 
 (deftest revert-of-a-writing-test-is-validated-test
   (mt/test-drivers (drivers-that-write)
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (people-card)]
         (do-with-write-plan!
          (mt/id) (refund-1) ["refunded" 1]

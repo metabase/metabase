@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.sparksql :as sparksql]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.util :as driver.u]
@@ -206,6 +207,23 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel jdbc-flags-disallowed-connection-parameters-test
+  (testing "jdbc-flags are appended raw to the connection URL, so they are checked like additional-options"
+    (doseq [flags [";socketFactory=com.example.Evil"
+                   ";transportMode=http?SSL_FACTORY=com.example.Evil"
+                   ";hostname%56erifier=com.example.Evil"]]
+      (testing (pr-str flags)
+        (let [details {:host "localhost" :port 10000 :dbname "default" :jdbc-flags flags}]
+          (is (=? {:status-code 400}
+                  (try (driver/validate-db-details! :sparksql details)
+                       nil
+                       (catch clojure.lang.ExceptionInfo e
+                         (ex-data e))))))))
+    (let [details {:host "localhost" :port 10000 :dbname "default" :jdbc-flags ";transportMode=binary"}]
+      (is (nil? (driver/validate-db-details! :sparksql details)))
+      (is (= "jdbc:hive2://localhost:10000/default;transportMode=binary"
+             (:url (:datasource (sql-jdbc.conn/connection-details->spec :sparksql details))))))))
 
 (deftest describe-table-skips-partition-section-test
   (testing "partition columns listed again after `# Partition Information` are not described twice (#67965)"

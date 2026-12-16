@@ -1,57 +1,29 @@
-import { useClickOutside } from "@mantine/hooks";
-import { useState } from "react";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
 import { LogoIcon } from "metabase/common/components/LogoIcon";
-import { canAccessSecurityCenter } from "metabase/common/monitor/selectors";
-import { getUserIsAdmin } from "metabase/current-user";
-import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
-import { PLUGIN_SECURITY_CENTER } from "metabase/plugins";
-import { useSelector } from "metabase/redux";
 import type { AdminPath } from "metabase/redux/store";
-import { useNavigate } from "metabase/router";
-import { getIsPaidPlan } from "metabase/selectors/settings";
-import { ActionIcon, Box, Flex, Group, Icon } from "metabase/ui";
+import { Box, Flex, Group } from "metabase/ui";
+import * as Urls from "metabase/urls";
 
-import { ADMIN_NAVBAR_HEIGHT } from "../../constants";
 import { AppSwitcher } from "../AppSwitcher";
-import StoreLink from "../StoreLink";
 
-import { AdminNavItem } from "./AdminNavItem";
-import { AdminNavLink } from "./AdminNavLink";
 import S from "./AdminNavbar.module.css";
+import { AdminNavbarDesktop } from "./AdminNavbarDesktop";
+import { AdminNavbarMobile } from "./AdminNavbarMobile";
+import { ADMIN_NAVBAR_HEIGHT } from "./constants";
+import { useAdminNavbarShortcuts } from "./hooks";
 
-interface AdminNavbarProps {
+type AdminNavbarProps = {
   path: string;
   adminPaths: AdminPath[];
-}
+};
 
-export const AdminNavbar = ({
+export function AdminNavbar({
   path: currentPath,
   adminPaths,
-}: AdminNavbarProps) => {
-  const isPaidPlan = useSelector(getIsPaidPlan);
-  const isAdmin = useSelector(getUserIsAdmin);
-  const showSecurityCenter = useSelector(canAccessSecurityCenter);
-  const navigate = useNavigate();
-
-  useRegisterShortcut([
-    {
-      id: "admin-change-tab",
-      perform: (_, event) => {
-        if (!event?.key) {
-          return;
-        }
-        const key = parseInt(event.key);
-        const path = adminPaths[key - 1]?.path;
-
-        if (path) {
-          navigate(path);
-        }
-      },
-    },
-  ]);
+}: AdminNavbarProps) {
+  useAdminNavbarShortcuts({ adminPaths });
 
   return (
     <Flex
@@ -69,124 +41,35 @@ export const AdminNavbar = ({
       py="0.5rem"
       style={{ zIndex: 4, flexShrink: 0 }}
     >
-      <Flex
-        component={Link}
-        to="/admin"
-        align="center"
-        justify="center"
-        miw={32}
-        maw="20rem"
-        h={32}
-        style={{ overflow: "hidden" }}
-      >
-        <LogoIcon dark />
-        <Box
-          visibleFrom="lg"
-          fw={700}
-          ml="1rem"
-          // eslint-disable-next-line metabase/no-literal-metabase-strings -- Metabase settings
-        >{t`Metabase Admin`}</Box>
-      </Flex>
-
-      <Flex visibleFrom="md" align="center" miw={0} flex="1 1 auto" ps="2rem">
-        <Flex
-          component="ul"
-          data-testid="admin-navbar-items"
-          gap="0.25rem"
-          miw={0}
-        >
-          {adminPaths.map(({ getName, key, path }) => (
-            <AdminNavItem
-              name={getName()}
-              path={path}
-              key={key}
-              currentPath={currentPath}
-            />
-          ))}
-          {/* Security Center is rendered outside adminPaths because it
-              needs a live query to show an active-advisories badge */}
-          {PLUGIN_SECURITY_CENTER.isEnabled && showSecurityCenter && (
-            <PLUGIN_SECURITY_CENTER.SecurityCenterNavItem
-              currentPath={currentPath}
-            />
-          )}
-        </Flex>
-
-        {!isPaidPlan && isAdmin && <StoreLink />}
-      </Flex>
+      <AdminNavbarBrand />
+      <AdminNavbarDesktop adminPaths={adminPaths} currentPath={currentPath} />
       <Group gap="0.5rem" ms="auto">
-        <MobileNavbar
-          adminPaths={adminPaths}
-          currentPath={currentPath}
-          showSecurityCenter={showSecurityCenter}
-        />
+        <AdminNavbarMobile adminPaths={adminPaths} currentPath={currentPath} />
         <AppSwitcher />
       </Group>
     </Flex>
   );
-};
-
-interface AdminMobileNavbarProps {
-  adminPaths: AdminPath[];
-  currentPath: string;
-  showSecurityCenter: boolean;
 }
 
-const MobileNavbar = ({
-  adminPaths,
-  currentPath,
-  showSecurityCenter,
-}: AdminMobileNavbarProps) => {
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  const ref = useClickOutside(() => setMobileNavOpen(false));
-
+function AdminNavbarBrand() {
   return (
-    <Group ref={ref} hiddenFrom="md" gap="0.5rem" align="center">
-      <ActionIcon
-        onClick={() => setMobileNavOpen((prev) => !prev)}
-        variant="on-dark-secondary"
-        aria-label={t`Toggle navigation`}
-      >
-        <Icon name="burger" />
-      </ActionIcon>
-
-      {mobileNavOpen && (
-        <Flex
-          component="ul"
-          aria-label={t`Navigation links`}
-          direction="column"
-          ta="right"
-          p="lg"
-          gap="sm"
-          miw="12rem"
-          pos="fixed"
-          top={ADMIN_NAVBAR_HEIGHT}
-          right={0}
-          bg="navbar-admin"
-          mah={`calc(100vh - ${ADMIN_NAVBAR_HEIGHT})`}
-          bdrs="0 0 0 0.5rem"
-          style={{ overflowY: "auto" }}
-        >
-          {adminPaths.map(({ getName, key, path }) => (
-            <AdminNavLink
-              to={path}
-              key={key}
-              isSelected={currentPath.startsWith(path)}
-              isInMobileNav
-            >
-              {getName()}
-            </AdminNavLink>
-          ))}
-          {/* Security Center is rendered outside adminPaths because it
-              needs a live query to show an active-advisories badge */}
-          {PLUGIN_SECURITY_CENTER.isEnabled && showSecurityCenter && (
-            <PLUGIN_SECURITY_CENTER.SecurityCenterMobileNavItem
-              currentPath={currentPath}
-            />
-          )}
-        </Flex>
-      )}
-    </Group>
+    <Flex
+      component={Link}
+      to={Urls.admin()}
+      align="center"
+      justify="center"
+      miw={32}
+      maw="20rem"
+      h={32}
+      style={{ overflow: "hidden" }}
+    >
+      <LogoIcon dark />
+      <Box
+        visibleFrom="lg"
+        fw={700}
+        ml="1rem"
+        // eslint-disable-next-line metabase/no-literal-metabase-strings -- Metabase settings
+      >{t`Metabase Admin`}</Box>
+    </Flex>
   );
-};
+}

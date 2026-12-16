@@ -98,7 +98,7 @@ const EntityIdExplanation = () => {
   );
 };
 
-const EntityIdCopyButton = ({ entityId }: { entityId: string }) => (
+export const EntityIdCopyButton = ({ entityId }: { entityId: string }) => (
   <CopyButton
     className={S.CopyButton}
     value={entityId}

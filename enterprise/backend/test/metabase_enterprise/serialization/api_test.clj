@@ -11,6 +11,7 @@
    [metabase.search.test-util :as search.tu]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.compress :as u.compress]
    [metabase.util.random :as u.random]
    [metabase.util.yaml :as u.yaml]
@@ -368,7 +369,7 @@
                                                             (fn [^File file]
                                                               (cond-> (ingest-file file)
                                                                 (= (.getName file) "frobinate.yaml")
-                                                                (assoc :collection_id "DoesNotExist"))))]
+                                                                (assoc :collection_id "DoesNotExistDoesNotEx"))))]
           (let [res (binding [api.serialization/*additive-logging* false]
                       (mt/user-http-request :crowberto :post 500 "ee/serialization/import"
                                             {:request-options {:headers {"content-type" "multipart/form-data"}}}
@@ -397,7 +398,7 @@
                                                             (fn [^File file]
                                                               (cond-> (ingest-file file)
                                                                 (= (.getName file) "frobinate.yaml")
-                                                                (assoc :collection_id "DoesNotExist"))))]
+                                                                (assoc :collection_id "DoesNotExistDoesNotEx"))))]
           (let [res (mt/user-http-request :crowberto :post 200 "ee/serialization/import"
                                           {:request-options {:headers {"content-type" "multipart/form-data"}}}
                                           {:file ba}
@@ -536,6 +537,11 @@
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :post 403 "ee/serialization/import"
                                      {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                                     {:file (byte-array 0)}))))
+      (testing "Non-admin cannot lint"
+        (is (= "You don't have permissions to do that."
+               (mt/user-http-request :rasta :post 403 "ee/serialization/lint"
+                                     {:request-options {:headers {"content-type" "multipart/form-data"}}}
                                      {:file (byte-array 0)})))))))
 
 (deftest serialization-cleanup-test
@@ -570,35 +576,46 @@
              (.getName ^File (#'api.serialization/find-serialization-dir dst))))
       (run! io/delete-file (reverse (file-seq dst))))))
 
+(defn- archive-bytes
+  "Byte array of an archive whose `serdes` directory holds `files`, a map from a path in it to the file's content."
+  [files]
+  (u.compress/tgz-bytes (into {} (map (fn [[path content]] [(str "serdes/" path) (.getBytes ^String content "UTF-8")])) files)))
+
+(defn- post-archive
+  "The response to a POST of the archive `ba` to the serialization endpoint `endpoint`, expecting the HTTP `status`."
+  [endpoint status ba & params]
+  (apply mt/user-http-request :crowberto :post status (str "ee/serialization/" endpoint)
+         {:request-options {:headers {"content-type" "multipart/form-data"}}}
+         {:file ba}
+         params))
+
+(deftest import-archive-limits-test
+  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit"
+    (mt/with-premium-features #{:serialization}
+      (let [ba        (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})
+            error-log #(slurp (io/input-stream (post-archive "import" 422 ba)))]
+        (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
+          (is (re-find #"Archive exceeds max entries \(1\)" (error-log))))
+        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
+          (is (re-find #"Archive expands beyond max uncompressed bytes \(6\)" (error-log))))))))
+
 (defn- database-archive!
   "Byte array of an import archive holding a single hand-written Database YAML."
   [db-name engine extra]
-  (let [dir    (io/file (System/getProperty "java.io.tmpdir") (str "serdes-db-import-" (u.random/random-name)))
-        db-dir (io/file dir "serdes" "databases" db-name)]
-    (try
-      (.mkdirs db-dir)
-      (spit (io/file db-dir (str db-name ".yaml"))
-            (u.yaml/generate-string
-             (merge {"name"                        db-name
-                     "engine"                      (name engine)
-                     "created_at"                  "2025-01-01T00:00:00.000000Z"
-                     "metadata_sync_schedule"      "0 0 0 1 1 ? 2099"
-                     "cache_field_values_schedule" "0 0 0 1 1 ? 2099"
-                     "serdes/meta"                 [{"id" db-name "model" "Database"}]}
-                    extra)))
-      (let [tgz (io/file dir "payload.tar.gz")]
-        (u.compress/tgz (io/file dir "serdes") tgz)
-        (#'api.serialization/ba-copy (io/input-stream tgz)))
-      (finally
-        (run! io/delete-file (reverse (file-seq dir)))))))
+  (archive-bytes {(str "databases/" db-name "/" db-name ".yaml")
+                  (u.yaml/generate-string
+                   (merge {"name"                        db-name
+                           "engine"                      (name engine)
+                           "created_at"                  "2025-01-01T00:00:00.000000Z"
+                           "metadata_sync_schedule"      "0 0 0 1 1 ? 2099"
+                           "cache_field_values_schedule" "0 0 0 1 1 ? 2099"
+                           "serdes/meta"                 [{"id" db-name "model" "Database"}]}
+                          extra))}))
 
 (defn- import-archive!
   "Import `ba` with continue_on_error, returning the import log as a string."
   [ba]
-  (-> (mt/user-http-request :crowberto :post 200 "ee/serialization/import"
-                            {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                            {:file ba}
-                            :continue_on_error true)
+  (-> (post-archive "import" 200 ba :continue_on_error true)
       io/input-stream
       slurp))
 
@@ -646,3 +663,112 @@
                   (str k " should keep none of the low-level keys"))))
           (finally
             (t2/delete! :model/Database :name db-name)))))))
+
+(defn- lint!
+  "The lint report of the archive `ba`, expecting the HTTP `status`."
+  [status ba]
+  (post-archive "lint" status ba))
+
+(deftest lint-export-test
+  (testing "an export has no lint errors, only warning about database it leaves out, and nothing is imported or left behind"
+    (with-serialization-test-data! [coll dash _card]
+      (let [ba          (do-export (:id coll))
+            known-files (set (.list (io/file api.serialization/parent-dir)))]
+        (t2/update! :model/Dashboard :id (:id dash) {:name "urquan"})
+        (let [report (lint! 200 ba)]
+          (is (=? {:status "passed" :summary {:errors 0 :warnings 1} :results [{:rule_id "missing-database"}]}
+                  report))
+          (is (pos-int? (get-in report [:summary :files]))))
+        (is (= "urquan" (t2/select-one-fn :name :model/Dashboard :id (:id dash))))
+        (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
+
+(defn- linted-collection-yaml
+  "The YAML of a hand-written Collection with the `extra` keys."
+  [extra]
+  (u.yaml/generate-string (merge {"name"        "Linted"
+                                  "slug"        "linted"
+                                  "entity_id"   (u/generate-nano-id)
+                                  "serdes/meta" [{"model" "Collection"}]}
+                                 extra)))
+
+(deftest lint-read-error-test
+  (testing "each file that does not read as an entity of a model that serialization supports has a read error"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:read-error {:severity "error"}}
+               :results [{:rule_id "read-error"
+                          :file    "collections/broken.yaml"
+                          :message "Failed to read file: collections/broken.yaml"
+                          :detail  #"(?s)while parsing a flow sequence.*"}
+                         {:rule_id "read-error"
+                          :file    "collections/unknown.yaml"
+                          :message "Failed to read file: collections/unknown.yaml"
+                          :detail  #".*NoSuchModel.*"}]}
+              (lint! 200 (archive-bytes
+                          {"collections/valid.yaml"   (linted-collection-yaml {})
+                           "collections/broken.yaml"  "name: [unclosed\n"
+                           "collections/unknown.yaml" (linted-collection-yaml {"serdes/meta" [{"model" "NoSuchModel"}]})})))))))
+
+(deftest lint-schema-error-test
+  (testing "each file whose entity does not match the schema of its model has a schema error"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status  "failed"
+               :summary {:errors 2 :warnings 0 :files 3}
+               :rules   {:schema-error {:severity "error"}}
+               :results [{:rule_id "schema-error"
+                          :file    "collections/invalid.yaml"
+                          :message #"Invalid Collection .*"
+                          :detail  #".*\"name\".*"}
+                         {:rule_id "schema-error"
+                          :file    "collections/short_id.yaml"
+                          :message #"Invalid Collection \"short\": .*"
+                          :detail  #".*\"entity_id\".*"}]}
+              (lint! 200 (archive-bytes
+                          {"collections/valid.yaml"    (linted-collection-yaml {})
+                           "collections/invalid.yaml"  (linted-collection-yaml {"name" 42})
+                           "collections/short_id.yaml" (linted-collection-yaml {"entity_id" "short"})})))))))
+
+(deftest lint-missing-entity-test
+  (testing "a file that refers to an entity id no file in the archive has gets an error, even if the instance has the entity"
+    (mt/with-premium-features #{:serialization}
+      (mt/with-temp [:model/Collection {missing-id :entity_id} {}]
+        (let [parent-id (u/generate-nano-id)]
+          (is (=? {:status  "failed"
+                   :summary {:errors 1 :warnings 0 :files 3}
+                   :rules   {:missing-entity {:severity "error"}}
+                   :results [{:rule_id "missing-entity"
+                              :file    "collections/orphan.yaml"
+                              :message (format "Collection \"%s\" was not found" missing-id)
+                              :detail  nil}]}
+                  (lint! 200 (archive-bytes
+                              {"collections/parent.yaml" (linted-collection-yaml {"entity_id" parent-id})
+                               "collections/child.yaml"  (linted-collection-yaml {"parent_id" parent-id})
+                               "collections/orphan.yaml" (linted-collection-yaml {"parent_id" missing-id})})))))))))
+
+(deftest lint-missing-data-model-test
+  (testing "a file that refers to a database no file in the archive has gets a warning, and the lint passes"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status  "passed"
+               :summary {:errors 0 :warnings 1 :files 1}
+               :rules   {:missing-database {:severity "warning"}}
+               :results [{:rule_id "missing-database"
+                          :file    "databases/db/schemas/public/tables/t/t.yaml"
+                          :message "Database \"db\" was not found"
+                          :detail  nil}]}
+              (lint! 200 (archive-bytes
+                          {"databases/db/schemas/public/tables/t/t.yaml"
+                           (u.yaml/generate-string {"name"         "t"
+                                                    "display_name" "T"
+                                                    "schema"       "public"
+                                                    "db_id"        "db"
+                                                    "active"       true
+                                                    "serdes/meta"  [{"model" "Database" "id" "db"}
+                                                                    {"model" "Schema" "id" "public"}
+                                                                    {"model" "Table" "id" "t"}]})})))))))
+
+(deftest lint-invalid-archive-test
+  (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
+    (mt/with-premium-features #{:serialization}
+      (is (= "Cannot unpack archive: Input is not in the .gz format." (lint! 422 (.getBytes "not an archive" "UTF-8"))))
+      (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"})))))))

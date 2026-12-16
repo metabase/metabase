@@ -5,20 +5,16 @@ import { useCreateCollectionMutation } from "metabase/api";
 import { CreateCollectionForm } from "metabase/common/collections/components/CreateCollectionForm";
 import type { CreateCollectionProperties } from "metabase/common/collections/components/CreateCollectionForm/CreateCollectionForm";
 import { getUserIsAdmin } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { ActionIcon, Flex, Icon, Modal, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { CollectionItem } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
+import type { CollectionTreeSelection } from "../types";
 
 type ExternalCollectionsSectionProps = {
   hasExternalCollections: boolean;
