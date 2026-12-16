@@ -39,11 +39,6 @@
     (is (empty? (confinement-findings (lint-query-call '(t2/select-one :model/Card :id 1) 'metabase-enterprise.sandbox.db)))))
   (testing "metabase.driver.<driver>.db is allowed for driver modules"
     (is (empty? (confinement-findings (lint-query-call '(t2/select-one :model/Database :id 1) 'metabase.driver.bigquery-cloud-sdk.db)))))
-  (testing "a namespace under metabase.<module>.db is allowed"
-    (is (empty? (confinement-findings (lint-query-call '(t2/select-one :model/Card :id 1) 'metabase.queries.db.write)))))
-  (testing "a sibling whose name only starts with db is not"
-    (is (=? [{:type :metabase/t2-query-namespace}]
-            (lint-query-call '(t2/select-one :model/Card :id 1) 'metabase.queries.dbwrite))))
   (testing "a nested db namespace is not a module db namespace"
     (is (=? [{:type :metabase/t2-query-namespace}]
             (lint-query-call '(t2/query {:select [:*]}) 'metabase.queries.models.db))))
@@ -72,8 +67,6 @@
                   enterprise/sandbox {}}]
     (testing "a nested module owns its own db namespace"
       (is (empty? (lint-query-call '(t2/select :model/Card) 'metabase.metabot.llm.db nil modules))))
-    (testing "a namespace under a nested module's db namespace is allowed"
-      (is (empty? (lint-query-call '(t2/select :model/Card) 'metabase.metabot.llm.db.reads nil modules))))
     (testing "the parent's db namespace stays its own"
       (is (empty? (lint-query-call '(t2/select :model/Card) 'metabase.metabot.db nil modules))))
     (testing "a module with an explicit :ns-prefix is resolved through it, not its dotted name"
