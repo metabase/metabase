@@ -2,7 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.serialization.protocol.stub :as protocol.stub]
-   [metabase.serialization.visualization-settings :as viz]))
+   [metabase.serialization.visualization-settings :as viz]
+   [metabase.util.json :as json]))
 
 (defn- export-one [stubs x]
   (first (viz/export-visualization-settings (protocol.stub/stub-store stubs) [x])))
@@ -257,3 +258,41 @@
       (is (= no-goals (goals-of (export-one goal-stubs (unknown-goals 1))))))
     (testing "and imports as no goal rather than an id from another instance"
       (is (= no-goals (goals-of (import-one goal-stubs (unknown-goals card-eid))))))))
+
+;;; ------------------------------------------------ Columns and names ------------------------------------------------
+
+(def ^:private column-names
+  "Names of columns that read as MBQL when a list starts with them."
+  ["field" "segment" "metric" "dimension" "ref" "name"])
+
+(deftest ^:parallel column-names-that-look-like-mbql-test
+  (testing "the names of columns stay as they are, whatever they are"
+    (let [settings {:pivot_table.column_split   {:rows column-names :columns column-names :values column-names}
+                    :pivot_table.collapsed_rows {:rows column-names :value column-names}
+                    :graph.dimensions           column-names
+                    :graph.metrics              column-names
+                    :table.columns              (mapv #(hash-map :name % :enabled true) column-names)
+                    :table.column_formatting    [{:columns column-names}]
+                    :column_settings            (into {} (for [column (conj column-names "a/b")]
+                                                           [(json/encode ["name" column]) {:column_title column}]))}
+          nested   (assoc settings :visualization {:settings settings})]
+      (is (= nested (export-one {} nested)))
+      (is (= settings (dissoc (import-one {} nested) :visualization))))))
+
+(deftest ^:parallel columns-by-reference-test
+  (testing "every place that refers to a column takes a reference to a Field, next to names"
+    (let [id-ref   [:field 1 {:source-field 2}]
+          path-ref [:field ["DB" nil "T" "F1"] {:source-field ["DB" nil "T" "F2"]}]
+          settings (fn [field-ref]
+                     (let [columns ["field" field-ref]]
+                       {:pivot_table.column_split   {:rows columns :columns columns :values columns}
+                        :pivot_table.collapsed_rows {:rows columns}
+                        :table.columns              [{:name "a" :fieldRef field-ref}]
+                        :table.column_formatting    [{:columns columns}]
+                        :column_settings            {(json/encode ["ref" field-ref]) {:column_title "A"}}}))
+          nested   (fn [field-ref]
+                     (assoc (settings field-ref) :visualization {:settings (settings field-ref)}))]
+      (is (= (nested path-ref)
+             (export-one {:field (fn [id] ["DB" nil "T" (str "F" id)])} (nested id-ref))))
+      (is (= (settings id-ref)
+             (dissoc (import-one {:field (comp {"F1" 1 "F2" 2} peek)} (nested path-ref)) :visualization))))))
