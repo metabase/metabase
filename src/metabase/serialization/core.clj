@@ -31,6 +31,7 @@
    [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
+   [metabase.serialization.normalize :as serialization.normalize]
    [metabase.serialization.parameters :as serialization.parameters]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
@@ -68,8 +69,7 @@
   key-of
   log-str
   model-of
-  restore-identity
-  without-defaults]
+  restore-identity]
  [serialization.export
   export
   export-batch
@@ -130,7 +130,6 @@
   card-template-tag-import-rename
   card-template-tag-renames
   export-mbql
-  exported-queries
   import-mbql
   mbql-transform
   recording-card-entity-ids
@@ -157,6 +156,8 @@
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
+ [serialization.normalize
+  normalize-all]
  [serialization.parameters
   export-parameter-mappings
   export-parameters
@@ -177,7 +178,6 @@
   copy-columns
   identity-columns
   parent
-  schema
   spec
   spec-of
   transforms]
