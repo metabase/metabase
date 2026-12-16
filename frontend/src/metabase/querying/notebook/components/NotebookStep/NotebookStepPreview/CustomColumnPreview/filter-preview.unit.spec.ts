@@ -160,9 +160,12 @@ describe("getFilterPreview", () => {
 
     const [excludedFilter] = Lib.filters(preview.excludedQuery, 0);
     expect(Lib.filters(preview.excludedQuery, 0)).toHaveLength(1);
-    expect(
-      Lib.expressionParts(preview.excludedQuery, 0, excludedFilter),
-    ).toMatchObject({
+    const excludedParts = Lib.expressionParts(
+      preview.excludedQuery,
+      0,
+      excludedFilter,
+    );
+    expect(excludedParts).toMatchObject({
       operator: "or",
       args: [
         { operator: "=", args: [expect.anything(), false] },
@@ -171,6 +174,21 @@ describe("getFilterPreview", () => {
         { operator: "is-null", args: [expect.anything()] },
       ],
     });
+    expect(
+      excludedParts.args.map((comparison) => {
+        const [column] = Lib.isExpressionParts(comparison)
+          ? comparison.args
+          : [];
+        return Lib.isColumnMetadata(column)
+          ? Lib.displayInfo(preview.excludedQuery, 0, column).displayName
+          : null;
+      }),
+    ).toEqual([
+      "filter_outcome_1",
+      "filter_outcome_1",
+      "filter_outcome_2",
+      "filter_outcome_2",
+    ]);
     expect(Lib.currentLimit(preview.query, 0)).toBe(
       FILTER_PREVIEW_CANDIDATE_ROW_LIMIT,
     );
@@ -330,7 +348,7 @@ describe("getFilterPreview", () => {
     expect(getNames(preview.query, 1, preview.inputColumns)).toEqual(["Count"]);
   });
 
-  it("should return null for a step with a segment", () => {
+  it("should return null for a step with a segment, also inside a filter", () => {
     const segment = createMockSegment({
       id: 1,
       table_id: ORDERS_ID,
@@ -350,8 +368,24 @@ describe("getFilterPreview", () => {
         },
       ],
     });
+    const queryWithNestedSegment = Lib.createTestQuery(provider, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          filters: [
+            DISCOUNT_IS_POSITIVE,
+            {
+              type: "operator",
+              operator: "or",
+              args: [{ type: "segment", id: segment.id }, TOTAL_ABOVE_100],
+            },
+          ],
+        },
+      ],
+    });
 
     expect(getFilterPreview(query, 0)).toBeNull();
+    expect(getFilterPreview(queryWithNestedSegment, 0)).toBeNull();
   });
 
   it.each([
@@ -699,7 +733,8 @@ describe("getFilterPreviewData", () => {
     const data = checkNotNull(
       getFilterPreviewData(
         preview,
-        createMockDatasetData({ cols, rows: [[1, 5, 120, 1, 1]] }),
+        // the request, not the value, tells that the row matches every filter
+        createMockDatasetData({ cols, rows: [[1, 5, 120, "t", null]] }),
         createMockDatasetData({
           cols,
           rows: [
