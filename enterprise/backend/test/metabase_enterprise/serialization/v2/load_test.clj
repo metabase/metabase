@@ -1715,7 +1715,7 @@
                                nil
                                (catch clojure.lang.ExceptionInfo e e))]
           (is (=? {:id collection-eid}
-                  (some #(when (serialization/target-not-found-error? %) (ex-data %))
+                  (some #(when (serialization/missing-entity-error? %) (ex-data %))
                         (take-while some? (iterate ex-cause e)))))
           (is (not (t2/exists? :model/Card :entity_id card-eid))))))))
 
@@ -1789,7 +1789,7 @@
                       (ex-data e))))
             (testing "cause chain names missing target"
               (is (=? {:model :model/Collection :id "missingcollection0001"}
-                      (some #(when (serialization/target-not-found-error? %) (ex-data %))
+                      (some #(when (serialization/missing-entity-error? %) (ex-data %))
                             (take-while some? (iterate ex-cause e))))))))
         (testing "a result_metadata table_id naming an absent database creates a stub database"
           (let [ingestion (ts/ingestion-in-memory [{:serdes/meta     [{:model "Card" :id "0123456789abcdef_0125"}]

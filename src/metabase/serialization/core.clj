@@ -93,8 +93,8 @@
   read-error?
   schema-error
   schema-error?
-  target-not-found-error
-  target-not-found-error?]
+  missing-entity-error
+  missing-entity-error?]
  [serialization.writes
   delete!
   insert!

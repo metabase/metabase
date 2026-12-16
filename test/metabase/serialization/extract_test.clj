@@ -63,7 +63,7 @@
       (is (= "card-7" (:card ok)))
       (is (instance? clojure.lang.ExceptionInfo failed))
       (is (=? {:model :model/SerdesTestEntity :id 2} (ex-data failed)))
-      (is (serialization.error/target-not-found-error? (ex-cause failed))))))
+      (is (serialization.error/missing-entity-error? (ex-cause failed))))))
 
 (deftest ^:parallel extract-batch-validates-test
   (testing "an export that does not match the schema of the spec fails"
