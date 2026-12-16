@@ -13,10 +13,11 @@
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.content :as tools.content]
-   [metabase.metrics.core :as metrics]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
@@ -1237,9 +1238,8 @@
                [:dimensions :dimension_mappings]))
 
 (defn- without-clause-uuids
-  "`pair` with the MBQL `:lib/uuid` clause identifiers stripped. A mapping target rebuilt by
-   `reconcile-dimensions-and-mappings` — the path measures take on every load — carries the same
-   field ref under a freshly minted clause uuid each time, so the uuids differ between two reads
+  "`pair` with the MBQL `:lib/uuid` clause identifiers stripped. A mapping target is computed on each read and
+   carries the same field ref under a freshly minted clause uuid each time, so the uuids differ between two reads
    that agree on everything that identifies the column."
   [pair]
   (match/replace-all pair #'map? (dissoc &match :lib/uuid)))
@@ -1247,9 +1247,7 @@
 (deftest get-content-dimensions-match-the-rest-endpoint-test
   (testing "GHY-4140: the `dimensions` include documents itself as returning the same
             `dimensions`/`dimension_mappings` pair `GET /api/metric/:id` and `GET /api/measure/:id`
-            return, but nothing ever compared the two. Each block reads through MCP BEFORE REST:
-            a REST read of a measure persists its dimensions as a side effect, so reading it first
-            would paper over any divergence on the not-yet-persisted path."
+            return, but nothing ever compared the two."
     (testing "a metric that stores no dimensions"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
@@ -1272,7 +1270,9 @@
             (is (= (without-clause-uuids (:dimension_mappings rest))
                    (without-clause-uuids (:dimension_mappings mcp)))))
           (testing "and neither read stored the dimensions"
-            (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+            (is (= {:curated_dimensions               nil
+                    :dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil}
                    (metrics.tu/stored-dimension-list metric-id)))))))
     (testing "a metric with a dimension whose column disappeared"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
@@ -1296,14 +1296,30 @@
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "M1"
                                                       :creator_id (mt/user->id :crowberto)
                                                       :definition (measure-definition (lib/count))}]
-        ;; Seed first so the generated dimension ids are persisted and both reads reconcile against
-        ;; the same set — this block is here for the encoded wire shape, not the unseeded path.
-        (metrics/sync-dimensions! :metadata/measure [measure-id])
         (let [mcp  (mcp-dimensions "measure" measure-id)
               rest (rest-dimensions "measure" measure-id)]
           (testing "the pair matches outright"
             (is (= (without-clause-uuids rest)
                    (without-clause-uuids mcp)))))))))
+
+(deftest get-content-measure-dimensions-respect-permissions-test
+  (testing "the `dimensions` include of a measure leaves out the tables behind its foreign keys that the user can view
+            but not query"
+    (mt/with-temp [:model/Measure {measure-id :id} {:name       "M1"
+                                                    :creator_id (mt/user->id :crowberto)
+                                                    :definition (measure-definition (lib/count))}]
+      (let [tables (fn [user-kw]
+                     (into #{}
+                           (map (comp :display_name :group))
+                           (:dimensions (mt/with-test-user user-kw
+                                          (content-one {:items   [{:type "measure" :id measure-id}]
+                                                        :include ["dimensions"]})))))]
+        (mt/with-no-data-perms-for-all-users!
+          (doseq [[table create-queries] {:venues :query-builder, :categories :no}]
+            (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/view-data :unrestricted)
+            (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/create-queries create-queries))
+          (is (= #{"Venues"} (tables :rasta)))
+          (is (= #{"Venues" "Category"} (tables :crowberto))))))))
 
 (deftest question-projection-is-canonical-test
   (testing "GHY-4140: there is one :question projection, carrying get_content's enrichments, so

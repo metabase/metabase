@@ -9,6 +9,13 @@
 
 (set! *warn-on-reflection* true)
 
+(defn import-dependencies
+  "The router Database each of the Database `entities` depends on, if any."
+  [entities]
+  (mapv (fn [{:keys [router_database_id]}]
+          (cond-> #{} router_database_id (conj [:model/Database router_database_id])))
+        entities))
+
 (defn import-complete
   "A transform fn importing every value as `\"complete\"`."
   [_store _entities values _opts]

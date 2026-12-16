@@ -18,6 +18,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.performance :as perf])
   (:import (java.util UUID)))
 
@@ -120,8 +121,7 @@
 
    `owner-key` scopes the id to its entity, so two metrics over the same column do not collide. That matters
    because ids are resolved entity-wide (`dimensions-for-table`) and instance-wide
-   ([[metabase.lib-metric.dimension/dimension]]), not only against their own entity's `dimension_mappings`, and
-   because the measure sync path persists these ids the first time it sees a column.
+   ([[metabase.lib-metric.dimension/dimension]]), not only against their own entity's `dimension_mappings`.
 
    Contrast [[group-id]], which is deliberately NOT scoped: a column group is the same group wherever it appears.
 
@@ -141,7 +141,7 @@
 
 (defn- column->computed-pair
   "Convert a column to a dimension/mapping pair. The dimension id is derived from `owner-key` and the mapping
-   target; reconciliation replaces it with the persisted id when the column is already curated.
+   target.
    The table-id is extracted from the column's metadata.
    When `group` is provided, it is attached to the dimension."
   ([owner-key column]
@@ -210,10 +210,8 @@
 (defn- group-id
   "Id for a column group, derived from the group's identity rather than generated.
 
-   The id is persisted on every dimension that belongs to the group and is one of the keys
-   `metabase.lib-metric.dimension/dimensions-changed?` compares, so a freshly generated id would
-   make every sync look like a change and rewrite the row — including on the read paths that sync
-   first."
+   The id is on every dimension that belongs to the group, and the dimensions are computed on each read, so a freshly
+   generated id would differ from one read to the next."
   ^String [type-str display-name]
   (str (UUID/nameUUIDFromBytes (.getBytes (str type-str "/" display-name) "UTF-8"))))
 
@@ -392,7 +390,7 @@
   functions below read. A metric that is not in the app DB yet, as during an import, has no more than these."
   [:map
    [:lib/type           [:= :metadata/metric]]
-   [:entity-id          {:optional true} [:maybe :string]]
+   [:entity-id          {:optional true} [:maybe ms/NanoIdString]]
    [:dataset-query      {:optional true} [:maybe [:ref ::lib.schema.metadata/card.query]]]
    [:curated-dimensions {:optional true} [:maybe ::lib-metric.schema/curated-dimensions]]])
 
@@ -498,6 +496,23 @@
     :else
     (some-> (default-dimensions metadata-providerable metric)
             (assoc :curated-dimensions nil))))
+
+(mu/defn measure-dimensions :- [:maybe ::lib-metric.dimension.curated/dimension-list]
+  "The dimension list of `measure`, computed with `metadata-providerable`: a dimension for every column its query can
+   reach, those reachable through a foreign key included. Returns nil when the measure has no query to compute the list
+   from.
+
+   A measure stores no dimension list. The id of each dimension is derived from the measure's `:id` and the column, so
+   every computation on one instance gives the same ids (see [[dimension-id]]). The measure has no `:entity-id` in its
+   metadata, and the ids need not agree across instances."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   measure               :- ::lib.schema.metadata/measure]
+  (when-let [query (lib-metric.dimension/dimensionable-query measure)]
+    (let [pairs (compute-dimension-pairs metadata-providerable (str "measure/" (:id measure)) query)]
+      {:dimensions         (perf/mapv #(assoc (:dimension %) :status :status/active) pairs)
+       :dimension-mappings (perf/mapv (fn [{:keys [dimension mapping]}]
+                                        (assoc mapping :dimension-id (:id dimension)))
+                                      pairs)})))
 
 (mu/defn default-dimension :- [:maybe ::lib-metric.schema/metadata-dimension]
   "The default dimension of the metric with `metric-id`, with its mapping under `:dimension-mapping`, computed with

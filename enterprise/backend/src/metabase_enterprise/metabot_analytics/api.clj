@@ -114,8 +114,12 @@
 
 (def ^:private LlmCallTiming
   "Schema for the timing of one LLM call attempt of a reply. `:duration_ms` is nil while the attempt runs.
-   `:trace_id` is the OpenTelemetry trace the attempt ran in, nil when tracing was off."
+   `:provider` is the type of the connection that served the attempt, `metabase` for the managed connection.
+   `:trace_id` is the OpenTelemetry trace the attempt ran in, nil when tracing was off. `:tokens` are the input and
+   output tokens not served from the provider cache, `:cached_tokens` the cache read tokens, the same split as the
+   conversation's `:uncached_tokens` and `:cache_read_tokens`; both are nil when the attempt has no usage record."
   [:map
+   [:id             ms/PositiveInt]
    [:iteration      [:maybe :int]]
    [:attempt        ms/PositiveInt]
    [:provider       [:maybe :string]]
@@ -125,14 +129,18 @@
    [:duration_ms    [:maybe ms/IntGreaterThanOrEqualToZero]]
    [:error_class    [:maybe :string]]
    [:retry_delay_ms [:maybe :int]]
-   [:trace_id       [:maybe :string]]])
+   [:trace_id       [:maybe :string]]
+   [:tokens         [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:cached_tokens  [:maybe ms/IntGreaterThanOrEqualToZero]]])
 
 (def ^:private ToolCallTiming
   "Schema for the timing of one tool call of a reply. `:call_id` is the id of the tool call in the message parts.
    `:wait_ms` is the time from the submit of the call to its start, `:duration_ms` the time it ran; both are nil for
-   a call that did not start. `:trace_id` is the OpenTelemetry trace the tool ran in, nil when tracing was off."
+   a call that did not start. `:trace_id` is the OpenTelemetry trace the tool ran in, nil when tracing was off.
+   `:llm_call_id` is the `:id` of the LLM call attempt that asked for the tool call."
   [:map
    [:call_id     :string]
+   [:llm_call_id [:maybe ms/PositiveInt]]
    [:tool_name   :string]
    [:status      ::metabot.schema/metabot-tool-call.status]
    [:created_at  ms/TemporalInstant]
@@ -198,6 +206,7 @@
 
 (api.macros/defendpoint :get "/conversations" :- ListConversationsResponse
   "Return paginated list of AI conversations with summary statistics."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [sort_by sort_dir user_id group_id tenant_id date]} :- ListConversationsQueryParams]
   (api/check-superuser)
