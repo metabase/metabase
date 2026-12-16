@@ -4384,6 +4384,80 @@
         },
         "additionalProperties" : false
       },
+      "metabase-enterprise.data-testing.schema..test-fixture.usage" : {
+        "description" : "The saved tests that name a test fixture in an input: those the current user can read, by type and then by name,\n  and the number of the others.",
+        "type" : "object",
+        "properties" : {
+          "tests" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-fixture.using-test"
+            }
+          },
+          "unreadable_test_count" : {
+            "description" : "value must be an integer greater or equal to than zero.",
+            "type" : "integer",
+            "minimum" : 0
+          }
+        },
+        "required" : [ "tests", "unreadable_test_count" ],
+        "additionalProperties" : false
+      },
+      "metabase-enterprise.data-testing.schema..test-fixture.using-test" : {
+        "description" : "A saved test whose inputs name a test fixture, with the id of the thing it tests. A card test carries the type of\n  its card, and a segment or measure test the table of its segment or measure, nil when that table is gone.",
+        "type" : "object",
+        "properties" : {
+          "card_type" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase.lib.schema.metadata..card.type"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "subject_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "table" : {
+            "anyOf" : [ {
+              "type" : "object",
+              "properties" : {
+                "db_id" : {
+                  "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
+                },
+                "id" : {
+                  "$ref" : "#/components/schemas/metabase.lib.schema.id.table"
+                },
+                "schema" : {
+                  "anyOf" : [ {
+                    "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                }
+              },
+              "required" : [ "id", "db_id", "schema" ],
+              "additionalProperties" : false
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "test_type" : {
+            "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema.test-type"
+          }
+        },
+        "required" : [ "test_type", "id", "name", "subject_id" ],
+        "additionalProperties" : false
+      },
       "metabase-enterprise.data-testing.schema..test-suite-run.error" : {
         "description" : "Why a member did not pass or fail: the `:error_code` of a refusal, as the test's own run endpoint gives it, and a\n  message.",
         "type" : "object",
@@ -62891,6 +62965,11 @@
                                     "type" : "null"
                                   } ]
                                 },
+                                "id" : {
+                                  "description" : "value must be an integer greater than zero.",
+                                  "type" : "integer",
+                                  "minimum" : 1
+                                },
                                 "started_at" : {
                                   "description" : "value must be a valid date/time/datetime",
                                   "type" : "string",
@@ -62899,6 +62978,15 @@
                                 "provider" : {
                                   "anyOf" : [ {
                                     "type" : "string"
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "cached_tokens" : {
+                                  "anyOf" : [ {
+                                    "description" : "value must be an integer greater or equal to than zero.",
+                                    "type" : "integer",
+                                    "minimum" : 0
                                   }, {
                                     "type" : "null"
                                   } ]
@@ -62940,9 +63028,18 @@
                                   "description" : "value must be an integer greater than zero.",
                                   "type" : "integer",
                                   "minimum" : 1
+                                },
+                                "tokens" : {
+                                  "anyOf" : [ {
+                                    "description" : "value must be an integer greater or equal to than zero.",
+                                    "type" : "integer",
+                                    "minimum" : 0
+                                  }, {
+                                    "type" : "null"
+                                  } ]
                                 }
                               },
-                              "required" : [ "iteration", "attempt", "provider", "model", "status", "started_at", "duration_ms", "error_class", "retry_delay_ms", "trace_id" ]
+                              "required" : [ "id", "iteration", "attempt", "provider", "model", "status", "started_at", "duration_ms", "error_class", "retry_delay_ms", "trace_id", "tokens", "cached_tokens" ]
                             }
                           },
                           "message_id" : {
@@ -62958,19 +63055,24 @@
                             "items" : {
                               "type" : "object",
                               "properties" : {
-                                "call_id" : {
-                                  "type" : "string"
-                                },
-                                "created_at" : {
-                                  "description" : "value must be a valid date/time/datetime",
-                                  "type" : "string",
-                                  "format" : "date-time"
-                                },
-                                "duration_ms" : {
+                                "wait_ms" : {
                                   "anyOf" : [ {
                                     "description" : "value must be an integer greater or equal to than zero.",
                                     "type" : "integer",
                                     "minimum" : 0
+                                  }, {
+                                    "type" : "null"
+                                  } ]
+                                },
+                                "tool_name" : {
+                                  "type" : "string"
+                                },
+                                "status" : {
+                                  "$ref" : "#/components/schemas/metabase.metabot.schema..metabot-tool-call.status"
+                                },
+                                "trace_id" : {
+                                  "anyOf" : [ {
+                                    "type" : "string"
                                   }, {
                                     "type" : "null"
                                   } ]
@@ -62982,20 +63084,7 @@
                                     "type" : "null"
                                   } ]
                                 },
-                                "status" : {
-                                  "$ref" : "#/components/schemas/metabase.metabot.schema..metabot-tool-call.status"
-                                },
-                                "tool_name" : {
-                                  "type" : "string"
-                                },
-                                "trace_id" : {
-                                  "anyOf" : [ {
-                                    "type" : "string"
-                                  }, {
-                                    "type" : "null"
-                                  } ]
-                                },
-                                "wait_ms" : {
+                                "duration_ms" : {
                                   "anyOf" : [ {
                                     "description" : "value must be an integer greater or equal to than zero.",
                                     "type" : "integer",
@@ -63003,9 +63092,26 @@
                                   }, {
                                     "type" : "null"
                                   } ]
+                                },
+                                "created_at" : {
+                                  "description" : "value must be a valid date/time/datetime",
+                                  "type" : "string",
+                                  "format" : "date-time"
+                                },
+                                "call_id" : {
+                                  "type" : "string"
+                                },
+                                "llm_call_id" : {
+                                  "anyOf" : [ {
+                                    "description" : "value must be an integer greater than zero.",
+                                    "type" : "integer",
+                                    "minimum" : 1
+                                  }, {
+                                    "type" : "null"
+                                  } ]
                                 }
                               },
-                              "required" : [ "call_id", "tool_name", "status", "created_at", "wait_ms", "duration_ms", "error_class", "trace_id" ]
+                              "required" : [ "call_id", "llm_call_id", "tool_name", "status", "created_at", "wait_ms", "duration_ms", "error_class", "trace_id" ]
                             }
                           }
                         },
@@ -68280,6 +68386,42 @@
               "application/json" : {
                 "schema" : {
                   "type" : "null"
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/test-fixture" ]
+      }
+    },
+    "/api/ee/test-fixture/{id}/tests" : {
+      "get" : {
+        "operationId" : "get-api-ee-test-fixture-id-tests",
+        "summary" : "GET /api/ee/test-fixture/{id}/tests",
+        "description" : "List the saved tests that name the test fixture in an input, by type and then by name. Only the tests that the\n  caller can read are listed; `unreadable_test_count` gives the number of the others.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-fixture.usage"
                 }
               }
             }
