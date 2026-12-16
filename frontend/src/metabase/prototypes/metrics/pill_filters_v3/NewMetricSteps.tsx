@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 
+import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import {
   Button,
   Center,
@@ -17,8 +18,8 @@ import {
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
 import type { NewMetricMapping } from "../dimension_side_by_side/data";
 
-/** Where a new metric's dimensions are mapped: in a second step, or under the chart. */
-export type DimensionsLayout = "step" | "below";
+/** Where a new metric's dimensions are mapped: in a second step, under the chart, or in a tab. */
+export type DimensionsLayout = "step" | "below" | "tabs";
 
 export const NEW_METRIC_STEPS = ["Definition", "Dimensions"] as const;
 
@@ -82,6 +83,25 @@ export function NewMetricStepper({
   );
 }
 
+/** The steps as tabs, open in any order. */
+export function NewMetricTabs({
+  step,
+  onChange,
+}: {
+  step: NewMetricStep;
+  onChange: (step: NewMetricStep) => void;
+}) {
+  return (
+    <PillTabNavigation
+      tabs={NEW_METRIC_STEPS.map((label) => ({
+        label,
+        isSelected: label === step,
+        onClick: () => onChange(label),
+      }))}
+    />
+  );
+}
+
 /** The same on both steps, so the stepper next to the buttons stays put. */
 const BUTTON_WIDTH = "4.5rem";
 
@@ -123,14 +143,32 @@ export function NewMetricActions({
   );
 }
 
+/** In place of the mapping until the formula has a term. */
+function NoDimensions({ children }: { children: string }) {
+  return (
+    <Paper withBorder shadow="none" p="xl">
+      <Text c="text-secondary">{children}</Text>
+    </Paper>
+  );
+}
+
 /** The Dimensions tab's mapping, for the terms of the new metric's formula. */
 export function NewMetricDimensions({
   mapping,
   onChange,
 }: {
-  mapping: NewMetricMapping;
+  /** Missing until the formula has a term. */
+  mapping: NewMetricMapping | undefined;
   onChange: (mapping: NewMetricMapping) => void;
 }) {
+  if (!mapping) {
+    return (
+      <NoDimensions>
+        Add a measure or metric in Definition to choose the dimensions of your
+        metric.
+      </NoDimensions>
+    );
+  }
   return (
     <Paper
       withBorder
@@ -176,12 +214,9 @@ export function NewMetricDimensionsBelow({
           />
         </Paper>
       ) : (
-        <Paper withBorder shadow="none" p="xl">
-          <Text c="text-secondary">
-            Add a measure or metric above to choose the dimensions of your
-            metric.
-          </Text>
-        </Paper>
+        <NoDimensions>
+          Add a measure or metric above to choose the dimensions of your metric.
+        </NoDimensions>
       )}
     </Stack>
   );
