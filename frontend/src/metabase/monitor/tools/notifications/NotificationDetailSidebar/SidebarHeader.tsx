@@ -17,6 +17,7 @@ import {
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { NotificationId } from "metabase-types/api";
+import { isCardNotification } from "metabase-types/guards";
 
 import {
   trackAlertsManagementAlertOpened,
@@ -37,7 +38,11 @@ export const SidebarHeader = ({
   onDelete,
   onEdit,
 }: SidebarHeaderProps) => {
-  const cardName = notification?.payload?.card?.name ?? t`Untitled question`;
+  const cardPayload =
+    notification && isCardNotification(notification)
+      ? notification.payload
+      : null;
+  const cardName = cardPayload?.card?.name ?? t`Untitled question`;
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const isEditDisabled =

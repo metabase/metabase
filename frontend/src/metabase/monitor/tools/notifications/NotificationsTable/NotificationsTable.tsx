@@ -30,6 +30,7 @@ import {
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { getUserLabel } from "metabase/utils/user";
 import type { AdminNotification, NotificationId } from "metabase-types/api";
+import { isCardNotification } from "metabase-types/guards";
 
 import { NotificationSummary } from "../NotificationSummary";
 import {
@@ -98,10 +99,16 @@ export const NotificationsTable = ({
         header: t`Question`,
         minWidth: 200,
         enableSorting: true,
-        accessorFn: (notification) => notification.payload?.card?.name ?? "",
+        accessorFn: (notification) =>
+          isCardNotification(notification)
+            ? (notification.payload?.card?.name ?? "")
+            : "",
         cell: ({ row }) => {
-          const card = row.original.payload?.card;
-          const cardId = row.original.payload?.card_id;
+          const payload = isCardNotification(row.original)
+            ? row.original.payload
+            : null;
+          const card = payload?.card;
+          const cardId = payload?.card_id;
           const name = card?.name ?? (cardId ? `#${cardId}` : t`Unknown`);
           return <Ellipsified tooltip={name}>{name}</Ellipsified>;
         },

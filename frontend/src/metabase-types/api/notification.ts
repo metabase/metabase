@@ -1,6 +1,7 @@
 import type { SortDirection } from "metabase-types/api/sorting";
 
 import type { Card, CardId } from "./card";
+import type { CollectionId } from "./collection";
 import type { DashCardId, DashboardId } from "./dashboard";
 import type { Channel, SlackChannelId } from "./notification-channels";
 import type { PaginationRequest } from "./pagination";
@@ -42,11 +43,13 @@ export type NotificationDashboardCard = {
   pivot_results?: boolean | null;
 };
 
-// hydrated by GET /api/notification and GET /api/notification/:id only
+// hydrated by GET /api/notification, GET /api/notification/:id and the admin endpoints
 export type NotificationPayloadDashboard = {
   id: DashboardId;
   name: string;
   archived: boolean;
+  // the admin endpoints only
+  collection_id?: CollectionId | null;
 };
 
 export type NotificationDashboardPayload = {
@@ -284,21 +287,37 @@ export type AdminNotificationSortColumn =
   | "last_send"
   | "last_check"
   | "card_name"
+  | "dashboard_name"
   | "creator_name"
   | "updated_at";
 
 // Admin notifications carry a nullable creator: the row may have no creator, or
 // a deactivated one (the "Ownerless" tab). The UI labels the creator as "Owner".
-// The admin endpoints list card notifications only.
-export type AdminNotification = Omit<
-  CardNotification,
-  "creator_id" | "creator"
-> & {
+type AdminNotificationFields = {
   creator_id: UserId | null;
   creator: UserInfo | null;
   last_check: NotificationRunSummary | null;
   last_send: NotificationRunSummary | null;
+  card_name?: string | null;
+  dashboard_name?: string | null;
+  creator_name?: string | null;
 };
+
+export type AdminCardNotification = Omit<
+  CardNotification,
+  "creator_id" | "creator"
+> &
+  AdminNotificationFields;
+
+export type AdminDashboardNotification = Omit<
+  DashboardNotification,
+  "creator_id" | "creator"
+> &
+  AdminNotificationFields;
+
+export type AdminNotification =
+  | AdminCardNotification
+  | AdminDashboardNotification;
 
 export type AdminNotificationDetail = AdminNotification & {
   check_history: NotificationRunSummary[];
@@ -312,7 +331,9 @@ export type AdminNotificationListParams = {
   creator_id?: UserId;
   creator_active?: boolean;
   creatorless?: boolean;
+  payload_type?: Notification["payload_type"];
   card_id?: CardId;
+  dashboard_id?: DashboardId;
   recipient_email?: string;
   channel?: NotificationChannelType | NotificationChannelType[];
   last_send_status?: NotificationRunStatus;

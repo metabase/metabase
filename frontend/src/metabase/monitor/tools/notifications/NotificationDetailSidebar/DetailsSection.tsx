@@ -7,6 +7,7 @@ import {
 } from "metabase/common/components/DetailSidebar";
 import { Link as MBLink } from "metabase/common/components/Link";
 import * as Urls from "metabase/urls";
+import { isCardNotification } from "metabase-types/guards";
 
 import { NotificationSummary } from "../NotificationSummary";
 
@@ -19,8 +20,11 @@ export const DetailsSection = ({
   slackChannelCount,
   webhookCount,
 }: DetailsSectionProps) => {
-  const cardId = notification.payload?.card_id;
-  const cardName = notification.payload?.card?.name;
+  const cardPayload = isCardNotification(notification)
+    ? notification.payload
+    : null;
+  const cardId = cardPayload?.card_id;
+  const cardName = cardPayload?.card?.name;
   const channelSummary = formatChannelSummary({
     emailRecipientCount,
     slackChannelCount,

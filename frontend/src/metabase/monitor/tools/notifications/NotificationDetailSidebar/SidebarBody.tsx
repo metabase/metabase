@@ -6,6 +6,7 @@ import {
 } from "metabase/common/components/DetailSidebar";
 import { summarizeChannels } from "metabase/monitor/tools/notifications/utils";
 import { Flex, Stack, Text } from "metabase/ui";
+import { isCardNotification } from "metabase-types/guards";
 
 import { trackAlertsManagementRunHistoryViewAllClicked } from "../analytics";
 
@@ -30,7 +31,9 @@ export const SidebarBody = ({
   const slackChannelCount = slackSummary.count;
   const webhookCount = channelSummaries["channel/http"].count;
 
-  const cardId = notification.payload?.card_id;
+  const cardId = isCardNotification(notification)
+    ? notification.payload?.card_id
+    : undefined;
 
   return (
     <Stack gap="xxl">
