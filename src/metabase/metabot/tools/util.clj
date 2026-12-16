@@ -661,6 +661,15 @@
                     (nil? stage-card-id)))
     (throw (ex-info "Unrecognized metric source kind" {:required required}))))
 
+(defn metric-on-card-query
+  "Return the query that aggregates `metric`, lib metric metadata, in a stage on the card with `card-id`.
+
+    (metric-on-card-query mp orders-model-id orders-count) ;=> {:stages [{:source-card orders-model-id ...}]}
+
+  This is the query that the build checks for a metric on its source card."
+  [mp card-id metric]
+  (lib/aggregate (lib/query mp {:lib/type :mbql.stage/mbql :source-card card-id}) metric))
+
 (defn metric-source-fields
   "Return the LLM fields identifying a metric's usable source.
 

@@ -85,6 +85,23 @@ summary: Breaking changes to the Metabase API, listed by release.
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
+- `POST /api/agent/v2/construct-query` refuses a query on a saved question, model or metric that the query processor
+  would not run for the current user. This applies to a card in `source-card` of any stage or join, and to a card in
+  a `metric` clause. Before, the endpoint returned `200` with the query in these cases. Now it returns:
+
+  - `403 Forbidden` with the `error` `card-source-not-runnable` when the user can open the card but cannot run it.
+    For example, the user has no view-data permission on a table under the card, or cannot read a saved question
+    under it.
+  - `400 Bad Request` with the `error` `card-source-nested-queries-disabled` when nested queries are disabled
+    (`MB_ENABLE_NESTED_QUERIES=false`).
+  - `400 Bad Request` with the `error` `card-source-preprocessing-failed` when Metabase cannot prepare the query of
+    the card.
+
+  `POST /api/agent/v2/query` gives these answers for a request with a `query` object, before the query runs.
+  Before, these requests ran the query, and the run failed with the `status` `failed`. Now `error` holds the code
+  above, `message` holds the reason, and there is no `status`. Requests with a `query` string or a
+  `continuation_token` do not change. Admins are not checked, so they get the old answers.
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
