@@ -21,8 +21,8 @@ const ENGINES_WITHOUT_OUTCOME_COLUMNS = new Set([
  *
  * Custom columns that neither the filters nor the joins read are left out of both queries.
  *
- * Null without filters, with a segment, when the database can't select an outcome column,
- * or when an outcome column can't be found.
+ * Null without filters, with a segment or a typed literal, when the database can't select an
+ * outcome column, or when an outcome column can't be found.
  * `query` must end at the stage's filters, as the step preview query does.
  */
 export function getFilterPreview(
@@ -34,7 +34,7 @@ export function getFilterPreview(
     filters.length > 0 &&
     supportsOutcomeColumns(query) &&
     !filters.some((filter) =>
-      usesSegment(Lib.expressionParts(query, stageIndex, filter)),
+      hasPartWithoutOutcome(Lib.expressionParts(query, stageIndex, filter)),
     );
   const stageQuery = canPreview
     ? Lib.previewQuery(query, stageIndex, "expressions", null)
@@ -194,11 +194,20 @@ function getOutcomeTitles(
   );
 }
 
-function usesSegment(part: Lib.ExpressionParts | Lib.ExpressionArg): boolean {
+/**
+ * A segment has no outcome column. A typed literal loses its type in the parts that make an
+ * outcome column, which makes the query invalid.
+ */
+function hasPartWithoutOutcome(
+  part: Lib.ExpressionParts | Lib.ExpressionArg,
+): boolean {
   if (Lib.isSegmentMetadata(part)) {
     return true;
   }
-  return Lib.isExpressionParts(part) && part.args.some(usesSegment);
+  return (
+    Lib.isExpressionParts(part) &&
+    (part.operator === "value" || part.args.some(hasPartWithoutOutcome))
+  );
 }
 
 export function getUniqueName(name: string, usedNames: Set<string>) {

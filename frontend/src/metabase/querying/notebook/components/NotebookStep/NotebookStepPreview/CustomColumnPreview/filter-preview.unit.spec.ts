@@ -7,6 +7,7 @@ import {
 } from "metabase-lib/test-helpers";
 import type {
   DatasetColumn,
+  DatasetQuery,
   RowValues,
   TestFilterSpec,
   TestNamedExpressionSpec,
@@ -21,8 +22,10 @@ import {
   ORDERS_ID,
   PRODUCTS,
   PRODUCTS_ID,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
+import { isObject } from "metabase-types/guards";
 
 import {
   FILTER_PREVIEW_CANDIDATE_ROW_LIMIT,
@@ -111,6 +114,10 @@ function joinProductsOn(query: Lib.Query, columnName: string) {
   );
   const [strategy] = Lib.availableJoinStrategies(query, 0);
   return Lib.join(query, 0, Lib.joinClause(products, [condition], strategy));
+}
+
+function isDatasetQuery(value: unknown): value is DatasetQuery {
+  return isObject(value) && "database" in value;
 }
 
 function getOutcomeTitles(preview: FilterPreviewSpec) {
@@ -347,6 +354,29 @@ describe("getFilterPreview", () => {
     }
     expect(getNames(preview.query, 1, preview.inputColumns)).toEqual(["Count"]);
   });
+
+  // A saved legacy query has literals typed only by an effective type, which the parts of
+  // a filter leave out
+  it.each([
+    ["an integer", [">", ["field", ORDERS.TOTAL, null], ["value", 100, null]]],
+    ["a boolean", ["=", ["value", false, null], false]],
+  ])(
+    "should return null for a filter with %s literal of an explicit type",
+    (_, filter) => {
+      const legacyQuery: unknown = {
+        database: SAMPLE_DB_ID,
+        type: "query",
+        query: { "source-table": ORDERS_ID, filter },
+      };
+      expect(isDatasetQuery(legacyQuery)).toBe(true);
+      const query = isDatasetQuery(legacyQuery)
+        ? Lib.fromJsQuery(SAMPLE_PROVIDER, legacyQuery)
+        : null;
+
+      expect(query && Lib.filters(query, 0)).toHaveLength(1);
+      expect(query && getFilterPreview(query, 0)).toBeNull();
+    },
+  );
 
   it("should return null for a step with a segment, also inside a filter", () => {
     const segment = createMockSegment({
