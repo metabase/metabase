@@ -408,7 +408,7 @@
                                                                 pulse-channel-test/daily-at-6pm)]})
             pulse-id (:id pulse)
             pc-id    (:id (first (:channels pulse)))
-            archive! #(u.rec/write! (pulse.write/status-changes [{:id pulse-id :archived %}] nil))]
+            archive! #(models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived %}] nil))]
         (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
                (pulse-channel-test/send-pulse-triggers pulse-id)))
         (testing "archived pulse will disable pulse channels and remove triggers"
@@ -750,7 +750,7 @@
     (testing "the update event of the write function carries the stored value, never an expression"
       (let [published (atom [])]
         (with-redefs [events/publish-event! (fn [topic event] (swap! published conj [topic event]) event)]
-          (u.rec/write! (pulse.write/status-changes [{:id pulse-id :archived true}] nil)))
+          (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil)))
         (is (= [[true]]
                (into [] (comp (filter (comp #{:event/pulse-update} first))
                               (map (comp #(mapv (comp :archived_directly :object) %) :changes second)))
@@ -772,25 +772,29 @@
    (fn [rows card-ids _collection-ids]
      (let [create! (fn [n] (mapv :id (pulse.tu/create-pulses! (rows n))))
            archive! (fn [ids archived?]
-                      (u.rec/write! (pulse.write/status-changes (mapv #(hash-map :id % :archived archived?) ids) nil)))
+                      (models.pulse/update-pulses!
+                       (pulse.write/status-changes (mapv #(hash-map :id % :archived archived?) ids) nil)))
+           update!  (fn [updates]
+                      (let [write (pulse.tu/subscription-update! updates)]
+                        (events.tu/statement-count! #(pulse.tu/without-proof (models.pulse/update-pulse! write)))))
            [_card-1 card-2] card-ids]
        (testing "creating Pulses"
-         (let [counted (fn [n] (events.tu/statement-count! #(pulse.tu/create-pulses! (rows n))))]
+         (let [counted (fn [n]
+                         (let [writes (mapv pulse.tu/new-subscription! (rows n))]
+                           (events.tu/statement-count! #(pulse.tu/without-proof (models.pulse/create-pulses! writes)))))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))
        (testing "replacing the Cards and Channels of a Pulse, whatever number of recipients"
          (let [counted (fn [n]
                          (let [[id] (create! 1)]
-                           (events.tu/statement-count!
-                            #(pulse.tu/update-pulse!
-                              {:id       id
-                               :name     "Renamed"
-                               :cards    [{:id card-2 :include_csv true :include_xls false :dashboard_card_id nil}]
-                               :channels [{:channel_type  :email
-                                           :schedule_type :daily
-                                           :schedule_hour 9
-                                           :enabled       true
-                                           :recipients    (mapv (fn [i] {:email (str "new" i "@bar.com")}) (range n))}]}))))]
+                           (update! {:id       id
+                                     :name     "Renamed"
+                                     :cards    [{:id card-2 :include_csv true :include_xls false :dashboard_card_id nil}]
+                                     :channels [{:channel_type  :email
+                                                 :schedule_type :daily
+                                                 :schedule_hour 9
+                                                 :enabled       true
+                                                 :recipients    (mapv (fn [i] {:email (str "new" i "@bar.com")}) (range n))}]})))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))
        (testing "updating the PulseChannels a Pulse has, whatever number of recipients it gains"
@@ -798,15 +802,13 @@
                counted    (fn [recipients]
                             (let [[id]    (create! 1)
                                   channel (t2/select-one :model/PulseChannel :pulse_id id :channel_type :email)]
-                              (events.tu/statement-count!
-                               #(pulse.tu/update-pulse!
-                                 {:id       id
-                                  :channels [{:id            (:id channel)
-                                              :channel_type  :email
-                                              :schedule_type :daily
-                                              :schedule_hour 18
-                                              :enabled       true
-                                              :recipients    recipients}]}))))]
+                              (update! {:id       id
+                                        :channels [{:id            (:id channel)
+                                                    :channel_type  :email
+                                                    :schedule_type :daily
+                                                    :schedule_hour 18
+                                                    :enabled       true
+                                                    :recipients    recipients}]})))]
            (counted (recipients [:rasta :lucky]))
            (is (= (counted (recipients [:rasta :lucky]))
                   (counted (recipients [:rasta :lucky :crowberto]))))))
@@ -843,9 +845,9 @@
          (let [counted (fn [n]
                          (let [ids     (create! n)
                                channel (t2/select-one :model/PulseChannel :pulse_id [:in ids] :channel_type :email)
-                               before  (get-in channel [:details :emails])]
-                           (events.tu/statement-count!
-                            #(u.rec/write! (pulse.write/email-change (:id channel) before (conj (vec before) (str "new" n "@bar.com")))))))]
+                               before  (get-in channel [:details :emails])
+                               change  (pulse.write/email-change (:id channel) before (conj (vec before) (str "new" n "@bar.com")))]
+                           (events.tu/statement-count! #(models.pulse/update-pulse-channel-details! change))))]
            (counted 2)
            (is (= (counted 2) (counted 6)))))))))
 
@@ -881,13 +883,12 @@
                                             (take n dashboards) (range)))))]
           (testing "appending PulseCards to the Pulses of Dashboards, some with PulseCards already"
             (let [counted (fn [n]
-                            (let [ids (create! n)]
-                              (events.tu/statement-count!
-                               #(u.rec/write!
-                                 (u.rec/seal! (stored/synced-cards-draft
-                                               (mapv (fn [id dashcard-id] {:card_id card-id :pulse_id id :dashboard_card_id dashcard-id :position 1})
-                                                     ids (reverse (take n dashcards))))
-                                              stored/messages)))))]
+                            (let [ids    (create! n)
+                                  synced (u.rec/seal! (stored/synced-cards-draft
+                                                       (mapv (fn [id dashcard-id] {:card_id card-id :pulse_id id :dashboard_card_id dashcard-id :position 1})
+                                                             ids (reverse (take n dashcards))))
+                                                      stored/messages)]
+                              (events.tu/statement-count! #(models.pulse/append-pulse-cards! synced))))]
               (counted 2)
               (is (= (counted 2) (counted 6)))))
           (testing "deleting the PulseCards of DashboardCards"
@@ -899,13 +900,12 @@
           (testing "naming the Pulses of Dashboards and moving them with their Dashboards"
             (let [counted (fn [n]
                             (create! n)
-                            (events.tu/statement-count!
-                             #(u.rec/write!
-                               (u.rec/seal! (stored/dashboard-sync-draft
-                                             (into {} (map-indexed (fn [i dashboard-id]
-                                                                     [dashboard-id {:name "Renamed" :collection_id (if (even? i) collection-1 collection-2)}]))
-                                                   (take n dashboards)))
-                                            stored/messages))))]
+                            (let [sync (u.rec/seal! (stored/dashboard-sync-draft
+                                                     (into {} (map-indexed (fn [i dashboard-id]
+                                                                             [dashboard-id {:name "Renamed" :collection_id (if (even? i) collection-1 collection-2)}]))
+                                                           (take n dashboards)))
+                                                    stored/messages)]
+                              (events.tu/statement-count! #(models.pulse/update-pulses-for-dashboards! sync))))]
               (counted 2)
               (is (= (counted 2) (counted 6))))))))))
 
@@ -915,12 +915,9 @@
       (mdb/with-worktree-scope worktree-id
         (is (thrown-with-msg? clojure.lang.ExceptionInfo
                               #"Subscriptions and alerts can only be created in the default worktree"
-                              (u.rec/with-unproven-write [:model/Pulse :model/PulseCard :model/PulseChannel
-                                                          :model/PulseChannelRecipient]
-                                "test of create-pulses!, beneath the sealed types: the default-worktree rule of its insert hook"
-                                (models.pulse/create-pulses! [{:name          "Worktree pulse"
-                                                               :creator_id    (mt/user->id :rasta)
-                                                               :skip_if_empty false
-                                                               :cards         []
-                                                               :channels      []}]))))
+                              (pulse.tu/create-pulses! [{:name          "Worktree pulse"
+                                                         :creator_id    (mt/user->id :rasta)
+                                                         :skip_if_empty false
+                                                         :cards         []
+                                                         :channels      []}])))
         (is (not (t2/exists? :model/Pulse :name "Worktree pulse")))))))

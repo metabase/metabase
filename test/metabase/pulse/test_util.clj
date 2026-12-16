@@ -4,14 +4,15 @@
    [medley.core :as m]
    [metabase.channel.core :as channel]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.db.write :as pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.stored :as stored]
+   [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
+   [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec])
   (:import
-   (metabase.pulse.stored StoredPulse)))
+   (metabase.pulse.write SubscriptionWrite)))
 
 (set! *warn-on-reflection* true)
 
@@ -147,62 +148,56 @@
      :type "string/contains",
      :sectionId "string"}]})
 
-(defn- stored-pulse!
-  "The sealed stored subscription of `pulse`, a subscription in the API's shape. Throws when a check fails."
-  [pulse]
-  (u.rec/seal! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %))) stored/messages))
+(defmacro without-proof
+  "Run `body` with the pulse models open to writes that no sealed value proves, and with no schema enforced on an
+  argument: for a fixture, whose write has no actor and so does not seal, and for a test of a write function beneath
+  the sealed types."
+  [& body]
+  `(mu/disable-enforcement
+     (u.rec/with-unproven-write [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]
+       "a test fixture, or a test of a write function beneath the sealed types"
+       ~@body)))
 
-(rec/defproven SubscriptionWithoutActor [stored existing]
-  rec/checks
-  (stored [] (instance? StoredPulse stored))
-  (existing [] (or (nil? existing) (map? existing))))
+(defn- write-without-actor!
+  "A draft of the [[SubscriptionWrite]] that stores `pulse`, a subscription in the API's shape, over `existing`, the
+  hydrated existing subscription (nil on create). The checks of the stored subscription run, and throw when one
+  fails; the draft has no actor, so it does not seal, and a write function takes it only inside [[without-proof]]."
+  [pulse existing]
+  (assoc (rec/draft SubscriptionWrite)
+         ::pulse.write/stored   (u.rec/seal! (stored/stored-pulse-draft (update pulse :cards #(mapv models.pulse/card->ref %)))
+                                             stored/messages)
+         ::pulse.write/existing existing))
 
-(rec/defproven SubscriptionsWithoutActor [stored]
-  rec/checks
-  (stored [] (every? #(instance? StoredPulse %) stored)))
-
-(extend-protocol u.rec/Write
-  SubscriptionWithoutActor
-  (-write! [{::keys [stored existing]}]
-    (#'pulse.db.write/write-stored! stored existing))
-
-  SubscriptionsWithoutActor
-  (-write! [{::keys [stored]}]
-    (models.pulse/create-pulses! (mapv #(#'pulse.db.write/subscription-row % @#'pulse.db.write/create-columns) stored))))
-
-(doseq [model [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]]
-  (u.rec/proven-model! model SubscriptionWithoutActor SubscriptionsWithoutActor))
-
-(defn- without-actor!
-  "The sealed [[SubscriptionWithoutActor]] of `stored`, a sealed [[StoredPulse]], over `existing`, the hydrated
-  existing subscription (nil on create), for a test fixture: the checks of the stored subscription run, and no check of
-  an actor's rights."
-  [stored existing]
-  (u.rec/seal! (assoc (rec/draft SubscriptionWithoutActor) ::stored stored ::existing existing) stored/messages))
-
-(defn create-pulse!
-  "Create the subscription `pulse`, in the API's shape, through a write with no actor, and return it. The checks of
-  the stored value run; the checks of a user's write do not."
+(defn new-subscription!
+  "The write, with no actor, of the new subscription `pulse`, in the API's shape, as [[write-without-actor!]] makes it."
   [{:keys [creator_id] :as pulse}]
-  (let [pulse (assoc pulse :creator_id (or creator_id (rasta-id)))]
-    (models.pulse/retrieve-pulse (u.rec/write! (without-actor! (stored-pulse! pulse) nil)))))
+  (write-without-actor! (assoc pulse :creator_id (or creator_id (rasta-id))) nil))
+
+(defn subscription-update!
+  "The write, with no actor, of `updates`, a map with the `:id` of a subscription and the columns to change, as
+  [[write-without-actor!]] makes it. `:cards` and `:channels` replace the existing ones when present."
+  [{:keys [id cards channels] :as updates}]
+  (let [existing (models.pulse/retrieve-pulse id)]
+    (write-without-actor! (-> (merge (into {} existing) (dissoc updates :cards :channels))
+                             (assoc :cards (or cards (:cards existing))
+                                    :channels (or channels (:channels existing))))
+                         existing)))
 
 (defn create-pulses!
   "Create the subscriptions `pulses`, each in the API's shape, in one write with no actor, and return them in order. The
   checks of each stored value run; the checks of a user's write do not."
   [pulses]
-  (u.rec/write! (u.rec/seal! (assoc (rec/draft SubscriptionsWithoutActor)
-                                    ::stored (mapv #(stored-pulse! (update % :creator_id (fn [id] (or id (rasta-id))))) pulses))
-                             stored/messages)))
+  (let [writes (mapv new-subscription! pulses)]
+    (without-proof (models.pulse/create-pulses! writes))))
+
+(defn create-pulse!
+  "Create the subscription `pulse` as [[create-pulses!]] does, and return it."
+  [pulse]
+  (models.pulse/retrieve-pulse (:id (first (create-pulses! [pulse])))))
 
 (defn update-pulse!
-  "Write `updates`, a map with the `:id` of a subscription and the columns to change, through a write with no actor,
-  and return the updated subscription. `:cards` and `:channels` replace the existing ones when present."
-  [{:keys [id cards channels] :as updates}]
-  (let [existing (models.pulse/retrieve-pulse id)]
-    (u.rec/write! (without-actor!
-                   (stored-pulse! (-> (merge (into {} existing) (dissoc updates :cards :channels))
-                                      (assoc :cards (or cards (:cards existing))
-                                             :channels (or channels (:channels existing)))))
-                   existing))
+  "Write `updates` as [[subscription-update!]] reads them, with no actor, and return the updated subscription."
+  [{:keys [id] :as updates}]
+  (let [write (subscription-update! updates)]
+    (without-proof (models.pulse/update-pulse! write))
     (models.pulse/retrieve-pulse id)))

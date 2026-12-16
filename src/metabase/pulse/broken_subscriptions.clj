@@ -11,7 +11,6 @@
    [metabase.pulse.models.pulse :as pulse]
    [metabase.pulse.write :as pulse.write]
    [metabase.util.log :as log]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -198,7 +197,7 @@
                                                    %)
                            broken)]
     (when (seq broken)
-      (u.rec/write! (pulse.write/status-changes (mapv #(hash-map :id (:pulse-id %) :archived true) broken) nil))
+      (pulse/update-pulses! (pulse.write/status-changes (mapv #(hash-map :id (:pulse-id %) :archived true) broken) nil))
       ;; One background thread sends them in order, so a slow render or SMTP retry doesn't hold the committing
       ;; thread or its connection.
       (app-db/do-after-commit

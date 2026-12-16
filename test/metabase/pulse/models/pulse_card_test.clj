@@ -10,29 +10,19 @@
    [metabase.test :as mt]
    [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
-(rec/defproven PulseCardInserts [append? rows]
-  rec/checks
-  (rows [] (every? map? rows)))
-
-(extend-protocol u.rec/Write
-  PulseCardInserts
-  (-write! [{::keys [append? rows]}]
-    (if append?
-      (pulse-card/append-pulse-cards! rows)
-      (pulse-card/create-pulse-cards! rows))))
-
-(u.rec/proven-model! :model/PulseCard PulseCardInserts)
-
 (defn- insert-pulse-cards!
-  "Insert the PulseCard `rows` with the write function of PulseCards, through a write with no actor: appended, each
-  after the last of its Pulse when it has no position, when `append?`."
+  "Insert the PulseCard `rows` with the write function of PulseCards: appended, each after the last of its Pulse when
+  it has no position, when `append?`."
   [append? rows]
-  (u.rec/write! (u.rec/seal! (assoc (rec/draft PulseCardInserts) ::append? append? ::rows (vec rows)) {})))
+  (u.rec/with-unproven-write [:model/PulseCard]
+    "test of the write functions of PulseCards, beneath the sealed types"
+    (if append?
+      (pulse-card/append-pulse-cards! (vec rows))
+      (pulse-card/create-pulse-cards! (vec rows)))))
 
 (deftest append-pulse-cards-position-test
   (testing "No existing cards"

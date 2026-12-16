@@ -130,7 +130,7 @@
             (testing "Pulse starts as unarchived"
               (is (false? (:archived bad-pulse))))
             (testing "Pulse is now archived"
-              (u.rec/write! (pulse.write/status-changes [{:id bad-pulse-id :archived true}] nil))
+              (models.pulse/update-pulses! (pulse.write/status-changes [{:id bad-pulse-id :archived true}] nil))
               (is (true? (:archived (models.pulse/retrieve-pulse bad-pulse-id)))))))))))
 
 (defn- removal-email-body

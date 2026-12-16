@@ -400,3 +400,12 @@
   [updates opts]
   (u.rec/seal! (assoc (rec/draft PulseStatusChanges) ::updates (vec updates) ::opts opts)
                (u.rec/shape-messages [PulseStatusChanges])))
+
+(defn check-existing!
+  "Throws a 500 unless `write`, a [[SubscriptionWrite]], has an existing subscription iff `existing?`."
+  [write existing?]
+  (when-not (= existing? (some? (existing write)))
+    (throw (ex-info (if existing?
+                      "Expected a write of an existing subscription, not of a new one"
+                      "Expected a write of a new subscription, not of an existing one")
+                    {:status-code 500}))))

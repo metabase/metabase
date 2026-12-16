@@ -12,6 +12,7 @@
    [metabase.models.interface :as mi]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.write :as pulse.write]
@@ -161,7 +162,7 @@
   (do-with-dashboard-subscription!
    (fn [{:keys [dash-id pulse-id]}]
      (testing "a subscription the user deleted before the Dashboard was trashed stays deleted after restore"
-       (u.rec/write! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+       (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
        (t2/update! :model/Dashboard :id dash-id {:archived true})
        (t2/update! :model/Dashboard :id dash-id {:archived false})
        (is (=? {:archived true} (t2/select-one :model/Pulse :id pulse-id)))
@@ -189,7 +190,7 @@
   (do-with-dashboard-subscription!
    (fn [{:keys [coll-id pulse-id pc-id]}]
      (testing "a subscription the user deleted before its Collection was trashed stays deleted after restore"
-       (u.rec/write! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+       (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
        (mt/with-current-user (mt/user->id :crowberto)
          (collection/update-collections! [{:id coll-id :archived true}] nil)
          (collection/update-collections! [{:id coll-id :archived false}] nil))

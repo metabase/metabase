@@ -9,7 +9,6 @@
    [metabase.pulse.task.send-pulses :as task.send-pulses]
    [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.pulse.test-util :as pulse.tu]
-   [metabase.pulse.write :as pulse.write]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util.cron :as u.cron]
@@ -461,32 +460,41 @@
             pulses!  (fn [n] (pulse.tu/create-pulses! (for [i (range n)]
                                                         {:name (mt/random-name) :cards [] :channels [(row i)]})))]
         (testing "creating PulseChannels, one for each Pulse"
-          (let [counted (fn [n] (events.tu/statement-count! #(pulses! n)))]
+          (let [counted (fn [n]
+                          (let [ids  (mapv :id (pulse.tu/create-pulses! (for [_ (range n)]
+                                                                           {:name (mt/random-name) :cards [] :channels []})))
+                                rows (vec (map-indexed (fn [i id] (assoc (row i) :pulse_id id)) ids))]
+                            (events.tu/statement-count!
+                             #(pulse.tu/without-proof (pulse-channel/create-pulse-channels! rows)))))]
             (counted 2)
             (is (= (counted 2) (counted 6)))))
-        (testing "updating the PulseChannels of a Pulse, some of them with other recipients and some left as they are"
+        (testing "updating PulseChannels, some of them with other recipients and some left as they are"
           (let [counted (fn [n]
                           (let [pulse   (pulse.tu/create-pulse! {:name     (mt/random-name)
                                                                  :cards    []
                                                                  :channels (mapv (fn [_] (row 0)) (range n))})
-                                updates (vec (map-indexed (fn [i channel]
-                                                            (assoc channel
-                                                                   :schedule_hour (if (even? i) 18 7)
-                                                                   :recipients    (if (even? i)
-                                                                                    [{:id (mt/user->id :rasta)} {:email "foo@bar.com"}]
-                                                                                    [{:id (mt/user->id :lucky)}])))
+                                updates (vec (map-indexed (fn [i {:keys [id channel_type]}]
+                                                            {:id            id
+                                                             :channel_type  channel_type
+                                                             :schedule_type :daily
+                                                             :schedule_hour (if (even? i) 18 7)
+                                                             :enabled       true
+                                                             :details       {}
+                                                             :recipients    (if (even? i)
+                                                                              [{:id (mt/user->id :rasta)} {:email "foo@bar.com"}]
+                                                                              [{:id (mt/user->id :lucky)}])})
                                                           (:channels pulse)))]
-                            (events.tu/statement-count! #(pulse.tu/update-pulse! {:id (:id pulse) :channels updates}))))]
+                            (events.tu/statement-count!
+                             #(pulse.tu/without-proof (pulse-channel/update-pulse-channels! updates)))))]
             (counted 2)
             (is (= (counted 2) (counted 6)))))
         (testing "enabling and disabling the PulseChannels of Pulses, some of them already in that state"
-          (let [archive! (fn [ids archived?]
-                           (u.rec/write! (pulse.write/status-changes (mapv #(hash-map :id % :archived archived?) ids) nil)))
+          (let [enable!  (fn [ids enabled?]
+                           (pulse.tu/without-proof (pulse-channel/set-pulse-channels-enabled! ids enabled?)))
                 counted  (fn [n enabled?]
                            (let [ids (mapv :id (pulses! n))]
-                             (when enabled? (archive! ids true))
-                             (archive! (vec (take-nth 2 ids)) enabled?)
-                             (events.tu/statement-count! #(archive! ids (not enabled?)))))]
+                             (enable! (vec (take-nth 2 ids)) (not enabled?))
+                             (events.tu/statement-count! #(enable! ids enabled?))))]
             (counted 2 true)
             (is (= (counted 2 true) (counted 6 true)))
             (is (= (counted 2 false) (counted 6 false)))))

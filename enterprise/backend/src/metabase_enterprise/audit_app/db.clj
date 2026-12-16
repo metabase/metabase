@@ -156,9 +156,9 @@
 (mu/defn archive-pulses-of-creator!
   "Archive the unarchived Pulses created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  (u.rec/write! (pulse.write/status-changes
-                 (mapv #(hash-map :id % :archived true) (t2/select-pks-vec :model/Pulse :creator_id user-id :archived false))
-                 nil)))
+  (pulse/update-pulses! (pulse.write/status-changes
+                         (mapv #(hash-map :id % :archived true) (t2/select-pks-vec :model/Pulse :creator_id user-id :archived false))
+                         nil)))
 
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."

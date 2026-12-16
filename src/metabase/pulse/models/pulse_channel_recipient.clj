@@ -2,6 +2,7 @@
   (:require
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.change-log.core :as change-log]
+   [metabase.util.recognitum.toucan :as u.rec.toucan]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -11,6 +12,7 @@
 
 (derive :model/PulseChannelRecipient :metabase/model)
 (derive :model/PulseChannelRecipient :hook/worktree-id)
+(u.rec.toucan/proven-model! :model/PulseChannelRecipient)
 
 ;;; ------------------------------------------------------- Specs --------------------------------------------------------
 

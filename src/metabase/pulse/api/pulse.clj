@@ -112,27 +112,18 @@
   (check-card-refs! (:cards pulse))
   (pulse.write/write-draft actor (update pulse :cards #(mapv models.pulse/card->ref %)) nil (:channels pulse)))
 
-(defn- check-write!
-  "Throws a 500 unless `write` is a sealed [[SubscriptionWrite]] that has an existing subscription iff `existing?`."
-  [write existing?]
-  (u.rec/check-instance! SubscriptionWrite write)
-  (when-not (= existing? (some? (pulse.write/existing write)))
-    (throw (ex-info (if existing?
-                      "Expected a write of an existing subscription, not of a new one"
-                      "Expected a write of a new subscription, not of an existing one")
-                    {:status-code 500}))))
-
 (defn create-pulse!
   "Create the subscription of `write`, a sealed [[SubscriptionWrite]] with no existing subscription, and return the new
   subscription. Throws a 500 for any other `write`."
   [write]
-  (check-write! write false)
+  (u.rec/check-instance! SubscriptionWrite write)
+  (pulse.write/check-existing! write false)
   (let [stored (pulse.write/stored write)]
     (t2/with-transaction [_conn]
       ;; Adding a new pulse at `collection_position` could cause other pulses in this collection to change position,
       ;; check that and fix it if needed
       (collection/maybe-reconcile-collection-position! (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
-      (models.pulse/retrieve-pulse (u.rec/write! write)))))
+      (models.pulse/retrieve-pulse (:id (first (models.pulse/create-pulses! [write])))))))
 
 (def ^:private PulseChannelRecipient
   [:map {:closed true}
@@ -271,7 +262,8 @@
   "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, and return the updated
   subscription. Throws a 500 for any other `write`."
   [write]
-  (check-write! write true)
+  (u.rec/check-instance! SubscriptionWrite write)
+  (pulse.write/check-existing! write true)
   (let [existing (pulse.write/existing write)
         stored   (pulse.write/stored write)
         id       (:id existing)]
@@ -280,7 +272,7 @@
       ;; depending on what changed.
       (collection/maybe-reconcile-collection-position! (select-keys existing [:collection_id :collection_position])
                                                 (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
-      (u.rec/write! write))
+      (models.pulse/update-pulse! write))
     (models.pulse/retrieve-pulse id)))
 
 (defn send-test-pulse!

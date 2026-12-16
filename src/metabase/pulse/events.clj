@@ -6,6 +6,7 @@
    [metabase.api.common :as api]
    [metabase.events.core :as events]
    [metabase.pulse.db :as pulse.db]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.stored :as stored]
    [metabase.util.events :as u.events]
    [metabase.util.log :as log]
@@ -50,7 +51,7 @@
   [changes]
   (when (seq changes)
     (try
-      (u.rec/write! (u.rec/seal! (stored/dashboard-sync-draft changes) stored/messages))
+      (models.pulse/update-pulses-for-dashboards! (u.rec/seal! (stored/dashboard-sync-draft changes) stored/messages))
       (catch clojure.lang.ExceptionInfo e
         (if (failed-check? e)
           (log/warnf "Not copying the name and collection of dashboards %s to their subscriptions: %s"
@@ -62,7 +63,7 @@
   [cards]
   (when (seq cards)
     (try
-      (u.rec/write! (u.rec/seal! (stored/synced-cards-draft cards) stored/messages))
+      (models.pulse/append-pulse-cards! (u.rec/seal! (stored/synced-cards-draft cards) stored/messages))
       (catch clojure.lang.ExceptionInfo e
         (if (failed-check? e)
           (log/warnf "Not adding cards to subscriptions %s: %s" (vec (distinct (map :pulse_id cards))) (ex-message e))

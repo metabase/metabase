@@ -16,13 +16,13 @@
    ;; `send-test-pulse!` is not exported by `metabase.pulse.api`
    ^{:clj-kondo/ignore [:deprecated-namespace]}
    [metabase.pulse.api.pulse :as api.pulse]
-   [metabase.pulse.db.write]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.stored :as stored]
    [metabase.pulse.test-util :as pulse.test-util]
    [metabase.pulse.write :as pulse.write]
    [metabase.test :as mt]
+   [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
@@ -414,16 +414,75 @@
        (catch clojure.lang.ExceptionInfo e
          [(:status-code (ex-data e)) (ex-message e)])))
 
-(deftest writes-take-sealed-write-values-test
-  (testing "A write refuses a plain map, and a stored subscription alone"
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"write! takes a sealed value, not an unsealed"
-                          (u.rec/write! {})))
-    (is (thrown-with-msg? IllegalArgumentException #"No implementation of method: :-write!"
-                          (u.rec/write! (u.rec/seal! (stored/stored-pulse-draft {:creator_id 1 :name "A" :cards [] :channels []})
-                                                     stored/messages))))
-    (testing "control: a sealed value is written"
-      (with-dashboard [dash-id card-id _]
-        (is (pos-int? (:id (pulse.test-util/create-pulse! (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :rasta)}])]))))))))
+(defn- own-refusal
+  "[[refusal]] of `thunk` with no schema enforced on an argument, as in production: what the function itself refuses."
+  [thunk]
+  (mu/disable-enforcement (refusal thunk)))
+
+(deftest write-functions-take-sealed-values-test
+  (testing "The write functions refuse with a 500 a plain map, a draft, and a sealed value of another type"
+    (with-dashboard [dash-id card-id pulse-id]
+      (mt/with-current-user (mt/user->id :rasta)
+        (let [actor         (models.notification/current-viewer)
+              body          (assoc (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :rasta)}])])
+                                   :creator_id (mt/user->id :rasta))
+              create-draft  (pulse.api/create-draft body actor)
+              create        (pulse.write/seal! create-draft)
+              update        (pulse.write/seal! (pulse.api/update-draft pulse-id {:name "renamed"} actor))
+              stored-pulse  (pulse.write/stored create)
+              status        (pulse.write/status-changes [{:id pulse-id :archived true}] nil)
+              channel-id    (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
+              email-change  (pulse.write/email-change channel-id [] ["a@example.com"])
+              dashboard     (u.rec/seal! (stored/dashboard-sync-draft {dash-id {:name "Moved" :collection_id nil}})
+                                         stored/messages)
+              synced        (u.rec/seal! (stored/synced-cards-draft
+                                          [{:card_id           card-id
+                                            :pulse_id          pulse-id
+                                            :dashboard_card_id (t2/select-one-pk :model/DashboardCard :dashboard_id dash-id)
+                                            :position          9}])
+                                         stored/messages)
+              a-subscription "Expected a sealed metabase.pulse.write.SubscriptionWrite, not "
+              rows          #(mapv (fn [model] (t2/count model)) [:model/Pulse :model/PulseCard :model/PulseChannel])
+              before        (rows)]
+          (doseq [[function type-name other] [[#(models.pulse/create-pulses! [%]) "metabase.pulse.write.SubscriptionWrite" status]
+                                              [models.pulse/update-pulse! "metabase.pulse.write.SubscriptionWrite" status]
+                                              [models.pulse/update-pulses! "metabase.pulse.write.PulseStatusChanges" update]
+                                              [models.pulse/update-pulse-channel-details! "metabase.pulse.write.ChannelEmailChange" status]
+                                              [models.pulse/update-pulses-for-dashboards! "metabase.pulse.stored.DashboardSync" synced]
+                                              [models.pulse/append-pulse-cards! "metabase.pulse.stored.SyncedCards" dashboard]]]
+            (testing type-name
+              (is (= [500 (str "Expected a sealed " type-name ", not a clojure.lang.PersistentArrayMap")]
+                     (own-refusal #(function {}))))
+              (is (= [500 (str "Expected a sealed " type-name ", not a draft: seal it with rec/seal")]
+                     (own-refusal #(function create-draft))))
+              (is (= [500 (str "Expected a sealed " type-name ", not a " (.getName (class other)))]
+                     (own-refusal #(function other))))))
+          (testing "a stored subscription alone is not a write"
+            (is (= [500 (str a-subscription "a metabase.pulse.stored.StoredPulse")]
+                   (own-refusal #(models.pulse/create-pulses! [stored-pulse])))))
+          (testing "one value of a list that is not sealed refuses the list"
+            (is (= [500 (str a-subscription "a clojure.lang.PersistentArrayMap")]
+                   (own-refusal #(models.pulse/create-pulses! [create {}])))))
+          (testing "a write of an existing subscription does not create, and a write of a new one does not update"
+            (is (= [500 "Expected a write of a new subscription, not of an existing one"]
+                   (own-refusal #(models.pulse/create-pulses! [update]))))
+            (is (= [500 "Expected a write of an existing subscription, not of a new one"]
+                   (own-refusal #(models.pulse/update-pulse! create)))))
+          (is (= before (rows)))
+          (testing "control: each function writes the sealed value of its type"
+            (is (=? [{:id pos-int?}] (models.pulse/create-pulses! [create])))
+            (is (nil? (models.pulse/update-pulse! update)))
+            (is (= "renamed" (t2/select-one-fn :name :model/Pulse :id pulse-id)))
+            (is (nil? (models.pulse/update-pulses-for-dashboards! dashboard)))
+            (is (= "Moved" (t2/select-one-fn :name :model/Pulse :id pulse-id)))
+            (is (nil? (models.pulse/append-pulse-cards! synced)))
+            (is (t2/exists? :model/PulseCard :pulse_id pulse-id :position 9))
+            (is (nil? (models.pulse/update-pulse-channel-details! email-change)))
+            (is (= ["a@example.com"] (:emails (t2/select-one-fn :details :model/PulseChannel :id channel-id))))
+            (is (nil? (models.pulse/update-pulses! status)))
+            (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id)))))))))
+
+(deftest api-functions-take-sealed-write-values-test
   (testing "The API functions refuse with a 500 a value that is not a sealed write of the kind they take"
     (with-dashboard [dash-id card-id _]
       (mt/with-current-user (mt/user->id :rasta)
@@ -434,6 +493,8 @@
               stored  #(t2/count :model/Pulse :name (:name body))]
           (is (= [500 "Expected a metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
                  (refusal #(pulse.api/create-pulse! {}))))
+          (is (= [500 "Expected a metabase.pulse.write.SubscriptionWrite, not a clojure.lang.PersistentArrayMap"]
+                 (refusal #(pulse.api/update-pulse! {}))))
           (is (= [500 "Expected a write of an existing subscription, not of a new one"]
                  (refusal #(pulse.api/update-pulse! create))))
           (is (= [500 "Expected a metabase.pulse.write.TestSend, not a metabase.pulse.write.SubscriptionWrite"]
@@ -473,14 +534,15 @@
                 columns #(select-keys (t2/select-one :model/Pulse :id pulse-id) [:name :collection_id :archived :skip_if_empty])]
             (testing "the dashboard sync renames the subscription and moves it with its dashboard"
               (let [update (draft true)]
-                (u.rec/write! (u.rec/seal! (stored/dashboard-sync-draft {dash-id {:name "Moved" :collection_id collection-id}})
-                                           stored/messages))
+                (models.pulse/update-pulses-for-dashboards!
+                 (u.rec/seal! (stored/dashboard-sync-draft {dash-id {:name "Moved" :collection_id collection-id}})
+                              stored/messages))
                 (is (= {:name "Moved" :collection_id collection-id :archived false :skip_if_empty false} (columns)))
                 (pulse.api/update-pulse! (pulse.write/seal! update))
                 (is (= {:name "Moved" :collection_id collection-id :archived false :skip_if_empty true} (columns)))))
             (testing "a status write archives the subscription"
               (let [update (draft false)]
-                (u.rec/write! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+                (models.pulse/update-pulses! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
                 (is (= {:name "Moved" :collection_id collection-id :archived true :skip_if_empty true} (columns)))
                 (pulse.api/update-pulse! (pulse.write/seal! update))
                 (is (= {:name "Moved" :collection_id collection-id :archived true :skip_if_empty false} (columns)))))))))))
