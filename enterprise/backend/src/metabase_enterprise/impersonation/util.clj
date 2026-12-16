@@ -1,6 +1,5 @@
 (ns metabase-enterprise.impersonation.util
   (:require
-   [metabase-enterprise.impersonation.db :as impersonation.db]
    [metabase-enterprise.impersonation.driver :as impersonation.driver]
    [metabase.api.common :refer [*current-user-id* *is-superuser?*]]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -12,10 +11,7 @@
   policies even while the `:advanced-permissions` feature is unavailable, and fail closed."
   :feature :none
   [user-id]
-  (let [group-ids (impersonation.db/group-ids-for-user user-id)]
-    {:group-ids      group-ids
-     :impersonations (when (seq group-ids)
-                       (impersonation.db/impersonations-for-groups group-ids))}))
+  (impersonation.driver/group-ids-and-impersonations user-id))
 
 (defenterprise impersonation-enforced-for-db?
   "Returns a boolean if the current user has a connection impersonation policy which should be enforced for the provided

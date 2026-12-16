@@ -31,12 +31,6 @@
   [group-ids :- [:set ms/PositiveInt]]
   (app-db/select-batched #(t2/select :model/ConnectionImpersonation :group_id [:in %]) group-ids))
 
-(mu/defn impersonations-for-groups-and-database
-  "The ConnectionImpersonations of the groups with `group-ids` on the Database with `database-id`."
-  [group-ids   :- [:set ms/PositiveInt]
-   database-id :- ::lib.schema.id/database]
-  (app-db/select-batched #(t2/select :model/ConnectionImpersonation :group_id [:in %] :db_id database-id) group-ids))
-
 (mu/defn impersonations-matching
   "The ConnectionImpersonations narrowed by the optional `database-id`, `group-id`, and `group-ids`, excluding the
   Database with `excluded-database-id` when given."
