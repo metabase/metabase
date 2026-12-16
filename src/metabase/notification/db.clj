@@ -108,7 +108,7 @@
    [:last_check_status           {:optional true} [:maybe [:enum :failing :successful]]]
    [:query                       {:optional true} [:maybe :string]]
    [:sort_column                 {:optional true} [:maybe [:enum :id :last_send :last_check :card_name :dashboard_name :creator_name
-                                                                  :updated_at]]]
+                                                           :updated_at]]]
    [:sort_direction              {:optional true} [:maybe [:enum :asc :desc]]]])
 
 ;;; --------------------------------------------- Notification ---------------------------------------------
