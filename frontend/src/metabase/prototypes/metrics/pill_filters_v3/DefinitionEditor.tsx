@@ -174,6 +174,7 @@ export function DefinitionEditor({
   const popoverStyle = popoverStyleOf(measureCreateStyle);
   /** V8: New measure and New segment open the side panel, not drafts in the bar. */
   const isDraftCreate = isV7 && measureCreateStyle !== "sidebar";
+  const isSidebarCreate = isV7 && measureCreateStyle === "sidebar";
   /** Bar below: New measure is a formula, typed in a bar under this one. */
   const isFormula = isV7 && measureCreateStyle === "formula";
   /** V7 custom expression: `=` at the draft's function opens the formula bar below. */
@@ -463,6 +464,7 @@ export function DefinitionEditor({
       return (
         <button
           className={cx(S.connector, S.connectorRemovable, {
+            [S.connectorOcean]: isSidebarCreate,
             [S.selected]: isSelected,
             [S.error]: isError,
           })}
@@ -500,6 +502,7 @@ export function DefinitionEditor({
       return (
         <button
           className={cx(S.connector, {
+            [S.connectorOcean]: isSidebarCreate,
             [S.selected]: isSelected,
             [S.error]: isError,
           })}
@@ -770,17 +773,19 @@ export function DefinitionEditor({
             </button>
           ),
         )}
-        <Icon
-          name="close"
-          size={12}
-          className={S.removeIcon}
-          aria-label="Remove"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={(event) => {
-            event.stopPropagation();
-            removeToken(token.key);
-          }}
-        />
+        {!isSidebarCreate ? (
+          <Icon
+            name="close"
+            size={12}
+            className={S.removeIcon}
+            aria-label="Remove"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              removeToken(token.key);
+            }}
+          />
+        ) : null}
       </span>
     );
   };
