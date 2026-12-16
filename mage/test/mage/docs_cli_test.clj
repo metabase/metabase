@@ -81,35 +81,33 @@
             :files {"docs/cli/start.md" "old"}}
            (copy! {"docs/cli/start.md" "old"} nil)))))
 
-(def ^:private landing-page
-  "# Reference
+(defn- page
+  "A page of the reference with the front matter `title`, as YAML."
+  [title]
+  (str "---\n# Generated\ntitle: " title "\nsummary: \"A page.\"\n---\n\n# Heading\n"))
 
-A [link](elsewhere.md) outside the tables.
+(def ^:private pages
+  "A reference whose landing page lists its pages in an order of its own, and links to a command before its table."
+  {"start.md"         "# Reference
 
-## Guides
+| Guide                          | Description               |
+| ------------------------------ | ------------------------- |
+| [Output](guides/output.md)     | See [mb card](card.md).   |
+| [Check \\[it\\]](guides/check.md) | Checks.                   |
 
-| Guide                    | Description       |
-| ------------------------ | ----------------- |
-| [Read \"it\"](guides/output.md) | See [mb db](db.md). |
-| [Check a table\\'s `id`](guides/check.md) | Checks. |
-
-## Commands
-
-| Command          | Description |
-| ---------------- | ----------- |
-| [mb db](db.md)   | Databases.  |
-| [mb card](card.md) | Cards.    |
-
-## Shared flags
+| Command            | Description |
+| ------------------ | ----------- |
+| [mb db](db.md)     | Databases.  |
+|[mb card](card.md)  | Cards.      |
 
 | Flag                  | Description |
 | --------------------- | ----------- |
 | [--json](flags.md)    | JSON.       |
-")
-
-(def ^:private landing-urls
-  "The urls of the pages that [[landing-page]] lists."
-  #{"cli/guides/output" "cli/guides/check" "cli/db" "cli/card"})
+"
+   "guides/output.md" (page "\"Read \\\"it\\\"\"")
+   "guides/check.md"  (page "Check a table's id")
+   "db.md"            (page "\"mb db\"")
+   "card.md"          (page "\"mb card\"")})
 
 (defn- nav-with
   "A nav with hand-written entries around a generated block holding `lines`."
@@ -141,66 +139,63 @@ A [link](elsewhere.md) outside the tables.
 
 (deftest update-nav-test
   (let [update-nav #'docs-cli/update-nav]
-    (testing "the generated block lists the guides and the commands, in the page's order, and the rest stays"
-      (is (= generated-nav (update-nav (nav-with "      - name: \"mb removed\"") landing-page landing-urls))))
+    (testing "the generated block lists the pages by title, in the landing page's order, and the rest stays"
+      (is (= generated-nav (update-nav (nav-with "      - name: \"mb removed\"") pages))))
     (testing "an empty block fills in"
-      (is (= generated-nav (update-nav (nav-with) landing-page landing-urls))))
+      (is (= generated-nav (update-nav (nav-with) pages))))
     (testing "a second run changes nothing"
-      (is (= generated-nav (update-nav generated-nav landing-page landing-urls))))
-    (testing "a nav with no markers stays as it is, whatever the page lists"
-      (is (= "categories: []\n" (update-nav "categories: []\n" "no commands" #{}))))))
+      (is (= generated-nav (update-nav generated-nav pages))))
+    (testing "a nav with no markers stays as it is, whatever the pages are"
+      (is (= "categories: []\n" (update-nav "categories: []\n" {}))))))
+
+(deftest nav-groups-test
+  (let [urls (fn [pages]
+               (for [{:keys [name pages]} (#'docs-cli/nav-groups pages)]
+                 [name (map :url pages)]))]
+    (testing "pages that the landing page doesn't list go last in their group, by name"
+      (is (= [["Guides" ["cli/guides/output" "cli/guides/check" "cli/guides/a"]]
+              ["Commands" ["cli/db" "cli/card" "cli/a" "cli/b"]]]
+             (urls (assoc pages "b.md" (page "b") "a.md" (page "a") "guides/a.md" (page "a"))))))
+    (testing "a new folder gets its own group"
+      (is (= ["Recipes" ["cli/recipes/a"]]
+             (last (urls (assoc pages "recipes/a.md" (page "a")))))))))
 
 (defn- update-nav-error
-  "The message of the error that updating `nav` from the landing page `page` throws, if any."
-  [nav page]
-  (error-message #(#'docs-cli/update-nav nav page landing-urls)))
+  "The message of the error that listing `pages` in `nav` throws, if any."
+  [nav pages]
+  (error-message #(#'docs-cli/update-nav nav pages)))
 
 (deftest damaged-markers-test
   (let [[before block after] (str/split generated-nav #"(?m)^(?= *# (?:BEGIN|END) )")
         error                "docs/util/data/nav.yml needs one BEGIN and then one END marker for `mage docs-generate cli`"]
-    (are [description nav] (testing description (= error (update-nav-error nav landing-page)))
+    (are [description nav] (testing description (= error (update-nav-error nav pages)))
       "no END"       (str/replace generated-nav "# END generated" "# End of generated")
       "no BEGIN"     (str/replace generated-nav "# BEGIN generated" "# Generated")
       "out of order" (str before after block)
       "two blocks"   (str generated-nav generated-nav))))
 
-(deftest unlisted-pages-test
+(deftest unusable-pages-test
   (testing "a reference with no commands"
-    (is (= "docs/cli/start.md lists no commands"
-           (update-nav-error generated-nav "# Reference\n"))))
-  (testing "a renamed section"
-    (is (= (str "docs/cli/start.md doesn't match the package's pages."
-                " Not listed: cli/guides/check, cli/guides/output.")
-           (update-nav-error generated-nav (str/replace landing-page "## Guides" "## Guide pages")))))
-  (testing "a listed page that the package lacks"
-    (is (= "docs/cli/start.md doesn't match the package's pages. Not listed: cli/db. Not in the package: cli/dbs."
-           (update-nav-error generated-nav (str/replace landing-page "| [mb db](db.md)" "| [mb db](dbs.md)")))))
-  (testing "a row that links to something other than a page"
-    (is (= "docs/cli/start.md has a row with no page to list: | [mb card](card.md#usage) | Cards.    |"
-           (update-nav-error generated-nav (str/replace landing-page "(card.md)" "(card.md#usage)")))))
-  (testing "the spacing of a row doesn't matter"
-    (is (nil? (update-nav-error generated-nav (str/replace landing-page "| [mb card]" "|[mb card]"))))))
+    (is (= "docs/cli has no pages for commands"
+           (update-nav-error generated-nav (dissoc pages "db.md" "card.md")))))
+  (are [description text] (testing description
+                            (= "docs/cli/db.md has no title in its front matter"
+                               (update-nav-error generated-nav (assoc pages "db.md" text))))
+    "no front matter" "# mb db\n"
+    "no title"        "---\nsummary: Databases.\n---\n"
+    "a blank title"   (page "")))
 
 (deftest copy-updates-the-nav-test
-  (let [package {"start.md"         landing-page
-                 "guides/output.md" "page"
-                 "guides/check.md"  "page"
-                 "db.md"            "page"
-                 "card.md"          "page"}]
+  (let [existing {docs-cli/nav-file (nav-with), "docs/cli/start.md" "old"}]
     (testing "the nav lists the new pages"
       (is (= {:error nil
-              :files {docs-cli/nav-file           generated-nav
-                      "docs/cli/start.md"         landing-page
-                      "docs/cli/guides/output.md" "page"
-                      "docs/cli/guides/check.md"  "page"
-                      "docs/cli/db.md"            "page"
-                      "docs/cli/card.md"          "page"}}
-             (copy! {docs-cli/nav-file (nav-with), "docs/cli/start.md" "old"} package))))
-    (testing "a page that the reference doesn't list throws, and leaves the docs and the nav as they are"
-      (let [existing {docs-cli/nav-file (nav-with), "docs/cli/start.md" "old"}]
-        (is (= {:error "docs/cli/start.md doesn't match the package's pages. Not listed: cli/new."
-                :files existing}
-               (copy! existing (assoc package "new.md" "page"))))))))
+              :files (into {docs-cli/nav-file generated-nav}
+                           (update-keys pages #(str "docs/cli/" %)))}
+             (copy! existing pages))))
+    (testing "a page with no title throws, and leaves the docs and the nav as they are"
+      (is (= {:error "docs/cli/new.md has no title in its front matter"
+              :files existing}
+             (copy! existing (assoc pages "new.md" "new")))))))
 
 (deftest nav-has-markers-test
   (testing "this checkout's nav has the markers, so the suite keeps its list of commands up to date"
