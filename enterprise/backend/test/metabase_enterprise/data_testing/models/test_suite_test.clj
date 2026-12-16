@@ -212,7 +212,7 @@
   (mt/with-temp [:model/TestSuite {suite-id :id} {}]
     (let [initiated-by             (mt/user->id :crowberto)
           {run-id :id :as started} (data-testing.run-tracking/start-suite-run! suite-id initiated-by)
-          members                  [{:test_type :card :test_entity_id "abc" :position 0 :status :missing}]]
+          members                  [{:test_type :card :test_entity_id "missingmissingmissing" :position 0 :status :missing}]]
       (testing "a new run is started, with no members yet"
         (is (=? {:suite_id suite-id :initiated_by initiated-by :status :started :end_time nil :members nil}
                 started)))
@@ -383,7 +383,7 @@
   "Call `f` with two card tests, one on a card all users read and one on a card they do not, as a map with `:runnable`
   and `:hidden` entity ids, all users having native queries on the test Database, and lucky a data analyst."
   [f]
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted

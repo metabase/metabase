@@ -43,7 +43,7 @@
                                           [:include-archived {:default false} [:maybe ms/BooleanValue]]]]
   (api/check-data-studio-access)
   (-> (mi/readable (data-testing.db/card-tests {:card-id card-id :include-archived? include-archived}))
-      (t2/hydrate :last_run :can_run)))
+      (t2/hydrate :last_run :database_refusal :can_run)))
 
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/card-test.response
   "Get a card test with its newest run.
@@ -53,15 +53,15 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]]
   (-> (api/read-check :model/CardTest (eid-translation/->id-or-404 :model/CardTest id))
-      (t2/hydrate :last_run :can_run)))
+      (t2/hydrate :last_run :database_refusal :can_run)))
 
 (mr/def ::create-request
   "What a client sends to create a test."
-  (data-testing.schema/test-create :card_id ::lib.schema.id/card))
+  (data-testing.schema/test-create :card_id :now))
 
 (mr/def ::update-request
   "What a client sends to update a test. Omitted fields are left unchanged."
-  (data-testing.schema/test-update :card_id ::lib.schema.id/card))
+  (data-testing.schema/test-update :card_id :now))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/card-test
   "Create a card test. Its expectations read the result of the card's query without remapped columns and without the
@@ -86,7 +86,9 @@
 
   A test of a card with no query returns 403 for every user, admins included: native query access is checked on the
   database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for
-  every user, admins included: no one has native query access to the audit database."
+  every user, admins included: no one has native query access to the audit database.
+
+  Refused with a 400 when another test of the card has the same name as the new test."
   [_route-params
    _query-params
    {:keys [card_id] :as body} :- ::create-request]
@@ -101,7 +103,10 @@
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
   On a database that ignores case in column names, two names that differ only in case are one name.
 
-  `id` is a numeric id or an entity id."
+  `id` is a numeric id or an entity id.
+
+  Refused with a 400 when the update changes the test's name or its card, and another test of the
+  resulting card has the same name."
   [{id-or-entity-id :id} :- [:map {:closed true}
                              [:id ms/IdOrEntityId]]
    _query-params
@@ -109,7 +114,8 @@
   (let [id        (eid-translation/->id-or-404 :model/CardTest id-or-entity-id)
         card-test (api/read-check :model/CardTest id)]
     (api/update-check card-test body)
-    (refusing #(data-testing.models/check-edit :model/CardTest (merge card-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/CardTest (merge card-test body)
+                                               (data-testing.models/changed-keys card-test body)))
     (when (seq body)
       (data-testing.models.card-test/update-card-tests! [(assoc body :id id)]))
     (data-testing.db/card-test id)))
@@ -134,12 +140,12 @@
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
-  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
-  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
-  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
-  including the two 403s: the one for a user whose connection to the database is impersonated, and
-  `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test fixtures.
-  A missing test (404), missing read or run permission (403) or missing feature (402) carries none.
+  A 422 whose `:error-code` ends in `setup-failed`, `privilege-check-failed`, `query-failed` or
+  `duplicate-output-columns` means the run started and failed: it is recorded in the run history with the status
+  `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the
+  `:error-code` naming which refusal it was, including the two 403s: the one for a user whose connection to the database
+  is impersonated, and `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read
+  test fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.
 
   A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
   user, admins included: native query access is checked on the database of the card's query, and there is none. A run of

@@ -27,7 +27,7 @@
   "Counts of the synced content, by model and in total, empty when remote sync is off."
   :feature :remote-sync
   []
-  (if (remote-sync.settings/remote-sync-enabled)
+  (if (remote-sync.settings/git-sync-enabled)
     (let [counts      (into {}
                             (map (fn [model]
                                    [model (remote-sync.db/synced-count model)]))

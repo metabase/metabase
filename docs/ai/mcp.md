@@ -5,7 +5,7 @@ summary: Connect MCP-compatible AI clients to Metabase to search, explore, and q
 
 # MCP server
 
-![A metric viewed through an MCP client connected to Metabase](./images/metric-in-mcp.png)
+![A metric viewed through an MCP client connected to Metabase](https://cdn.metabase.com/docs/c9f5215d6cd158c5dd61cb2baaaf5da32d105a27091696826c1f147fa9eefe78/metric-in-mcp.png)
 
 Metabase includes an [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server that lets AI clients connect directly to your Metabase, all scoped to the connecting person's permissions.
 
@@ -91,7 +91,7 @@ The MCP server will return results as either text or an inline chart, depending 
 
 If you want the MCP server to return an inline chart, ask it to "show" or "visualize" the data:
 
-![Show me the stuff](./images/mcp-chart.png)
+![Show me the stuff](https://cdn.metabase.com/docs/5b12029451a842729cfa0171a7c19e2eb65092fd4af988689864952929dadc52/mcp-chart.png)
 
 Metabase picks a chart type based on the shape of the result. You can switch between bar, line, and table (when the data fits), and if the chart has a date axis, change the time range and granularity. You can also drill through the chart: zooming and sorting update the chart in place, and other drills either re-render in place or, in Claude, open the question in your Metabase. Every chart has an **Explore in Metabase** button that opens the question in Metabase.
 
@@ -125,7 +125,7 @@ These toggles only control inline charts; they don't gate whether a client can c
 
 Use the **Allowed origins for custom MCP clients** field for browser-based clients that render [inline charts](#using-the-mcp-server) but aren't in the list above (like a self-hosted client). It adds the origin to the same allowlist as the toggles.
 
-![An inline chart](./images/inline-bar-chart.png)
+![An inline chart](https://cdn.metabase.com/docs/1198c3b6e877855cfd977839e15e8907dcb3b84c04cd0c9a31370961d5ab6dda/inline-bar-chart.png)
 
 Add the client's origin, separating multiple origins with spaces:
 

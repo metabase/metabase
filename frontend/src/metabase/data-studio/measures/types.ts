@@ -6,6 +6,7 @@ export type MeasureTabUrls = {
   definition: string;
   revisions: string;
   dependencies: string;
+  tests?: string;
 };
 
 export type NewMeasurePageProps = {

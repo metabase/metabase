@@ -18,7 +18,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [get-in]])
   (:import
-   (java.sql Connection DatabaseMetaData ResultSet)))
+   (java.sql Connection DatabaseMetaData ResultSet SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -70,19 +70,40 @@
   "time to wait on the select probe query"
   15)
 
+(defn- with-probe-resource
+  "Close the resource without losing an exception from the probe body."
+  [^java.lang.AutoCloseable resource f]
+  (let [result (try
+                 (f resource)
+                 (catch Throwable e
+                   (try
+                     (.close resource)
+                     (catch Throwable close-error
+                       (let [primary (if (::probe-cleanup-failed (ex-data e)) (ex-cause e) e)]
+                         (when-not (identical? primary close-error)
+                           (.addSuppressed ^Throwable primary close-error)))))
+                   (throw e)))]
+    (try
+      (.close resource)
+      (catch SQLException e
+        (throw (ex-info (str "Failed to clean up the SELECT probe: " (ex-message e))
+                        {::probe-cleanup-failed true}
+                        e))))
+    result))
+
 (defn- execute-select-probe-query
   "Execute the simple SELECT query defined above. The main goal here is to check whether we're able to execute a SELECT
   query against the Table in question -- we don't care about the results themselves -- so the query and the logic
   around executing it should be as simple as possible. We need to highly optimize this logic because it's executed for
   every Table on every sync."
   [driver ^Connection conn [sql & params]]
-  {:pre [(string? sql)]}
-  (with-open [stmt (sql-jdbc.sync.common/prepare-statement driver conn sql params)]
-    ;; attempting to execute the SQL statement will throw an Exception if we don't have permissions; otherwise it will
-    ;; truthy whether or not it returns a ResultSet, but we can ignore that since we have enough info to proceed at
-    ;; this point.
-    (u.connection/set-query-timeout! stmt *select-probe-query-timeout-seconds*)
-    (.execute stmt)))
+  (with-probe-resource
+    (sql-jdbc.sync.common/prepare-statement driver conn sql params)
+    (fn [^java.sql.PreparedStatement stmt]
+      (u.connection/set-query-timeout! stmt *select-probe-query-timeout-seconds*)
+      ;; Drain the empty result so closing it does not cancel the query and abort the open Presto transaction.
+      (when (.execute stmt)
+        (with-probe-resource (.getResultSet stmt) (fn [^ResultSet rs] (.next rs)))))))
 
 (defn- pr-table [table-schema table-name]
   (str (when table-schema
@@ -94,25 +115,30 @@
   [driver conn]
   (sql-jdbc.execute/is-conn-open? (sql-jdbc.execute/try-ensure-open-conn! driver conn) :check-valid? true))
 
-(defn- probe-completes?
-  "Whether the probe query `sql-args` completes on the connection that replaced the closed `conn`."
-  [driver conn sql-args]
+(defn- probe-error-or-abort!
+  [e probe-abort-error]
+  (let [cleanup? (boolean (::probe-cleanup-failed (ex-data e)))]
+    (when-let [abort (when probe-abort-error (probe-abort-error e cleanup?))]
+      (throw abort))
+    (if cleanup? (ex-cause e) e)))
+
+(defn- recovery-probe-allows-table?
+  "Whether the probe completes or is canceled on the connection that replaced the closed `conn`."
+  [driver conn sql-args probe-abort-error]
   (try
     (execute-select-probe-query driver (sql-jdbc.execute/try-ensure-open-conn! driver conn) sql-args)
     true
-    (catch Throwable _
-      false)))
+    (catch Throwable e
+      (driver/query-canceled? driver (probe-error-or-abort! e probe-abort-error)))))
 
 (defmethod sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc
-  [driver ^Connection outer-conn table-schema table-name & {:keys [retry?]}]
+  [driver ^Connection outer-conn table-schema table-name
+   & {:keys [retry? reuse-connection? probe-abort-error], :as options}]
   ;; Query completes = we have SELECT privileges
   ;; Query throws some sort of no permissions exception = no SELECT privileges
   (let [sql-args (simple-select-probe-query driver table-schema table-name)
-        ;; we must attempt to use a connection local to [[have-select-privilege?]],
-        ;; else if the connection closes, even if we manage to reopen it in this local context
-        ;; outer unrealized resultsets (like the [[all-schemas]] results) may get
-        ;; unrecoverably closed
-        conn (sql-jdbc.execute/try-ensure-open-conn! driver outer-conn :force-context-local? true)]
+        ;; An open listing result set must survive even if the probe connection closes.
+        conn (sql-jdbc.execute/try-ensure-open-conn! driver outer-conn :force-context-local? (not reuse-connection?))]
     (log/debugf "have-select-privilege? sql-jdbc: Checking for SELECT privileges for %s"
                 (pr-table table-schema table-name))
     (try
@@ -125,22 +151,30 @@
               ;; Snowflake closes the connection but doesn't set it as  closed in the object,
               ;; so we must explicitly check if it's valid so that subsequent calls to [[sql-jdbc.execute/try-ensure-open-conn!]]
               ;; will obtain a new connection
-              is-open (sql-jdbc.execute/is-conn-open? conn :check-valid? true)
-
-              allow? (driver/query-canceled? driver e)]
-          (if allow?
-            (log/infof "%s: Assuming SELECT privileges: caught timeout exception" (pr-table table-schema table-name))
-            (log/debugf "%s: Assuming no SELECT privileges: caught exception: %s" (pr-table table-schema table-name) (ex-message e)))
-          ;; if the connection was closed this will throw an error and fail the sync loop so we prevent this error from
-          ;; affecting anything higher
+              is-open (sql-jdbc.execute/is-conn-open? conn :check-valid? true)]
+          ;; A failed probe can leave an open transaction in a failed state.
           (try (when-not (.getAutoCommit conn)
                  (.rollback conn))
                (catch Throwable _))
-          (cond
-            (or allow? is-open)               allow?
-            (not retry?)                      (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)
-            (database-reachable? driver conn) (probe-completes? driver conn sql-args)
-            :else                             (throw e)))))))
+          (let [error  (probe-error-or-abort! e probe-abort-error)
+                allow? (driver/query-canceled? driver error)]
+            (if allow?
+              (log/infof "%s: Assuming SELECT privileges: query was canceled" (pr-table table-schema table-name))
+              (log/debugf "%s: Assuming no SELECT privileges: %s"
+                          (pr-table table-schema table-name) (ex-message error)))
+            (cond
+              (or allow? is-open)
+              allow?
+
+              (not retry?)
+              (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name
+                                                              (assoc options :retry? true))
+
+              (database-reachable? driver conn)
+              (recovery-probe-allows-table? driver conn sql-args probe-abort-error)
+
+              :else
+              (throw error))))))))
 
 (defn- jdbc-get-tables
   [driver ^DatabaseMetaData metadata catalog schema-pattern tablename-pattern types]

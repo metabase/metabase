@@ -1,4 +1,5 @@
 import type {
+  AcknowledgeAdvisoryResponse,
   Advisory,
   EmailChannelSpec,
   HealthCheck,
@@ -61,6 +62,18 @@ export function createAdvisory(overrides: Partial<Advisory> = {}): Advisory {
     acknowledged_at: null,
     affected_versions: [{ min: "0.45.0", fixed: "0.59.0" }],
     download_jar_urls: [],
+    ...overrides,
+  };
+}
+
+export function createMockAcknowledgeAdvisoryResponse(
+  overrides: Partial<AcknowledgeAdvisoryResponse> = {},
+): AcknowledgeAdvisoryResponse {
+  return {
+    advisory_id: "SA-001",
+    match_status: "not_affected",
+    acknowledged_by: null,
+    acknowledged_at: "2026-01-02T00:00:00Z",
     ...overrides,
   };
 }

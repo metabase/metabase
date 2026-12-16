@@ -135,9 +135,10 @@
      (fn []
        (doseq [[db-id tables] (group-by :db_id tables)]
          (let [database (sync.db/database db-id)]
-           (if (binding [driver.settings/*allow-testing-h2-connections* true
-                         driver.settings/*allow-testing-sqlite-connections* true]
-                 (driver.u/can-connect-with-details? (:engine database) (:details database)))
+           (if (and (not (driver.u/stub? database))
+                    (binding [driver.settings/*allow-testing-h2-connections* true
+                              driver.settings/*allow-testing-sqlite-connections* true]
+                      (driver.u/can-connect-with-details? (:engine database) (:details database))))
              (fingerprint-run/do-with-run
               (fn []
                 (doseq [table tables]
@@ -153,9 +154,10 @@
   (let [database (driver.u/lib-database (:db_id (field/table field)))]
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
-    (if (binding [driver.settings/*allow-testing-h2-connections* true
-                  driver.settings/*allow-testing-sqlite-connections* true]
-          (driver.u/can-connect-with-details? (:engine database) (:details database)))
+    (if (and (not (driver.u/stub? database))
+             (binding [driver.settings/*allow-testing-h2-connections* true
+                       driver.settings/*allow-testing-sqlite-connections* true]
+               (driver.u/can-connect-with-details? (:engine database) (:details database))))
       (sync-util/with-error-handling (format "Error refingerprinting field %s"
                                              (sync-util/name-for-logging field))
         (database-routing/with-anonymous-router-access

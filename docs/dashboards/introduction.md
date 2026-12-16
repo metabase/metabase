@@ -7,7 +7,7 @@ redirect_from:
 
 # Introduction to dashboards
 
-![Interactive dashboard](./images/interactive-dashboard.png)
+![Interactive dashboard](https://cdn.metabase.com/docs/06b9c02a076be26d1ddf54a64b42738665bf3b2172c561fbea79019d5ec8bb90/interactive-dashboard.png)
 
 ## What is a dashboard?
 
@@ -68,7 +68,7 @@ Another neat thing you can do is add heading and text cards to your dashboards. 
 
 To add a new text card, create a new dashboard (or edit an existing one) and click on the text card button, **T**, in the top-right:
 
-![Text card button](images/text-card-button.png)
+![Text card button](https://cdn.metabase.com/docs/ec36f12f43c25e08c68ea2defaf73ed82ce989ced0eb5829ca5969bb7f37d89b/text-card-button.png)
 
 You have two options:
 
@@ -77,11 +77,11 @@ You have two options:
 
 Each text card has two modes: writing and previewing. When you click to focus on the card, the card will enter editing mode. When you click away from the card, Metabase will render the card to show you what it will look like on the live dashboard.
 
-![Markdown](images/markdown.png)
+![Markdown](https://cdn.metabase.com/docs/d8ec630a0814977d84a8d908704dd9e95c901c6ed9430a12c2333084bc76a96d/markdown.png)
 
 You can use [Markdown](https://commonmark.org/help/) to format the text in your text card, create inline tables or code snippets, or even embed linked images (easy on the GIFs, friends). To preview the rendered card, just click away from the card.
 
-![Result](images/result.png)
+![Result](https://cdn.metabase.com/docs/032f0e427d77aeff65b3b67537af235d31a6648a08177614c6e48eebb96278e7/result.png)
 
 To learn more, see [Format text with Markdown](./markdown.md).
 
@@ -113,7 +113,7 @@ To see how to wire up a filter to a card, see [dashboard filters](./filters.md).
 
 Link cards are specialized cards that let you search and link to other items in your Metabase. You can also use them for external links. Useful for pointing people to other resources relevant to your dashboard.
 
-![Dashboards with link cards](./images/dashboard-with-link-cards.png)
+![Dashboards with link cards](https://cdn.metabase.com/docs/aabdfa3e126c59e4293be7b01642313484304842f2fe8d58d4a3a7c6f67017dd/dashboard-with-link-cards.png)
 
 To add a link card to a dashboard:
 
@@ -156,7 +156,7 @@ To add an iframe card to a dashboard, click the **pencil** icon to enter dashboa
 
 And behold, a dashboard with an embedded video:
 
-![Dashboard with iframe of video](./images/dashboard-with-iframe.png)
+![Dashboard with iframe of video](https://cdn.metabase.com/docs/ea0671c0b5800fe757f35916b38ca8522b32d11f0cd99991c7a94c4bb1d20f67/dashboard-with-iframe.png)
 
 Iframe cards support variables so that you can use a filter widget to update values in the iframe. For example, you could include a variable in the iframe's `src` URL with double braces, like so:
 
@@ -174,7 +174,7 @@ If Metabase blocks the iframe, an admin needs to [allow iframes from that site](
 
 You can add multiple tabs to a dashboard to keep your cards organized.
 
-![Dashboard tabs](./images/dashboard-tabs.png)
+![Dashboard tabs](https://cdn.metabase.com/docs/0ddb85f8818b62ab5692754829bb3dcba22704756f173edd832e657ba23ca2e8/dashboard-tabs.png)
 
 ### Duplicate a tab
 
@@ -202,7 +202,7 @@ To edit dashboard cards and move them around, click the **pencil** icon in the t
 
 Once you're in edit mode, you'll see a grid appear. You can move and resize the cards in the dashboard to your liking and they'll snap to the grid.
 
-![Editing dashboard](images/duplicate-card.png)
+![Editing dashboard](https://cdn.metabase.com/docs/01ed7701f7b3a17d411737dd832c41ed7fe8e9bc62a9663919f2a43cf770440e/duplicate-card.png)
 
 - **Duplicate a card**: hover over the card and click the Duplicate icon.
 - **Move a card to a new tab**: hover over the card, click the move icon, and select the tab you want to move the card to.
@@ -219,7 +219,7 @@ To edit the cards themselves, see [Editing dashboard cards](#editing-dashboard-c
 
 To speed up card arrangement, you can add **sections** to your dashboards.
 
-![Add section](./images/add-section.png)
+![Add section](https://cdn.metabase.com/docs/c9441f5a78c16b9d121d99140303d395b0e93314ed55baa4941bf670fb400668/add-section.png)
 
 Sections are templates with headings and pre-arranged cards. Once you add a section to a dashboard, you can pick questions for each card, and make any other changes you like. You can only pick questions for cards, not another type of card (like a text card).
 
@@ -229,21 +229,21 @@ Sections include:
 
 **KPI Grid**
 
-![KPI Grid](./images/kpi-grid.png)
+![KPI Grid](https://cdn.metabase.com/docs/99e3af5a3d3a4322384a3a37f029eb5b455135a4ef965e8922904f26a2951c7a/kpi-grid.png)
 
 **Large chart with KPIs to the right**
 
-![Large chart with KPIS to the right**](./images/large-chart-with-kpis-to-the-right.png)
+![Large chart with KPIS to the right**](https://cdn.metabase.com/docs/8b282025de8e0c12e766332b9297dec5fa6c3dc6c82403fa93518f023bf5c62d/large-chart-with-kpis-to-the-right.png)
 
 **KPIs with large chart below**
 
-![KPIs with large chart below](./images/kpis-with-large-chart-below.png)
+![KPIs with large chart below](https://cdn.metabase.com/docs/e9cb460d46db1c3adfe9889752fc04d5166f3163c2940427c6e7daed3e4a6559/kpis-with-large-chart-below.png)
 
 ## Dashboard width
 
 You can change the width of a dashboard by going into the three dots menu in the upper right:
 
-![Change dashboard width](./images/toggle-width.png)
+![Change dashboard width](https://cdn.metabase.com/docs/0c02d0294db1bb385cc00c46e5770c89be0d66c3b45a53ef08c9b6403ae3db12/toggle-width.png)
 
 - **Fixed width** (default). Metabase will restrict the layout to a fixed width in the center of the screen. This fixed width can keep dashboard layouts consistent between smaller laptop screens and larger desktop screens.
 - **Full width**. The layout and cards will expand to take up the full width of the screen.
@@ -271,11 +271,11 @@ You can change a card's visualization settings (to add a goal line, for example)
 
 Click on the **pencil** icon to enter dashboard edit mode, hover over the question you want to edit, and click on the **pencil** icon or **palette** icon (depending on the chart type) to edit a card's visualization's settings.
 
-![Visualization settings](images/visualization-settings.png)
+![Visualization settings](https://cdn.metabase.com/docs/864fc3ca312b8cf278dad3323b8b6deaea092d03b019dfd1fadaea821f7d85d4/visualization-settings.png)
 
 If you clicked the pencil icon, look for the **Settings** button in the bottom right.
 
-![Settings sidebar](./images/settings-sidebar.png)
+![Settings sidebar](https://cdn.metabase.com/docs/da17a7a7e0a465e5ca612e1778351fc8e900ac5a90f28951babd8c74d30d9914/settings-sidebar.png)
 
 You can also [add more data to the chart](./multiple-series.md).
 
@@ -318,7 +318,7 @@ To enter fullscreen mode, click the **fullscreen** icon in the top right of the 
 
 If your data updates frequently, you can set up your dashboard to refresh automatically by clicking on the **clock** icon.
 
-![Autorefresh](./images/autorefresh.png)
+![Autorefresh](https://cdn.metabase.com/docs/117f78102e1dd3e6dae6e97039877f7ff4d755cb46cfda1368adc663713fa23a/autorefresh.png)
 
 You can set your dashboard to update in 1, 5, 10, 15, 30, and 60 minute intervals, depending on how fresh you need the data to be.
 
@@ -336,7 +336,7 @@ See [Caching per dashboard](../configuring-metabase/caching.md#dashboard-caching
 
 If your Metabase administrator has enabled [public sharing](../embedding/public-links.md) on a saved question or dashboard, you can go to that question or dashboard and click on the **Share** icon to find its public links.
 
-![Share icon](./images/share-icon.png)
+![Share icon](https://cdn.metabase.com/docs/3b89f3a4029179994b725e236d7f320fb0f257041835c6df1759a1873f605ff9/share-icon.png)
 
 Public links can be viewed by anyone, even if they don't have access to Metabase. You can also use the public embedding code to embed your question or dashboard in a simple web page or blog post. Check out examples of simple apps with embedded dashboards in our [embedding-reference-apps repository](https://github.com/metabase/static-embedding-reference-apps). To learn more about [embedding](../embedding/introduction.md), check out how to combine branding, Single Sign-On, full app embedding, and row and column security to deliver [multi-tenant, self-service analytics](../embedding/tenants.md).
 

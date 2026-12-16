@@ -6,13 +6,16 @@
    [honey.sql :as sql]
    [java-time.api :as t]
    [java-time.clock]
+   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.global-system.mutable-component :as mc]
    [metabase.llm.settings :as llm.settings]
+   [metabase.metabot.config :as metabot.config]
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.test-util :as search.tu]
    [metabase.server.settings :as server.settings]
    [metabase.session.api :as session.api]
    [metabase.settings.core :as setting]
@@ -211,6 +214,43 @@
          (mt/user-http-request :rasta :post 403 "testing/metabot/retrieve"
                                {:retriever "general", :arguments {:keyword_queries ["orders"]}}))))
 
+(deftest metabot-retrieve-debug-test
+  (search.tu/with-legacy-search
+    (let [body   {:retriever "general", :arguments {:keyword_queries [(str (random-uuid))]}}
+          replay #(mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve" %)]
+      (doseq [[rule k] [[:cutoff nil] [:floor 12]]]
+        (mt/with-temporary-setting-values [metabot-search-vector-selection rule
+                                           metabot-search-vector-k         12]
+          (let [plain (replay body)]
+            (is (= #{:output} (set (keys plain))))
+            (is (= (assoc plain :debug {:engines          ["in-place"]
+                                        :vector_selection (name rule)
+                                        :vector_k         k
+                                        :candidates       0
+                                        :close_candidates 0
+                                        :page_candidates  0
+                                        :visible          0
+                                        :beyond_page      0})
+                   (replay (assoc body :debug true))))))))))
+
+(deftest metabot-retrieve-context-test
+  (let [seen (atom [])
+        body {:retriever   "nlq"
+              :arguments   {:keyword_queries ["orders"]}
+              :for_user_id (mt/user->id :rasta)
+              :metabot_id  metabot.config/embedded-metabot-id}]
+    (mt/with-dynamic-fn-redefs [metabot.search/search (fn [{:keys [profile-id metabot]}]
+                                                        (swap! seen conj [api/*current-user-id* api/*is-superuser?*
+                                                                          profile-id (:entity_id metabot)])
+                                                        [])]
+      (mt/user-http-request :crowberto :post 200 "testing/metabot/retrieve" body)
+      (mt/user-http-request :rasta :post 403 "testing/metabot/retrieve"
+                            (assoc body :debug true :for_user_id (mt/user->id :crowberto)))
+      (mt/user-http-request :crowberto :post 404 "testing/metabot/retrieve" (assoc body :for_user_id Integer/MAX_VALUE))
+      (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve" (assoc body :metabot_id "missing-metabot"))
+      (mt/user-http-request :crowberto :post 400 "testing/metabot/retrieve" (assoc body :debug true :retriever "library"))
+      (is (= [[(mt/user->id :rasta) false "nlq" metabot.config/embedded-metabot-id]] @seen)))))
+
 (deftest metabot-retrieve-runs-the-named-tool-test
   (doseq [[retriever types arguments] [["general"
                                         ["dashboard" "document" "measure" "metric" "model" "question" "segment" "table"]
@@ -267,11 +307,26 @@
 
 (deftest metabot-retrieve-reports-failed-queries-test
   (testing "a search that lost some of its queries is a failure, not a smaller result"
-    (mt/with-dynamic-fn-redefs [metabot.search/search (fn [_] (with-meta [] {:failed-queries ["people"]}))]
-      (is (=? {:failed-queries ["people"]
-               :output         #"(?s).*Total results: 0.*"}
-              (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve"
-                                    {:retriever "general", :arguments {:keyword_queries ["orders" "people"]}}))))))
+    (let [debug    {:engines          ["appdb"]
+                    :candidates       2
+                    :close_candidates 1
+                    :page_candidates  1
+                    :visible          0
+                    :beyond_page      1
+                    :vector_selection :cutoff
+                    :vector_k         nil}
+          metadata {:failed-queries ["people"], :total 2, :strong-total 1}
+          body     {:retriever "general", :arguments {:keyword_queries ["orders" "people"], :limit 1}}]
+      (mt/with-dynamic-fn-redefs [metabot.search/search (fn [{:keys [debug?]}]
+                                                          (with-meta [] (cond-> metadata debug? (assoc :search-debug debug))))]
+        (let [plain (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve" body)
+              debug (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve" (assoc body :debug true))]
+          (is (= ["people"] (:failed-queries plain) (:failed-queries debug)))
+          (is (re-find #"Showing 0 of 2 retrieved candidates" (:output plain)))
+          (is (= (:output plain) (:output debug)))
+          (is (not (contains? plain :debug)))
+          (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
+                  (:debug debug))))))))
 
 (deftest metabot-search-config-test
   (testing "Only an admin can inspect the effective search configuration"

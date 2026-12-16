@@ -1,11 +1,28 @@
 import {
   assertConversation,
   enterChatMessage,
+  lastReqBody,
   mockAgentEndpoint,
   setup,
+  whoIsYourFavoriteResponse,
 } from "./utils";
 
 describe("metabot > experimental", () => {
+  describe("slash commands", () => {
+    it("sends a message that starts with an unknown command as an ordinary message", async () => {
+      setup();
+      const agentSpy = mockAgentEndpoint({
+        events: whoIsYourFavoriteResponse,
+      });
+
+      await enterChatMessage("/var/log/metabase.log shows a timeout");
+
+      expect(await lastReqBody(agentSpy)).toMatchObject({
+        message: "/var/log/metabase.log shows a timeout",
+      });
+    });
+  });
+
   describe("debug mode", () => {
     const mockResponse = () => {
       mockAgentEndpoint({

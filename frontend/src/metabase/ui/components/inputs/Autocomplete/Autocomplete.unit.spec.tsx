@@ -9,6 +9,10 @@ const DATA = [
   { value: "banana", label: "Banana" },
 ];
 
+const GROUPED_DATA = [
+  { group: "Stone fruit", items: [{ value: "cherry", label: "Cherry" }] },
+];
+
 const setup = (props: Partial<AutocompleteProps> = {}) => {
   const onChange = jest.fn();
   const onSearchChange = jest.fn();
@@ -51,6 +55,14 @@ describe("Autocomplete", () => {
 
     expect(onSearchChange).toHaveBeenLastCalledWith("Apple");
     expect(onChange).toHaveBeenLastCalledWith("apple");
+  });
+
+  it("resolves a typed label to the value of an option inside a group", async () => {
+    const { input, onChange } = setup({ data: GROUPED_DATA });
+
+    await userEvent.type(input, "Cherry");
+
+    expect(onChange).toHaveBeenLastCalledWith("cherry");
   });
 
   it("filters options by the input", async () => {

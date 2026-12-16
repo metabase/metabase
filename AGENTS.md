@@ -126,7 +126,7 @@ Opt a module in only if its team can review every change there without becoming 
 for the other teams that touch it.
 
 Hand-written backend lines are for exceptions, such as plugin code or a single file another team reviews
-(`src/metabase/analytics/prometheus.clj`). Put them below the generated block's END marker.
+(`src/metabase/analytics/prometheus/metrics.clj`). Put them below the generated block's END marker.
 
 ## Global State: Use the Global System
 
