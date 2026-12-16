@@ -1,6 +1,11 @@
 (ns metabase.oauth-server.core-test
   (:require
+   [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
+   [metabase.api-scope.core :as api-scope]
+   [metabase.api.macros :as api.macros]
+   [metabase.config.core :as config]
    [metabase.mcp.core :as mcp]
    [metabase.mcp.v2.api :as v2.api]
    [metabase.oauth-server.api.metadata :as metadata]
@@ -98,6 +103,66 @@
     (testing "a missing client stays missing"
       (is (nil? (widen nil true mcp ceiling)))
       (is (nil? (widen nil false mcp ceiling))))))
+
+(deftest ^:parallel grantable-scopes-only-test
+  (testing "BOT-3028: the scopes an OAuth token can use are kept, in the requested order"
+    (is (= "agent:query:run mb:full agent:content:read"
+           (oauth-server/grantable-scopes-only
+            "agent:query:run agent:question:create mb:full * agent:content:read  bogus agent:*"))))
+  (testing "nil when no scope is left"
+    (doseq [scope [nil "" "  " "bogus" "*" "agent:*" "agent:question:create agent:search"]]
+      (testing (pr-str scope)
+        (is (nil? (oauth-server/grantable-scopes-only scope)))))))
+
+(deftest grantable-scopes-test
+  (testing "BOT-3028: the OAuth server grants a scope only when an OAuth token can use it. That is a registered scope
+            that is an MCP scope, or `mb:full`, or that satisfies a scope a REST endpoint declares. Every other
+            registered scope is for Metabot's tools only, and a token that held one could do nothing with it."
+    (require 'metabase.api-routes.routes 'metabase.metabot.scope)
+    (when config/ee-available?
+      (require 'metabase-enterprise.api-routes.routes))
+    (let [registered      (into (sorted-set) (map :scope) (api-scope/all-scopes))
+          ;; read from the routes, not from the set that `defendpoint` records
+          endpoint-scopes (into (sorted-set)
+                                (for [nmspace            (all-ns)
+                                      [_ {:keys [form]}] (api.macros/ns-routes nmspace)
+                                      :let               [scope (get-in form [:metadata :scope])]
+                                      :when              (string? scope)]
+                                  scope))
+          mcp-scopes      (set (mcp/v2-scopes))
+          grantable?      (fn [scope] (some? (oauth-server/grantable-scopes-only scope)))
+          grantable       (into (sorted-set) (filter grantable?) registered)]
+      (testing "`defendpoint` records every scope that a route declares"
+        (is (seq endpoint-scopes))
+        (is (set/subset? endpoint-scopes (api-scope/endpoint-scopes))))
+      (testing "the grantable scopes are the registered scopes that an OAuth token can use"
+        (is (= (into (sorted-set)
+                     (filter (fn [scope]
+                               (or (contains? mcp-scopes scope)
+                                   (= scope oauth-server/full-access-scope)
+                                   (some #(api-scope/scope-matches? #{scope} %) endpoint-scopes))))
+                     registered)
+               grantable))
+        (is (set/subset? (conj mcp-scopes oauth-server/full-access-scope) grantable))
+        (is (set/subset? (set (oauth-server/supported-scopes)) grantable)
+            "the default registration `scope` holds only scopes that OAuth can grant")
+        (is (set/subset? endpoint-scopes grantable)
+            "a scope that an endpoint declares is registered, so OAuth can grant it"))
+      (testing "a wildcard is not grantable, though it satisfies the endpoint scopes it covers"
+        (doseq [scope ["*" "agent:*" "data-apps:*" "mb:*"]]
+          (testing scope
+            (is (not (grantable? scope))))))
+      (testing "no scope that `metabase.metabot.scope` declares is grantable, except the MCP scopes"
+        (let [metabot-scopes (into (sorted-set)
+                                   (comp (map var-get)
+                                         (filter string?)
+                                         (filter api-scope/registered-scope?))
+                                   (vals (ns-publics 'metabase.metabot.scope)))]
+          (is (set/subset? mcp-scopes metabot-scopes))
+          (is (< (count mcp-scopes) (count metabot-scopes)))
+          (is (= mcp-scopes (into #{} (filter grantable?) metabot-scopes)))))
+      (testing "no other `agent:` scope is grantable, such as the scope of the EE doctor tools"
+        (is (= mcp-scopes (into #{} (filter #(str/starts-with? % "agent:")) grantable)))))))
 
 (deftest get-provider-test
   (testing "get-provider returns a Provider instance"

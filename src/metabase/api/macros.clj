@@ -26,6 +26,7 @@
    [malli.transform :as mtx]
    [malli.util]
    [medley.core :as m]
+   [metabase.api-scope.core :as api-scope]
    [metabase.api.common.internal]
    [metabase.api.docs.regenerate :as docs.regenerate]
    [metabase.api.macros.defendpoint.closed-schemas :as closed-schemas]
@@ -981,6 +982,10 @@
                (rebuild-handler [metadata]
                  (assoc metadata :api/handler (build-ns-handler (:api/endpoints metadata))))]
          (-> metadata update-info rebuild-handler))))
+    ;; The OAuth server grants a scope only when a token can use it, so it needs the scopes that endpoints declare.
+    (let [scope (get-in info [:form :metadata :scope])]
+      (when (string? scope)
+        (api-scope/declare-endpoint-scope! scope)))
     ;; Publish event for API handler update (e.g., for OpenAPI regeneration)
     ;; Set MB_ENABLE_OPENAPI_AUTO_REGEN=true to enable auto-regeneration on defendpoint evaluation
     (when (config/config-bool :mb-enable-openapi-auto-regen)

@@ -18,10 +18,15 @@
 ;;; Scope declarations
 ;;; ──────────────────────────────────────────────────────────────────
 ;;
+;; Most scopes here are for Metabot's tools only. A tool names one as its required scope, and Metabot checks it
+;; against the scopes of its own profile. Declaring a scope here does not offer it to OAuth clients: the OAuth server
+;; grants a registered scope only when the MCP server or a REST endpoint accepts it, see
+;; `metabase.oauth-server.core/grantable-scopes-only`. It drops every other scope that a registration, an authorization
+;; request or a refresh names. A refresh without `scope` returns the stored scopes.
+;;
 ;; A scope that only an endpoint of the Agent API (removed in 0.67) declared is not registered here any more, for
-;; example `agent:query:execute`. A stored OAuth client or token can still hold such a name. It gives no access: no
-;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope that a
-;; registration, an authorization request or a refresh names. A refresh without `scope` returns the stored scopes.
+;; example `agent:query:execute`. A stored OAuth client or token can still hold such a name, or the name of a scope
+;; that only Metabot's tools use. It gives no access: no endpoint and no MCP tool accepts it, and it is not a wildcard.
 ;;
 ;; Do not give one of those names to a new scope. A token that still holds the name would get the access of the new
 ;; scope without a new consent. `metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test` lists the names

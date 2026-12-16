@@ -37,12 +37,26 @@
       (disj "mb:full") ;; mb:full should not appear so clients don't find it; they can still register with it (e.g., CLI)
       vec))
 
-(defn registered-scopes-only
-  "The space-delimited `scope` string with every scope that is not registered via
-  [[metabase.api-scope.core/defscope]] removed, keeping the requested order, or nil when none remain."
+(defn- grantable-scope?
+  "Whether an OAuth token can use `scope`: it is registered via [[metabase.api-scope.core/defscope]], and it is an MCP
+  scope, or the [[full-access-scope]], or it satisfies a scope that a REST endpoint declares."
+  [scope]
+  ;; The registry also holds the scopes that only Metabot's tools check against Metabot's own grants. No MCP tool and
+  ;; no REST endpoint accepts one of those, so a token that held one could do nothing with it. "Registered" stays in
+  ;; the rule so that a wildcard such as `*` or `agent:*`, which satisfies every endpoint scope it covers, is never
+  ;; grantable.
+  (and (api-scope/registered-scope? scope)
+       (or (contains? (set (mcp/v2-scopes)) scope)
+           (= scope full-access-scope)
+           (boolean (some #(api-scope/scope-matches? #{scope} %) (api-scope/endpoint-scopes))))))
+
+(defn grantable-scopes-only
+  "The space-delimited `scope` string with every scope that no OAuth token can use removed, keeping the requested
+  order, or nil when none remain. A scope that is not registered via [[metabase.api-scope.core/defscope]] is removed,
+  and so is a registered scope that neither the MCP server nor a REST endpoint accepts."
   [scope]
   (some->> (str/split (str scope) #"\s+")
-           (filter api-scope/registered-scope?)
+           (filter grantable-scope?)
            seq
            (str/join " ")))
 

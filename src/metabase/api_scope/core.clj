@@ -3,9 +3,12 @@
 
   Provides a `defscope` macro that registers named scopes with translatable
   descriptions, a `scope-matches?` function for hierarchical wildcard matching,
-  and a public API for enumerating registered scopes (for consent screens, admin UIs)."
+  a public API for enumerating registered scopes (for consent screens, admin UIs),
+  and the set of scopes that REST endpoints declare."
   (:require
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]))
 
 (set! *warn-on-reflection* true)
 
@@ -82,6 +85,29 @@
                     (str/starts-with? required-scope
                                       (subs scope 0 (dec (count scope))))))
              granted-scopes))))
+
+;;; ──────────────────────────────────────────────────────────────────
+;;; Endpoint scopes
+;;; ──────────────────────────────────────────────────────────────────
+
+;; The set of scopes that REST endpoints declare. An endpoint adds its scope when its namespace loads, so the set is
+;; complete once the route namespaces are loaded, which is before the web server starts.
+(def ^:private endpoint-scopes-component
+  (system/mutable-component-handle ::endpoint-scopes (constantly #{})))
+
+(defn declare-endpoint-scope!
+  "Record that a REST endpoint declares `scope-string` as its required scope. Called by
+  `metabase.api.macros/defendpoint` for an endpoint with `:scope` metadata."
+  [scope-string]
+  (mc/swap! endpoint-scopes-component conj scope-string)
+  nil)
+
+(defn endpoint-scopes
+  "The set of scopes that the REST endpoints defined so far declare. A scoped token reaches a REST endpoint only when
+  it satisfies the scope that the endpoint declares, see `metabase.api.macros.scope`. So a scope that satisfies none
+  of these gives no access to the REST API."
+  []
+  @endpoint-scopes-component)
 
 (defn parse-scopes
   "Parse a space-delimited OAuth scope string into a set of scope strings.
