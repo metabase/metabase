@@ -210,8 +210,7 @@
     database_id (conj [:model/Database database_id])))
 
 (defn- import-card-dependencies
-  "The `[model ref]` dependencies of a Card entity, its Database and the Tables and Fields of its result metadata
-  included."
+  "The `[model ref]` dependencies of a Card entity."
   [{:keys [database_id result_metadata] :as card}]
   (cond-> (into (card-dependencies card import-walkers)
                 (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
@@ -266,8 +265,7 @@
                    metadata))))))
 
 (defn- keep-local-metadata
-  "The imported `row` of an existing Card without a `:result_metadata` or `:database_id` to import keeping the local
-  ones, which export leaves out of the cards whose query derives them."
+  "The imported `row` of an existing Card, keeping the local `:result_metadata` and `:database_id` when it has none."
   [row]
   (cond-> row
     (nil? (:result_metadata row)) (dissoc :result_metadata)
