@@ -1,7 +1,9 @@
 (ns metabase.api.macros-test
   (:require
    [clojure.test :refer :all]
+   [metabase.api-scope.core :as api-scope]
    [metabase.api.macros :as api.macros]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.registry :as mr]
@@ -272,3 +274,52 @@
        [:fn {:error/message "passwords must match"} (constantly false)]]
       {:password "Xq7-unique-Zeb9-2026", :confirm "x"}
       ["passwords must match, received: {:password \"<< REDACTED SECRET >>\", :confirm \"x\"}"])))
+
+(defn- define-endpoint!
+  "Define a GET endpoint for `route` with `metadata` in `nmspace`, as an [[api.macros/defendpoint]] form in that
+  namespace does. A second definition of the same route replaces the first."
+  [nmspace route metadata]
+  (binding [*ns* nmspace]
+    (eval `(api.macros/defendpoint :get ~route "A test endpoint." ~metadata [] {:ok true}))))
+
+(deftest endpoint-scopes-follow-the-endpoints-test
+  (testing "BOT-3028: `metabase.api-scope.core/endpoint-scopes` holds a scope only while an endpoint declares it"
+    (let [ns-symbol       (symbol (str "metabase.api.macros-test.scratch-" (random-uuid)))
+          other-ns-symbol (symbol (str ns-symbol "-other"))
+          nmspace         (create-ns ns-symbol)
+          other-nmspace   (create-ns other-ns-symbol)]
+      (try
+        ;; an empty registry that only this thread sees
+        (mc/with-bindings {@#'api-scope/endpoint-scopes-component {}}
+          (define-endpoint! nmspace "/a" {:scope "test:shared"})
+          (define-endpoint! nmspace "/b" {:scope "test:shared"})
+          (define-endpoint! nmspace "/c" {:scope "test:alone"})
+          (define-endpoint! nmspace "/d" {})
+          (define-endpoint! other-nmspace "/e" {:scope "test:both-namespaces"})
+          (is (= #{"test:shared" "test:alone" "test:both-namespaces"}
+                 (api-scope/endpoint-scopes)))
+          (testing "two endpoints share a scope and one of them stops declaring it: the scope stays"
+            (define-endpoint! nmspace "/a" {})
+            (is (= #{"test:shared" "test:alone" "test:both-namespaces"}
+                   (api-scope/endpoint-scopes))))
+          (testing "the last endpoint that declares a scope is defined again with another scope"
+            (define-endpoint! nmspace "/b" {:scope "test:both-namespaces"})
+            (is (= #{"test:alone" "test:both-namespaces"}
+                   (api-scope/endpoint-scopes))))
+          (testing "the last endpoint that declares a scope is defined again without a scope"
+            (define-endpoint! nmspace "/c" {})
+            (is (= [nil "test:both-namespaces" nil nil]
+                   (map #(get-in % [:form :metadata :scope]) (vals (api.macros/ns-routes nmspace)))))
+            (is (= #{"test:both-namespaces"}
+                   (api-scope/endpoint-scopes))))
+          (testing "the routes of a namespace are reset: a scope that another namespace declares stays"
+            (api.macros/reset-ns-routes! nmspace)
+            (is (= {} (api.macros/ns-routes nmspace)))
+            (is (= #{"test:both-namespaces"}
+                   (api-scope/endpoint-scopes))))
+          (testing "the routes of the last namespace that declares a scope are reset"
+            (api.macros/reset-ns-routes! other-nmspace)
+            (is (= #{} (api-scope/endpoint-scopes)))))
+        (finally
+          (remove-ns ns-symbol)
+          (remove-ns other-ns-symbol))))))

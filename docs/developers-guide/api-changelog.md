@@ -49,8 +49,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   next to an MCP scope reaches the consent page for the MCP scope. A request in which the client may request none of
   the scopes still gets `invalid_scope`.
 
-  The OAuth server now grants a scope only when an OAuth token can use it: an MCP scope, `mb:full`, or a scope that a
-  REST endpoint accepts. It treats every other scope as a scope that it does not know:
+  The OAuth server now grants a scope only when it is an MCP scope, `mb:full`, or a scope that a REST endpoint of the
+  running edition declares. The rule does not check the license: when the endpoints that declare a scope need a paid
+  feature, the OAuth server grants the scope with or without that feature, and without it those endpoints return
+  their usual error. The OAuth server treats every other scope as a scope that it does not know:
 
   - `POST /oauth/register` now drops such a scope from `scope`, registers the client with the other scopes, and
     returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the whole request

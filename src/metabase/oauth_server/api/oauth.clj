@@ -651,7 +651,7 @@
    granted. Throws `ex-info` carrying `:oauth-error` `invalid_scope` when no requested scope survives.
 
    When neither the request nor the refresh token names a resource, the body names the one [[with-default-mcp-resource]]
-   gives the requested scopes, so the new tokens carry it.
+   gives the requested scopes that the token holds, so the new tokens carry it.
    A refresh with no `scope` keeps every scope the token holds, so it names the MCP resource only when every one of
    them, grantable or not, is an MCP scope.
 
@@ -684,9 +684,17 @@
     :else
     (if-let [token-data (refreshable-token provider authorization-header body)]
       (let [named     (or (not-empty resource) (:resource token-data))
-            target    (with-default-mcp-resource {:scope scope, :resource named})
-            requested (scope-tokens (scope-to-grant target))
             held      (into #{} (:scope token-data))
+            ;; The default resource comes from the requested scopes that the token holds. A scope that the token does
+            ;; not hold is dropped below, so it must not choose the resource: a REST scope that the token does not
+            ;; hold, next to an MCP scope that it does, would make this a REST refresh and narrow the MCP scope away.
+            ;; When the token holds no requested scope that is grantable, the refresh is refused whatever the
+            ;; resource; the whole request then chooses it, so the refusal names the same reason as before.
+            in-grant  (str/join " " (filter held (scope-tokens scope)))
+            target    (with-default-mcp-resource
+                        {:scope    (if (oauth-server/grantable-scopes-only in-grant) in-grant scope)
+                         :resource named})
+            requested (scope-tokens (scope-to-grant {:scope scope, :resource (:resource target)}))
             ;; oidc-provider splits `scope` on single spaces and stores what it gets, so pass it deduplicated and
             ;; single-spaced.
             granted   (or (not-empty (str/join " " (filter held requested)))

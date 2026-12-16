@@ -2757,21 +2757,24 @@
 (defn- consent-page-at!
   "GET `/oauth/authorize` as `user` for `client-id` redirecting to `redirect-uri`, requesting `scope` (every v2 scope by
   default) against `resource` (the canonical MCP resource by default, none when nil).
-  Returns the full 200 response."
+  Returns the full response, which must have `expected-status` (200 by default, any status when nil)."
   ([user client-id redirect-uri]
    (consent-page-at! user client-id redirect-uri all-v2-scopes))
-  ([user client-id redirect-uri scope & {:keys [resource] :or {resource (mcp-resource-uri)}}]
+  ([user client-id redirect-uri scope & {:keys [resource expected-status]
+                                         :or   {resource (mcp-resource-uri), expected-status 200}}]
    ;; see [[get-mcp-consent-page!]] for why the session is revalidated first
    (mt/user-http-request user :get 200 "api/user/current")
    ;; the test client sends a nil query parameter as an empty one, so a missing resource leaves the key out
    (apply mt/user-http-request-full-response
-          user :get 200 "oauth/authorize"
-          (mapcat identity (cond-> {:client_id     client-id
-                                    :redirect_uri  redirect-uri
-                                    :response_type "code"
-                                    :scope         scope
-                                    :state         "test-state"}
-                             resource (assoc :resource resource))))))
+          user :get
+          (concat (some-> expected-status vector)
+                  ["oauth/authorize"]
+                  (mapcat identity (cond-> {:client_id     client-id
+                                            :redirect_uri  redirect-uri
+                                            :response_type "code"
+                                            :scope         scope
+                                            :state         "test-state"}
+                                     resource (assoc :resource resource)))))))
 
 (defn- insert-token!
   "Insert a `model` (`:model/OAuthAccessToken` or `:model/OAuthRefreshToken`) row for `user` on `client-id` holding
@@ -3515,15 +3518,7 @@
   "GET `/oauth/authorize` as crowberto for `client-id` and `scope`, with no RFC 8707 resource indicator. Returns the
   full response, whatever its status."
   [client-id scope]
-  ;; see [[get-mcp-consent-page!]] for why the session is revalidated first
-  (mt/user-http-request :crowberto :get 200 "api/user/current")
-  (mt/user-http-request-full-response
-   :crowberto :get "oauth/authorize"
-   :client_id     client-id
-   :redirect_uri  "https://example.com/callback"
-   :response_type "code"
-   :scope         scope
-   :state         "test-state"))
+  (consent-page-at! :crowberto client-id "https://example.com/callback" scope :resource nil :expected-status nil))
 
 (deftest authorize-ignores-a-scope-no-oauth-token-can-use-test
   (testing (str "BOT-3028: the OAuth server treats a registered scope that no OAuth token can use as it treats a scope "
@@ -3628,3 +3623,50 @@
                      (refresh-with-scope! client tokens metabot-only-scope :expected-status 400)))
               (testing "and a refresh without scope returns the stored scopes"
                 (is (= held (token-scope-set (refresh! client tokens))))))))))))
+
+(deftest refresh-without-resource-takes-the-resource-from-the-held-scopes-test
+  (testing (str "BOT-3028: a refresh token issued before MCP and REST tokens were separated names no resource. A "
+                "refresh that names `scope` and no `resource` takes its default resource from the requested scopes "
+                "that the token holds. A requested scope that the token does not hold is dropped, so it must not "
+                "make the refresh a REST refresh, which drops the MCP scopes that the token does hold.")
+    (mt/with-temporary-setting-values [site-url                                  "http://localhost:3000"
+                                       oauth-server-dynamic-registration-enabled true]
+      (t2/with-transaction [_conn nil {:rollback-only true}]
+        (let [client       (register-app-client! "Client from before the fix" "https://example.com/callback")
+              mcp-resource [(mcp-resource-uri)]
+              not-mcp      (first-non-mcp-default-scope)
+              not-held     {:error             "invalid_scope"
+                            :error_description (str "None of the requested scopes were granted to this refresh "
+                                                    "token. Omit scope to refresh with the original grant.")}]
+          (doseq [unheld [not-mcp "mb:full"]]
+            (testing (str "an MCP grant, refreshed with its scopes and the REST scope " unheld ", which it does not hold")
+              (let [held      #{"agent:content:read" metabot-only-scope}
+                    refreshed (refresh-with-scope! client (stored-token! client held)
+                                                   (str/join " " (conj (vec (sort held)) unheld)))]
+                (is (= #{"agent:content:read"} (token-scope-set refreshed) (access-token-scopes refreshed)))
+                (is (= {:response mcp-resource, :stored mcp-resource} (resources refreshed))))))
+          (testing "a REST grant, refreshed with its scope and an MCP scope that it does not hold, stays a REST grant"
+            (let [refreshed (refresh-with-scope! client (stored-token! client #{not-mcp})
+                                                 (str "agent:content:read " not-mcp))]
+              (is (= #{not-mcp} (token-scope-set refreshed) (access-token-scopes refreshed)))
+              (is (= {:response nil, :stored nil} (resources refreshed)))))
+          (testing "a grant that holds an MCP scope and a REST scope, refreshed with both, stays a REST grant"
+            (let [refreshed (refresh-with-scope! client (stored-token! client #{"agent:content:read" not-mcp})
+                                                 (str "agent:content:read " not-mcp))]
+              (is (= #{not-mcp} (token-scope-set refreshed) (access-token-scopes refreshed)))
+              (is (= {:response nil, :stored nil} (resources refreshed)))))
+          (testing "a refresh that names no scope that the token can be granted gets the same error as before"
+            (doseq [[label held scope]
+                    [["an MCP grant and another MCP scope"
+                      #{"agent:content:read"} "agent:sql:run"]
+                     ["an MCP grant and REST scopes"
+                      #{"agent:content:read"} (str not-mcp " mb:full")]
+                     ["a REST grant and an MCP scope"
+                      #{not-mcp} "agent:content:read"]
+                     ["a grant whose only requested scope is one that no token can use, and an MCP scope"
+                      #{metabot-only-scope} (str metabot-only-scope " agent:content:read")]]]
+              (testing label
+                (let [tokens (stored-token! client held)]
+                  (is (= not-held (refresh-with-scope! client tokens scope :expected-status 400)))
+                  (is (= held (token-scope-set (refresh! client tokens)))
+                      "the token stays live"))))))))))

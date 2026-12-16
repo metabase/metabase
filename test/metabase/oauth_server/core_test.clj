@@ -114,9 +114,18 @@
       (testing (pr-str scope)
         (is (nil? (oauth-server/grantable-scopes-only scope)))))))
 
+(deftest registered-wildcard-is-not-grantable-test
+  (testing "BOT-3028: registration does not make a wildcard grantable. A token that held one would satisfy every
+            endpoint scope that the wildcard covers."
+    (require 'metabase.api-routes.routes)
+    (is (contains? (api-scope/endpoint-scopes) "data-apps:base"))
+    (mt/with-dynamic-fn-redefs [api-scope/registered-scope? (constantly true)]
+      (is (= "data-apps:base agent:content:read"
+             (oauth-server/grantable-scopes-only "* data-apps:* data-apps:base agent:* mb:* agent:content:read"))))))
+
 (deftest grantable-scopes-test
   (testing "BOT-3028: the OAuth server grants a scope only when an OAuth token can use it. That is a registered scope
-            that is an MCP scope, or `mb:full`, or that satisfies a scope a REST endpoint declares. Every other
+            that is an MCP scope, or `mb:full`, or a scope that a REST endpoint declares. Every other
             registered scope is for Metabot's tools only, and a token that held one could do nothing with it."
     (require 'metabase.api-routes.routes 'metabase.metabot.scope)
     (when config/ee-available?
@@ -148,6 +157,9 @@
             "the default registration `scope` holds only scopes that OAuth can grant")
         (is (set/subset? endpoint-scopes grantable)
             "a scope that an endpoint declares is registered, so OAuth can grant it"))
+      (testing "the rule reads the scopes that the loaded edition declares, not the license"
+        (mt/with-premium-features #{}
+          (is (= grantable (into (sorted-set) (filter grantable?) registered)))))
       (testing "a wildcard is not grantable, though it satisfies the endpoint scopes it covers"
         (doseq [scope ["*" "agent:*" "data-apps:*" "mb:*"]]
           (testing scope
