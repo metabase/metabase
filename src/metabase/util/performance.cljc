@@ -557,6 +557,15 @@
                       (assoc+ v idx el'))))
                 coll coll))))
 
+(defn kv-reduce
+  "Like `reduce-kv`, but reduces a record over its entries, since a record may implement its own reduce."
+  [f init m]
+  ;; Records may implement their own reduce (e.g. toucan2's IdentityQuery reduces over its rows), so walk their
+  ;; entries through `seq` instead of `reduce-kv`.
+  (if (record? m)
+    (reduce (fn [acc e] (f acc (key e) (val e))) init (seq m))
+    (reduce-kv f init m)))
+
 (defn- walk*
   [inner inner-val outer form]
   (cond
@@ -564,32 +573,10 @@
     (not (coll? form))
     (outer form)
 
-    ;; Records may implement their own reduce (e.g. toucan2's IdentityQuery reduces over its rows), so walk their
-    ;; entries through `seq` instead of `reduce-kv`.
-    (record? form)
-    ;; `new-keys` holds the keys written so far, and is only created once a key changes.
-    (let [new-keys (volatile! nil)]
-      (-> (reduce (fn [r e]
-                    (let [k  (key e)
-                          v  (val e)
-                          k' (inner k)
-                          v' (if inner-val (inner-val k v) (inner v))]
-                      (if (identical? k' k)
-                        (if (identical? v' v)
-                          r
-                          (assoc r k v'))
-                        (do (vswap! new-keys #(conj! (or % (transient #{})) k'))
-                            (if (contains? @new-keys k)
-                              (assoc r k' v')
-                              (-> r (dissoc k) (assoc k' v')))))))
-                  form (seq form))
-          (add-original-meta form)
-          outer))
-
     (map? form)
     ;; `new-keys` holds the keys written so far, and is only created once a key changes.
     (let [new-keys (volatile! nil)]
-      (-> (reduce-kv (fn [m k v]
+      (-> (kv-reduce (fn [m k v]
                        (let [k' (inner k)
                              v' (if inner-val (inner-val k v) (inner v))]
                          (if (identical? k' k)
