@@ -122,7 +122,7 @@ describe("DashboardSubscriptionsButton", () => {
 
   it("should not render the subscriptions button and should not call channel/form-input inside a data app", async () => {
     // A subscription is scheduled email delivered out of band, so it is not part of the
-    // data-app surface. `/api/pulse` is unscoped for data apps, so a subscriptions button
+    // data-app surface. `/api/notification` is unscoped for data apps, so a subscriptions button
     // offered here would 403 as soon as it was clicked.
     setup({ emailConfigured: true, isDataApp: true });
 

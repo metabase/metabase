@@ -57,7 +57,7 @@ const linkDashcard = createMockActionDashboardCard({
 
 export const user = createMockUser();
 
-const CURRENT_USER_ID = 1;
+export const CURRENT_USER_ID = 1;
 
 /** A dashboard notification that the current user of `setup` created. */
 export const createMockSubscriptionNotification = (

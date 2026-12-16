@@ -13,9 +13,11 @@ import {
   createMockNotificationHandlerSlack,
   createMockNotificationRecipientUser,
   createMockUser,
+  createMockUserInfo,
 } from "metabase-types/api/mocks";
 
 import {
+  CURRENT_USER_ID,
   createMockSubscriptionNotification,
   dashcard,
   hasBasicFilterOptions,
@@ -358,6 +360,111 @@ describe("DashboardSubscriptionsSidebar", () => {
       expect(await screen.findByText("Subscriptions")).toBeInTheDocument();
       expect(await screen.findByText("Emailed hourly")).toBeInTheDocument();
       expect(await screen.findByText("Admin User")).toBeInTheDocument();
+    });
+
+    it(`should create an email subscription to the current user only when ${testScenarioCondition}`, async () => {
+      setup({ isEmbeddingSdk: true, email: true, slack });
+
+      expect(
+        await screen.findByText("Email this dashboard"),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification", {
+            method: "POST",
+          }),
+        ).toHaveLength(1),
+      );
+      const body = await getLastRequestBody("path:/api/notification", "POST");
+      expect(body).toMatchObject({
+        payload_type: "notification/dashboard",
+        handlers: [
+          {
+            channel_type: "channel/email",
+            recipients: [
+              {
+                type: "notification-recipient/user",
+                user_id: CURRENT_USER_ID,
+              },
+            ],
+          },
+        ],
+      });
+      expect(fetchMock.callHistory.called("path:/api/pulse")).toBe(false);
+    });
+
+    it(`should keep the recipient of an existing subscription when it is edited and ${testScenarioCondition}`, async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [
+          createMockNotificationCronSubscription({
+            id: 30,
+            cron_schedule: "0 0 * * * ? *",
+          }),
+        ],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [
+              createMockNotificationRecipientUser({
+                id: 40,
+                user_id: CURRENT_USER_ID,
+                user: createMockUserInfo({
+                  id: CURRENT_USER_ID,
+                  first_name: "John",
+                  last_name: "Doe",
+                  common_name: "John Doe",
+                }),
+              }),
+            ],
+          }),
+        ],
+      });
+      setupUpdateNotificationEndpoint(notification);
+      setup({
+        isEmbeddingSdk: true,
+        email: true,
+        slack,
+        notifications: [notification],
+        currentUser: { firstName: "John", lastName: "Doe" },
+      });
+
+      // the SDK loads no user list, so the name comes from the hydrated recipient
+      expect(await screen.findByText("John Doe")).toBeInTheDocument();
+
+      await userEvent.click(await screen.findByText("Emailed hourly"));
+      await pickFrequency("daily");
+      await selectScheduleTime();
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification/10", {
+            method: "PUT",
+          }),
+        ).toHaveLength(1),
+      );
+      expect(
+        await getLastRequestBody("path:/api/notification/10", "PUT"),
+      ).toMatchObject({
+        id: 10,
+        subscriptions: [{ id: 30, cron_schedule: "0 0 8 * * ? *" }],
+        handlers: [
+          {
+            id: 12,
+            channel_type: "channel/email",
+            recipients: [
+              {
+                id: 40,
+                type: "notification-recipient/user",
+                user_id: CURRENT_USER_ID,
+              },
+            ],
+          },
+        ],
+      });
     });
   });
 
