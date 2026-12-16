@@ -269,7 +269,8 @@
       (do-with-orders-rule!
        (fn []
          ;; no limit: a pivot with a limit fails the test-only check that its two ways of running agree
-         (doseq [[endpoint body] (dataset-requests (mt/mbql-query orders {:aggregation [[:count]], :breakout [$user_id]}))]
+         (doseq [[endpoint body] (dataset-requests
+                                  (mt/mbql-query orders {:aggregation [[:count]], :breakout [$user_id]}))]
            (testing (str "POST /api/" endpoint)
              (if (= endpoint "dataset/csv")
                (is (re-find #"Count" (mt/user-http-request :rasta :post 200 endpoint body :question-id card-id)))

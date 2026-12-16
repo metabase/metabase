@@ -110,13 +110,17 @@
                                       rff))
           (qp/process-query (assoc query :info info) rff))))))
 
+(def ^:private EditedQuestionParams
+  "The query parameters of the dataset endpoints that run a query: the id of the question being edited."
+  [:map {:closed true}
+   [:question-id {:optional true} [:maybe ms/PositiveInt]]])
+
 (api.macros/defendpoint :post "/"
   :- ::qp.streaming/query-result-response
   "Execute a query and retrieve the results in the usual format. The query will not use the cache."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [question-id]} :- [:map {:closed true}
-                             [:question-id {:optional true} [:maybe ms/PositiveInt]]]
+   {:keys [question-id]} :- EditedQuestionParams
    query :- ::lib-be.schema/maybe-legacy-or-internal-query
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
@@ -154,8 +158,7 @@
   {:scope api-scope/data-app}
   [{:keys [export-format]} :- [:map {:closed true}
                                [:export-format ::qp.schema/export-format]]
-   {:keys [question-id]} :- [:map {:closed true}
-                             [:question-id {:optional true} [:maybe ms/PositiveInt]]]
+   {:keys [question-id]} :- EditedQuestionParams
    {{:keys [was-pivot] :as query} :query
     format-rows                   :format_rows
     pivot-results                 :pivot_results
@@ -280,8 +283,7 @@
   "Generate a pivoted dataset for an ad-hoc query"
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [question-id]} :- [:map {:closed true}
-                             [:question-id {:optional true} [:maybe ms/PositiveInt]]]
+   {:keys [question-id]} :- EditedQuestionParams
    {:keys [database] :as query} :- ::lib-be.schema/maybe-legacy-query
    request]
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-query query))
