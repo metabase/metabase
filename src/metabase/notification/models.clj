@@ -402,20 +402,20 @@
 (mr/def ::Viewer
   "The value of [[current-viewer]]."
   [:map {:closed true}
-   [:id                         ms/PositiveInt]
-   [:is_superuser               :boolean]
-   [:tenant_id                  [:maybe ms/PositiveInt]]
-   [:sandboxed-or-impersonated? :boolean]])
+   [:id                        ms/PositiveInt]
+   [:is_superuser              :boolean]
+   [:sandboxed-or-impersonated [:fn delay?]]])
 
 (defn current-viewer
-  "The current user as the `viewer` of [[visible-recipient?]], and as the `actor` of a write. Use the value only in the
-  current user's block."
+  "The current user as the viewer of a read's recipients, and as the `actor` of a write. `:sandboxed-or-impersonated`
+  is a delay of whether a sandbox or a connection impersonation applies to the user, read once, when first deref'd;
+  false for a superuser. Use the value only in the current user's block."
   []
-  (let [superuser? (boolean api/*is-superuser?*)]
-    {:id                         api/*current-user-id*
-     :is_superuser               superuser?
-     :tenant_id                  (:tenant_id @api/*current-user*)
-     :sandboxed-or-impersonated? (and (not superuser?) (perms/sandboxed-or-impersonated-user?))}))
+  (let [superuser? (boolean api/*is-superuser?*)
+        restricted (bound-fn [] (and (not superuser?) (boolean (perms/sandboxed-or-impersonated-user?))))]
+    {:id                        api/*current-user-id*
+     :is_superuser              superuser?
+     :sandboxed-or-impersonated (delay (restricted))}))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Public APIs                                             ;;

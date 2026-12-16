@@ -49,6 +49,15 @@
     sandboxed-or-impersonated? (= viewer-id (:id recipient))
     :else                      (= tenant_id (:tenant_id recipient))))
 
+(defn- recipient-viewer
+  "`actor`, a value of [[metabase.notification.models/current-viewer]], as the `viewer` of [[visible-recipient?]], with
+  the tenant that `actor-row`, its user row, gives."
+  [actor actor-row]
+  {:id                         (:id actor)
+   :is_superuser               (:is_superuser actor)
+   :tenant_id                  (:tenant_id actor-row)
+   :sandboxed-or-impersonated? @(:sandboxed-or-impersonated actor)})
+
 (defenterprise validate-email-domains!
   "Check that whether `email-addresses` are allowed based on the value of the [[subscription-allowed-domains]] Setting,
   if set. This function no-ops if `subscription-allowed-domains` is unset or if we do not have a premium token with the
@@ -130,7 +139,8 @@
                  "a sandboxed, impersonated or tenant user adds no Slack target"
                  (or (empty? (added-slack destinations existing-destinations))
                      (true? (:is_superuser actor))
-                     (and (nil? (:tenant_id actor)) (not (:sandboxed-or-impersonated? actor)))))
+                     (and (not @(:sandboxed-or-impersonated actor))
+                          (nil? (:tenant_id (rec/fetch notification.db/users-by-id (:id actor)))))))
 
   ^::u.rec/permission
   (recipients-visible []
@@ -139,12 +149,13 @@
                         ;; an admin sees every user, and every user sees itself
                         (or (true? (:is_superuser actor))
                             (empty? others)
-                            (let [users (rec/fetch-each notification.db/users-by-id others)]
+                            (let [users  (rec/fetch-each notification.db/users-by-id (conj others (:id actor)))
+                                  viewer (recipient-viewer actor (get users (:id actor)))]
                               (u.rec/every-or-failing :hidden
                                                       ;; a user id with no user is judged like a user the actor may not
                                                       ;; see, so the answer does not tell the actor whether the user
                                                       ;; exists
-                                                      #(some->> (get users %) (visible-recipient? actor))
+                                                      #(some->> (get users %) (visible-recipient? viewer))
                                                       others)))))
 
   (recipients-active [recipients-visible]

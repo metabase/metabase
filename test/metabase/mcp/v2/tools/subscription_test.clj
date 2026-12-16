@@ -13,6 +13,8 @@
    ;; Registers the tool the assertions below drive.
    [metabase.mcp.v2.tools.subscription :as tools.subscription]
    [metabase.permissions.core :as perms]
+   [metabase.pulse.core :as pulse]
+   [metabase.pulse.models.pulse :as models.pulse]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -347,6 +349,25 @@
                                           (set (map :id (-> result :channels first :recipients))))))))))]
           (statements 2)
           (is (= (statements 10) (statements 40))))))))
+
+(deftest create-reads-the-subscription-back-once-test
+  (testing "create reads the written subscription back once, for the response"
+    (mt/with-model-cleanup [:model/Pulse]
+      (mt/with-temp [:model/Card {card-id :id} {}
+                     :model/Dashboard {dash-id :id} {}
+                     :model/DashboardCard _ {:dashboard_id dash-id :card_id card-id}]
+        (let [n       (atom 0)
+              counted (fn [var-ref]
+                        (let [original (mt/original-fn var-ref)]
+                          (fn [& args] (swap! n inc) (apply original args))))
+              result  (mt/with-dynamic-fn-redefs [pulse/retrieve-pulse        (counted #'pulse/retrieve-pulse)
+                                                  models.pulse/retrieve-pulse (counted #'models.pulse/retrieve-pulse)]
+                        (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                                                 (wire {:method       "create"
+                                                        :dashboard_id dash-id
+                                                        :schedule     {:schedule_type "hourly"}}))))]
+          (is (= 1 @n))
+          (is (= dash-id (:dashboard_id result))))))))
 
 ;;; ------------------------------------------------ schedules -----------------------------------------------------
 
