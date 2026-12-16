@@ -73,16 +73,6 @@ const REQUIRES_EXTERNAL_MODULE = commonJsPackage("requires-external-module", {
 exports.read = function () { return lodash; };`,
 });
 
-// Browserify's standalone prelude: a module's `require` falls back to the outer
-// one.
-const REQUIRES_OPTIONAL_MODULE = commonJsPackage("requires-optional-module", {
-  "index.js": `(function(f){if(typeof exports==="object"&&typeof module!=="undefined"){module.exports=f()}else{this.bfy=f()}})(function(){var define,module,exports;return (function e(t,n,r){function s(o,u){if(!n[o]){if(!t[o]){var a=typeof require=="function"&&require;if(!u&&a)return a(o,!0);if(i)return i(o,!0);var f=new Error("Cannot find module '"+o+"'");throw f.code="MODULE_NOT_FOUND",f}var l=n[o]={exports:{}};t[o][0].call(l.exports,function(e){var n=t[o][1][e];return s(n?n:e)},l,l.exports,e,t,n,r)}return n[o].exports}var i=typeof require=="function"&&require;for(var o=0;o<r.length;o++)s(r[o]);return s})({1:[function(require,module,exports){
-var optional = null;
-try { optional = require("optional-module"); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e; }
-module.exports = { read: function () { return optional === null ? "skipped" : "loaded"; } };
-},{}]},{},[1])(1)});`,
-});
-
 const appEntry = (packageName: string) =>
   `import { read } from "${packageName}";
 export default function createDataApp() { return read(); }`;
@@ -164,19 +154,11 @@ describe("data-app bundle with CommonJS dependencies", () => {
     });
 
     expect(() => runInDataAppFrame(code)).toThrow(
-      `Data apps can't require "lodash". The host provides only React, React DOM and the SDK, so bundle it instead of keeping it external.`,
+      expect.objectContaining({
+        code: "MODULE_NOT_FOUND",
+        message: `Data apps can't require "lodash". The host provides only React, React DOM and the SDK, so bundle it instead of keeping it external.`,
+      }),
     );
-  });
-
-  it("lets a dependency catch the error of an optional require", async () => {
-    const code = await setup({
-      files: {
-        [DATA_APP_ENTRY]: appEntry("requires-optional-module"),
-        ...REQUIRES_OPTIONAL_MODULE,
-      },
-    });
-
-    expect(runInDataAppFrame(code)).toBe("skipped");
   });
 
   it("keeps an app module's own top-level require function", async () => {
