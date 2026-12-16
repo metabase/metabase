@@ -1,5 +1,5 @@
 (ns metabase-enterprise.serialization.v2.lint
-  "Lint of an export directory: the errors of its entity files, found without loading anything."
+  "Lint of an export directory."
   (:require
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase-enterprise.serialization.v2.schema :as v2.schema]
@@ -38,8 +38,7 @@
       (keyword (name (serialization/error-type e)))))
 
 (mu/defn- result :- ::v2.schema/lint-result
-  "The result of the entity file at `file` with the serialization error `e`, with what the schema rejects, or why the
-  file does not read, as its `:detail`."
+  "The lint result of the serialization error `e` of the entity file at `file`."
   [file :- :string
    e    :- (ms/InstanceOfClass Exception)]
   {:rule_id (rule-id e)
@@ -50,9 +49,7 @@
               (some-> (ex-cause e) ex-message))})
 
 (mu/defn lint-dir :- ::v2.schema/lint-report
-  "The report of the entity files under the export directory `root-dir`: the errors of the files its ingestion fails to
-  read, and the errors and warnings [[serialization/lint-all]] finds in the others, sorted by file, then by message. It
-  fails when there are errors."
+  "The lint report of the entity files under the export directory `root-dir`."
   [root-dir :- (ms/InstanceOfClass File)]
   (let [ingestion     (v2.ingest/ingest-yaml root-dir)
         path          #(v2.ingest/ingest-path ingestion %)
