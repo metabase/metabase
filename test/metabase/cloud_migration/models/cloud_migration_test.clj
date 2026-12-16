@@ -4,6 +4,7 @@
    [clojure.set :as set]
    [clojure.test :refer :all]
    [clojurewerkz.quartzite.scheduler :as qs]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.quartz :as app-db.quartz]
@@ -217,8 +218,9 @@
       (is (not (#'cloud-migration/update-exempted? :report_card args)))))
   (testing "A full exception permits inserts and deletes"
     (is (#'cloud-migration/update-exempted? :login_history {})))
-  (testing "FieldValues allow only the last_used_at touch"
+  (testing "FieldValues allow only the last_used_at and last_scanned_at stamps"
     (is (#'cloud-migration/update-exempted? :metabase_fieldvalues {:changes {:last_used_at nil :updated_at nil}}))
+    (is (#'cloud-migration/update-exempted? :metabase_fieldvalues {:changes {:last_scanned_at nil}}))
     (is (not (#'cloud-migration/update-exempted? :metabase_fieldvalues {:changes {:values []}})))))
 
 (deftest read-only-field-values-test
@@ -227,7 +229,16 @@
       (mt/user-http-request :crowberto :get 200 url)
       (mt/with-temporary-setting-values [read-only-mode true]
         (is (=? {:values seq}
-                (mt/user-http-request :crowberto :get 200 url)))))))
+                (mt/user-http-request :crowberto :get 200 url))))))
+  (testing "Reading the filter values of an inactive list, which reads the warehouse again, works in read-only mode"
+    (let [field-id (mt/id :categories :name)
+          url      (format "field/%d/values" field-id)]
+      (mt/user-http-request :crowberto :get 200 url)
+      (let [fv-id (t2/select-one-pk :model/FieldValues :field_id field-id :type :full)]
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/minus (t/offset-date-time) (t/days 30))}
+          (mt/with-temporary-setting-values [read-only-mode true]
+            (is (=? {:values seq}
+                    (mt/user-http-request :crowberto :get 200 url)))))))))
 
 (def ^:private read-only-mode-blocked-models
   "Models in [[copy/entities]] that are NOT in [[cloud-migration/read-only-mode-exceptions]].
@@ -406,7 +417,6 @@
                         :hash_key
                         :human_readable_values
                         :id
-                        :last_scanned_at
                         :type
                         :values}})
 
