@@ -41,7 +41,3 @@
    properties
    {:required [:status]
     :optional [:user_id :tenant_id :client_name :operation :duration_ms :ip_address :error_message]}))
-
-(mr/def ::query-object
-  "A query a client sends as a JSON object, validated by the representations pipeline that reads it."
-  [:map {:closed false, :description "a query as a JSON object"}])

@@ -1,6 +1,6 @@
 (ns metabase.notification.api.admin
-  "Admin endpoints for notifications (card-type alerts). Gated behind `check-superuser`. Each row
-  carries `:last_check` (latest scheduler tick — any terminal
+  "Admin endpoints for card notifications (alerts) and dashboard notifications (subscriptions). Gated behind
+  `check-superuser`. Each row carries `:last_check` (latest scheduler tick — any terminal
   outcome) and `:last_send` (latest channel-send delivery attempt — any outcome, including
   failures) computed from windowed subqueries; both expose `{at, error, status}`. The API surface
   uses `creator_*` throughout — matching `notification.creator_id` and the hydrated `:creator` map,
@@ -13,11 +13,13 @@
     - `creator_active`    boolean — core_user.is_active = ?  (active creators only / deactivated only)
     - `creatorless`       boolean — true: creator_id IS NULL OR is_active = false;
                                     false: inverse (has a live creator). Powers the Ownerless tab.
+    - `payload_type`      :notification/card or :notification/dashboard — default both
     - `card_id`           int     — notification_card.card_id = ?
+    - `dashboard_id`      int     — notification_dashboard.dashboard_id = ?
     - `recipient_email`   string  — exact email match across user + raw-value recipients
     - `channel`           string or vec of strings — handler channel_type IN (...), OR semantics
     - `last_send_status`  :successful/:failing — filters on the latest channel-send outcome
-    - `query`             string  — substring match across card name + creator first/last/email
+    - `query`             string  — substring match across card name, dashboard name + creator first/last/email
 
   `last_send_status=failing` corresponds to the Failing tab — notifications whose most recent
   send tick (rolled up across all channels) had at least one channel failure."
@@ -41,7 +43,8 @@
 ;; String-literal constants — hoisted to avoid scattered raw strings
 ;; ---------------------------------------------------------------------------
 
-(def ^:private run-type-alert          "alert")
+(def ^:private payload-type->run-type  {:notification/card      "alert"
+                                        :notification/dashboard "subscription"})
 (def ^:private task-notification-send  "notification-send")
 (def ^:private task-channel-send       "channel-send")
 (def ^:private terminal-statuses       ["success" "failed" "abandoned"])
@@ -75,7 +78,10 @@
    [:channels [:sequential ::channel-entry]]])
 
 (mr/def ::sort-column
-  [:enum :id :last_send :last_check :card_name :creator_name :updated_at])
+  [:enum :id :last_send :last_check :card_name :dashboard_name :creator_name :updated_at])
+
+(mr/def ::payload-type
+  [:enum :notification/card :notification/dashboard])
 
 (mr/def ::sort-direction
   [:enum :asc :desc])
@@ -236,7 +242,23 @@
 
 (def ^:private admin-list-keys
   "What the admin list adds to a notification row on top of the notification itself."
-  [:last_check :last_send :creator_is_active :creator_name :card_name])
+  [:last_check :last_send :creator_is_active :creator_name :card_name :dashboard_name])
+
+(defn- assoc-payload-dashboards
+  "Add `[:payload :dashboard]` ({id, name, collection_id, archived}) to the dashboard notifications among
+  `notifications`, with one query for all their dashboards."
+  [notifications]
+  (let [dashboard-ids (into #{} (keep #(when (= :notification/dashboard (:payload_type %))
+                                         (get-in % [:payload :dashboard_id])))
+                            notifications)
+        dashboards    (when (seq dashboard-ids)
+                        (into {} (map (juxt :id #(select-keys % [:id :name :collection_id :archived])))
+                              (notification.db/dashboards dashboard-ids)))]
+    (mapv (fn [{:keys [payload] :as notification}]
+            (if-let [dashboard (get dashboards (:dashboard_id payload))]
+              (assoc-in notification [:payload :dashboard] dashboard)
+              notification))
+          notifications)))
 
 (defn- list-notifications
   "Single SQL query for the page; one extra query for failed-run error messages on that page."
@@ -247,7 +269,8 @@
         page-rows    (notification.db/admin-notifications-page base-filters limit offset)
         total        (or (notification.db/admin-notifications-count base-filters) 0)
         decorated    (decorate-runs page-rows)
-        hydrated     (models.notification/hydrate-notification (mapv #(apply dissoc % admin-list-keys) decorated))]
+        hydrated     (-> (models.notification/hydrate-notification (mapv #(apply dissoc % admin-list-keys) decorated))
+                         assoc-payload-dashboards)]
     {:data    (mapv (fn [notification row]
                       (splice-creator-active (merge notification (select-keys row admin-list-keys))))
                     hydrated
@@ -261,8 +284,12 @@
 ;; the public and admin surfaces.
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
 (api.macros/defendpoint :get "/" :- ::list-response
-  "List card-type notifications (alerts) for admin management. Supports pagination (`limit` +
-  `offset` query params — handled by the offset-paging middleware), filtering, and sorting.
+  "List card notifications (alerts) and dashboard notifications (subscriptions) for admin management; never
+  system-event ones. Supports pagination (`limit` + `offset` query params — handled by the offset-paging
+  middleware), filtering, and sorting.
+
+  `payload_type` restricts the list to card or dashboard notifications. Dashboard rows carry `dashboard_name` and
+  `payload.dashboard` ({id, name, collection_id, archived}).
 
   `last_send_status` filter operates on the latest channel-send task_history row for the
   notification (`successful` = latest channel-send succeeded; `failing` = latest channel-send
@@ -279,14 +306,16 @@
   `channel` accepts a single string or a repeated query param for multi-select (OR logic)."
   {:paging [:limit :offset]}
   [_route
-   {:keys [active creator_id creator_active creatorless card_id recipient_email channel last_send_status
-           last_check_status query sort_column sort_direction]} :-
+   {:keys [active creator_id creator_active creatorless payload_type card_id dashboard_id recipient_email channel
+           last_send_status last_check_status query sort_column sort_direction]} :-
    [:map {:closed true}
     [:active            {:optional true} [:maybe ms/BooleanValue]]
     [:creator_id        {:optional true} ms/PositiveInt]
     [:creator_active    {:optional true} [:maybe ms/BooleanValue]]
     [:creatorless       {:optional true} [:maybe ms/BooleanValue]]
+    [:payload_type      {:optional true} ::payload-type]
     [:card_id           {:optional true} ms/PositiveInt]
+    [:dashboard_id      {:optional true} ms/PositiveInt]
     [:recipient_email   {:optional true} ms/NonBlankString]
     [:channel           {:optional true} [:maybe [:or ms/NonBlankString [:sequential ms/NonBlankString]]]]
     [:last_send_status  {:optional true} ::run-status]
@@ -301,7 +330,9 @@
                        :creator_id        creator_id
                        :creator_active    creator_active
                        :creatorless       creatorless
+                       :payload_type      payload_type
                        :card_id           card_id
+                       :dashboard_id      dashboard_id
                        :recipient_email   recipient_email
                        :channel           channel
                        :last_send_status  last_send_status
@@ -310,16 +341,22 @@
                        :sort_column       sort_column
                        :sort_direction    sort_direction}))
 
+;; snake_case `payload_type`, as on GET /.
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
 (api.macros/defendpoint :get "/counts" :- [:map {:closed true}
                                            [:all ms/IntGreaterThanOrEqualToZero]
                                            [:failing ms/IntGreaterThanOrEqualToZero]
                                            [:ownerless ms/IntGreaterThanOrEqualToZero]]
-  "Count active alerts in the All, Failing, and Ownerless Monitor tabs."
-  [_route-params _query-params _body _request]
+  "Count active card and dashboard notifications in the All, Failing, and Ownerless Monitor tabs, or only those of
+  `payload_type`."
+  [_route-params
+   {:keys [payload_type]} :- [:map
+                              [:payload_type {:optional true} ::payload-type]]]
   (api/check-superuser)
-  {:all       (notification.db/admin-notifications-count {:active true})
-   :failing   (notification.db/admin-notifications-count {:active true :last_check_status :failing})
-   :ownerless (notification.db/admin-notifications-count {:active true :creatorless true})})
+  (let [base {:active true :payload_type payload_type}]
+    {:all       (notification.db/admin-notifications-count base)
+     :failing   (notification.db/admin-notifications-count (assoc base :last_check_status :failing))
+     :ownerless (notification.db/admin-notifications-count (assoc base :creatorless true))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Detail endpoint helpers
@@ -344,10 +381,10 @@
                      (:message task_details))}))
 
 (defn- check-history-for-notification
-  "Up to `:result-limit` most-recent terminal alert TaskRuns for `notification-id`, newest first, as
+  "Up to `:result-limit` most-recent terminal TaskRuns of `run-type` for `notification-id`, newest first, as
   `::run-summary` maps. Attributed directly via `task_run.notification_id`."
-  [notification-id & {:keys [result-limit] :or {result-limit 10}}]
-  (let [runs       (notification.db/terminal-alert-runs run-type-alert
+  [run-type notification-id & {:keys [result-limit] :or {result-limit 10}}]
+  (let [runs       (notification.db/terminal-alert-runs [run-type]
                                                         notification-id
                                                         terminal-statuses
                                                         result-limit)
@@ -360,10 +397,10 @@
           runs)))
 
 (defn- send-history-for-notification
-  "Up to `:result-limit` most-recent send ticks for `notification-id`, newest first, each a
+  "Up to `:result-limit` most-recent send ticks of `run-type` for `notification-id`, newest first, each a
   `::tick-send-entry` rolling up all channels in that tick. Channel-send rows are attributed via
   their run's `task_run.notification_id`."
-  [notification-id & {:keys [result-limit] :or {result-limit 10}}]
+  [run-type notification-id & {:keys [result-limit] :or {result-limit 10}}]
   ;; channel-send rows of one tick share a run_id and are adjacent in started_at-desc order, so
   ;; partition-by run_id segments them into ticks; take `result-limit` ticks. `realize` each row
   ;; before partition-by holds it — reducible-select rows go invalid once `take` closes the cursor.
@@ -377,22 +414,24 @@
                         :status   (if (some #(= :failing (:status %)) channel-entries) :failing :successful)
                         :error    (some :error channel-entries)
                         :channels channel-entries}))))
-        (notification.db/channel-send-history-reducible run-type-alert
+        (notification.db/channel-send-history-reducible [run-type]
                                                         notification-id
                                                         task-channel-send)))
 
 (defn- get-notification-detail
-  "Fetch a single card-type notification with `:last_check`, `:last_send`, `:check_history`, and
+  "Fetch a single card or dashboard notification with `:last_check`, `:last_send`, `:check_history`, and
   `:send_history`, each attributed to THIS notification via `task_run.notification_id`. Returns nil
-  for a missing or non-card notification."
+  for a missing notification or one of another payload type."
   [id]
   (when-let [row (notification.db/admin-notification-detail-row id)]
     (let [decorated     (-> (models.notification/hydrate-notification [(apply dissoc row admin-list-keys)])
+                            assoc-payload-dashboards
                             first
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
-          check-history (check-history-for-notification id)
-          send-history  (send-history-for-notification id)]
+          run-type      (payload-type->run-type (keyword (:payload_type row)))
+          check-history (check-history-for-notification run-type id)
+          send-history  (send-history-for-notification run-type id)]
       (assoc decorated
              :last_check    (first check-history)
              :last_send     (some-> (first send-history) (select-keys [:at :status :error]))
@@ -400,9 +439,9 @@
              :send_history  send-history))))
 
 (api.macros/defendpoint :get "/:id" :- ::detail-response
-  "Get a single card-type notification with last_check, last_send, check_history (up to 10
-  most-recent terminal alert-type TaskRuns) and send_history (up to 10 most-recent channel-send
-  delivery attempts). 404 if the notification doesn't exist or isn't a card-type notification."
+  "Get a single card or dashboard notification with last_check, last_send, check_history (up to 10
+  most-recent terminal alert or subscription TaskRuns) and send_history (up to 10 most-recent channel-send
+  delivery attempts). 404 if the notification doesn't exist or isn't a card or dashboard notification."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)
@@ -413,10 +452,13 @@
   (case (keyword action)
     :archive        {:active false}
     :change-creator (do (api/check (integer? creator-id) [400 "creator_id required for change-creator"])
+                        ;; sends run as the creator
+                        (api/check (contains? (notification.db/active-users-by-id [creator-id]) creator-id)
+                                   [400 "creator_id must be an active user"])
                         {:creator_id creator-id})))
 
 (defn- bulk-update!
-  "Apply `update-map` to all card-type notifications in `ids` in a single SQL update. Returns the
+  "Apply `update-map` to all card and dashboard notifications in `ids` in a single SQL update. Returns the
   hydrated before-state so the caller can drive post-commit side effects via
   [[notification-api/publish-notification-updates!]]."
   [update-map ids]
@@ -424,14 +466,14 @@
   ;; publish side effects for. (The endpoint schema also enforces `:min 1`.)
   (if (empty? ids)
     []
-    (let [before (-> (notification.db/card-notifications ids)
+    (let [before (-> (notification.db/admin-notifications ids)
                      models.notification/hydrate-notification
                      vec)]
       (models.notification/update-notifications! (mapv #(assoc update-map :id (:id %)) before))
       before)))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response
-  "Bulk-archive or -change-creator a set of notifications. The per-notification `:active` flip goes
+  "Bulk-archive or -change-creator a set of card and dashboard notifications. The per-notification `:active` flip goes
   through `:model/Notification`'s `before-update` hook, which creates / tears down the Quartz
   triggers. Recipient emails and `:event/notification-update` audit events are
   published via the shared [[notification-api/publish-notification-updates!]] helper so this

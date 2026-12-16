@@ -12,6 +12,7 @@
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.api :as notification.api]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
@@ -2102,3 +2103,20 @@
                (run! #(mt/user-http-request :crowberto :post 204 (format "notification/%d/unsubscribe" (:id @created))))
                (testing (str kind " self-unsubscribe")
                  (is (= (if unsubscribable? 1 0) (count @emails))))))))))))
+
+(deftest dashboard-subscription-dashcards-test
+  (testing "a dashboard's dashcards become one subscription row per dashcard with a card, in the order given"
+    (mt/with-temp [:model/Dashboard     {dash-id :id}  {}
+                   :model/Card          {card-a :id}   {}
+                   :model/Card          {card-b :id}   {}
+                   :model/DashboardCard {second-a :id} {:dashboard_id dash-id :card_id card-a :row 2}
+                   :model/DashboardCard _              {:dashboard_id dash-id :card_id nil :row 1
+                                                        :visualization_settings {:virtual_card {:display "text"}
+                                                                                 :text         "hello"}}
+                   :model/DashboardCard {b :id}        {:dashboard_id dash-id :card_id card-b :row 3}
+                   :model/DashboardCard {first-a :id}  {:dashboard_id dash-id :card_id card-a :row 0}]
+      (let [dashcards (t2/select :model/DashboardCard :dashboard_id dash-id {:order-by [[:row :asc]]})]
+        (is (= [{:card_id card-a :dashboard_card_id first-a  :include_csv false :include_xls false}
+                {:card_id card-a :dashboard_card_id second-a :include_csv false :include_xls false}
+                {:card_id card-b :dashboard_card_id b        :include_csv false :include_xls false}]
+               (notification.api/dashboard-subscription-dashcards dashcards)))))))
