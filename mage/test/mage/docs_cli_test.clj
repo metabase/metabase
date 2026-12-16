@@ -2,7 +2,7 @@
   (:require
    [babashka.fs :as fs]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [are deftest is testing]]
    [mage.docs-cli :as docs-cli]
    [mage.shell :as shell]
    [mage.util :as u]))
@@ -87,6 +87,7 @@ A [link](elsewhere.md) outside the tables.
 | Guide                    | Description       |
 | ------------------------ | ----------------- |
 | [Read \"it\"](guides/output.md) | See [mb db](db.md). |
+| [Check a table\\'s `id`](guides/check.md) | Checks. |
 
 ## Commands
 
@@ -101,6 +102,10 @@ A [link](elsewhere.md) outside the tables.
 | --------------------- | ----------- |
 | [--json](flags.md)    | JSON.       |
 ")
+
+(def ^:private landing-urls
+  "The urls of the pages that [[landing-page]] lists."
+  #{"cli/guides/output" "cli/guides/check" "cli/db" "cli/card"})
 
 (defn- nav-with
   "A nav with hand-written entries around a generated block holding `lines`."
@@ -121,6 +126,8 @@ A [link](elsewhere.md) outside the tables.
             "        pages:"
             "          - name: \"Read \\\"it\\\"\""
             "            url: \"cli/guides/output\""
+            "          - name: \"Check a table's id\""
+            "            url: \"cli/guides/check\""
             "      - name: \"Commands\""
             "        pages:"
             "          - name: \"mb db\""
@@ -131,24 +138,59 @@ A [link](elsewhere.md) outside the tables.
 (deftest update-nav-test
   (let [update-nav #'docs-cli/update-nav]
     (testing "the generated block lists the guides and the commands, in the page's order, and the rest stays"
-      (is (= generated-nav (update-nav (nav-with "      - name: \"mb removed\"") landing-page))))
+      (is (= generated-nav (update-nav (nav-with "      - name: \"mb removed\"") landing-page landing-urls))))
     (testing "an empty block fills in"
-      (is (= generated-nav (update-nav (nav-with) landing-page))))
+      (is (= generated-nav (update-nav (nav-with) landing-page landing-urls))))
     (testing "a second run changes nothing"
-      (is (= generated-nav (update-nav generated-nav landing-page))))
+      (is (= generated-nav (update-nav generated-nav landing-page landing-urls))))
     (testing "a nav with no markers stays as it is, whatever the page lists"
-      (is (= "categories: []\n" (update-nav "categories: []\n" "no commands"))))))
+      (is (= "categories: []\n" (update-nav "categories: []\n" "no commands" #{}))))))
+
+(defn- update-nav-error
+  "The message of the error that updating `nav` from the landing page `page` throws, if any."
+  [nav page]
+  (try
+    (#'docs-cli/update-nav nav page landing-urls)
+    nil
+    (catch Exception e (ex-message e))))
+
+(deftest damaged-markers-test
+  (let [[before block after] (str/split generated-nav #"(?m)^(?= *# (?:BEGIN|END) )")
+        error                "docs/util/data/nav.yml needs one BEGIN and then one END marker for `mage docs-generate cli`"]
+    (are [description nav] (testing description (= error (update-nav-error nav landing-page)))
+      "no END"       (str/replace generated-nav "# END generated" "# End of generated")
+      "no BEGIN"     (str/replace generated-nav "# BEGIN generated" "# Generated")
+      "out of order" (str before after block)
+      "two blocks"   (str generated-nav generated-nav))))
+
+(deftest unlisted-pages-test
+  (testing "a renamed section"
+    (is (= (str "docs/cli/start.md doesn't match the package's pages."
+                " Not listed: cli/guides/check, cli/guides/output.")
+           (update-nav-error generated-nav (str/replace landing-page "## Guides" "## Guide pages")))))
+  (testing "a listed page that the package lacks"
+    (is (= "docs/cli/start.md doesn't match the package's pages. Not listed: cli/db. Not in the package: cli/dbs."
+           (update-nav-error generated-nav (str/replace landing-page "| [mb db](db.md)" "| [mb db](dbs.md)")))))
+  (testing "a row that links to something other than a page"
+    (is (= "docs/cli/start.md has a row with no page to list: | [mb card](card.md#usage) | Cards.    |"
+           (update-nav-error generated-nav (str/replace landing-page "(card.md)" "(card.md#usage)")))))
+  (testing "the spacing of a row doesn't matter"
+    (is (nil? (update-nav-error generated-nav (str/replace landing-page "| [mb card]" "|[mb card]"))))))
 
 (defn- copy-with-nav!
   "Run [[docs-cli/copy!]] on a checkout holding an old landing page and the nav `nav`, with a package whose landing page
-  is `page`. Returns the landing page and the nav afterward, and the message of the `:error`, if any."
-  [nav page]
+  is `page`, and whose other pages are the ones at the nav urls `urls`. Returns the landing page
+  and the nav afterward, and the message of the `:error`, if any."
+  [nav page urls]
   (fs/with-temp-dir [dir {}]
     (let [checkout (str (fs/path dir "checkout"))
           source   (fs/path dir "source")
           landing  (str docs-cli/target-dir "/start.md")]
       (write-files! checkout {landing "old", docs-cli/nav-file nav})
-      (write-files! (fs/path source "package" "dist" "docs") {"start.md" page})
+      (write-files! (fs/path source "package" "dist" "docs")
+                    (into {"start.md" page}
+                          (for [url urls]
+                            [(str (str/replace-first url "cli/" "") ".md") "page"])))
       (let [error (try
                     (docs-cli/copy! (fake-sh source) checkout "some-package")
                     nil
@@ -160,12 +202,19 @@ A [link](elsewhere.md) outside the tables.
 (deftest copy-updates-the-nav-test
   (testing "the nav lists the new pages"
     (is (= {:error nil, :page landing-page, :nav generated-nav}
-           (copy-with-nav! (nav-with) landing-page))))
+           (copy-with-nav! (nav-with) landing-page landing-urls))))
   (testing "a reference with no commands throws, and leaves the docs and the nav as they are"
     (is (= {:error "docs/cli/start.md lists no commands", :page "old", :nav generated-nav}
-           (copy-with-nav! generated-nav "# Reference\n")))))
+           (copy-with-nav! generated-nav "# Reference\n" #{}))))
+  (testing "a page that the reference doesn't list throws, and leaves the docs and the nav as they are"
+    (is (= {:error "docs/cli/start.md doesn't match the package's pages. Not listed: cli/new."
+            :page  "old"
+            :nav   generated-nav}
+           (copy-with-nav! generated-nav landing-page (conj landing-urls "cli/new"))))))
 
 (deftest nav-has-markers-test
   (testing "this checkout's nav has the markers, so the suite keeps its list of commands up to date"
-    (is (str/includes? (#'docs-cli/update-nav (slurp (fs/file u/project-root-directory docs-cli/nav-file)) landing-page)
+    (is (str/includes? (#'docs-cli/update-nav (slurp (fs/file u/project-root-directory docs-cli/nav-file))
+                                                landing-page
+                                                landing-urls)
                        "Read \\\"it\\\""))))
