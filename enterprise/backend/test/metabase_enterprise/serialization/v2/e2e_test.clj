@@ -553,7 +553,9 @@
                          [:model/Collection coll-eid]
                          [:model/Document document-eid]
                          [:model/Card model-eid]
-                         [:model/Card card-eid]}
+                         [:model/Card card-eid]
+                         [:model/Database "Linked database"]
+                         [:model/Table ["Linked database" "Public" "Linked table"]]}
                        (first (serialization/import-dependencies :model/Dashboard [extracted-dashboard]))))
                 (storage/store! (seq extraction) (storage.files/file-writer dump-dir))))
             (testing "ingest and load"
