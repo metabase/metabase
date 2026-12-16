@@ -49,7 +49,7 @@ type DataTestRunSectionProps = {
   neverRunMessage?: string;
   runsUrl: string;
   runButton: ReactNode;
-  testType: DataTestType;
+  testType?: DataTestType;
 };
 
 export function DataTestRunSection({
@@ -68,6 +68,7 @@ export function DataTestRunSection({
     isAdmin &&
     hasWritableConnection &&
     databaseRefusal !== null &&
+    testType !== undefined &&
     isWritableConnectionRefusal(testType, databaseRefusal);
 
   return (
