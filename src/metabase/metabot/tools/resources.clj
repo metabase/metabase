@@ -1181,6 +1181,15 @@
       (and (= type-seg "collection") (= id-seg "root")) (assoc :id "root"))
     {}))
 
+(defn- check-positive-id-segment!
+  "Entity ids start at 1. The model sometimes guesses id 0 for a table that no result named. The lookups below
+   validate their id with a schema, so id 0 would fail there as an internal error that ends the turn. Fail it
+   here as the not-found error that any other missing id gets, so the model can try another way."
+  [[type-seg id-seg :as segments]]
+  (when (and (numeric-id-uri-types type-seg)
+             (some-> id-seg parse-long (< 1)))
+    (recoverable.common/not-found! (uri-entity segments))))
+
 (defn- curation-subject
   "What a single-entity URI must be curated as under [[shared/curated-only?]]: a `[model id]` pair — `\"table\"`,
    `\"card\"`, `\"dashboard\"`, `\"metric\"` (judged by [[curation/curated-metric?]]), `:measure` and `:segment`
@@ -1234,6 +1243,7 @@
   [uri]
   (let [{:keys [segments query-params]} (parse-uri uri)]
     (check-numeric-id-segment! uri segments)
+    (check-positive-id-segment! segments)
     (->> (tools/with-entity (uri-entity segments)
            (check-curated-uri! uri segments)
            (match/match-one segments
