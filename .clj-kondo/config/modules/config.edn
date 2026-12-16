@@ -1790,7 +1790,6 @@
               parameters.schema
               permissions
               premium-features
-              pulse
               queries
               query-permissions
               query-processor

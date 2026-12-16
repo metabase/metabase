@@ -11,6 +11,7 @@
 (p/import-vars
  [metabase.notification.api.notification
   create-notification!
+  dashboard-subscription-dashcards
   fetch-notification
   get-notification
   publish-notification-updates!
