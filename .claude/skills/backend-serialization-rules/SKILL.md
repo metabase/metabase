@@ -6,12 +6,13 @@ description: What to do in SerDes when stored data of an exported model changes,
 # Serialization rules
 
 An exported entity is a public file format: users keep the files in Git and import them into newer releases. Four
-endpoints read it, and all of them follow from the spec of the model and its external schema:
+endpoints read or write it, and all of them follow from the spec of the model and its external schema:
 
 - **Export** writes a row as YAML by the spec. It leaves out nil and the `:defaults` of boolean columns. Importing and
   exporting a file gives the same bytes.
 - **Import** cuts an entity to the keys its spec reads, decodes and checks it with the external schema, resolves
-  references and calls the write functions of the model. A key the file lacks is reset to its default or nil.
+  references and calls the write functions of the model. A column whose key the file lacks is
+  reset to the default of its schema, or to nil.
 - **Lint** reports every schema error and missing reference without writing. It must never throw on a malformed file.
 - **Normalize** rewrites a file as an export would: decoded by the external schema, without defaults and unknown keys.
 
@@ -65,7 +66,10 @@ is dropped on export.
 - Same key, other format: `:decode/normalize`. It serves import, lint and normalize at once, so prefer it.
 - Other key: a `:transform` with an `:import`, an `:as` with the old key and no `:export`, and a `:before-load` that moves
   the value. See `:dimensions_for_downgrade` in the spec of `:model/Card`.
-- A shape no longer loaded: `:loaded-entities`.
+- The entity as a whole: `:loaded-entities`, which rewrites entities before all else, or leaves out those no longer
+  loaded. See the spec of `:model/Table`.
+- A query: `::lib-be.schema/maybe-legacy-query`, in the API and in the file, which takes a full MBQL 4 query. Parts of
+  one are not supported.
 
 ## The test corpus
 
@@ -84,7 +88,8 @@ every change above:
 3. Review the diff. A changed line in `import_export/` that you did not intend is a change of the file format. A new
    value must appear in all three generated directories. Never edit generated files.
 4. When a value that the schema allows does not import, or comes out different, fix the schema, the transform or the write
-   function. Only tell `fixture/rules.clj` about limits a schema cannot state, such as which entity a reference points at.
+   function. Only tell the generator (`serialization.test-util.{rules,entities}`) about limits a schema cannot state, such
+   as which entity a reference points at.
 
 Then run `corpus-test`, `metabase.serialization.spec-test` (every column, default and key is declared) and
 `metabase-enterprise.serialization.v2.schema-test`.
