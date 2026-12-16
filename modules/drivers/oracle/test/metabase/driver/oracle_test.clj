@@ -1003,29 +1003,46 @@
             (is (seq tables))
             (is (not-any? #(contains? % :estimated_row_count) tables))))))))
 
-(deftest row-count-estimates-query-test
-  (let [captured (atom nil)]
-    (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db sql-params & [options]]
-                                             (reset! captured {:sql-params sql-params :options options})
-                                             [])]
-      (#'oracle/query-row-count-estimates :oracle nil))
-    (let [{[sql & params] :sql-params options :options} @captured]
+(deftest row-count-estimates-left-out-tables-test
+  (mt/test-driver :oracle
+    (let [database  (lib.metadata/database (mt/metadata-provider))
+          spec      (sql-jdbc.conn/db->pooled-connection-spec database)
+          owner     (:schema (t2/select-one :model/Table :id (mt/id :venues)))
+          temporary "ROW_COUNT_ESTIMATES_TEMPORARY"
+          estimates #(sql-jdbc.execute/do-with-connection-with-options
+                      :oracle database nil
+                      (fn [conn] (#'oracle/query-row-count-estimates :oracle conn)))]
+      (testing "The tables of the excluded system schemas are left out"
+        (testing "premise: SYS has tables with statistics"
+          (is (seq (jdbc/query spec ["SELECT table_name FROM all_tables WHERE owner = 'SYS' AND num_rows > 0"]))))
+        (is (not-any? (set (sql-jdbc.sync/excluded-schemas :oracle)) (map first (keys (estimates))))))
       (testing "Temporary tables are left out"
-        (is (str/includes? sql "temporary = 'N'")))
-      (testing "The excluded schemas are left out, one parameter each"
-        (is (str/includes? sql "owner NOT IN ("))
-        (is (= (vec (sql-jdbc.sync/excluded-schemas :oracle)) (vec params)))
-        (is (contains? (set params) "SYS")))
-      (testing "The query is sent with a 15 second limit"
-        (is (= 15 (:timeout options)))))))
+        (jdbc/execute! spec [(format "CREATE GLOBAL TEMPORARY TABLE \"%s\".\"%s\" (x NUMBER) ON COMMIT PRESERVE ROWS"
+                                     owner temporary)])
+        (try
+          ;; shared statistics, which ALL_TABLES shows to every session; quoted, since DBMS_STATS makes an unquoted
+          ;; name upper case
+          (jdbc/execute! spec ["BEGIN DBMS_STATS.SET_TABLE_PREFS(?, ?, 'GLOBAL_TEMP_TABLE_STATS', 'SHARED'); END;"
+                               (str \" owner \") (str \" temporary \")])
+          (jdbc/execute! spec ["BEGIN DBMS_STATS.SET_TABLE_STATS(?, ?, numrows => 10); END;"
+                               (str \" owner \") (str \" temporary \")])
+          (testing "premise: the temporary table has statistics"
+            (is (seq (jdbc/query spec ["SELECT 1 FROM all_tables WHERE owner = ? AND table_name = ? AND num_rows = 10"
+                                       owner temporary]))))
+          (is (not (contains? (estimates) [owner temporary])))
+          (finally
+            (jdbc/execute! spec [(format "DROP TABLE \"%s\".\"%s\"" owner temporary)])))))))
 
-(driver/register! ::oracle-child, :parent :oracle)
+(deftest row-count-estimates-query-time-limit-test
+  (let [options (atom nil)]
+    (mt/with-dynamic-fn-redefs [jdbc/query (fn [_db _sql-params & [opts]] (reset! options opts) [])]
+      (#'oracle/query-row-count-estimates :oracle nil))
+    (testing "The query is sent with a 15 second limit"
+      (is (= 15 (:timeout @options))))))
 
 (deftest ^:parallel table-row-count-estimates-feature-test
   (testing "Oracle declares row count estimates"
-    (is (true? (driver/database-supports? :oracle :metadata/table-row-count-estimates nil))))
-  (testing "a child of :oracle does not inherit them, since its engine may have no such catalog"
-    (is (false? (driver/database-supports? ::oracle-child :metadata/table-row-count-estimates nil)))))
+    (is (true? (driver/database-supports? :oracle :metadata/table-row-count-estimates nil)))))
 
 (deftest ^:parallel discrete-percentile-test
   (sql.qp-test-util/test-percentile-sql {:engine :oracle}

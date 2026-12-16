@@ -2,15 +2,12 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.driver.clickhouse-introspection-test]}
                                                             metabase.test.data/run-mbql-query {:namespaces [metabase.driver.clickhouse-introspection-test]}}}}}}
   (:require
-   [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
-   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver.clickhouse-introspection :as clickhouse-introspection]
    [metabase.driver.common :as driver.common]
-   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor.test :as qp]
@@ -679,25 +676,17 @@
             (is (seq tables))
             (is (not-any? #(contains? % :estimated_row_count) tables))))))))
 
-(defn- row-count-estimates-query!
-  "The statement and parameters that `query-row-count-estimates` sends for the databases `schemas`."
-  [schemas]
-  (let [captured (atom nil)]
-    (with-redefs [sql-jdbc.execute/do-with-connection-with-options (fn [_driver _db _opts f] (f nil))
-                  jdbc/query (fn [_db sql-params & _] (reset! captured sql-params) [])]
-      (#'clickhouse-introspection/query-row-count-estimates :clickhouse nil schemas))
-    @captured))
-
-(deftest row-count-estimates-query-names-up-to-1000-databases-test
-  (let [names #(mapv (partial str "db_") (range %))]
-    (testing "1,000 databases are named in the query, one parameter each"
-      (let [[sql & params] (row-count-estimates-query! (names 1000))]
-        (is (str/includes? sql "AND database IN ("))
-        (is (= (names 1000) (vec params)))))
-    (testing "Above 1,000 databases the query reads all of system.tables, with no parameters"
-      (let [[sql & params] (row-count-estimates-query! (names 1001))]
-        (is (not (str/includes? sql "database IN")))
-        (is (empty? params))))))
+(deftest row-count-estimates-of-named-databases-test
+  (mt/test-driver :clickhouse
+    (let [venues    (t2/select-one :model/Table :id (mt/id :venues))
+          estimates #(#'clickhouse-introspection/query-row-count-estimates :clickhouse (mt/id) %)]
+      (testing "Only the tables of the named databases get a count"
+        (let [result (estimates [(:schema venues)])]
+          (is (= 100 (get result [(:schema venues) (:name venues)])))
+          (is (= #{(:schema venues)} (into #{} (map first) (keys result))))))
+      (testing "More databases than fit in the maximum query size still get their counts"
+        (let [names (conj (mapv (partial format "no_such_database_%040d") (range 10000)) (:schema venues))]
+          (is (= 100 (get (estimates names) [(:schema venues) (:name venues)]))))))))
 
 (deftest row-count-estimates-in-all-databases-mode-test
   (mt/test-driver :clickhouse
@@ -713,13 +702,9 @@
           (testing "In all-databases mode, a table gets its row count"
             (is (= 100 (:estimated_row_count table)))))))))
 
-(driver/register! ::clickhouse-child, :parent :clickhouse)
-
 (deftest ^:parallel table-row-count-estimates-feature-test
   (testing "ClickHouse declares row count estimates"
-    (is (true? (driver/database-supports? :clickhouse :metadata/table-row-count-estimates nil))))
-  (testing "a child of :clickhouse does not inherit them, since its engine may have no such catalog"
-    (is (false? (driver/database-supports? ::clickhouse-child :metadata/table-row-count-estimates nil)))))
+    (is (true? (driver/database-supports? :clickhouse :metadata/table-row-count-estimates nil)))))
 
 (defn- describe-table-fields-by-table
   "The fields of each Table of the current test Database by [schema name], as [[driver/describe-table]] reads them

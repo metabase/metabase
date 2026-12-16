@@ -91,7 +91,8 @@
                               ;; https://github.com/metabase/metabase/pull/66982#issuecomment-3667113995
                               :regex/lookaheads-and-lookbehinds false
                               :stage-ctes                       true
-                              :table-privileges                 true}]
+                              :table-privileges                 true
+                              :metadata/table-row-count-estimates true}]
   (defmethod driver/database-supports? [:oracle feature] [_driver _feature _db] supported?))
 
 (mr/def ::details
@@ -831,10 +832,6 @@
                              " AND owner NOT IN (" (str/join ", " (repeat (count excluded) "?")) ")")]
                        excluded)
                  {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds}))))
-
-(defmethod driver/database-supports? [:oracle :metadata/table-row-count-estimates]
-  [driver _feature _db]
-  (= driver :oracle))
 
 (defmethod sql-jdbc.sync/active-tables :oracle
   [driver ^Connection conn & args]

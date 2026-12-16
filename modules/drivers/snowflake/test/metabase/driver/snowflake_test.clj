@@ -914,13 +914,9 @@
   (testing "The estimate query is sent with a 15 second limit"
     (is (= 15 (:timeout (:options (query-row-count-estimates-with-rows 1)))))))
 
-(driver/register! ::snowflake-child, :parent :snowflake)
-
 (deftest ^:parallel table-row-count-estimates-feature-test
   (testing "Snowflake declares row count estimates"
-    (is (true? (driver/database-supports? :snowflake :metadata/table-row-count-estimates nil))))
-  (testing "a child of :snowflake does not inherit them, since its engine may have no such catalog"
-    (is (false? (driver/database-supports? ::snowflake-child :metadata/table-row-count-estimates nil)))))
+    (is (true? (driver/database-supports? :snowflake :metadata/table-row-count-estimates nil)))))
 
 (deftest describe-database-default-schema-test
   (testing "describe-database should include Tables from all schemas even if the DB has a default schema (#38135)"

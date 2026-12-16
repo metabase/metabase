@@ -496,10 +496,10 @@
 (driver/register! ::estimating-driver, :parent :sql-jdbc, :abstract? true)
 
 (defmethod driver/database-supports? [::estimating-driver :metadata/table-row-count-estimates]
-  [driver _feature _database]
-  (= driver ::estimating-driver))
+  [_driver _feature _database]
+  true)
 
-(driver/register! ::child-of-estimating-driver, :parent ::estimating-driver, :abstract? true)
+(driver/register! ::driver-without-estimates, :parent :sql-jdbc, :abstract? true)
 
 (deftest ^:parallel with-row-count-estimates-test
   (let [tables [{:schema "s" :name "venues"} {:schema "s" :name "empty"}]
@@ -514,10 +514,10 @@
       (is (= [{:schema "s" :name "venues" :estimated_row_count 100}
               {:schema "s" :name "empty" :estimated_row_count nil}]
              (with-estimates ::estimating-driver (constantly {"venues" 100}) :name))))
-    (testing "A driver without :metadata/table-row-count-estimates, such as a child of one with it, reads none"
+    (testing "A driver without :metadata/table-row-count-estimates reads none"
       (let [read? (atom false)]
         (is (= tables
-               (with-estimates ::child-of-estimating-driver #(do (reset! read? true) {"venues" 100}) :name)))
+               (with-estimates ::driver-without-estimates #(do (reset! read? true) {"venues" 100}) :name)))
         (is (false? @read?))))))
 
 (deftest with-row-count-estimates-failed-read-test
