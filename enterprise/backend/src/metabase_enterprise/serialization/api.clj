@@ -358,7 +358,7 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
-(defn- call-with-unpacked
+(defn- do-with-unpacked
   "What `f` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
   a temporary directory that it deletes afterwards with the upload."
   [file f]
@@ -391,7 +391,7 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (call-with-unpacked file v2.lint/lint-dir))
+  (do-with-unpacked file v2.lint/lint-dir))
 
 (defn- normalized-archive
   "The bytes of the `.tar.gz` of the export directory `dir`, with its entity files normalized."
@@ -418,7 +418,7 @@
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
   (let [archive (try
-                  (call-with-unpacked file normalized-archive)
+                  (do-with-unpacked file normalized-archive)
                   (catch Exception e
                     (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
                              (ex-info (ex-message e) {:status-code 422} e)
