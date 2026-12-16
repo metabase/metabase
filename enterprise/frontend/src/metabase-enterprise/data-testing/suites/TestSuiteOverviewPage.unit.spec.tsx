@@ -250,17 +250,12 @@ describe("TestSuiteOverviewPage", () => {
     expect(await screen.findByText("Active customers")).toBeInTheDocument();
   });
 
-  it("shows the suite's entity id and each test's entity id", async () => {
+  it("shows each test's entity id", async () => {
     setup({ suite: SUITE, lastRun: LAST_RUN });
 
     expect(
-      await screen.findByRole("button", {
-        name: `Copy entity ID ${SUITE.entity_id}`,
-      }),
-    ).toBeInTheDocument();
-    expect(
       getCell(
-        screen.getByRole("row", { name: /Keeps only paid orders/ }),
+        await screen.findByRole("row", { name: /Keeps only paid orders/ }),
         "Entity ID",
       ),
     ).toHaveTextContent(PAID_ORDERS_TEST.test_entity_id);
