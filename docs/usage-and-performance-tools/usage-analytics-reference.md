@@ -1,6 +1,7 @@
 ---
 title: Usage analytics reference
 summary: "A list of the dashboards and models included in the Usage Analytics collection."
+generated: true
 ---
 
 # Usage analytics reference
