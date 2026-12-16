@@ -102,6 +102,11 @@ summary: Breaking changes to the Metabase API, listed by release.
   above, `message` holds the reason, and there is no `status`. Requests with a `query` string or a
   `continuation_token` do not change. Admins are not checked, so they get the old answers.
 
+- `POST /api/agent/v1/read-resource` no longer reads `metabase://metric/{id}/dimensions/{dimension_id}` for a metric
+  whose table the current user cannot query, or whose source card they cannot read. That item has an `error` in place
+  of its `content`, and the call still returns `200`. `metabase://metric/{id}/dimensions` already listed no dimensions
+  for such a metric.
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
