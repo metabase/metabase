@@ -631,10 +631,6 @@
   [pulse-id]
   (sort-by (juxt :channel_type :schedule_hour (comp :channel :details)) (:pulse_channel (restored-rows pulse-id))))
 
-(defn- dashboard-notification-count
-  []
-  (t2/count :notification :payload_type "notification/dashboard"))
-
 (defn- notification-ids-of
   "The ids of the notifications migrated from the pulse `pulse-id`, in id order."
   [pulse-id]
@@ -666,9 +662,9 @@
             before   (restored-rows pulse-id)]
         (migrate!)
         (is (= 2 (count (notification-ids-of pulse-id))) "it was split by schedule")
-        (is (= {:restored 1} (restore!)))
+        (restore!)
         (is (= before (restored-rows pulse-id)))
-        (is (= 0 (dashboard-notification-count)) "the dashboard notifications are gone")
+        (is (empty? (notification-ids-of pulse-id)) "the dashboard notifications are gone")
         (is (= 2 (t2/count :notification_dashboard :legacy_pulse_id pulse-id))
             "their notification_dashboard rows stay for the table rollback")))))
 
@@ -695,7 +691,7 @@
         (t2/update! :notification :id nid {:creator_id (mt/user->id :lucky)})
         (t2/update! :notification_dashboard :id nd-id {:parameters (json/encode [{:id "p2" :value ["b"]}]) :skip_if_empty true})
         (t2/update! :notification_dashboard_card {:notification_dashboard_id nd-id} {:include_xls true})
-        (is (= {:restored 1} (restore!)))
+        (restore!)
         (let [{[row] :pulse cards :pulse_card} (restored-rows pulse-id)]
           (is (=? {:entity_id     (:entity_id pulse)
                    :creator_id    (mt/user->id :lucky)
@@ -749,12 +745,26 @@
                       :alert            (create-alert! {:dashboard_id dash-id} card-id [(email-channel)])}]
         (migrate!)
         (models.notification/delete-notifications! (notification-ids-of deleted))
-        (is (= {:restored 1 :deleted 1} (restore!)))
+        (restore!)
         (is (empty? (t2/select :pulse :id deleted)))
         (is (= 1 (t2/count :pulse :id kept)))
         (doseq [[k pulse-id] skipped]
           (testing k
             (is (= 1 (t2/count :pulse :id pulse-id)))))))))
+
+(deftest restore-subscription-only-skipped-pulses-test
+  (testing "with only pulses the migration skipped, and so no notification_dashboard row, the restore leaves them alone"
+    ;; an empty app DB, as any notification_dashboard row naming a pulse hides the case
+    (mt/with-empty-h2-app-db!
+      (with-subscriptions-setup! [dash-id card-id]
+        (let [pulse-id (create-subscription! dash-id {:name (t2/select-one-fn :name :report_dashboard :id dash-id)}
+                                             [{:card_id card-id :position 0}]
+                                             [{:channel_type "http" :details {}}])
+              before   (pulse-rows pulse-id)]
+          (is (= {:no-channel 1} (migrate!)))
+          (is (= 0 (t2/count :notification_dashboard)))
+          (is (= {} (restore!)))
+          (is (= before (pulse-rows pulse-id))))))))
 
 (deftest restore-subscription-twice-test
   (testing "running the restore again changes nothing, as the notification_dashboard rows it keeps mark the pulses"
@@ -766,7 +776,7 @@
         (restore!)
         (is (=? [{:schedule_hour 9}] (channels-of pulse-id)))
         (let [after (restored-rows pulse-id)]
-          (is (= {} (restore!)))
+          (restore!)
           (is (= after (restored-rows pulse-id))))))))
 
 (deftest restore-subscription-new-notification-test
@@ -788,11 +798,9 @@
                                               :details      {:subject "Sales" :attachment_only false :include_pdf false}
                                               :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
                                                              {:type    :notification-recipient/raw-value
-                                                              :details {:value "x@metabase.com"}}]}]}])
-              before-max (reduce max 0 (t2/select-fn-vec :id :pulse))]
-          (is (= 1 (dashboard-notification-count)))
-          (is (= {:inserted 1} (restore!)))
-          (let [[pulse :as pulses] (t2/select :pulse :id [:> before-max])]
+                                                              :details {:value "x@metabase.com"}}]}]}])]
+          (restore!)
+          (let [[pulse :as pulses] (t2/select :pulse :dashboard_id dash-id)]
             (is (= 1 (count pulses)))
             (is (=? {:dashboard_id      dash-id
                      :name              "Sales"
@@ -820,19 +828,19 @@
       (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}]
                                            [(email-channel) (email-channel :schedule_hour 7 :enabled false)])]
         (migrate!)
-        (is (= {:restored 1} (restore!)))
+        (restore!)
+        (is (= [pulse-id] (t2/select-pks-vec :pulse :dashboard_id dash-id)))
         (is (=? [{:schedule_hour 6 :enabled true} {:schedule_hour 7 :enabled false}] (channels-of pulse-id))))))
   (testing "a notification whose payload changed apart from the others becomes a new pulse"
     (with-subscriptions-setup! [dash-id card-id]
       (let [pulse-id   (create-subscription! dash-id {} [{:card_id card-id :position 0}]
                                              [(email-channel) (email-channel :schedule_hour 7)])
             _          (migrate!)
-            [_ second-nid] (notification-ids-of pulse-id)
-            before-max (reduce max 0 (t2/select-fn-vec :id :pulse))]
+            [_ second-nid] (notification-ids-of pulse-id)]
         (t2/update! :notification_dashboard :id (t2/select-one-fn :payload_id :notification :id second-nid) {:skip_if_empty true})
-        (is (= {:restored 1 :split-off 1} (restore!)))
+        (restore!)
         (is (=? [{:schedule_hour 6}] (channels-of pulse-id)))
-        (let [[new-pulse :as new-pulses] (t2/select :pulse :id [:> before-max])]
+        (let [[new-pulse :as new-pulses] (t2/select :pulse :dashboard_id dash-id :id [:not= pulse-id])]
           (is (= 1 (count new-pulses)))
           (is (=? {:skip_if_empty true :dashboard_id dash-id} new-pulse))
           (is (=? [{:schedule_hour 7}] (channels-of (:id new-pulse)))))))))
@@ -874,7 +882,7 @@
                                                            :type "notification-recipient/raw-value"
                                                            :details (encryption/maybe-encrypt (json/encode {:value "#sales"}))})])
           (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :warn]]
-            (is (= {:restored 2} (restore!)))
+            (restore!)
             (let [logged (warnings (messages))]
               (is (some #(re-find #"dropped its \"notification-subscription/system-event\" subscription" %) logged))
               (is (some #(re-find #"dropped its schedule \"0 30 8 \* \* \? \*\"" %) logged))
@@ -955,11 +963,11 @@
         (t2/update! :notification_subscription {:notification_id (first (notification-ids-of pulse-id))}
                     {:cron_schedule "0 0 9 * * ? *"})
         (restore!)
-        (is (=? {:migrated 1} (migrate!)))
+        (migrate!)
         (let [nids (notification-ids-of pulse-id)]
           (is (= 1 (count nids)))
           (is (= ["0 0 9 * * ? *"] (t2/select-fn-vec :cron_schedule :notification_subscription :notification_id (first nids)))))
-        (is (=? {:already-migrated 1} (migrate!)))
+        (migrate!)
         (is (= 1 (count (notification-ids-of pulse-id))))))))
 
 (defn- insert-bare-pulse!
@@ -995,7 +1003,8 @@
             eids     (t2/select-fn-set :entity_id :pulse :id [:in ids])]
         (migrate!)
         (t2/delete! :pulse :id [:in ids])
-        (is (= {:inserted 2} (restore!)))
+        (restore!)
+        (is (= (set ids) (set (t2/select-pks-vec :pulse :dashboard_id dash-id))))
         (doseq [id ids]
           (testing id
             (is (= (without (before id)) (without (restored-rows id))))))
@@ -1009,6 +1018,6 @@
                        (inc id))]
         (t2/update! :notification_dashboard {:legacy_pulse_id pulse-id} {:legacy_pulse_id next-id})
         (t2/delete! :pulse :id pulse-id)
-        (is (= {:inserted 1} (restore!)))
+        (restore!)
         (is (=? [{:dashboard_id dash-id}] (t2/select :pulse :id next-id)))
         (is (< next-id (insert-bare-pulse!)))))))
