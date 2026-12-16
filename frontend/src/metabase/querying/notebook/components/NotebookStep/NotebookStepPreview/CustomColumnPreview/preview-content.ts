@@ -79,8 +79,7 @@ export function getFilterLoadedContent(
   results: Dataset[] | null,
   error: unknown,
 ): LoadedContent | null {
-  const failedResult = results?.find((result) => result.error) ?? null;
-  const errorMessage = getPreviewErrorMessage(error, failedResult);
+  const errorMessage = getPreviewErrorMessage(error, null);
   if (errorMessage !== null) {
     return { type: "error", message: errorMessage, isRetryable: true };
   }

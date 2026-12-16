@@ -138,34 +138,25 @@ export const datasetApi = Api.injectEndpoints({
      * at once.
      */
     getAdhocQueries: builder.query<Dataset[], DatasetQuery[]>({
-      queryFn: (queries, _api, _extraOptions, baseQuery) => {
-        const requests = queries.map(async (body) =>
-          baseQuery({ method: "POST", url: "/api/dataset", body }),
-        );
-        const firstFailure = new Promise<{ error: unknown }>((resolve) =>
-          requests.forEach((request) =>
-            request.then((response) => {
-              const error = getAdhocQueryError(response);
-              if (error !== undefined) {
-                resolve({ error });
-              }
-            }),
-          ),
-        );
-        const allResults = Promise.all(requests).then((responses) => {
-          const error = responses
-            .map(getAdhocQueryError)
-            .find((error) => error !== undefined);
-          if (error !== undefined) {
-            return { error };
-          }
-          return {
+      queryFn: (queries, _api, _extraOptions, baseQuery) =>
+        Promise.all(
+          queries.map(async (body) => {
+            const response = await baseQuery({
+              method: "POST",
+              url: "/api/dataset",
+              body,
+            });
+            const error = getAdhocQueryError(response);
+            if (error !== undefined) {
+              return Promise.reject({ error });
+            }
             // POST /api/dataset responds with a dataset, which `getAdhocQuery` types the same way
-            data: responses.map((response) => response.data as Dataset),
-          };
-        });
-        return Promise.race([firstFailure, allResults]);
-      },
+            return response.data as Dataset;
+          }),
+        ).then(
+          (datasets) => ({ data: datasets }),
+          (failure: { error: unknown }) => failure,
+        ),
       serializeQueryArgs: ({ queryArgs }) => ({
         queries: queryArgs.map((query) => Lib.canonicalizeLibUuids(query)),
       }),
