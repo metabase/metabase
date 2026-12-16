@@ -24,6 +24,7 @@
    [metabase.graph.core :as graph]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
@@ -40,7 +41,6 @@
    [metabase.pulse.core :as pulse]
    [metabase.queries.audit :as queries.audit]
    [metabase.queries.cached-result :as cached-result]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.queries.collection-items :as queries.collection-items]
    [metabase.queries.db :as queries.db]
    [metabase.queries.dependencies :as queries.dependencies]
@@ -90,74 +90,13 @@
   [_original-model _k]
   :model/Card)
 
-(def starting-card-schema-version
-  "The default schema version assigned to all cards that existed before the `:card_schema` column was added in v0.55.
-  This value is used when loading old revision records that predate the schema versioning system."
-  20)
-
-(def current-card-schema-version
-  "Latest schema version number. This is an increasing integer stored in each card's `:card_schema` column.
-  It is used to guide `after-select` logic in how to modernize a card correctly.
-
-  `20` is the \"legacy\" version - that was the default value given to all cards that existed when the `card_schema`
-  column was added.
-
-  Update process:
-  - Increment this number.
-  - Update `before-insert` and `before-update` if necessary, so they are storing upgraded cards.
-  - Add a new [[upgrade-card-schema-to]] implementation, that upgrades the immediately previous version to your new
-    version.
-
-  The core `after-select` logic compares each row's `card_schema` and runs the upgrade functions for all versions up to
-  and including [[current-card-schema-version]]."
-  24)
-
-(defmulti ^:private upgrade-card-schema-to
-  "Upgrades a card on read, so that it fits the given schema version number.
-
-  The number is the **target** revision - if we read a row with `:card_schema` 22 and the [[current-card-schema-version]]
-  is 25, then the `after-select` logic will effectively call
-
-      (-> card
-          (upgrade-card-schema-to 23)
-          (upgrade-card-schema-to 24)
-          (upgrade-card-schema-to 25))
-  "
-  {:arglists '([card target-schema-version])}
-  (fn [_card target-schema-version]
-    target-schema-version))
-
-;;; ------------------------------------------------- Dimension Transforms -------------------------------------------------
-
-;;; ------------------------------------------------- Metric Dimension Persistence --------------------------------------------------
-
 (declare update-cards!)
 
-(defmethod metrics/save-dimensions! :metadata/metric
-  [metric dimensions dimension-mappings]
-  (when-let [metric-id (:id metric)]
-    (update-cards! [{:id metric-id :dimensions         dimensions
-                     :dimension_mappings dimension-mappings}])))
-
-(defmethod metrics/dimensions-initialized? :metadata/metric
-  [metric]
-  (some? (:dimensions (queries.db/raw-card-dimensions (:id metric)))))
-
-(defmethod metrics/initialized-dimension-ids :metadata/metric
-  [_metadata-type metrics]
-  (queries.db/card-ids-with-raw-dimensions (into [] (keep :id) metrics)))
-
-(defmethod metrics/save-all-dimensions! :metadata/metric
-  [_metadata-type changes]
-  (update-cards! (into []
-                       (keep (fn [[metric dimensions dimension-mappings]]
-                               (when-let [metric-id (:id metric)]
-                                 {:id                 metric-id
-                                  :dimensions         dimensions
-                                  :dimension_mappings dimension-mappings
-                                  :updated_at         :updated_at})))
-                       changes)
-                 {:writer :sync}))
+(mu/defmethod metrics/save-curated-dimensions! :metadata/metric
+  [metric             :- [:map [:id ::lib.schema.id/card]]
+   curated-dimensions :- ::lib-metric.schema/curated-dimensions]
+  (update-cards! [{:id                 (:id metric)
+                   :curated_dimensions curated-dimensions}]))
 
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
@@ -170,8 +109,7 @@
    :parameters             parameters/transform-parameters
    :parameter_mappings     parameters/transform-parameter-mappings
    :type                   mi/transform-keyword
-   :dimensions             metrics/transform-dimensions
-   :dimension_mappings     metrics/transform-dimension-mappings})
+   :curated_dimensions     metrics/transform-curated-dimensions})
 
 (doto :model/Card
   (derive :metabase/model)
@@ -622,9 +560,7 @@
   (#74954).
 
   Column-restricted SELECTs are skipped too. `:query_description` is derived, not a column, so a caller that named
-  its columns cannot have been asking for it — and building the Lib query to compute it is expensive. This matters
-  because [[card-schema/schema-upgrade-triggers]] forces `:type` into every projection that reads a schema-governed column,
-  which would otherwise opt all of them in to a field none of them read."
+  its columns cannot have been asking for it — and building the Lib query to compute it is expensive."
   [card]
   (if-not (and (map? card)
                (empty? (:columns t2.pipeline/*parsed-args*))
@@ -638,148 +574,20 @@
                                                   (lib/query (:dataset_query card))
                                                   lib/suggested-name))))
 
-;; Schema upgrade: 20 to 21 ==========================================================================================
-;; Originally this backfilled `:ident`s on all columns in `:result_metadata`.
-;; However, that caused performance problems since it's often recursive, and the caching was ineffective.
-;; Now this upgrade is a no-op.
-(defmethod upgrade-card-schema-to 21 [card _schema-version]
-  card)
-
-;; Schema upgrade: 21 to 22 ==========================================================================================
-;; Two bugs during development of the field refs overhaul resulted in bad `:ident`s being saved into
-;; `:result_metadata` in certain cases.
-;; - Early on, some old "field__Database__Schema__TableName__FieldName" idents got saved for models.
-;; - A bug in #56244 computed bad idents given a fresh column (like an aggregation) while the source was a model.
-;; To avoid both of these issues, the upgrade to 22 simply discards any old idents.
-;;
-;; NOTE: the idents project was ultimately abandoned and `:ident` and `:model/inner_ident` are no longer populated or
-;; used.
-(defmethod upgrade-card-schema-to 22
-  [card _schema-version]
-  (update card :result_metadata (fn [cols]
-                                  (some->> cols (mapv #(dissoc % :ident :model/inner_ident))))))
-
-;; Schema upgrade: 22 to 23 ==========================================================================================
-;; #66199 shows a customer upgrading to 57 breaking certain cards
-;; The cards in question have {} as their dataset_query.
-;; This schema upgrade is to overwrite cards with dataset_query = "{}" with a converted legacy_query.
-;; Discussion: https://metaboat.slack.com/archives/C05MPF0TM3L/p1764944945966649?thread_ts=1763990244.080579&cid=C05MPF0TM3L
-(defmethod upgrade-card-schema-to 23
-  [card _schema-version]
-  ;; This fix was a failure. We have to keep the schema upgrade, but now it's
-  ;; just a no-op.
-  card)
-
-;; Schema upgrade: 23 to 24 ==========================================================================================
-;; Curated metric dimensions. New metrics seed their own-table columns only, with joined/FK
-;; columns available to add on demand. But metrics created before curated dimensions shipped implicitly
-;; exposed EVERY breakoutable column (own-table + implicitly-joined), and existing dashboard filters may
-;; be mapped to those joined columns. This schema upgrade modernizes a pre-curation metric in one of two ways.
-;;
-;; `:dimensions` which were set before schema 24 do not have the correct `:default` set, and the representation differs
-;; slightly from the current form. The `:default` is inferred from the single breakout on the metric's query, or left
-;; unset if there's no breakout.
-;;
-;; When the metric's `:dimensions` have never been set, we backfill the complete implicitly-joined dimension set,
-;; preserving the pre-curation behavior for those metrics.
-;;
-;; This runs on every read of an un-curated metric and persists nothing, so the dimension ids it hands out have to
-;; be the same every time — hence the `:entity_id` seed and `:entity_id`'s place in
-;; [[card-schema/schema-upgrade-triggers]]. See `metabase.lib-metric.dimension.jvm/dimension-id`.
-(defmethod upgrade-card-schema-to 24
-  [{:keys [dataset_query dimensions entity_id] :as card} _schema-version]
-  (cond
-    ;; The caller declared it does not read a metric's dimensions, so don't pay to backfill them.
-    ;; See [[card-schema/*skip-dimension-backfill?*]].
-    card-schema/*skip-dimension-backfill?*    card
-
-    (not= :metric (keyword (:type card))) card   ; Ignore non-:metric cards
-    (empty? dataset_query)                card   ; And those without real queries
-
-    ;; Metric with `:dimensions` not populated at all, so generate them.
-    ;; We generate the legacy, "full" dimensions, selecting all breakoutable columns as a dimension.
-    ;; (In contrast, a newly created metric starts with only its *own* table's columns as dimensions.)
-    (nil? dimensions)
-    (let [{:keys [dimensions dimension-mappings]} (metrics/compute-full-dimension-set entity_id dataset_query)]
-      (assoc card :dimensions dimensions :dimension_mappings dimension-mappings))
-
-    ;; Metric with legacy `:dimensions` already set.
-    ;; Update their (pre-curation) representation to the current form, then populate the `:default` flag based on
-    ;; the breakout in the query.
-    :else
-    (update card :dimensions #(-> %
-                                  metrics/modernize-pre-curation-dimensions
-                                  (metrics/recover-pre-curation-default-dimension (:dimension_mappings card)
-                                                                                  dataset_query)))))
-
-(defn- schema-governed-select?
-  "Whether `card` is a Card row SELECTed with any [[card-schema/schema-governed-columns]], and therefore holds a
-  stored representation an upgrade could rewrite.
-
-  A projection naming none of them — `[:id :name]`, `[:id :type :display]`, a `COUNT(*)` over `report_card` that
-  happens to run through this same after-select hook — has nothing to upgrade, so it is left alone and may SELECT
-  as narrow a set of columns as it likes. Anything that does name one must bring the rest of
-  [[card-schema/schema-upgrade-triggers]] along.
-
-  `:id` is required as well, and not as a formality: Card *revisions* are Card-shaped maps that go through this
-  same after-select, and the `:model/Card` revision spec deliberately drops `:id`, `:dimensions`, and
-  `:dimension_mappings` from the snapshot it stores. Those are historical records rather than live rows, so they
-  are left alone here; upgrading one would mean recomputing a dimension set for a card as it looked in the past."
-  [card]
+(mu/defn- normalized-select? :- :boolean
+  "Whether the after-select normalizes `card`: true iff `card` has an `:id` and a `:dataset_query` or
+  `:result_metadata`. A narrower projection, such as `[:id :name]` or a `COUNT(*)` over `report_card`, and a Card
+  revision snapshot, which has no `:id`, are not normalized."
+  [card :- :map]
   (boolean (and (:id card)
-                (some #(contains? card %) card-schema/schema-governed-columns))))
+                (or (contains? card :dataset_query)
+                    (contains? card :result_metadata)))))
 
-(defn- update-baseline-select?
-  "Whether the select in progress is the one Toucan runs before an update to read the stored rows, which must stay as
-  stored: an upgraded baseline would already read as current, and the update would drop the upgrade from its changes."
-  []
-  (contains? t2.pipeline/*parsed-args* :changes))
-
-(mu/defn- upgrade-card-schema-to-latest :- ::queries.schema/card
-  "Run the schema upgrades over a Card row and normalize it."
+;; The schemas make a read in dev or in a test throw on a stored row that the Card schema rejects.
+(mu/defn- normalize-card :- ::queries.schema/card
+  "`card`, a Card row for which [[normalized-select?]] is true, normalized."
   [card :- ::queries.schema/card]
-  (->> (cond
-         ;; Nothing an upgrade could rewrite was SELECTed, so there is nothing to do and nothing to demand.
-         ;; `after-select` checks this too, to keep odd `report_card` queries out of here entirely.
-         (not (schema-governed-select? card))
-         card
-
-         ;; Fetching some of the "hot" parts of a card but not all of them - error!
-         (not-every? #(contains? card %) card-schema/schema-upgrade-triggers)
-         (throw (ex-info "Cannot SELECT a Card with card_schema columns without all columns needed for an upgrade"
-                         {:card-id (:id card)
-                          :missing (remove #(contains? card %) card-schema/schema-upgrade-triggers)}))
-
-         (update-baseline-select?)
-         card
-
-         :else
-         (loop [card card]
-           ;; Use >= to allow for downgrades.
-           (if (>= (:card_schema card) current-card-schema-version)
-             card
-             (let [new-version (inc (:card_schema card))]
-               (recur (assoc (upgrade-card-schema-to card new-version)
-                             :card_schema new-version))))))
-       (lib/normalize ::queries.schema/card)))
-
-(defn- add-schema-governed-columns
-  "`updates` of Cards, `before` the Cards read through after-select and so upgraded to the current schema, by id, each
-  with the upgraded [[card-schema/schema-governed-columns]] it does not give and the current `:card_schema` when it
-  changes one of the [[card-schema/schema-upgrade-triggers]] of a Card stored at an older schema, so that those columns
-  are written in lockstep."
-  [updates before]
-  (let [triggering? (fn [update] (some #(contains? update %) card-schema/schema-upgrade-triggers))
-        stored      (when (some triggering? updates)
-                      (queries.db/card-schema-versions (into [] (comp (filter triggering?) (map :id)) updates)))]
-    (mapv (fn [{:keys [id] :as update}]
-            (let [stored-schema (get stored id)]
-              (if (and stored-schema (< stored-schema current-card-schema-version) (triggering? update))
-                (merge (select-keys (get before id) card-schema/schema-governed-columns)
-                       {:card_schema current-card-schema-version}
-                       update)
-                update)))
-          updates)))
+  (lib/normalize ::queries.schema/card card))
 
 (defn- changing-values
   "The entries of `update`, an `:id` and columns, that change `card`, with the values the Card stores them as, a
@@ -834,18 +642,16 @@
 
 (t2/define-after-select :model/Card
   [card]
-  ;; +===============================================================================================+
-  ;; |   DO NOT EDIT THIS FUNCTION DIRECTLY!                                                         |
-  ;; |   Future revisions to the shapes of cards should be handled via [[upgrade-card-schema-to]].   |
-  ;; |   See [[current-card-schema-version]] for details on the schema versioning.                        |
-  ;; +===============================================================================================+
   (-> card
-      (dissoc :dataset_query_metrics_v2_migration_backup)
+      ;; Columns kept only for a downgrade to the previous major release, which renames them back. They hold what
+      ;; `dimensions`, `dimension_mappings` and `card_schema` held at the upgrade, and their defaults on a Card
+      ;; created since.
+      (dissoc :dataset_query_metrics_v2_migration_backup
+              :dimensions_for_downgrade :dimension_mappings_for_downgrade :card_schema_for_downgrade)
       (m/assoc-some :source_card_id (-> card :dataset_query source-card-id))
       public-sharing/remove-public-uuid-if-public-sharing-is-disabled
       add-query-description-to-metric-card
-      ;; At this point, the card should be at schema version 20 or higher.
-      (cond-> (schema-governed-select? card) upgrade-card-schema-to-latest)
+      (cond-> (normalized-select? card) normalize-card)
       monitor-blank-dataset-query))
 
 (defn timeline-events-supported-display?
@@ -1659,8 +1465,7 @@
 (t2/define-before-insert :model/Card
   [card]
   (let [card (-> (merge {:parameters [] :parameter_mappings []} card)
-                 (assoc :metabase_version config/mb-version-string
-                        :card_schema      current-card-schema-version)
+                 (assoc :metabase_version config/mb-version-string)
                  (u/assoc-default :entity_id (u/generate-nano-id))
                  (u/assoc-default :type :question))]
     (check-model-query card)
@@ -1741,7 +1546,9 @@
   ;; `:dataset_query` key entirely if it is empty, as it is in a lot of tests.
   (let [card (cond-> card
                (map? (:dataset_query card)) (update :dataset_query dissoc :lib/metadata))]
-    (next-method card json-generator)))
+    ;; The curated dimension list names columns that the reader of a Card may not see. The Metric API returns the
+    ;; dimensions of a metric, computed from this list and without the ones the current user may not see.
+    (next-method (dissoc card :curated_dimensions) json-generator)))
 
 ;; A data app's resource collection holds the saved questions and metric copies the app runs.
 (defmethod collection/allowed-namespaces :model/Card
@@ -2068,18 +1875,16 @@
      cards)))
 
 (defn- columns-to-write
-  "The `:id` and columns of the update of `entry` that its Card needs written: the ones that change it, the ones kept in
-  lockstep with the schema, and the ones the Card does not have, so that Cards that change the same columns get the
-  same statement whatever they stored before."
+  "The `:id` and columns of the update of `entry` that its Card needs written: the ones that change it, and the ones
+  the Card does not have, so that Cards that change the same columns get the same statement whatever they stored
+  before."
   [{:keys [update before changes]}]
   (into {}
         (filter (fn [[k v]]
                   (or (= k :id)
                       (= v :updated_at)
                       (contains? changes k)
-                      (not (contains? before k))
-                      (= k :card_schema)
-                      (contains? card-schema/schema-governed-columns k))))
+                      (not (contains? before k)))))
         update))
 
 (defn- check-card-update-placement
@@ -2478,12 +2283,10 @@
     (check-no-save-cycle {:id id :dataset_query dataset_query})))
 
 (defn- derive-update-columns
-  "`updates`, with the columns that its query, its metadata and the schema of its stored Card give each, `id->stored` being
-  the Cards by id."
+  "`updates`, with the columns that its query and its metadata give each, `id->stored` being the Cards by id."
   [updates id->stored]
-  (-> (mapv #(assoc-inferred-result-metadata % (get id->stored (:id %)))
-            (assoc-source-card-tables updates))
-      (add-schema-governed-columns id->stored)))
+  (mapv #(assoc-inferred-result-metadata % (get id->stored (:id %)))
+        (assoc-source-card-tables updates)))
 
 (defn- update-entries
   "The entries of `updates`, each with its `:update`, its Card `:before` and the `:changes` it makes, `id->stored` being the
@@ -3061,19 +2864,20 @@
            :query_type :archived :collection_id :public_uuid :made_public_by_id :enable_embedding :embedding_params
            :cache_ttl :result_metadata :collection_position :entity_id :parameters :parameter_mappings
            :metabase_version :type :initially_published_at :archived_directly
-           :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
-           :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings :metabot_conversation_id
-           :metabot_chart_id]
-   :skip  [:last_used_at :view_count :cache_invalidated_at]})
+           :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :document_id
+           :legacy_query :embedding_type :public_uuid_prefix :curated_dimensions
+           :metabot_conversation_id :metabot_chart_id]
+   :skip  [:last_used_at :view_count :cache_invalidated_at
+           :dimensions_for_downgrade :dimension_mappings_for_downgrade :card_schema_for_downgrade]})
 
 (defmethod serialization/spec :model/Card [_]
   {:schema              ::queries.schema/external-card
    :copy                [:archived :archived_directly :collection_position :description :display
-                         :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name
-                         :card_schema]
+                         :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
                          :dataset_query_metrics_v2_migration_backup :cache_ttl :legacy_query :query_type :table_id
-                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix]
+                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix
+                         :card_schema_for_downgrade]
    :transform           {:database_id            queries.serialization/database-id-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :dashboard_id           (serialization/fk-transform :model/Dashboard)
@@ -3085,12 +2889,18 @@
                          :parameter_mappings     serialization/parameter-mappings-transform
                          :visualization_settings serialization/visualization-settings-transform
                          :result_metadata        queries.serialization/result-metadata-transform
-                         :dimensions             queries.serialization/dimensions-transform
-                         :dimension_mappings     queries.serialization/dimension-mappings-transform}
+                         :curated_dimensions     queries.serialization/curated-dimensions-transform
+                         ;; An older export holds the dimension list of a metric under `dimensions` and
+                         ;; `dimension_mappings`. These import it under the renamed columns, for
+                         ;; [[queries.serialization/before-load]] to convert and remove: nothing exports or writes
+                         ;; those columns.
+                         :dimensions_for_downgrade         queries.serialization/dimensions-transform
+                         :dimension_mappings_for_downgrade queries.serialization/dimension-mappings-transform}
    :defaults            {:archived          false
                          :archived_directly false
                          :enable_embedding  false}
    :storage-paths       queries.serialization/storage-paths
+   :before-load         queries.serialization/before-load
    :import-dependencies queries.serialization/import-dependencies
    :export-dependencies queries.serialization/export-dependencies
    :insert!             #(create-cards! % {:writer :import})
@@ -3104,30 +2914,30 @@
 
 (defmethod revisions/spec :model/Card [_model]
   {:track         [:name :description :display :type :dataset_query :visualization_settings :parameters
-                   :parameter_mappings :cache_ttl :result_metadata :card_schema :collection_id :dashboard_id
+                   :parameter_mappings :cache_ttl :result_metadata :collection_id :dashboard_id
                    :database_id :table_id :query_type :source_card_id :archived :archived_directly
                    :dataset_query_metrics_v2_migration_backup]
    :schema        ::queries.schema/card.revision
-   :skip          [:cache_invalidated_at :collection_position :creator_id :dimension_mappings :dimensions
-                   :document_id :embedding_params :embedding_type :enable_embedding :entity_id
-                   :initially_published_at :last_used_at :legacy_query :made_public_by_id :metabase_version
-                   :metabot_chart_id :metabot_conversation_id :public_uuid :public_uuid_prefix :view_count]
-   :same?         {:card_schema     queries.revisions/always-same?
-                   :result_metadata queries.revisions/same-result-metadata?}
+   :skip          [:cache_invalidated_at :card_schema_for_downgrade :collection_position :creator_id
+                   :curated_dimensions :dimension_mappings_for_downgrade :dimensions_for_downgrade :document_id
+                   :embedding_params :embedding_type :enable_embedding :entity_id :initially_published_at
+                   :last_used_at :legacy_query :made_public_by_id :metabase_version :metabot_chart_id
+                   :metabot_conversation_id :public_uuid :public_uuid_prefix :view_count]
+   :same?         {:result_metadata queries.revisions/same-result-metadata?}
    :snapshot      queries.revisions/snapshot-metadata
-   :defaults      {:card_schema starting-card-schema-version}
    :before-revert before-revert
    :revert!       revert-card!})
 
 (defmethod audit/spec :model/Card [_model]
   {:track          [:name :description :database_id :table_id :archived]
-   :track-redacted [:archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
-                    :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings :dimensions :display
+   :track-redacted [:archived_directly :cache_ttl :collection_id :creator_id :curated_dimensions
+                    :dashboard_id :dataset_query :dataset_query_metrics_v2_migration_backup :display
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
                     :parameter_mappings :parameters :public_uuid :public_uuid_prefix :query_type :result_metadata
                     :source_card_id :type :visualization_settings]
-   :skip           [:cache_invalidated_at :collection_position :entity_id :last_used_at :view_count]
+   :skip           [:cache_invalidated_at :card_schema_for_downgrade :collection_position
+                    :dimension_mappings_for_downgrade :dimensions_for_downgrade :entity_id :last_used_at :view_count]
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}
    :topics         {:create :card-create
@@ -3150,7 +2960,8 @@
    :dependencies queries.dependencies/dependencies
    :analysis     queries.dependencies/analysis
 
-   :dependency-columns       #{:type :dataset_query :dimension_mappings :parameters :visualization_settings}
+   :dependency-columns       #{:type :dataset_query :curated_dimensions :parameters
+                               :visualization_settings}
    ;; the dynamic goal sources are the only dependencies viz settings hold
    :dependency-column-values {:visualization_settings queries.dependencies/goal-dependencies}
    :analysis-columns         #{:type :dataset_query}
@@ -3175,13 +2986,13 @@
               :hydrate queries.collection-items/hydrate}})
 
 (defmethod recent-views/spec :model/Card [_model]
-  {"card"    {:load   queries.db/recent-view-cards
+  {"card"    {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-card
               :type   "question"}
-   "dataset" {:load   queries.db/recent-view-cards
+   "dataset" {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-model
               :type   "model"}
-   "metric"  {:load   queries.db/recent-view-cards
+   "metric"  {:load   queries.recent-views/load-cards
               :render queries.recent-views/render-metric
               :type   "metric"}})
 

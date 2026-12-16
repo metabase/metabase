@@ -1,4 +1,4 @@
-(ns metabase-enterprise.content-diagnostics.db
+(ns ^{:instrument/args true} metabase-enterprise.content-diagnostics.db
   "Application database queries for the Content Diagnostics module. Every function here is a direct
   Toucan 2 call with no additional logic, so the rest of the module only touches `toucan2.core` for the
   model definition, hydration and transactions.
@@ -228,7 +228,7 @@
 
 (mu/defn name-rows
   "The `(id, name)` rows of `model` matching `where` (every row when nil), plus `extra-cols` - the
-  projection a caller needs on top of the name, such as the `:card_schema` every Card select requires."
+  projection a caller needs on top of the name."
   [model      :- :keyword
    extra-cols :- [:maybe [:sequential :keyword]]
    where      :- [:maybe vector?]]
@@ -237,15 +237,14 @@
 (mu/defn card-summaries-by-id
   "`{id → {:id :name :entity_type :card_type :view_count}}` for the Cards matching `where` - the
   columns a `slow` roll-up's culprit list serves: `name`, the `type` enum driving the per-member
-  link, and the live `view_count`. `:card_schema` is required on any Card select - its
-  after-select schema-upgrade hook reads it."
+  link, and the live `view_count`."
   [where :- vector?]
   (t2/select-pk->fn (fn [c] {:id          (:id c)
                              :name        (:name c)
                              :entity_type :card
                              :card_type   (:type c)
                              :view_count  (:view_count c)})
-                    [:model/Card :id :name :type :view_count :card_schema]
+                    [:model/Card :id :name :type :view_count]
                     {:where where}))
 
 (mu/defn collection-item-card-rows

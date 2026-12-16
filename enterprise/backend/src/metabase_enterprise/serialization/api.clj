@@ -5,8 +5,10 @@
    [java-time.api :as t]
    [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
+   [metabase-enterprise.serialization.v2.lint :as v2.lint]
    [metabase-enterprise.serialization.v2.load :as v2.load]
    [metabase-enterprise.serialization.v2.protocols :as v2.protocols]
+   [metabase-enterprise.serialization.v2.schema :as v2.schema]
    [metabase-enterprise.serialization.v2.storage :as v2.storage]
    [metabase-enterprise.serialization.v2.storage.tar :as v2.storage.tar]
    [metabase.analytics.core :as analytics]
@@ -141,6 +143,36 @@
       (->> (.listFiles parent)
            (u/seek check-dir)))))
 
+(defn- delete-dir!
+  "Deletes the directory `dir` and everything in it, when it exists."
+  [^File dir]
+  (when (.exists dir)
+    (run! io/delete-file (reverse (file-seq dir)))))
+
+(def ^:private unpack-limits
+  "The [[u.compress/untgz]] limits of an uploaded archive."
+  {:max-entries            100000
+   :max-uncompressed-bytes (* 1024 1024 1024)})
+
+(defn- unpack!
+  "Unpacks the archive `file` into `dst` and returns the directory of serialization data in it, or throws a client
+  error."
+  ^File [file ^File dst]
+  (let [cnt  (try (u.compress/untgz file dst unpack-limits)
+                  (catch Exception e
+                    (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
+                                    {:status-code 422}
+                                    e))))
+        path (find-serialization-dir dst)]
+    (when-not path
+      (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
+                      {:status-code 400
+                       :dst         (.getPath dst)
+                       :count       cnt
+                       :files       (.listFiles dst)})))
+    (log/infof "In total %s entries unpacked, source dir detected" cnt)
+    path))
+
 (defn- unpack&import [^File file & [{:keys [size
                                             continue-on-error
                                             full-stacktrace
@@ -153,32 +185,20 @@
                                                     {:additive *additive-logging*})]
                    (try                 ; try/catch inside logging to log errors
                      (log/infof "Serdes import, size %s" size)
-                     (let [cnt  (try (u.compress/untgz file dst)
-                                     (catch Exception e
-                                       (throw (ex-info "Cannot unpack archive" {:status 422} e))))
-                           path (find-serialization-dir dst)]
-                       (when-not path
-                         (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
-                                         {:status 400
-                                          :dst    (.getPath dst)
-                                          :count  cnt
-                                          :files  (.listFiles dst)})))
-                       (log/infof "In total %s entries unpacked, source dir detected" cnt)
-                       (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath path))
-                                               {:continue-on-error continue-on-error
-                                                :reindex?          reindex?}))
+                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst)))
+                                             {:continue-on-error continue-on-error
+                                              :reindex?          reindex?})
                      (catch Exception e
                        (reset! err e)
                        (if full-stacktrace
                          (log/error e "Error during serialization import")
                          (log/error (u/strip-error e "Error during serialization import"))))))]
     {:log-file      log-file
-     :status        (:status (ex-data @err))
+     :status        (:status-code (ex-data @err))
      :error-message (when @err
                       (u/strip-error @err nil))
      :report        report
-     :callback      #(when (.exists dst)
-                       (run! io/delete-file (reverse (file-seq dst))))}))
+     :callback      #(delete-dir! dst)}))
 
 (defn- track-export-event! [collection opts start {:keys [report success error-message]}]
   (analytics/track-event! :snowplow/serialization
@@ -336,6 +356,35 @@
          :body    (on-response! log-file callback)}))
     (finally
       (io/delete-file (:tempfile file)))))
+
+(api.macros/defendpoint :post "/lint" :- ::v2.schema/lint-report
+  "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.
+
+  Errors:
+
+  - `read-error`: the file does not read as an entity of a model that serialization supports.
+  - `schema-error`: the entity does not match the schema of its model.
+  - `missing-entity`: the entity refers to an entity id that no file in the archive has.
+
+  Warnings:
+
+  - `missing-database`, `missing-table`, `missing-field`: the entity refers to a database, table or field that no file
+    in the archive has.
+
+  Parameters:
+  - `file`: archive encoded as `multipart/form-data` (required)."
+  {:multipart true}
+  [_route-params
+   _query-params
+   {:keys [file]} :- [:map {:closed true}
+                      [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
+  (api/check-superuser)
+  (let [dst (io/file parent-dir (u.random/random-name))]
+    (try
+      (v2.lint/lint-dir (unpack! (:tempfile file) dst))
+      (finally
+        (delete-dir! dst)
+        (io/delete-file (:tempfile file) true)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/serialization` routes."

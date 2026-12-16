@@ -4,19 +4,26 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
+   [metabase.permissions.core :as perms]
    [metabase.search.appdb.core :as search.appdb.core]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.db :as search.db]
+   [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.scoring :as search.scoring]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
@@ -90,7 +97,7 @@
                              (vals (scoring/scorers {:search-engine :search.engine/appdb
                                                      :search-string ""}
                                                     {})))
-                       (set (cons :model (keys search.spec/attr-types))))))))
+                       (into #{:model :model-id} (keys search.spec/attr-types)))))))
 
 ;; ---- index-ony rankers ----
 ;; These are the easiest to test, as they don't depend on other appdb state.
@@ -112,17 +119,14 @@
     (case (mdb/db-type)
       (:postgres :mysql)
       ;; WARNING: this is likely to diverge between appdb types as we support more.
-      (testing "Preferences according to textual matches"
-        ;; Note that, ceteris paribus, the ordering in the database is currently stable - this might change!
-        ;; Due to stemming, we do not distinguish between exact matches and those that differ slightly.
-        (is (= [["card" 1 "orders"]
-                ["card" 4 "order"]
-                ;; We do not currently normalize the score based on the number of words in the vector / the coverage.
-                ["card" 5 "orders, invoices, other stuff"]
-                ["card" 6 "ordering"]
-                ;; If the match is only in a secondary field, it is less preferred.
-                ["card" 3 "classified"]]
-               (search-results :text "order"))))
+      (testing "Title matches rank ahead of description matches"
+        (let [[best rest] (split-at 2 (search-results :text "order"))]
+          ;; The stemmer gives these two titles the same score.
+          (is (= #{["card" 1 "orders"] ["card" 4 "order"]} (set best)))
+          (is (= [["card" 5 "orders, invoices, other stuff"]
+                  ["card" 6 "ordering"]
+                  ["card" 3 "classified"]]
+                 rest))))
       :h2
       ;; TODO text ranking (probably in-memory
       nil)))
@@ -251,7 +255,8 @@
        {:model "dashboard" :id 2 :name "view dashboard" :view_count 0}
        {:model "dataset"   :id 3 :name "view dataset"   :view_count 0}]
       ;; fix some test flakes where dataset 3 exists and has some sort of recent views
-      (let [search-ctx {:search-engine "appdb", :weights {:user-recency 0}}]
+      (let [search-ctx {:search-engine "appdb"
+                        :weights       {:user-recency 0}}]
         (with-weights (search.config/weights search-ctx)
           (is (=? [{:model "dashboard", :id 2, :name "view dashboard"}
                    {:model "card", :id 1, :name "view card"}
@@ -312,39 +317,27 @@
   (search.tu/with-temp-index-table
     (let [crowberto (mt/user->id :crowberto)
           rasta     (mt/user->id :rasta)]
-      (mt/with-temp [:model/Card {c1 :id} {}
-                     :model/Card {c2 :id} {}]
-        (testing "bookmarked items are ranker higher"
-          (with-index-contents
-            [{:model "card" :id c1 :name "card normal"}
-             {:model "card" :id c2 :name "card crowberto loved"}]
-            (mt/with-temp [:model/CardBookmark _ {:card_id c2 :user_id crowberto}
-                           :model/CardBookmark _ {:card_id c1 :user_id rasta}]
-              (is (= [["card" c2 "card crowberto loved"]
-                      ["card" c1 "card normal"]]
-                     (search-results :bookmarked "card" {:current-user-id crowberto})))))))
-      (mt/with-temp [:model/Dashboard {d1 :id} {}
-                     :model/Dashboard {d2 :id} {}]
-        (testing "bookmarked dashboard"
-          (with-index-contents
-            [{:model "dashboard" :id d1 :name "dashboard normal"}
-             {:model "dashboard" :id d2 :name "dashboard crowberto loved"}]
-            (mt/with-temp [:model/DashboardBookmark _ {:dashboard_id d2 :user_id crowberto}
-                           :model/DashboardBookmark _ {:dashboard_id d1 :user_id rasta}]
-              (is (= [["dashboard" d2 "dashboard crowberto loved"]
-                      ["dashboard" d1 "dashboard normal"]]
-                     (search-results :bookmarked "dashboard" {:current-user-id crowberto})))))))
-      (mt/with-temp [:model/Collection {c1 :id} {}
-                     :model/Collection {c2 :id} {}]
-        (testing "bookmarked collection"
-          (with-index-contents
-            [{:model "collection" :id c1 :name "collection normal"}
-             {:model "collection" :id c2 :name "collection crowberto loved"}]
-            (mt/with-temp [:model/CollectionBookmark _ {:collection_id c2 :user_id crowberto}
-                           :model/CollectionBookmark _ {:collection_id c1 :user_id rasta}]
-              (is (= [["collection" c2 "collection crowberto loved"]
-                      ["collection" c1 "collection normal"]]
-                     (search-results :bookmarked "collection" {:current-user-id crowberto}))))))))))
+      (doseq [[search-model  model             bookmark-model             fk]
+              [["card"        :model/Card        :model/CardBookmark        :card_id]
+               ["dashboard"   :model/Dashboard   :model/DashboardBookmark   :dashboard_id]
+               ["collection"  :model/Collection  :model/CollectionBookmark  :collection_id]
+               ["document"    :model/Document    :model/DocumentBookmark    :document_id]
+               ["exploration" :model/Exploration :model/ExplorationBookmark :exploration_id]]]
+        (testing (str "a bookmarked " search-model " ranks higher")
+          (mt/with-temp [model {id-1 :id} {}
+                         model {id-2 :id} {}]
+            (with-index-contents
+              [{:model search-model :id id-1 :name (str search-model " normal")}
+               {:model search-model :id id-2 :name (str search-model " crowberto loved")}]
+              (mt/with-temp [bookmark-model _ {fk id-2, :user_id crowberto}
+                             bookmark-model _ {fk id-1, :user_id rasta}]
+                (is (= [[search-model id-2 (str search-model " crowberto loved")]
+                        [search-model id-1 (str search-model " normal")]]
+                       (search-results :bookmarked search-model {:current-user-id crowberto})))
+                (testing "and reports which one the user bookmarked"
+                  (is (= {id-1 false, id-2 true}
+                         (into {} (map (juxt :id :bookmark))
+                               (search-results** search-model {:current-user-id crowberto})))))))))))))
 
 (deftest user-recency-test
   ;; Create the temporary index table before `with-temp` opens its transaction. On H2 and MySQL, DDL on the
@@ -463,7 +456,9 @@
             (testing "the curated filter keeps the library ones"
               (is (= [true true]
                      (map #(str/ends-with? (:name %) " lib")
-                          (search-results** "foo" {:context :metabot :models #{"measure" "segment"} :curated true})))))))))))
+                          (search-results** "foo" {:context :metabot
+                                                   :models  #{"measure" "segment"}
+                                                   :filters {:curated true}})))))))))))
 
 (deftest measure-segment-library-user-settings-test
   ;; Index table first, before `with-temp` opens its transaction; see [[library-test]].
@@ -626,3 +621,217 @@
             :collection_location (:location lib)
             :collection_type     "library"}]
           (is (= [1 2] (map second (search-results* "foo" :context :metabot)))))))))
+
+(deftest ^:parallel user-recency-query-shape-test
+  (let [ctx    {:current-user-id (mt/user->id :crowberto)}
+        query  (scoring/with-scores ctx (scoring/scorers ctx {})
+                 {:select [:search_index.model_id]
+                  :from   [[:search_index_test :search_index]]})
+        sql    (first (mdb/compile query))]
+    (testing "The user's recent views are grouped once, rather than queried for each candidate and score"
+      (is (= 1 (count (re-seq #"(?i)FROM [\"`]?recent_views[\"`]?" sql))))
+      (is (re-find #"(?i)GROUP BY" sql))))
+  (testing "Queries that need no scoring do not read recent views"
+    (let [ctx {:current-user-id (mt/user->id :crowberto), :limit-int 0}
+          sql (first (mdb/compile (scoring/with-scores ctx (scoring/scorers ctx {})
+                                    {:from [[:search_index_test :search_index]]})))]
+      (is (not (re-find #"recent_views" sql))))))
+
+(deftest grouped-user-recency-score-equivalence-test
+  ;; Create the index outside the test data transaction. DDL can commit that transaction on H2 and MySQL.
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/User {user-id :id} {}, :model/User {other-id :id} {}]
+      (let [now         (t/offset-date-time)
+            older       (t/minus now (t/days 12))
+            newer       (t/minus now (t/days 3))
+            view        (fn [user-id model-id model timestamp context]
+                          {:user_id   user-id
+                           :model_id  model-id
+                           :model     model
+                           :timestamp timestamp
+                           :context   context})
+            entities    [{:model "card", :id 101, :name "ibis card"}
+                         {:model "dataset", :id 101, :name "ibis model"}
+                         {:model "metric", :id 101, :name "ibis metric"}
+                         {:model "dashboard", :id 101, :name "ibis dashboard"}
+                         {:model "collection", :id 101, :name "ibis collection"}
+                         {:model "table", :id 101, :name "ibis table"}
+                         {:model "card", :id 102, :name "unseen ibis"}
+                         {:model "transform", :id 101, :name "ibis transform"}
+                         {:model "transform", :id 102, :name "unseen ibis transform"}]]
+        (mt/with-temp [:model/RecentViews _ (view user-id 101 "card" older :view)
+                       :model/RecentViews _ (view user-id 101 "card" newer :selection)
+                       :model/RecentViews _ (view user-id 101 "dataset" now :view)
+                       :model/RecentViews _ (view user-id 101 "metric" now :view)
+                       :model/RecentViews _ (view user-id 101 "dashboard" older :view)
+                       :model/RecentViews _ (view other-id 101 "table" now :view)
+                       :model/RecentViews _ (view other-id 102 "card" now :view)
+                       :model/RecentViews _ (view user-id 101 "transform" now :view)]
+          (with-index-contents entities
+            (doseq [current-user-id [user-id other-id nil]]
+              (let [ctx       {:current-user-id current-user-id, :weights {:user-recency 1}}
+                    expected  (search.scoring/inverse-duration (search.scoring/user-recency-expr ctx)
+                                                               [:now] search.config/stale-time-in-days)
+                    actual    (:user-recency (scoring/scorers ctx {}))
+                    query     (-> (scoring/with-scores ctx {:user-recency actual}
+                                    {:select [:search_index.model :search_index.model_id]
+                                     :from   [[(search.index/active-table) :search_index]]
+                                     :where  [:in :search_index.name (mapv :name entities)]})
+                                  (update :select conj [expected :expected_score]))
+                    rows      (t2/query query)]
+                (is (= (count entities) (count rows)) "a view in each context must not duplicate a candidate")
+                (doseq [{:keys [model model_id expected_score total_score]} rows]
+                  (is (= expected_score total_score) (str current-user-id " " model " " model_id)))
+                (when (= current-user-id user-id)
+                  (is (= #{["collection" "101"] ["table" "101"] ["card" "102"]}
+                         (into #{} (comp (filter #(zero? (:total_score %))) (map (juxt :model :model_id))) rows))))))))))))
+
+(deftest candidate-window-test
+  (with-index-contents
+    (map-indexed (fn [i id]
+                   {:model         "card"
+                    :id            id
+                    :name          "ibis cap"
+                    :collection_id nil
+                    :archived      false
+                    :view_count    (- 40 (* i 10))})
+                 [2 9 10 12])
+    (t2/with-connection [_conn]
+      (with-weights {:view-count 1}
+        (binding [search.config/*db-max-results* 3]
+          (let [ctx (search.impl/search-context {:current-user-id       (mt/user->id :crowberto)
+                                                 :is-superuser?         true
+                                                 :is-impersonated-user? false
+                                                 :is-sandboxed-user?    false
+                                                 :is-routed-user?       false
+                                                 :models               #{"card"}
+                                                 :search-engine        "appdb"
+                                                 :search-string        "ibis cap"
+                                                 :limit-int            1
+                                                 :offset-int           1})]
+            (testing "The query returns the candidate window, independent of the requested page"
+              (is (= [2 9 10] (mapv :id (search.engine/results ctx)))))
+            (testing "The database query itself applies the cap"
+              (is (= 3 (count (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
+                                                            (scoring/scorers ctx {})
+                                                            (collections.curation/official-signals))))))
+            (testing "The cap does not affect a later query on the same connection"
+              (is (= 4 (count (t2/query {:select [:model_id]
+                                         :from   [(search.index/active-table)]
+                                         :where  [:= :model "card"]})))))
+            (testing "The page is taken from the capped candidates, and the total is the cap"
+              (let [response (search.impl/search ctx)]
+                (is (= 3 (:total response)))
+                (is (= [9] (mapv :id (:data response))))))
+            (testing "A zero-sized page still reports the capped total"
+              (let [response (search.impl/search (assoc ctx :limit-int 0))]
+                (is (= 3 (:total response)))
+                (is (empty? (:data response)))))
+            (testing "A candidate cap of zero returns no rows"
+              (binding [search.config/*db-max-results* 0]
+                (is (empty? (search.engine/results ctx)))
+                (is (empty? (search.db/scored-search-rows (search.index/active-table) ctx "ibis cap"
+                                                          (scoring/scorers ctx {})
+                                                          (collections.curation/official-signals))))))))))))
+
+(deftest archived-candidate-window-requires-write-permission-test
+  (search.tu/with-temp-index-table
+    (mt/with-temp [:model/Collection {read-id :id} {}
+                   :model/Collection {write-id :id} {}
+                   :model/Card _ {:name          "ibis archived cap"
+                                  :archived      true
+                                  :collection_id read-id
+                                  :view_count    30}
+                   :model/Card {allowed-id :id} {:name          "ibis archived cap"
+                                                 :archived      true
+                                                 :collection_id write-id
+                                                 :view_count    20}
+                   :model/Card {next-allowed-id :id} {:name          "ibis archived cap"
+                                                      :archived      true
+                                                      :collection_id write-id
+                                                      :view_count    10}]
+      (perms/grant-collection-read-permissions! (perms/all-users-group) read-id)
+      (perms/grant-collection-readwrite-permissions! (perms/all-users-group) write-id)
+      (search.engine/reindex! :search.engine/appdb {:in-place? true})
+      (mt/with-current-user (mt/user->id :rasta)
+        (with-weights {:view-count 1}
+          (binding [search.config/*db-max-results* 2]
+            (let [ctx (search.impl/search-context {:current-user-id       (mt/user->id :rasta)
+                                                   :is-superuser?         false
+                                                   :is-impersonated-user? false
+                                                   :is-sandboxed-user?    false
+                                                   :is-routed-user?       false
+                                                   :models               #{"card"}
+                                                   :search-engine        "appdb"
+                                                   :search-string        "ibis archived cap"
+                                                   :archived?            true
+                                                   :limit-int            1})]
+              (testing "An archived card in a read-only collection does not consume a candidate slot"
+                (is (= [allowed-id next-allowed-id] (mapv :id (search.engine/results ctx)))))
+              (testing "The total counts writable candidates and the page starts at the highest-ranked one"
+                (let [response (search.impl/search ctx)]
+                  (is (= 2 (:total response)))
+                  (is (= [allowed-id] (mapv :id (:data response)))))))))))))
+
+(deftest ^:parallel bookmark-membership-query-test
+  (doseq [ctx [{:current-user-id 1, :models #{"card"}}
+               {:current-user-id 1, :limit-int 0}]]
+    (let [qry (scoring/with-scores ctx (scoring/base-scorers ctx {}) {:select [:legacy_input]})]
+      (is (not-any? #(str/includes? (pr-str %) "_bookmark") (:left-join qry))))))
+
+(deftest ^:parallel bookmark-subqueries-follow-requested-models-test
+  (let [bookmark-score (fn [models]
+                         (:bookmarked (scoring/base-scorers {:current-user-id 1, :models models} {})))]
+    (testing "A card search reads only the card bookmark table"
+      (let [score (bookmark-score #{"card"})]
+        (is (= [[(t2/table-name :model/CardBookmark)]]
+               (into [] (keep :from) (tree-seq coll? seq score))))))
+    (testing "A collection search reads only the collection bookmark table"
+      (let [score (bookmark-score #{"collection"})]
+        (is (= [[(t2/table-name :model/CollectionBookmark)]]
+               (into [] (keep :from) (tree-seq coll? seq score))))))
+    (testing "A document search reads only the document bookmark table"
+      (let [score (bookmark-score #{"document"})]
+        (is (= [[(t2/table-name :model/DocumentBookmark)]]
+               (into [] (keep :from) (tree-seq coll? seq score))))))
+    (testing "Tables have no bookmark score or bookmark lookup"
+      (is (= [:inline 0] (bookmark-score #{"table"}))))))
+
+(deftest count-only-skips-ranking-lookups-test
+  (with-index-contents [{:model "card", :id 1, :name "countonlybenchmark one", :collection_id nil}
+                        {:model "card", :id 2, :name "countonlybenchmark two", :collection_id nil}]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [ctx (search.impl/search-context {:current-user-id           (mt/user->id :crowberto)
+                                             :is-superuser?             true
+                                             :is-impersonated-user?     false
+                                             :is-sandboxed-user?        false
+                                             :is-routed-user?           false
+                                             :search-engine             "appdb"
+                                             :search-string             "countonlybenchmark"
+                                             :models                    #{"card"}
+                                             :limit-int                 0})]
+        (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
+                                    (fn [& _] (throw (ex-info "Unnecessary percentile read" {})))
+                                    search.scoring/join-bookmarks
+                                    (fn [& _] (throw (ex-info "Unnecessary bookmark join" {})))]
+          (is (=? {:data [], :total 2, :limit 0} (search.impl/search ctx))))))))
+
+(deftest bookmark-membership-models-test
+  (search.tu/with-temp-index-table
+    (let [user-id (mt/user->id :crowberto)]
+      (mt/with-temp [:model/Card {mine :id} {}
+                     :model/Card {other :id} {}
+                     :model/CardBookmark _ {:card_id mine, :user_id user-id}
+                     :model/CardBookmark _ {:card_id other, :user_id (mt/user->id :rasta)}]
+        (with-index-contents
+          (for [model ["card" "metric" "dataset"]
+                [card-id title] [[mine "membership mine"] [other "membership other"]]]
+            {:model model, :id card-id, :name title})
+          (doseq [models [#{"card"} #{"metric"} #{"dataset"} #{"card" "metric" "dataset"}]]
+            (let [results (search-results** "membership" {:current-user-id user-id, :models models})]
+              (is (= (* 2 (count models)) (count results)))
+              (doseq [result results]
+                (is (= (= mine (:id result)) (:bookmark result)))
+                (is (= (if (= mine (:id result)) 1 0)
+                       (some (fn [{:keys [name score]}] (when (= name :bookmarked) score))
+                             (:all-scores result))))))))))))

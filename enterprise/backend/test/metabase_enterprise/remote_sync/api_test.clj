@@ -6,6 +6,7 @@
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -13,15 +14,20 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.curation :as metabot.curation]
+   [metabase.permissions.core :as perms]
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:remote-sync} (thunk))))
+(use-fixtures :each (fn [thunk]
+                      (mt/with-premium-features #{:remote-sync}
+                        (remote-sync.tu/with-tasks-on-this-thread (thunk)))))
 
 (defn- push!
   "Pushes the synced content to `main` through the API, returning the ended task."
@@ -42,7 +48,8 @@
                                                            (str "name: " new-name))}))))
 
 (deftest endpoints-require-superuser-test
-  (doseq [path ["ee/remote-sync/is-dirty" "ee/remote-sync/dirty" "ee/remote-sync/current-task"
+  (doseq [path ["ee/remote-sync/has-synced-content"
+                "ee/remote-sync/is-dirty" "ee/remote-sync/dirty" "ee/remote-sync/current-task"
                 "ee/remote-sync/branches" "ee/remote-sync/has-remote-changes"]]
     (testing path
       (mt/user-http-request :rasta :get 403 path)))
@@ -62,6 +69,14 @@
       (testing "a refused request changes nothing"
         (is (= task-count (t2/count :model/RemoteSyncTask)))
         (is (nil? (t2/select-one-fn :value :model/Setting :key "git-sync-url")))))))
+
+(deftest has-synced-content-test
+  (doseq [url [nil "https://example.com/repo.git"]
+          has-content? [false true]]
+    (mt/with-temporary-setting-values [git-sync-url url]
+      (mt/with-dynamic-fn-redefs [sync/has-synced-content? (constantly has-content?)]
+        (is (= {:has_synced_content has-content?}
+               (mt/user-http-request :crowberto :get 200 "ee/remote-sync/has-synced-content")))))))
 
 (deftest settings-test
   (remote-sync.tu/with-repository [url]
@@ -109,6 +124,107 @@
           (is (= {:success true}
                  (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                        {:git-sync-auto-import true}))))))))
+
+(deftest mark-official-settings-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [git-sync-mark-official nil]
+        (let [mark-official #(:git-sync-mark-official (mt/user-http-request :rasta :get 200 "session/properties"))]
+          (testing "git-sync-mark-official is on by default"
+            (is (true? (mark-official))))
+          (testing "saving the git integration settings can turn git-sync-mark-official off"
+            (is (= {:success true}
+                   (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                         {:git-sync-mark-official false})))
+            (is (false? (mark-official))))
+          (testing "turning git sync off turns git-sync-mark-official back on"
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:git-sync-url ""})
+            (is (true? (mark-official)))))))))
+
+(deftest mark-official-setting-requires-admin-test
+  (mt/with-additional-premium-features #{:advanced-permissions}
+    (mt/with-user-in-groups [group   {:name "Settings managers"}
+                             manager [group]]
+      (perms/grant-application-permissions! group :setting)
+      (testing "a settings manager can change site-name"
+        (mt/with-temporary-setting-values [site-name "Metabase"]
+          (mt/user-http-request manager :put 204 "setting/site-name" {:value "Test Site"})))
+      (testing "a settings manager who isn't an admin can't change whether synced content is marked as official"
+        (mt/with-temporary-setting-values [git-sync-mark-official true]
+          (mt/user-http-request manager :put 403 "setting/git-sync-mark-official" {:value false})
+          (is (true? (remote-sync.settings/git-sync-mark-official)))))
+      (testing "an admin can change whether synced content is marked as official"
+        (mt/with-temporary-setting-values [git-sync-mark-official true]
+          (mt/user-http-request :crowberto :put 204 "setting/git-sync-mark-official" {:value false})
+          (is (false? (remote-sync.settings/git-sync-mark-official))))))))
+
+(defn- do-with-mark-official-content
+  "Calls `f` with a map from Card id to name of four Cards, in a read-write git sync setup with a search index: one in
+  an Official collection, one in a synced collection, one verified, and one with no curation signal."
+  [f]
+  (mt/with-additional-premium-features #{:official-collections :content-verification}
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (search.tu/with-temp-index-table-if-supported
+          (mt/with-temp [:model/Collection official      {:name "Official" :location "/" :authority_level "official"}
+                         :model/Collection synced        {:name "Synced" :location "/" :is_remote_synced true}
+                         :model/Collection plain         {:name "Plain" :location "/"}
+                         :model/Card       official-card {:name          "markofficial official card"
+                                                          :collection_id (:id official)}
+                         :model/Card       synced-card   {:name "markofficial synced card" :collection_id (:id synced)}
+                         :model/Card       verified-card {:name "markofficial verified card" :collection_id (:id plain)}
+                         :model/Card       plain-card    {:name "markofficial plain card" :collection_id (:id plain)}]
+            (mt/user-http-request :crowberto :post 200 "moderation-review" {:moderated_item_id   (:id verified-card)
+                                                                            :moderated_item_type "card"
+                                                                            :status              "verified"})
+            (f (into {} (map (juxt :id :name)) [official-card synced-card verified-card plain-card]))))))))
+
+(deftest metabot-curation-follows-mark-official-test
+  (do-with-mark-official-content
+   (fn [card-names]
+     (let [metabot-names #(into #{}
+                                (map (comp card-names second))
+                                (metabot.curation/curated-ids (for [id (keys card-names)] ["card" id])))]
+       (testing "while synced content isn't official, Metabot curates Official collections and verified items"
+         (mt/with-temporary-setting-values [git-sync-mark-official false]
+           (is (= #{"markofficial official card" "markofficial verified card"} (metabot-names)))))
+       (testing "while synced content is official, Metabot curates only synced content"
+         (mt/with-temporary-setting-values [git-sync-mark-official true]
+           (is (= #{"markofficial synced card"} (metabot-names)))))))))
+
+(deftest search-curated-filter-follows-mark-official-test
+  (do-with-mark-official-content
+   (fn [_card-names]
+     (search.tu/with-appdb-search-and-legacy-search
+       (let [search-curated #(mt/user-http-request :crowberto :get 200 "search"
+                                                   :q "markofficial" :models "card" :curated true)
+             curated-names  #(set (map :name (:data (search-curated))))]
+         (testing (:engine (search-curated))
+           (testing "while synced content isn't official, Official collections and verified items are curated"
+             (mt/with-temporary-setting-values [git-sync-mark-official false]
+               (is (= #{"markofficial official card" "markofficial verified card"} (curated-names)))))
+           (testing "while synced content is official, only synced content is curated"
+             (mt/with-temporary-setting-values [git-sync-mark-official true]
+               (is (= #{"markofficial synced card"} (curated-names)))))))))))
+
+(deftest search-curated-flag-follows-mark-official-test
+  (do-with-mark-official-content
+   (fn [_]
+     (search.tu/with-appdb-search-if-available-without-fallback
+       (are [mark-official? expected]
+            (= expected
+               (mt/with-temporary-setting-values [git-sync-mark-official mark-official?]
+                 (u/index-by :name :curated
+                             (:data (mt/user-http-request :crowberto :get 200 "search"
+                                                          :q "markofficial" :models "card")))))
+         true  {"markofficial synced card"   true
+                "markofficial official card" false
+                "markofficial verified card" false
+                "markofficial plain card"    false}
+         false {"markofficial synced card"   false
+                "markofficial official card" true
+                "markofficial verified card" true
+                "markofficial plain card"    false})))))
 
 (deftest settings-failed-repository-check-leaves-nothing-configured-test
   (mt/with-temporary-setting-values [git-sync-url    nil
@@ -268,6 +384,18 @@
                        (filter (comp #{"fieldusersettings" "segment"} :model))
                        (sort-by :model)))))))))
 
+(deftest dirty-lists-library-sub-collections-test
+  (mt/with-empty-h2-app-db!
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (let [library (collection/create-library-collection!)]
+          (collection/update-collections! [{:id (:id library) :is_remote_synced true}] nil)
+          (testing "the sub-collections of the Library are listed with the Library among their ancestors"
+            (is (=? {:data {:effective_ancestors [{:id "root"}
+                                                  {:id (:id library) :is_library_root true :is_remote_synced true}]}}
+                    (some #(when (= "library-data" (get-in % [:data :type])) %)
+                          (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))))))))))
+
 (deftest dirty-lists-trashed-sub-collection-by-name-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -281,6 +409,20 @@
             (is (=? [{:id (:id folder) :model "collection" :name "Deleted folder" :sync_status "removed"
                       :data {:id (:id folder) :name "Deleted folder"}}]
                     (filter #(= "collection" (:model %)) dirty)))))))))
+
+(deftest dirty-lists-snippet-in-snippets-root-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (let [dirty (fn [model id]
+                    (filterv (comp #{[model id]} (juxt :model :id))
+                             (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (testing "the local changes list a new card in a synced collection"
+            (is (=? [{:name "Synced card" :sync_status "create"}] (dirty "card" (:id card)))))
+          (mt/with-temp [:model/NativeQuerySnippet snippet {:name "Root snippet"}]
+            (testing "the local changes list a new snippet in the root of the snippets namespace"
+              (is (=? [{:name "Root snippet" :sync_status "create"}] (dirty "nativequerysnippet" (:id snippet)))))))))))
 
 (deftest trash-question-used-by-synced-dashboard-test
   (remote-sync.tu/with-repository [url]
@@ -518,20 +660,19 @@
           (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:collections {(:id parent) true}})
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id parent)))))))))
 
-(deftest settings-sync-clears-authority-level-test
+(deftest settings-sync-keeps-authority-level-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-temp [:model/Collection official {:name "Official" :location "/" :authority_level "official"}
                      :model/Collection child    {:name            "Official child"
                                                  :location        (format "/%d/" (:id official))
-                                                 :authority_level "official"}
-                     :model/Collection other    {:name "Other official" :location "/" :authority_level "official"}]
+                                                 :authority_level "official"}]
         (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:collections {(:id official) true}})
-        (testing "a synced collection and its sub-collections are not official"
-          (is (= {(:id official) nil (:id child) nil}
-                 (t2/select-pk->fn :authority_level :model/Collection :id [:in [(:id official) (:id child)]]))))
-        (testing "a collection that doesn't sync stays official"
-          (is (= :official (t2/select-one-fn :authority_level :model/Collection :id (:id other)))))))))
+        (testing "a synced collection and its sub-collections stay official"
+          (is (= {(:id official) {:is_remote_synced true :authority_level :official}
+                  (:id child)    {:is_remote_synced true :authority_level :official}}
+                 (t2/select-pk->fn #(select-keys % [:is_remote_synced :authority_level])
+                                   :model/Collection :id [:in [(:id official) (:id child)]]))))))))
 
 (deftest settings-collections-statement-count-test
   (remote-sync.tu/with-repository [url]

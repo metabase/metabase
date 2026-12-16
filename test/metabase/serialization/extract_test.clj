@@ -3,9 +3,9 @@
    [clojure.test :refer :all]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.extract :as serialization.extract]
-   [metabase.serialization.protocol.stub :as protocol.stub]
-   [metabase.serialization.resolve :as resolve]))
+   [metabase.serialization.protocol.stub :as protocol.stub]))
 
 (defmethod serialization/spec :model/SerdesTestEntity [_]
   {:schema    [:map {:closed true}
@@ -63,7 +63,7 @@
       (is (= "card-7" (:card ok)))
       (is (instance? clojure.lang.ExceptionInfo failed))
       (is (=? {:model :model/SerdesTestEntity :id 2} (ex-data failed)))
-      (is (resolve/target-not-found? (ex-cause failed))))))
+      (is (serialization.error/missing-entity-error? (ex-cause failed))))))
 
 (deftest ^:parallel extract-batch-validates-test
   (testing "an export that does not match the schema of the spec fails"

@@ -5,6 +5,7 @@
    [environ.core :as env]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.curation :as collections.curation]
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.search.appdb.index :as search.index]
@@ -18,6 +19,8 @@
    [metabase.search.hierarchy :as search.hierarchy]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
@@ -54,6 +57,7 @@
        ;; this relies on the corresponding scorer, which is not great coupling.
        ;; ideally we would make per-user computed attributes part of the spec itself.
        :bookmark   (pos? (:bookmarked index-row 0))
+       :curated    (collections.curation/as-bool (:is_curated index-row))
        :score      (:total_score index-row 1)
        :all-scores (search.scoring/all-scores weights active-scorers index-row))
       ;; internal permission signal (published tables) — never surfaced in API responses
@@ -78,9 +82,12 @@
 (defn- query-index
   [table {:keys [search-string] :as search-ctx}]
   (let [weights     (search.config/weights search-ctx)
-        percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
+        percentiles (when-not (scoring/no-scoring-required? search-ctx)
+                      (view-count-percentiles search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
-    (->> (search.db/scored-search-rows table search-ctx search-string scorers)
+    (->> (search.instrumentation/with-stage search-ctx :query
+           #(search.db/scored-search-rows table search-ctx search-string scorers
+                                          (collections.curation/official-signals)))
          (map (partial rehydrate weights (keys scorers))))))
 
 (defn- results
@@ -132,8 +139,8 @@
 
           ;; Perms-first invariant from `search.engine/diagnose`: an access denial is reported ahead of any query
           ;; filter. The post-query permission check runs first since it can deny rows the SQL layers admit
-          ;; (archived-write, table query perms, …). For read-checked models, that means a collection/table denial
-          ;; may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
+          ;; (model-specific write restrictions, table query perms, …). For read-checked models, a collection/table
+          ;; denial may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
           ;; Inside `first-excluding-layer` the SQL permission layers (collection/table) likewise precede the
           ;; structural filter clauses (including `:models`).
           :else
@@ -194,7 +201,9 @@
   (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
-                     (search.engine/reindex! :search.engine/appdb {}))]
+                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
+                     (mdb/with-default-worktree-scope
+                       (search.engine/reindex! :search.engine/appdb {})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))

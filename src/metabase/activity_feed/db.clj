@@ -1,4 +1,4 @@
-(ns metabase.activity-feed.db
+(ns ^{:instrument/args true} metabase.activity-feed.db
   "Application database queries for the activity feed module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -16,9 +16,7 @@
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/Card
                                    :id :name :collection_id :description :display
-                                   :dataset_query :type :archived :card_schema
-                                   ;; required alongside :card_schema for the Card schema upgrade
-                                   :entity_id :result_metadata :dimensions :dimension_mappings
+                                   :dataset_query :type :archived :entity_id
                                    :collection.authority_level [:collection.is_remote_synced :collection_is_remote_synced] [:collection.name :collection_name]
                                    [:dashboard.name :dashboard_name] :dashboard_id]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Card) :id) %]

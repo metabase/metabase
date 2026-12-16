@@ -1,7 +1,24 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
-import { act, screen } from "__support__/ui";
-import { setupHostedInstance } from "metabase/nav/components/AddDataModal/tests/setup";
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import {
+  setupDatabaseListEndpoint,
+  setupEnginesEndpoint,
+  setupPropertiesEndpoints,
+  setupTokenRefreshEndpoint,
+  setupTokenStatusEndpoint,
+} from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { act, renderWithProviders, screen } from "__support__/ui";
+import { AddDataModal } from "metabase/nav/components/AddDataModal";
+import {
+  createMockDatabase,
+  createMockEngines,
+  createMockSettings,
+  createMockTokenFeatures,
+  createMockUser,
+} from "metabase-types/api/mocks";
 import { mockStorageCloudAddOn } from "metabase-types/api/mocks/add-ons";
 
 import { type Clicker, confirmPurchaseModal } from "./test-utils";
@@ -14,12 +31,28 @@ import { STORAGE_SETUP_TIMEOUT_MS } from "./use-purchase-storage-add-on";
  * Lives here rather than with the modal's own tests to keep the enterprise
  * timeout constant and test helpers out of the OSS tree.
  */
-const setup = () =>
-  setupHostedInstance({
-    isAdmin: true,
-    addOns: [mockStorageCloudAddOn],
-    enableGoogleSheets: true,
+const setup = () => {
+  const settings = createMockSettings({
+    "is-hosted?": true,
+    "token-features": createMockTokenFeatures({ hosting: true }),
   });
+  const settingsState = mockSettings(settings);
+  setupEnterpriseOnlyPlugin("upload_management");
+  setupPropertiesEndpoints(settings);
+  setupTokenStatusEndpoint({ valid: true });
+  setupTokenRefreshEndpoint();
+  setupDatabaseListEndpoint([createMockDatabase()]);
+  setupEnginesEndpoint(createMockEngines());
+  fetchMock.get("path:/api/ee/cloud-add-ons/addons", [mockStorageCloudAddOn]);
+  fetchMock.post("path:/api/ee/cloud-add-ons/dwh-rent", 200);
+
+  renderWithProviders(<AddDataModal opened onClose={jest.fn()} />, {
+    storeInitialState: {
+      currentUser: createMockUser({ is_superuser: true }),
+      settings: settingsState,
+    },
+  });
+};
 
 const openTab = async (user: Clicker, name: RegExp) =>
   user.click(await screen.findByRole("tab", { name }));

@@ -5,7 +5,7 @@ import { SettingsNavItem as AdminSettingsNavItem } from "metabase/admin/settings
 export function SettingsNavItem() {
   return (
     <AdminSettingsNavItem
-      path="remote-sync"
+      path="git-sync"
       label={t`Git integration`}
       icon="git_branch"
     />

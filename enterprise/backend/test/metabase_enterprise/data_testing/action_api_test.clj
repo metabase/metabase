@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.data-testing.suite :as data-testing.suite]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.workspaces.core :as ws]
@@ -90,8 +91,13 @@
                                           :parameters   {:id 1 :name "Wood"}
                                           :expectations (expectations)}
                                          created)))
+                               (testing "POST of another test of the action with the name is refused with a 400 naming the test"
+                                 (is (= {:message    (format "This action already has a test named \"My test\", with id %d." (:id created))
+                                         :error-code "action-test.duplicate-name"}
+                                        (mt/user-http-request :crowberto :post 400 "ee/action-test" (body action-id)))))
                                (testing "GET returns the test with its newest run"
-                                 (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+                                 (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                                        (mt/user-http-request :crowberto :get 200 path))))
                                (testing "GET / filters by action"
                                  (is (= [(:id created)]
                                         (map :id (mt/user-http-request :crowberto :get 200 "ee/action-test" :action-id action-id))))
@@ -105,6 +111,22 @@
                                  (mt/user-http-request :crowberto :get 404 path))
                                (finally
                                  (t2/delete! :model/ActionTest :id (:id created)))))))))
+
+(deftest put-of-a-name-another-test-of-the-action-has-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action! nil (fn [action-id]
+                           (mt/with-temp [:model/ActionTest {a :id} {:action_id action-id :name "A"}
+                                          :model/ActionTest {b :id} {:action_id action-id :name "B"}]
+                             (let [path (str "ee/action-test/" b)]
+                               (testing "a rename onto the name of another test of the action is refused"
+                                 (is (= {:message    (format "This action already has a test named \"A\", with id %d." a)
+                                         :error-code "action-test.duplicate-name"}
+                                        (mt/user-http-request :crowberto :put 400 path {:name "A"}))))
+                               (testing "and the refused request renamed nothing"
+                                 (is (= "B" (t2/select-one-fn :name :model/ActionTest :id b))))
+                               (testing "control: a rename onto a free name is saved"
+                                 (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 path {:name "C"})))
+                                 (is (= "C" (t2/select-one-fn :name :model/ActionTest :id b))))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/with-premium-features #{:transforms-testing}
@@ -380,8 +402,8 @@
         (thunk)))))
 
 (defn- schema-qualified-action
-  "The default query action, with its SQL naming the categories table with its schema: the workspace remapping rewrites
-  only a name written with its schema."
+  "The default query action, with its SQL naming the categories table with its schema, which the workspace remapping
+  always rewrites."
   []
   (data-testing.test-util/query-action-with-sql
    (data-testing.test-util/renames-category-sql (data-testing.test-util/qualified :categories) "\n" "")))
@@ -410,11 +432,12 @@
                   (testing "the run passes: the action's SQL ran on the temp table, not on the real table or its workspace copy"
                     (is (=? {:status "passed" :expectations [{:status "passed"}]}
                             (mt/user-http-request :crowberto :post 200 (str "ee/action-test/" (:id created) "/run")))))
-                  (testing "the real table is not written"
-                    (is (= [] (data-testing.test-util/renamed-categories "Wood Shop"))))
                   (finally
                     (t2/delete! :model/DataTestRun :test_type "action" :test_id (:id created))
-                    (t2/delete! :model/ActionTest :id (:id created)))))))))))))
+                    (t2/delete! :model/ActionTest :id (:id created)))))))
+           ;; in workspace mode, a query of the table reads its copy
+           (testing "the real table is not written"
+             (is (= [] (data-testing.test-util/renamed-categories "Wood Shop"))))))))))
 
 (defn- do-with-saved-test-and-no-permissions!
   "Call `f` with the ids of a new collection, of an action in it that [[do-with-action!]] makes with `action-fn`, and of
@@ -664,11 +687,11 @@
 ;;;
 ;;; A data test runs on the database's default connection, and an action runs on its writable connection when one is
 ;;; configured. With none configured the action falls back to the default connection, so the login a test runs on is
-;;; one that must be able to write. A test of an action is refused there. A workspace instance runs no action at all,
-;;; so nothing is refused there: see [[action-tests-run-on-a-workspace-instance-test]].
+;;; one that must be able to write. A test of an action is refused there. A database with a workspace schema is not
+;;; refused: see [[action-tests-run-on-a-workspace-instance-test]].
 
 (deftest an-action-test-runs-where-the-action-has-a-writable-connection-test
-  (testing "control: with a writable connection configured, even one with the default connection's own details, a test is saved and its run passes"
+  (testing "control: with a writable connection configured, a test is saved and its run passes"
     (mt/with-premium-features #{:transforms-testing}
       (do-with-action!
        nil
@@ -702,6 +725,36 @@
                    (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
            (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id)))))))))
 
+(deftest an-action-test-is-refused-where-the-default-login-may-change-a-table-test
+  (testing "a writable connection does not help when the default login, which a test runs on, may change a table"
+    (mt/with-premium-features #{:transforms-testing :writable-connection}
+      (do-with-action-and-no-writable-connection!
+       nil
+       (constantly {})
+       (fn [action-id]
+         ;; The default login stays the test login, which may change every table.
+         (mt/with-temp-vals-in-db :model/Database (mt/id) {:write_data_details (data-testing.test-util/writable-copy
+                                                                                (:details (mt/db)))}
+           (is (=? {:error-code "action-test.writable-default-login"}
+                   (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
+           (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+             (is (=? {:error-code "action-test.writable-default-login"}
+                     (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
+             (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id))))))))))
+
+(deftest an-action-test-is-refused-on-a-router-test
+  (mt/with-premium-features #{:transforms-testing :database-routing}
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest     {test-id :id} (body action-id)
+                      :model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}]
+         (is (=? {:error-code "action-test.routing-database"}
+                 (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
+         (is (=? {:error-code "action-test.routing-database"}
+                 (mt/user-http-request :crowberto :post 422 (str "ee/action-test/" test-id "/run"))))
+         (is (not (t2/exists? :model/DataTestRun :test_type "action" :test_id test-id))))))))
+
 (deftest an-action-test-is-refused-where-the-writable-connection-feature-is-missing-test
   (testing "a writable connection that is saved on the database, on an instance without the feature, is not one the action uses"
     (do-with-action!
@@ -713,3 +766,74 @@
          (is (=? {:error-code "action-test.shared-write-login"}
                  (mt/user-http-request :crowberto :post 422 "ee/action-test" (body action-id))))
          (is (not (t2/exists? :model/ActionTest :action_id action-id))))))))
+
+;;; ------------------------------------- What the read endpoints say about a run --------------------------------------
+
+(defn- read-answers
+  "What the read endpoints, by id and in the list of the action's tests, say about a run of the action test `test-id`,
+  and the error code a run of it gets."
+  [action-id test-id]
+  (let [one    (mt/user-http-request :crowberto :get 200 (str "ee/action-test/" test-id))
+        listed (m/find-first #(= test-id (:id %))
+                             (mt/user-http-request :crowberto :get 200 "ee/action-test" :action-id action-id))]
+    {:can-run  [(:can_run one) (:can_run listed)]
+     :refusals [(:error_code (:database_refusal one)) (:error_code (:database_refusal listed))]
+     :run      (:error-code (mt/user-http-request :crowberto :post (str "ee/action-test/" test-id "/run")))}))
+
+(defn- refused
+  "The [[read-answers]] of an action test whose database refuses every run with `error-type`."
+  [error-type]
+  (let [code (str "action-test." error-type)]
+    {:can-run [false false] :refusals [code code] :run code}))
+
+(deftest the-read-endpoints-give-the-refusal-a-run-of-an-action-test-gets-for-its-database-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (mt/with-model-cleanup [:model/DataTestRun]
+           (testing "control: with a writable connection and actions turned on, a run can happen and passes"
+             (is (= {:can-run [true true] :refusals [nil nil] :run nil} (read-answers action-id test-id)))))
+         (testing "with actions turned off"
+           (mt/with-actions-disabled
+             (is (= (refused "actions-disabled") (read-answers action-id test-id))))))))))
+
+(deftest the-read-endpoints-give-the-refusal-a-run-gives-first-test
+  (mt/with-premium-features #{:transforms-testing :writable-connection}
+    (do-with-action-and-no-writable-connection!
+     nil
+     (constantly {})
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (testing "with no writable connection"
+           (is (= (refused "shared-write-login") (read-answers action-id test-id))))
+         (testing "with no writable connection and actions turned off, a run is refused first for the actions"
+           (mt/with-actions-disabled
+             (is (= (refused "actions-disabled") (read-answers action-id test-id))))))))))
+
+(deftest can-run-is-false-for-a-test-of-an-action-that-is-not-a-query-action-test
+  ;; The API refuses to save a test of an implicit action; an import can store one.
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil
+     (constantly {:type :implicit :kind "row/update"})
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (is (= {:can-run [false false] :refusals [nil nil] :run "action-test.unsupported-action"}
+                (read-answers action-id test-id))))))))
+
+(deftest can-run-is-false-for-a-test-of-an-archived-action-test
+  (mt/with-premium-features #{:transforms-testing}
+    (do-with-action!
+     nil
+     (fn [action-id]
+       (mt/with-temp [:model/ActionTest {test-id :id} (body action-id)]
+         (let [path (str "ee/action-test/" test-id)]
+           (testing "control: before the action is archived, the test can run"
+             (is (true? (:can_run (mt/user-http-request :crowberto :get 200 path)))))
+           (t2/update! :model/Action :id action-id {:archived true})
+           (is (=? {:can_run false :database_refusal nil}
+                   (mt/user-http-request :crowberto :get 200 path)))
+           (is (=? {:error-code "action-test.archived-subject"}
+                   (mt/user-http-request :crowberto :post 422 (str path "/run"))))))))))

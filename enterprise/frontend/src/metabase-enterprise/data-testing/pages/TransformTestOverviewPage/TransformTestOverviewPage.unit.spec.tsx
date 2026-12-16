@@ -51,7 +51,6 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: TransformTest;
-  canWrite?: boolean;
   hash?: string;
 };
 
@@ -61,7 +60,6 @@ function setup({
     transform_id: 1,
     name: "Refunded orders are excluded",
   }),
-  canWrite = true,
   hash = "",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -79,7 +77,7 @@ function setup({
   setupDatabasesEndpoints([
     createMockDatabase({
       id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
+      transforms_permissions: "write",
     }),
   ]);
   setupCollectionByIdEndpoint({
@@ -224,12 +222,62 @@ describe("TransformTestOverviewPage", () => {
     });
   });
 
-  it("disables running for users who can't edit the transform", async () => {
-    setup({ canWrite: false });
+  it("disables running for users who can't run the test", async () => {
+    setup({
+      test: createMockTransformTest({ id: 2, transform_id: 1, can_run: false }),
+    });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("disables running when the database refuses every run, and says why", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        can_run: false,
+        database_refusal: {
+          message: "Data tests on this database require a writable connection.",
+          error_code: "transform-test.shared-write-login",
+          database_id: 1,
+        },
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
+      "Data tests on this database require a writable connection.",
+    );
+  });
+
+  it("shows the time the transform reads as the current time", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        now: "2026-10-13T00:00:00Z",
+      }),
+    });
+
+    const region = await screen.findByRole("region", { name: "Current time" });
+    expect(
+      within(region).getByText("Oct 13, 2026 12:00 AM"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no current time when the test uses the real one", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("region", { name: "Inputs" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Current time" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the rows and queries that stand in for the input tables", async () => {

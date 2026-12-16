@@ -57,7 +57,10 @@ Permission configuration for transform depends on your plan.
 - **Metabase Pro/Enterprise** comes with additional permission controls for transforms: a special [Data Analysts](../../people-and-groups/managing.md) group for non-Admins with potential transform access, and granular transform permissions for each database:
 
   - To **see** the list of transforms on your instance, people need to be able to access Data Studio, so they need to be either an Admin or a member of the special [Data Analyst group](../../people-and-groups/managing.md).
-  - To **execute** transforms on a database, people need to be either Admins or belong to the [Data Analyst group](../../people-and-groups/managing.md). Data Analysts also need [Transform permissions](../../permissions/data.md) for that database.
+  - To **run** a transform, people need to be either Admins or Data Analysts who can query the transform's source data. Running a transform doesn't need [Transform permissions](../../permissions/data.md).
+  - To **create** or **edit** transforms on a database, people need to be either Admins or belong to the [Data Analyst group](../../people-and-groups/managing.md). Data Analysts also need [Transform permissions](../../permissions/data.md) for that database.
+  - To **run** a [job](jobs-and-runs.md), people need to be either Admins or Data Analysts.
+  - To **create** or **edit** a job, Data Analysts need to be able to edit every transform that has one of the job's tags.
 
 ## Set up transforms on a self-hosted Metabase
 
@@ -95,7 +98,7 @@ If you've set [`MB_TRANSFORMS_ENABLED`](../../configuring-metabase/environment-v
 
 _Data Studio > Data transformation_
 
-> If you're using remote sync, you won't be able to create transforms if your instance is in ["read-only" sync mode](../semantic-layer/remote-sync.md).
+> If your Metabase [publishes from Git](../semantic-layer/git-integration.md), you can't create transforms.
 
 See [permissions needed to create transforms](#permissions-for-transforms).
 
@@ -138,7 +141,7 @@ _Data Studio > Data transformation_
 
 You can edit the transform's name and description, query/script, target table, and incremental settings. You can edit the transform even if it already ran or is scheduled to run.
 
-If you're using remote sync, you won't be able to edit transforms if your instance is in ["read-only" sync mode](../semantic-layer/remote-sync.md).
+If your Metabase [publishes from Git](../semantic-layer/git-integration.md), you can't edit transforms.
 
 ![Edit transform settings](https://cdn.metabase.com/docs/5536371b1255d54f813ff58af8a39760bb10226b4f69d3d9fca5c15aa65abce8/transform-edit-settings.png)
 
@@ -294,13 +297,13 @@ Incremental transforms work differently for query-based transforms and Python tr
 
 ## Versioning transforms
 
-_Admin > Settings > Remote sync_
+_Admin > Settings > Git integration_
 
 {% include plans-blockquote.html feature="Versioning transforms" %}
 
-You can version your transforms with [Remote sync](../semantic-layer/remote-sync.md). Metabase serializes transforms as YAML files and pushes them to your repository along with the Library.
+You can version your transforms with [Git integration](../semantic-layer/git-integration.md). Metabase serializes transforms as YAML files and pushes them to your repository along with the Library.
 
-If your Metabase is in Read-only mode, you can't create or edit transforms. See [Syncing transforms](../semantic-layer/remote-sync.md#syncing-transforms).
+If your Metabase publishes from Git, you can't create or edit transforms. See [Syncing transforms](../semantic-layer/git-integration.md#syncing-transforms).
 
 ## Transforms vs models
 

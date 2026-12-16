@@ -7,8 +7,6 @@ summary: In Data Studio, admins see what each data app reads and writes, make ap
 
 _Data Studio > Data apps_
 
-> **Beta:** Data apps are in beta.
-
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
 Only admins can manage data apps.
@@ -17,6 +15,8 @@ Only admins can manage data apps.
 2. In the left sidebar, under **Library**, click **Data apps**.
 
 The list shows each app's **Name**, **Address**, **Status**, and **Last synced** time. The address, `/apps/<slug>`, is where people open the app. The slug is the app's short name. **Last synced** is the last time the app itself changed, like a new bundle or a status change. Edits to the app's questions and actions don't update it.
+
+If you don't have any apps yet, the list shows **How to build a data app**, a short guide to building your first app.
 
 ![Data apps list](https://cdn.metabase.com/docs/92d25927aeb2896781102a9466e89ca61d55d042c4c140daea8bb9c4ac83a881/data-apps-list.png)
 
@@ -60,6 +60,8 @@ Admins can always open live apps, so you can't add the **Administrators** group.
 
 If you've [enabled tenants](../embedding/tenants.md#enable-multi-tenant-strategy), you can also add [tenant groups](../embedding/tenants.md#create-tenant-groups), including **All tenant users**. [Tenant users](../embedding/tenants.md#user-types) can open an app only if you add one of their tenant groups to it. Adding an [internal group](../embedding/tenants.md#group-types), like **All internal users**, doesn't give tenant users access.
 
+People find the apps that they can open in the **Data apps** section of Metabase's main left sidebar (not the sidebar in Data Studio). Clicking an app opens it in a new tab. The section leaves out drafts and [outdated apps](./build.md#fix-an-app-after-a-metabase-upgrade), even for admins. People who can't open any app don't see the section. Admins always see it, with a link to the **How to build a data app** guide.
+
 ### Check that groups can see the app's data
 
 Adding a group to an app lets people in that group open the app, and gives the group read access to the app's collection. Adding a group doesn't change their [data permissions](../permissions/data.md).
@@ -87,7 +89,7 @@ Data Studio doesn't have an option to delete apps. To delete an app, ask your ag
 - `collections/data_apps/data_app__<slug>.yaml`
 - `collections/data_apps/data_app__<slug>/`
 
-Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git) into each Metabase that has the app.
+Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git) into each Metabase that has the app.
 
 Deleting an app also deletes its collection (with its questions and actions), its bundle, and its group access. To take an app offline without deleting it, [make it a draft](#make-an-app-live-or-a-draft).
 
@@ -100,6 +102,8 @@ People don't go to the second address themselves. They still open apps at your S
 ![A flow diagram of app code on a separate domain. People open the app on a Metabase page at metabase.example.com, where they're logged in. The app's code runs in a frame in that page. The frame is at example-isolated.com, where no one is logged in. First, the app's code asks the page for data. Then the page reads and writes data in your Metabase. Direct requests from the app's code to your Metabase are blocked.](https://cdn.metabase.com/docs/fb03d9f788f389b85218d0ef54345b3cfa275a401c6c196180ba06c8597b642a/data-app-separate-domain.png)
 
 [What an app can read and write](./build.md#what-a-data-app-can-read-and-write) in Metabase stays the same. But requests to the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) go directly from the frame, so they come from the second address instead of your Site URL. If a site's [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) rules permit only your Site URL, add the second address to those rules. Otherwise, the browser blocks the app from reading the site's responses.
+
+Pin and grid maps in an app load their background tiles from the frame too. If your [map tile server URL](../configuring-metabase/custom-maps.md#map-tile-server) is a relative path, like `/tiles/{z}/{x}/{y}.png`, the browser requests the tiles from the second address. The second address doesn't serve them, so the maps show no background imagery. Use the full URL instead, like `https://metabase.example.com/tiles/{z}/{x}/{y}.png`.
 
 Once you set up a second address, apps open only at your Site URL. If people can also reach your Metabase at other addresses, like an internal host name, the app page there shows an **Open data app** button that takes them to your Site URL.
 

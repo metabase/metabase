@@ -1,4 +1,4 @@
-(ns metabase.measures.db
+(ns ^{:instrument/args true} metabase.measures.db
   "Application database queries for the measures module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -63,13 +63,6 @@
   "The Database id, schema, and id of the Table with `table-id`, or nil."
   [table-id :- ::lib.schema.id/table]
   (t2/select-one [:model/Table :db_id :schema :id] :id table-id))
-
-(mu/defn set-measure-dimensions!
-  "Set the dimensions and dimension mappings of the Measure with `id`."
-  [id                 :- ::lib.schema.id/measure
-   dimensions         :- [:maybe [:sequential ::measures.schema/measure.dimension]]
-   dimension-mappings :- [:maybe [:sequential ::measures.schema/measure.dimension-mapping]]]
-  (t2/update! :model/Measure :id id {:dimensions dimensions, :dimension_mappings dimension-mappings}))
 
 (mu/defn synced-measure-items :- [:sequential ::measures.schema/measure]
   "The Measures with `ids`, with their Table and its Collection and ancestors, as remote sync lists them."

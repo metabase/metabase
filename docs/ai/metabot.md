@@ -27,6 +27,7 @@ Here's a non-exhaustive list of things Metabot can help with:
 - [Write a summary or grouping formula in the summarize sidebar](#generate-formulas-in-the-summarize-sidebar).
 - [Analyze a chart](#analyze-charts-with-metabot).
 - [Fix errors in SQL code](#have-metabot-fix-sql-queries).
+- [Create and edit dashboards](#create-and-edit-dashboards-with-metabot).
 - [Generate charts in documents](../documents/introduction.md)
 - [Answer questions from Slack](./metabot-slack.md).
 
@@ -124,6 +125,40 @@ When you summarize or group in the [summarize sidebar](../questions/query-builde
 3. Check the result. In **Summarize by** and **Values**, Metabot adds an aggregation. In the other boxes, Metabot adds a custom column. If the formula Metabot wrote doesn't work, Metabase opens it for editing so you can fix it.
 
 To see the **Generate** option, [Metabot must be on](./settings.md#enable-metabot), and the [mini model](./settings.md#mini-model), which runs this feature, must have a connected AI provider. On Pro and Enterprise plans, your group also needs **AI features** and **Chat and NLQ** in [AI feature access](./usage-controls.md#ai-feature-access). Descriptions can be up to 500 characters. The option isn't available when the query has more than 200 columns, metrics, or measures.
+
+## Create and edit dashboards with Metabot
+
+In the [chat sidebar](#the-metabot-chat-sidebar), ask Metabot to build a dashboard, change one, or move one to the trash. For example, "Create a dashboard about customer churn," or "Add the Orders by month question below the Revenue chart on this dashboard." "This dashboard" means the dashboard you have open.
+
+![Metabot creates a dashboard about revenue by product category, and the dashboard opens next to the chat sidebar](https://cdn.metabase.com/docs/7254ea61e0f08f5933ea1b53e9fb7ab9381bd25faeec7d59cb4664fca315f308/metabot-creates-dashboard.png)
+
+Metabot can:
+
+- Create a blank dashboard, or a dashboard about a topic. For a topic, Metabot picks the charts and adds them all at once.
+- Add saved questions, models, and metrics, or charts from your conversation. Metabot saves each chart from the conversation as a question on the dashboard.
+- Add text cards, headings, and link cards.
+- Move, resize, replace, and remove cards.
+- Add, rename, reorder, duplicate, and remove tabs, and move cards between tabs.
+- Add, change, and remove filters, and connect them to cards or disconnect them.
+- Rename a dashboard, change or remove its description, and move it to another collection.
+- Move a dashboard to the trash, or restore it.
+
+Metabot can't add iframe cards or action buttons, or change a card's visualization settings or click behavior.
+
+Metabot saves each change right away, without asking you to confirm it. Metabot puts a new dashboard in your personal collection, unless you name a collection. When Metabot places or resizes a card over other cards, it pushes those cards down, as the dashboard editor does.
+
+Metabot can only change dashboards that you can edit. On Pro and Enterprise plans, your group also needs **Other tools** in [AI feature access](./usage-controls.md#ai-feature-access).
+
+After each change, Metabot tells you what it changed, and links to the dashboard. In the chat sidebar, Metabase opens the dashboard when Metabot finishes its reply, unless Metabot moved it to the trash. If you already have the dashboard open, it reloads to show the change, unless you're editing the dashboard.
+
+![Metabot adds a product category filter to the open dashboard, and lists the cards it connected the filter to](https://cdn.metabase.com/docs/d293cc1fa00908524f74478bb8d0fb178a5d3a9728c629b5e0669d23f9a1078e/metabot-edits-dashboard.png)
+
+Metabot also tells you when a change affects more than the cards you asked about:
+
+- **Replacing a card**: The new card loses the old card's filter connections. Metabot tries to connect the filters again, and tells you which ones it couldn't connect.
+- **Removing a filter**: Metabase archives the [dashboard subscriptions](../dashboards/subscriptions.md) that use the filter, and Metabot names the ones you can see. Restoring an earlier version of the dashboard doesn't bring those subscriptions back.
+
+To undo most changes, restore an earlier version of the dashboard from its [history](../exploration-and-organization/history.md). To bring back a dashboard that Metabot moved to the trash, [restore it from the trash](../exploration-and-organization/delete-and-restore.md).
 
 ## Navigating after Metabot creates a chart
 
