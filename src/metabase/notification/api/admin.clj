@@ -452,6 +452,9 @@
   (case (keyword action)
     :archive        {:active false}
     :change-creator (do (api/check (integer? creator-id) [400 "creator_id required for change-creator"])
+                        ;; sends run as the creator
+                        (api/check (contains? (notification.db/active-users-by-id [creator-id]) creator-id)
+                                   [400 "creator_id must be an active user"])
                         {:creator_id creator-id})))
 
 (defn- bulk-update!

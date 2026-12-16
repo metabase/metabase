@@ -1014,6 +1014,30 @@
                              :creator_id       new-owner})
       (is (= new-owner (t2/select-one-fn :creator_id :model/Notification :id (:id n1)))))))
 
+(deftest bulk-change-owner-rejects-missing-or-inactive-owner-test
+  (testing "POST /bulk with action=change-creator returns 400 for a missing or inactive creator_id and changes nothing"
+    (mt/with-temp [:model/User             {inactive :id} {:is_active false}
+                   :model/User             {active :id}   {}
+                   :model/Card             {card-id :id}  {}
+                   :model/NotificationCard {nc1 :id}      {:card_id card-id}
+                   :model/Notification     {nid :id}      {:payload_type :notification/card
+                                                           :payload_id   nc1
+                                                           :creator_id   (mt/user->id :rasta)}]
+      (let [change! (fn [status creator-id]
+                      (mt/user-http-request :crowberto :post status "notification/admin/bulk"
+                                            {:notification_ids [nid]
+                                             :action           "change-creator"
+                                             :creator_id       creator-id}))]
+        (testing "nonexistent user"
+          (change! 400 Integer/MAX_VALUE)
+          (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id nid))))
+        (testing "deactivated user"
+          (change! 400 inactive)
+          (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id nid))))
+        (testing "active user"
+          (change! 200 active)
+          (is (= active (t2/select-one-fn :creator_id :model/Notification :id nid))))))))
+
 (deftest bulk-change-owner-requires-owner-id-test
   (testing "POST /bulk with action=change-creator and no creator_id returns 400"
     (mt/with-temp [:model/Card             {card-id :id} {}

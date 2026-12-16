@@ -33,7 +33,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   `dashboard_id`, matches `query` against the dashboard name, and accepts `sort_column=dashboard_name`. List and
   detail rows have `dashboard_name`, and the `payload` of a dashboard notification has `dashboard`, with `id`, `name`,
   `collection_id` and `archived`. `last_check`, `last_send`, `check_history` and `send_history` cover the sends of
-  dashboard notifications.
+  dashboard notifications. `POST /api/notification/admin/bulk` with `action=change-creator` returns
+  `400 Bad Request` when `creator_id` is not an active user.
 - For a caller who is not a superuser, `/api/notification` responses cut the creator and the user recipients to `id`,
   `email`, `first_name`, `last_name` and `common_name`, and group recipients to `id` and `name`, without members.
   They leave out user recipients outside the caller's tenant (internal users see only internal users), all user
