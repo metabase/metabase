@@ -130,10 +130,10 @@ export function useDefinitionVariant(): DefinitionVariant {
 
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
+  { value: "v7-step-title", label: "V7 step title", iteration: 7 },
   { value: "v7", label: "V7", iteration: 7 },
   { value: "v7-one-page", label: "V7 one page", iteration: 7 },
   { value: "v7-tabs", label: "V7 tabs", iteration: 7 },
-  { value: "v7-step-title", label: "V7 step title", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
@@ -142,12 +142,15 @@ export const NEW_METRIC_VARIANTS = [
 
 export type NewMetricVariant = (typeof NEW_METRIC_VARIANTS)[number]["value"];
 
-const NEW_METRIC_STORAGE_KEY = "metabase.prototypes.new-metric-variant-v7";
+const NEW_METRIC_STORAGE_KEY =
+  "metabase.prototypes.new-metric-variant-v7-step-title";
+const DEFAULT_NEW_METRIC_VARIANT: NewMetricVariant = "v7-step-title";
 
 function readNewMetricVariant(): NewMetricVariant {
   const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
   return (
-    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ?? "v7"
+    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ??
+    DEFAULT_NEW_METRIC_VARIANT
   );
 }
 
