@@ -6901,6 +6901,8 @@
       (dissoc :habit.values)
       (assoc :kind                "cohorts"
              :granularity         "month"
+             ;; It ends after the last order, in April 2020.
+             :date_range          "2016-01-01~2021-06-30"
              :cohorts.return_rule "exactly")))
 
 (defn- month-number [timestamp]
@@ -6908,14 +6910,16 @@
      (parse-long (subs timestamp 5 7))))
 
 (defn- expected-cohort-cells
-  "The cells a Cohorts analysis by month has for `orders`, rows of user, timestamp and quantity. This works them out
-  in memory, without the planner."
-  [orders {:keys [start? return? return-rule]}]
+  "The cells a Cohorts analysis by month has for `orders`, rows of user, timestamp and quantity, when it observes the
+  cohorts up to the month `last-period`, or up to the last order's month without one. This works them out in memory,
+  without the planner."
+  [orders {:keys [start? return? return-rule last-period]}]
   (let [events      (for [[person timestamp quantity] orders]
                       {:person person, :period (month-number timestamp), :quantity quantity})
-        periods     (range (apply min (map :period events)) (inc (apply max (map :period events))))
-        cohort-of   (update-vals (group-by :person (filter start? events))
-                                 #(apply min (map :period %)))
+        periods     (range (apply min (map :period events))
+                           (inc (or last-period (apply max (map :period events)))))
+        cohort-of   (-> (group-by :person (filter start? events))
+                        (update-vals #(apply min (map :period %))))
         returns     (frequencies (map (juxt :person :period) (filter return? events)))
         last-return (reduce (fn [acc [person period]] (update acc person (fnil max period) period))
                             {}
@@ -6948,7 +6952,8 @@
        (Math/round (* 1e6 (double avg-events))))]))
 
 (deftest product-analysis-cohorts-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime :now)
     (mt/with-full-data-perms-for-all-users!
       (mt/with-model-cleanup [:model/Card]
         (let [base-query (:base_query (orders-cohorts-analysis))
@@ -6961,30 +6966,52 @@
               cells-of   (fn [analysis]
                            (let [card-id (create-analysis-card! analysis)]
                              (-> (mt/user-http-request :crowberto :post 202 (format "card/%d/query" card-id))
-                                 :data :rows comparable-cohort-cells)))]
+                                 :data :rows comparable-cohort-cells)))
+              range-end  (month-number "2021-06")]
           (testing "any event starts a cohort and counts as a return"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                    (expected-cohort-cells orders {:start?      any?
+                                                   :return?     any?
+                                                   :return-rule :exactly
+                                                   :last-period range-end}))
                    (cells-of (orders-cohorts-analysis)))))
           (testing "\"or later\" counts a person in every period up to their last return"
             (is (= (comparable-cohort-cells
-                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :or-later}))
+                    (expected-cohort-cells orders {:start?      any?
+                                                   :return?     any?
+                                                   :return-rule :or-later
+                                                   :last-period range-end}))
                    (cells-of (assoc (orders-cohorts-analysis) :cohorts.return_rule "or-later")))))
           (testing "a start event and a return event"
             (doseq [return-rule [:exactly :or-later]]
               (is (= (comparable-cohort-cells
                       (expected-cohort-cells orders {:start?      #(> (:quantity %) 4)
                                                      :return?     #(< (:quantity %) 3)
-                                                     :return-rule return-rule}))
+                                                     :return-rule return-rule
+                                                     :last-period range-end}))
                      (cells-of (assoc (orders-cohorts-analysis)
                                       :cohorts.start       {:name "Big order", :conditions [(lib/> quantity 4)]}
                                       :cohorts.return      {:name nil, :conditions [(lib/< quantity 3)]}
                                       :cohorts.return_rule (name return-rule)))))))
+          (testing "a range that ends in the future observes the cohorts up to the current period"
+            (is (= (comparable-cohort-cells
+                    (expected-cohort-cells orders {:start?      any?
+                                                   :return?     any?
+                                                   :return-rule :exactly
+                                                   :last-period (month-number
+                                                                 (str (java.time.LocalDate/now
+                                                                       java.time.ZoneOffset/UTC)))}))
+                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~2100-12-31")))))
+          (testing "a range open at its end observes them up to the last event"
+            (is (= (comparable-cohort-cells
+                    (expected-cohort-cells orders {:start? any?, :return? any?, :return-rule :exactly}))
+                   (cells-of (assoc (orders-cohorts-analysis) :date_range "2016-01-01~")))))
           (testing "a period nobody did anything in has its cells too"
             (let [gappy (lib/filter base-query (lib/or (lib/< created-at "2018-01-01")
                                                        (lib/>= created-at "2018-04-01")))]
               (is (= (comparable-cohort-cells
-                      (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly}))
+                      (expected-cohort-cells (orders-of gappy) {:start? any?, :return? any?, :return-rule :exactly
+                                                                :last-period range-end}))
                      (cells-of (assoc (orders-cohorts-analysis) :base_query gappy))))))
           (testing "the saved analysis keeps its Cohorts settings"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
@@ -7018,28 +7045,35 @@
                                                 :product_analysis (orders-cohorts-analysis))))))))))
 
 (deftest product-analysis-cohorts-drill-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions)
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime :now)
     (let [analysis   (orders-cohorts-analysis)
-          state      (fn [return-rule drill]
+          base-query (:base_query analysis)
+          state      (fn [return-rule date-range drill]
                        {:kind                :cohorts
-                        :base-query          (:base_query analysis)
+                        :base-query          base-query
+                        :date-range          date-range
                         :columns.person      (:columns.person analysis)
                         :columns.timestamp   (:columns.timestamp analysis)
                         :granularity         :month
                         :cohorts.return-rule return-rule
                         :drill               drill})]
-      (doseq [return-rule [:exactly :or-later]]
-        (testing (str "the " return-rule " rule: a cell's drill lists as many people as the cell counts")
-          (let [cells-query (lib.analysis/->mbql (state return-rule nil))
+      (doseq [return-rule [:exactly :or-later]
+              date-range  [nil (lib/between (returned-column base-query "CREATED_AT") "2016-01-01" "2021-06-30")]]
+        (testing (str "the " return-rule " rule, " (if date-range "in" "without") " a date range: "
+                      "a cell's drill lists as many people as the cell counts")
+          (let [cells-query (lib.analysis/->mbql (state return-rule date-range nil))
                 cells       (mt/rows (qp/process-query cells-query))
                 ;; A cell further along its row, where the two rules differ and not everyone came back.
                 [cohort offset _size retained] (m/find-first (fn [[_cohort offset _size retained]]
                                                                (and (= 3 offset) (pos? retained)))
                                                              cells)
                 drill-query (lib.analysis/->mbql
-                             (state return-rule {:type       :actors
-                                                 :dimensions [{:column (column-key cells-query "cohort"), :value cohort}
-                                                              {:column (column-key cells-query "offset"), :value offset}]}))
+                             (state return-rule
+                                    date-range
+                                    {:type       :actors
+                                     :dimensions [{:column (column-key cells-query "cohort"), :value cohort}
+                                                  {:column (column-key cells-query "offset"), :value offset}]}))
                 result      (qp/process-query drill-query)
                 people      (mt/rows result)
                 person-idx  (u/index-of #(= "USER_ID" (u/upper-case-en (:name %))) (mt/cols result))]

@@ -1,12 +1,12 @@
 (ns metabase.lib.sequence-test
   (:require
-   #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
+   #?@(:clj  ([metabase.util.json :as json])
+       :cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [deftest is testing]]
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
-   [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]))
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
@@ -74,8 +74,8 @@
   (testing "a sequence query survives a JSON round trip, and a stage with a sequence is an MBQL stage"
     (let [query (-> (lib/sequence-query meta/metadata-provider 10 {:column-name "offset"})
                     (dissoc :lib/metadata))]
-      (is (= query
-             (lib/normalize ::lib.schema/query (json/decode (json/encode query)))))
+      #?(:clj (is (= query
+                     (lib/normalize ::lib.schema/query (json/decode (json/encode query))))))
       (is (= query
              (lib/normalize ::lib.schema/query
                             (update-in query [:stages 0] dissoc :lib/type))))))

@@ -261,7 +261,8 @@
 
 (def ^:private cohorts-metadata-provider
   "A database with the features a Cohorts analysis needs."
-  (meta/updated-metadata-provider update :features into [:stage-ctes :row-generators :window-functions]))
+  (meta/updated-metadata-provider update :features into [:stage-ctes :row-generators :window-functions
+                                                         :expressions/datetime :now]))
 
 (defn- cohorts-orders-query []
   (lib/query cohorts-metadata-provider (lib.metadata/table cohorts-metadata-provider (meta/id :orders))))
@@ -280,7 +281,7 @@
   (let [query                                       (analysis/->mbql (make-cohorts-analysis))
         [{activity-uuid :lib/uuid, :as activity}]   (:ctes query)
         [offsets grid joined cells]                 (:stages query)
-        followed                                    [[:not-null {} [:field {} "USER_ID"]]
+        members                                     [[:not-null {} [:field {} "USER_ID"]]
                                                      [:not-null {} [:field {} "cohort"]]]]
     (is (mr/validate ::lib.schema/query query))
     (testing "a CTE counts each person's events in each period, with their cohort and the last period of all"
@@ -310,12 +311,12 @@
                                                  [:field {:join-alias "bounds"} "last"]
                                                  :week]]]}]}
               offsets)))
-    (testing "the second stage is a row per cohort and offset it can be followed to, not per person"
+    (testing "the second stage is a row per cohort and offset it can be observed at, not per person"
       (is (=? {:joins       [{:alias      "cohorts"
                               :strategy   :inner-join
                               :ctes       absent
                               :stages     [{:source-cte  activity-uuid
-                                            :filters     followed
+                                            :filters     members
                                             :aggregation [[:min {:name "cohort"} [:field {} "cohort"]]
                                                           [:max {:name "last"} [:field {} "last"]]]
                                             :breakout    [[:field {} "USER_ID"]]}
@@ -324,7 +325,9 @@
                                            {:aggregation [[:count {:name "cohort_size"}]
                                                           [:max {:name "max_offset"} [:field {} "max_offset"]]]
                                             :breakout    [[:field {} "cohort"]]}]
-                              :conditions [[:<= {} [:field {} "offset"] [:field {:join-alias "cohorts"} "max_offset"]]]}]
+                              :conditions [[:<= {}
+                                            [:field {} "offset"]
+                                            [:field {:join-alias "cohorts"} "max_offset"]]]}]
                :expressions [[:field {:lib/expression-name "cohort"} "cohort"]
                              [:field {:lib/expression-name "cohort_size"} "cohort_size"]]}
               grid)))
@@ -334,7 +337,7 @@
                               :ctes       absent
                               :stages     [{:source-cte  activity-uuid
                                             :joins       absent
-                                            :filters     followed
+                                            :filters     members
                                             :expressions [[:datetime-diff {:lib/expression-name "offset"}
                                                            [:field {} "cohort"]
                                                            [:field {} "CREATED_AT"]
@@ -378,9 +381,47 @@
     (testing (str "the cells read the events three times, also when CTEs are inlined (" return-rule ")")
       (is (= 3 (table-reads (analysis/->mbql (assoc (make-cohorts-analysis) :cohorts.return-rule return-rule))))))))
 
+(deftest ^:parallel cohorts-date-range-end-test
+  (let [created-at (meta/field-metadata :orders :created-at)
+        plan       (fn [date-range]
+                     (let [query (analysis/->mbql (assoc (make-cohorts-analysis) :date-range date-range))]
+                       {:valid?   (mr/validate ::lib.schema/query query)
+                        :reads    (table-reads query)
+                        :activity (-> query :ctes first :query :stages second :expressions)
+                        :offsets  (first (:stages query))
+                        :people   (-> query :stages second :joins first :stages)}))
+        ;; The range's last moment, but not one after now.
+        until      (let [last-moment [:+ {}
+                                      [:datetime {} "2024-03-31"] [:interval {} 1 :day] [:interval {} -1 :second]]]
+                     [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
+    (testing "a range with bounds observes the cohorts to its end, and reads the events once less than without bounds"
+      (is (=? {:valid?   true
+               :reads    2
+               :activity [[:window {:lib/expression-name "cohort"} some? some?]]
+               :offsets  {:source-sequence {:column-name "offset"}
+                          :joins           absent
+                          :filters         [[:<= {}
+                                             [:field {} "offset"]
+                                             [:+ {} [:datetime-diff {} [:datetime {} "2024-01-01"] until :week] 1]]]}
+               :people   [{:aggregation [[:min {:name "cohort"} some?]]}
+                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
+                                          [:field {} "cohort"] until :week]]}
+                          some?]}
+              (plan (lib/between created-at "2024-01-01" "2024-03-31")))))
+    (testing "a range open at its end observes them up to the last event"
+      (is (=? {:valid?   true
+               :reads    3
+               :activity [some? [:window {:lib/expression-name "last"} some? {}]]
+               :offsets  {:joins [{:alias "bounds"}]}
+               :people   [{:aggregation [some? [:max {:name "last"} some?]]}
+                          {:expressions [[:datetime-diff {:lib/expression-name "max_offset"}
+                                          [:field {} "cohort"] [:field {} "last"] :week]]}
+                          some?]}
+              (plan (lib/> created-at "2024-01-01")))))))
+
 (deftest ^:parallel cohorts-unsupported-database-test
-  (doseq [features [#{} #{:stage-ctes :window-functions} #{:row-generators :window-functions}
-                    #{:stage-ctes :row-generators}]
+  (doseq [features (let [needed #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}]
+                     (cons #{} (map #(disj needed %) needed)))
           :let [mp       (meta/updated-metadata-provider assoc :features features)
                 analysis (assoc (make-cohorts-analysis)
                                 :base-query (lib/query mp (lib.metadata/table mp (meta/id :orders))))]]

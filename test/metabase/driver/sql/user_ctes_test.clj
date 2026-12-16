@@ -172,8 +172,9 @@
                         (lib/filter q (lib/>= (second (lib/visible-columns q)) 1)))
             main      (assoc (lib/query mp venues) :ctes (:ctes cte-query))
             venue-id  (nb/find-col-with-spec main (lib/visible-columns main) (:display-name venues) "ID")
-            joined    (lib/join main (-> (lib/join-clause (dissoc counts :ctes)
+            joined    (lib/join main (-> (lib/join-clause counts
                                                           [(lib/= venue-id (first (lib/returned-columns counts)))])
+                                         (dissoc :ctes)
                                          (lib/with-join-alias "c")))]
         (mt/with-native-query-testing-context joined
           ;; test-data venues has 100 rows; every venue appears in checkins
