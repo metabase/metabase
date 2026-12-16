@@ -672,7 +672,14 @@
 
 (deftest e2e-test-2
   (testing "Cached results don't impact average execution time"
-    (let [save-execution-metadata-count       (atom 0)
+    (let [query                               (assoc (mt/mbql-query venues {:order-by [[:asc $id]] :limit 42})
+                                                     :cache-strategy (assoc (ttl-strategy) :multiplier 5000))
+          q-hash                              (qp.util/query-hash query)
+          ;; other tests' queued QueryExecutions can be saved by the batch-processing thread while this test runs, and
+          ;; with-redefs is global, so count only the calls for this test's query
+          this-query?                         (fn [^bytes query-hash]
+                                                (and query-hash (java.util.Arrays/equals query-hash ^bytes q-hash)))
+          save-execution-metadata-count       (atom 0)
           update-avg-execution-count          (atom 0)
           called-promise                      (promise)
           save-execution-metadata-original    (mt/original-fn #'process-userland-query/save-execution-metadata!*)
@@ -682,33 +689,33 @@
       ;; [kondo-keep] suppresses a warning :redundant-ignore can't see; --audit rechecks
       #_{:clj-kondo/ignore [:metabase/prefer-with-dynamic-fn-redefs]}
       (with-redefs [process-userland-query/save-execution-metadata!*          (fn [query-executions]
-                                                                                (swap! save-execution-metadata-count inc)
-                                                                                (save-execution-metadata-original query-executions)
-                                                                                (deliver called-promise true))
+                                                                                (let [ours? (some (comp this-query? :hash) query-executions)]
+                                                                                  (when ours?
+                                                                                    (swap! save-execution-metadata-count inc))
+                                                                                  (save-execution-metadata-original query-executions)
+                                                                                  (when ours?
+                                                                                    (deliver called-promise true))))
                     query/save-queries-and-update-average-execution-times! (fn [entries]
-                                                                             (swap! update-avg-execution-count + (count entries))
+                                                                             (swap! update-avg-execution-count + (count (filter (comp this-query? :query-hash) entries)))
                                                                              (save-query-update-avg-time-original entries))]
-        (let [query  (assoc (mt/mbql-query venues {:order-by [[:asc $id]] :limit 42})
-                            :cache-strategy (assoc (ttl-strategy) :multiplier 5000))
-              q-hash (qp.util/query-hash query)]
-          (with-mock-cache! [save-chan]
-            (t2/delete! :model/Query :query_hash q-hash)
-            (is (not (:cached (qp/process-query (qp/userland-query query)))))
-            (a/alts!! [save-chan (a/timeout 200)]) ;; wait-for-result closes the channel
-            (u/deref-with-timeout called-promise 500)
-            (is (= 1 @save-execution-metadata-count))
-            (is (= 1 @update-avg-execution-count))
-            (let [avg-execution-time (query/average-execution-time-ms q-hash)]
-              (is (pos? avg-execution-time))
-              ;; rerun query getting cached results
-              (is (=? {:cached ZonedDateTime}
-                      (qp/process-query (qp/userland-query query))))
-              (mt/wait-for-result save-chan)
-              (is (= 2 @save-execution-metadata-count)
-                  "Saving execution times of a cache lookup")
-              (is (= 1 @update-avg-execution-count)
-                  "Cached query execution should not update average query duration")
-              (is (= avg-execution-time (query/average-execution-time-ms q-hash))))))))))
+        (with-mock-cache! [save-chan]
+          (t2/delete! :model/Query :query_hash q-hash)
+          (is (not (:cached (qp/process-query (qp/userland-query query)))))
+          (a/alts!! [save-chan (a/timeout 200)]) ;; wait-for-result closes the channel
+          (u/deref-with-timeout called-promise 500)
+          (is (= 1 @save-execution-metadata-count))
+          (is (= 1 @update-avg-execution-count))
+          (let [avg-execution-time (query/average-execution-time-ms q-hash)]
+            (is (pos? avg-execution-time))
+            ;; rerun query getting cached results
+            (is (=? {:cached ZonedDateTime}
+                    (qp/process-query (qp/userland-query query))))
+            (mt/wait-for-result save-chan)
+            (is (= 2 @save-execution-metadata-count)
+                "Saving execution times of a cache lookup")
+            (is (= 1 @update-avg-execution-count)
+                "Cached query execution should not update average query duration")
+            (is (= avg-execution-time (query/average-execution-time-ms q-hash)))))))))
 
 (def ^:private expected-inner-metadata
   (for [name ["ID"
