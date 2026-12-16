@@ -1939,11 +1939,11 @@
             (is (false? (t2/select-one-fn :active :model/Notification :id nid)))
             (is (empty? (notification.tu/notification-triggers nid)))
             (when config/ee-available?
-              (is (=? {:topic    :notification-update
+              (is (=? {:topic    :subscription-update
                        :model    "Notification"
                        :model_id nid
                        :details  {:previous {:active true} :new {:active false}}}
-                      (mt/latest-audit-log-entry :notification-update nid))))))))))
+                      (mt/latest-audit-log-entry :subscription-update nid))))))))))
 
 (deftest counts-include-dashboard-notifications-test
   (testing "/counts counts dashboard notifications, and ?payload_type= restricts the counts"
