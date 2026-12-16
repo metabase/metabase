@@ -82,10 +82,10 @@
   (or (= x local) (= (comparable x) (comparable local))))
 
 (defn- changes
-  "The columns of `row` whose values differ from those of `local`, the row it updates, a column `local` lacks counting
-  as nil."
+  "The columns of `row` whose values differ from those of `local`, the row it updates, or that `local`, selected with
+  the default columns of its model, lacks."
   [row local]
-  (into {} (remove (fn [[k v]] (same? v (get local k)))) row))
+  (into {} (remove (fn [[k v]] (and (contains? local k) (same? v (get local k))))) row))
 
 (defn- write!
   "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the columns

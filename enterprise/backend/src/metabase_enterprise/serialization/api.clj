@@ -141,6 +141,38 @@
       (->> (.listFiles parent)
            (u/seek check-dir)))))
 
+(defn- delete-dir!
+  "Deletes the directory `dir` and everything in it, when it exists."
+  [^File dir]
+  (when (.exists dir)
+    (run! io/delete-file (reverse (file-seq dir)))))
+
+(def ^:private unpack-limits
+  "The [[u.compress/untgz]] limits of an uploaded archive, which refuse one that unpacks to too many files or bytes,
+  before it fills the disk."
+  {:max-entries            100000
+   :max-uncompressed-bytes (* 1024 1024 1024)})
+
+(defn- unpack!
+  "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
+  with the `:status-code` of the client error when the archive does not unpack, unpacks beyond the [[unpack-limits]],
+  or holds no such directory."
+  ^File [file ^File dst]
+  (let [cnt  (try (u.compress/untgz file dst unpack-limits)
+                  (catch Exception e
+                    (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
+                                    {:status-code 422}
+                                    e))))
+        path (find-serialization-dir dst)]
+    (when-not path
+      (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
+                      {:status-code 400
+                       :dst         (.getPath dst)
+                       :count       cnt
+                       :files       (.listFiles dst)})))
+    (log/infof "In total %s entries unpacked, source dir detected" cnt)
+    path))
+
 (defn- unpack&import [^File file & [{:keys [size
                                             continue-on-error
                                             full-stacktrace
@@ -153,32 +185,20 @@
                                                     {:additive *additive-logging*})]
                    (try                 ; try/catch inside logging to log errors
                      (log/infof "Serdes import, size %s" size)
-                     (let [cnt  (try (u.compress/untgz file dst)
-                                     (catch Exception e
-                                       (throw (ex-info "Cannot unpack archive" {:status 422} e))))
-                           path (find-serialization-dir dst)]
-                       (when-not path
-                         (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
-                                         {:status 400
-                                          :dst    (.getPath dst)
-                                          :count  cnt
-                                          :files  (.listFiles dst)})))
-                       (log/infof "In total %s entries unpacked, source dir detected" cnt)
-                       (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath path))
-                                               {:continue-on-error continue-on-error
-                                                :reindex?          reindex?}))
+                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst)))
+                                             {:continue-on-error continue-on-error
+                                              :reindex?          reindex?})
                      (catch Exception e
                        (reset! err e)
                        (if full-stacktrace
                          (log/error e "Error during serialization import")
                          (log/error (u/strip-error e "Error during serialization import"))))))]
     {:log-file      log-file
-     :status        (:status (ex-data @err))
+     :status        (:status-code (ex-data @err))
      :error-message (when @err
                       (u/strip-error @err nil))
      :report        report
-     :callback      #(when (.exists dst)
-                       (run! io/delete-file (reverse (file-seq dst))))}))
+     :callback      #(delete-dir! dst)}))
 
 (defn- track-export-event! [collection opts start {:keys [report success error-message]}]
   (analytics/track-event! :snowplow/serialization

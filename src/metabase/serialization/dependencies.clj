@@ -128,13 +128,15 @@
       #{[(viz/link-card-model->toucan-model model) id]})))
 
 (defn- viz-click-behavior-deps
+  "The `[model id]` of what the click behavior in `settings` links to. A dashboard tab is one only in an entity, since
+  an export of its dashboard contains it."
   [settings]
-  (let [{:keys [linkType targetId type]} (:click_behavior settings)
-        model (when linkType (viz/link-card-model->toucan-model linkType))]
-    (case type
-      "link" (when model
-               #{[model targetId]})
-      nil)))
+  (let [{:keys [linkType targetId tabId type]} (:click_behavior settings)
+        model  (when linkType (viz/link-card-model->toucan-model linkType))
+        tab-id (viz/owned-entity-id tabId)]
+    (when (and (= type "link") model)
+      (cond-> #{[model targetId]}
+        (mbql/entity-id? tab-id) (conj [:model/DashboardTab tab-id])))))
 
 (defn- timeline-events-deps
   [settings {:keys [id-ref? event-ref? event-id]}]

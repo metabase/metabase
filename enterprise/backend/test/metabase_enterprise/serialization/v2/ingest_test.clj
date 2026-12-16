@@ -79,7 +79,9 @@
       (is (= [[:model/Collection "1234567890abcdefABCDE"]]
              (vec (ingest/ingest-list ingestable))))
       (is (=? [{:type ::serialization.schema/read-error :file "collections/broken.yaml"}]
-              (map ex-data (ingest/ingest-errors ingestable)))))))
+              (map ex-data (ingest/ingest-errors ingestable))))
+      (is (= "collections/fine.yaml"
+             (ingest/ingest-path ingestable [:model/Collection "1234567890abcdefABCDE"]))))))
 
 (def ^:private plugin-files
   "The resource files a custom viz plugin's YAML lists."

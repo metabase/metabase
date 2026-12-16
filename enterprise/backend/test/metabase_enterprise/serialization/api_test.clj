@@ -570,35 +570,46 @@
              (.getName ^File (#'api.serialization/find-serialization-dir dst))))
       (run! io/delete-file (reverse (file-seq dst))))))
 
+(defn- archive-bytes
+  "Byte array of an archive whose `serdes` directory holds `files`, a map from a path in it to the file's content."
+  [files]
+  (u.compress/tgz-bytes (into {} (map (fn [[path content]] [(str "serdes/" path) (.getBytes ^String content "UTF-8")])) files)))
+
+(defn- post-archive
+  "The response to a POST of the archive `ba` to the serialization endpoint `endpoint`, expecting the HTTP `status`."
+  [endpoint status ba & params]
+  (apply mt/user-http-request :crowberto :post status (str "ee/serialization/" endpoint)
+         {:request-options {:headers {"content-type" "multipart/form-data"}}}
+         {:file ba}
+         params))
+
+(deftest import-archive-limits-test
+  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit"
+    (mt/with-premium-features #{:serialization}
+      (let [ba        (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})
+            error-log #(slurp (io/input-stream (post-archive "import" 422 ba)))]
+        (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
+          (is (re-find #"Archive exceeds max entries \(1\)" (error-log))))
+        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
+          (is (re-find #"Archive expands beyond max uncompressed bytes \(6\)" (error-log))))))))
+
 (defn- database-archive!
   "Byte array of an import archive holding a single hand-written Database YAML."
   [db-name engine extra]
-  (let [dir    (io/file (System/getProperty "java.io.tmpdir") (str "serdes-db-import-" (u.random/random-name)))
-        db-dir (io/file dir "serdes" "databases" db-name)]
-    (try
-      (.mkdirs db-dir)
-      (spit (io/file db-dir (str db-name ".yaml"))
-            (u.yaml/generate-string
-             (merge {"name"                        db-name
-                     "engine"                      (name engine)
-                     "created_at"                  "2025-01-01T00:00:00.000000Z"
-                     "metadata_sync_schedule"      "0 0 0 1 1 ? 2099"
-                     "cache_field_values_schedule" "0 0 0 1 1 ? 2099"
-                     "serdes/meta"                 [{"id" db-name "model" "Database"}]}
-                    extra)))
-      (let [tgz (io/file dir "payload.tar.gz")]
-        (u.compress/tgz (io/file dir "serdes") tgz)
-        (#'api.serialization/ba-copy (io/input-stream tgz)))
-      (finally
-        (run! io/delete-file (reverse (file-seq dir)))))))
+  (archive-bytes {(str "databases/" db-name "/" db-name ".yaml")
+                  (u.yaml/generate-string
+                   (merge {"name"                        db-name
+                           "engine"                      (name engine)
+                           "created_at"                  "2025-01-01T00:00:00.000000Z"
+                           "metadata_sync_schedule"      "0 0 0 1 1 ? 2099"
+                           "cache_field_values_schedule" "0 0 0 1 1 ? 2099"
+                           "serdes/meta"                 [{"id" db-name "model" "Database"}]}
+                          extra))}))
 
 (defn- import-archive!
   "Import `ba` with continue_on_error, returning the import log as a string."
   [ba]
-  (-> (mt/user-http-request :crowberto :post 200 "ee/serialization/import"
-                            {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                            {:file ba}
-                            :continue_on_error true)
+  (-> (post-archive "import" 200 ba :continue_on_error true)
       io/input-stream
       slurp))
 

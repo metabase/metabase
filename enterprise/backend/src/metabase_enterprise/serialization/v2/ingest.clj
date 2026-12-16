@@ -27,7 +27,11 @@
   (ingest-errors
     [this]
     "Return a vector of exceptions that occurred during ingestion (e.g. YAML parse failures).
-    Returns [] if no errors occurred."))
+    Returns [] if no errors occurred.")
+
+  (ingest-path
+    [this k]
+    "The `/`-separated path, relative to the root of the dump, of the entity file with the key `k`, or nil."))
 
 (defn- ingest-file
   "The entity of the YAML file `file`, ready to be passed to the `load` step."
@@ -109,7 +113,11 @@
           ks))
 
   (ingest-errors [_]
-    (or @errors-atom [])))
+    (or @errors-atom []))
+
+  (ingest-path [_ k]
+    (populate-cache! cache errors-atom #(ingest-all root-dir))
+    (some->> (get @cache k) (relative-path root-dir))))
 
 (defn ingested
   "An eduction of the `[k entity]` of each of the keys `ks` of `ingestion`, read a batch at a time."
