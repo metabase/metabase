@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useCallback } from "react";
+import { type KeyboardEvent, useCallback, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
@@ -6,6 +6,7 @@ import * as Lib from "metabase-lib";
 
 import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
+import { ExpressionWidgetHeader } from "../ExpressionWidget/ExpressionWidgetHeader";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
 import {
@@ -20,7 +21,7 @@ export type FormulaDraftPopoverProps = {
   expressionMode: Lib.ExpressionMode;
   clause: Lib.Expressionable;
   availableColumns: Lib.ColumnMetadata[];
-  header?: ReactNode;
+  onBack: () => void;
   onApply: (clause: Lib.ExpressionClause) => void;
   onCancel: () => void;
   onClose: () => void;
@@ -36,7 +37,7 @@ export function FormulaDraftPopover({
   expressionMode,
   clause,
   availableColumns,
-  header,
+  onBack,
   onApply,
   onCancel,
   onClose,
@@ -72,6 +73,21 @@ export function FormulaDraftPopover({
   const { showModal, openModal, closeModal } = useCloseModal({
     allowPopoverExit: !hasUnappliedText,
   });
+  const [isBackExit, setIsBackExit] = useState(false);
+
+  const handleBack = () => {
+    if (hasUnappliedText) {
+      setIsBackExit(true);
+      openModal();
+    } else {
+      onBack();
+    }
+  };
+
+  const handleKeepEditing = () => {
+    setIsBackExit(false);
+    closeModal();
+  };
 
   // the header is outside the editor, so Escape on its Back button reaches only this handler
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -89,7 +105,7 @@ export function FormulaDraftPopover({
   return (
     <>
       <Box data-ignore-editor-clicks="true" onKeyDown={handleKeyDown}>
-        {header}
+        <ExpressionWidgetHeader onBack={handleBack} />
         <FormulaDraftEditor
           draft={draft}
           query={query}
@@ -103,7 +119,10 @@ export function FormulaDraftPopover({
         />
       </Box>
       {showModal && (
-        <CloseModal onKeepEditing={closeModal} onDiscardChanges={onClose} />
+        <CloseModal
+          onKeepEditing={handleKeepEditing}
+          onDiscardChanges={isBackExit ? onBack : onClose}
+        />
       )}
     </>
   );
