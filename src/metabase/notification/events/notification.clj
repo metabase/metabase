@@ -73,10 +73,16 @@
   false)
 
 (defn- event-infos
-  "The event infos that `event` carries: one for each of its `:objects`, or the event itself."
-  [event]
+  "The event infos that `event` of `topic` carries: one for each of its `:objects`, or the event itself. The
+  \"alert created\" confirmation is for card alerts only, so dashboard notifications are left out of
+  `:event/notification-create`."
+  [topic event]
   (if (contains? event :objects)
-    (mapv #(-> event (dissoc :objects) (assoc :object %)) (:objects event))
+    (into []
+          (comp (remove #(and (= topic :event/notification-create)
+                              (= :notification/dashboard (keyword (:payload_type %)))))
+                (map #(-> event (dissoc :objects) (assoc :object %))))
+          (:objects event))
     [event]))
 
 (defn- send-notifications!
@@ -87,7 +93,7 @@
                                                   :event_name       topic
                                                   :notification_ids (map :id notifications)}}
     (log/debugf "Found %d notifications for event: %s" (count notifications) topic)
-    (doseq [event-info (event-infos event)
+    (doseq [event-info (event-infos topic event)
             notification notifications]
       (notification.send/send-notification! (assoc notification :payload {:event_info  (maybe-hydrate-event-info topic event-info)
                                                                           :event_topic topic})))))

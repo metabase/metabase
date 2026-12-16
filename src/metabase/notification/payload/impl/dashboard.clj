@@ -142,10 +142,14 @@
       (log/warn "Error cleaning up temp files for notification" id (ex-message e))))
   (when-not skipped?
     (events/publish-event! :event/subscription-send
-                           {:id      id
-                            :user-id creator_id
-                            :object  (m/assoc-some
-                                      {:recipients (handlers->audit-recipients handlers)
-                                       :filters    (-> notification-info :payload :parameters)
-                                       :status     delivery-status}
-                                      :run_id (task-history/current-run-id))})))
+                           (m/assoc-some
+                            {:id      id
+                             :user-id creator_id
+                             :object  (m/assoc-some
+                                       {:recipients (handlers->audit-recipients handlers)
+                                        :filters    (-> notification-info :payload :parameters)
+                                        :status     delivery-status}
+                                       :run_id (task-history/current-run-id))}
+                            ;; A stored notification is audited under its own model and id; one built from a pulse
+                            ;; leaves :model out and keeps the pulse's. This branch goes at cutover (GDGT-3668).
+                            :model (when (t2/instance? notification-info) :model/Notification)))))
