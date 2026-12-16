@@ -646,7 +646,7 @@ export function DefinitionEditor({
                 {fromColumn && <Icon name="chevrondown" size={10} />}
               </button>
             </Menu.Target>
-            <Menu.Dropdown>
+            <Menu.Dropdown p="xs">
               {fromColumn && (
                 <ColumnMeasureMenuItems
                   measure={fromColumn}
@@ -675,7 +675,7 @@ export function DefinitionEditor({
               </Menu.Item>
               {canOpen && (
                 <>
-                  <Menu.Divider mx="-sm" />
+                  <Menu.Divider mx={0} />
                   <Menu.Item
                     leftSection={<Icon name={isMeasure ? "ruler" : "metric"} />}
                     onClick={() => openEntity(token.measureId)}

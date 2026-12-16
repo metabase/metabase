@@ -178,6 +178,7 @@ import {
   NewMetricDimensionsBelow,
   type NewMetricStep,
   NewMetricStepper,
+  NewMetricTabs,
 } from "./NewMetricSteps";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
@@ -834,10 +835,11 @@ export function FiltersInPillNewMetric({
   );
 }
 
-/** Given the header's buttons and, for a new metric, its name field. */
+/** Given the header's buttons and, for a new metric, its name field and tabs. */
 type RenderEditorHeader = (
   actions: ReactNode,
   nameInput?: ReactNode,
+  tabs?: ReactNode,
 ) => ReactNode;
 
 /** Lower than elsewhere, so the dimensions under it are seen without scrolling. */
@@ -918,7 +920,8 @@ function MetricEditorPage({
     key,
     undefined,
   );
-  const isMappingStep = dimensionsLayout === "step" && step === "Dimensions";
+  const hasSteps = dimensionsLayout === "step" || dimensionsLayout === "tabs";
+  const isMappingStep = hasSteps && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
     MATCH_STATES,
@@ -996,15 +999,17 @@ function MetricEditorPage({
     setStep(nextStep);
   };
 
-  // Under the chart the mapping follows the formula, but waits while a part of
-  // it is being typed, so the author's work isn't dropped with every edit.
+  // Under the chart and in a tab the mapping follows the formula, but waits while
+  // a part of it is being typed, so the author's work isn't dropped with every edit.
   const isMappingBelow = dimensionsLayout === "below";
+  const isMappingLive = isMappingBelow || dimensionsLayout === "tabs";
+  const liveMapping = draft.formula.length > 0 ? mapping : undefined;
   const isFormulaSettled =
     withoutDrafts(draft).formula.length === draft.formula.length &&
     isComplete(draft.formula) &&
     findProblem(draft.formula, nameOf) == null;
   useEffect(() => {
-    if (!isMappingBelow || !isFormulaSettled) {
+    if (!isMappingLive || !isFormulaSettled) {
       return;
     }
     const terms = getTerms();
@@ -1014,7 +1019,7 @@ function MetricEditorPage({
   });
 
   const savingProblem =
-    (isMappingStep || isMappingBelow) && mapping
+    (isMappingStep || isMappingLive) && mapping
       ? mappingProblem(mapping)
       : undefined;
   const actions =
@@ -1058,7 +1063,13 @@ function MetricEditorPage({
   const page = (
     <PageContainer {...(renderHeader ? {} : { pt: "md", h: "auto" })}>
       {renderHeader ? (
-        renderHeader(actions, isNew ? nameInput : undefined)
+        renderHeader(
+          actions,
+          isNew ? nameInput : undefined,
+          dimensionsLayout === "tabs" && (
+            <NewMetricTabs step={step} onChange={setStep} />
+          ),
+        )
       ) : (
         <PaneHeader
           icon="metric"
@@ -1133,8 +1144,8 @@ function MetricEditorPage({
         isRealTab(tab) &&
         !isNew && <MetricTabContent tab={tab} cardId={cardId} />
       )}
-      {isMappingStep && mapping && (
-        <NewMetricDimensions mapping={mapping} onChange={setMapping} />
+      {isMappingStep && (
+        <NewMetricDimensions mapping={liveMapping} onChange={setMapping} />
       )}
       {(fixedTab == null || fixedTab === "Definition") && (
         <Flex
@@ -1192,10 +1203,7 @@ function MetricEditorPage({
         </Flex>
       )}
       {isMappingBelow && (
-        <NewMetricDimensionsBelow
-          mapping={draft.formula.length > 0 ? mapping : undefined}
-          onChange={setMapping}
-        />
+        <NewMetricDimensionsBelow mapping={liveMapping} onChange={setMapping} />
       )}
       {isSaveModalOpen && (
         <SaveMetricModal

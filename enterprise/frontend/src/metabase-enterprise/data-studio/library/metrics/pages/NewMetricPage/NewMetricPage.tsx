@@ -36,6 +36,7 @@ const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
   {
     v7: "step",
     "v7-one-page": "below",
+    "v7-tabs": "tabs",
   };
 
 export function DataStudioNewMetricPage() {
@@ -90,12 +91,13 @@ export function DataStudioNewMetricPage() {
                     setDefinitionVariant("v7");
                     navigate(dataStudioMetricUrls.query(cardId));
                   }}
-                  renderHeader={(actions, nameInput) => (
+                  renderHeader={(actions, nameInput, tabs) => (
                     <PaneHeader
                       showAppSwitcher
                       icon="metric"
                       title={nameInput}
                       breadcrumbs={breadcrumbs}
+                      tabs={tabs}
                       actions={actions}
                     />
                   )}
