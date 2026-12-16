@@ -5,7 +5,7 @@
    [clojure.tools.namespace.find :as ns.find]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.recognitum :as u.rec]
-   [metabase.util.recognitum.toucan]
+   [metabase.util.recognitum.toucan :as u.rec.toucan]
    [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
@@ -75,6 +75,37 @@
     (is (seq (extenders u.rec/Write)))
     (is (= [] (remove #(isa? % recognitum.proof.Proven) (extenders u.rec/Write))))))
 
+(deftest with-proven-write-test
+  (testing "control: with sealed values of the type, the body runs with the models open"
+    (is (= #{::note-model}
+           (u.rec/with-proven-write [::note-model] Note [(sealed Note) (sealed Note)]
+             @#'u.rec/*open-models*))))
+  (testing "a set of types takes a value of any of them"
+    (is (= :ran (u.rec/with-proven-write [::note-model] #{Note Memo} [(sealed Note) (sealed Memo)] :ran))))
+  (testing "a draft, a plain map, nil and a sealed value of another type are each refused with a 500 before the body runs"
+    (doseq [x [(assoc (rec/draft Note) ::id 1) {::id 1} nil (sealed Memo)]]
+      (let [ran? (atom false)]
+        (is (= {:status-code 500 :types [(.getName Note)]}
+               (thrown-data #(u.rec/with-proven-write [::note-model] Note [(sealed Note) x]
+                               (reset! ran? true)))))
+        (is (false? @ran?)))))
+  (testing "inside a named exception of every model, the values are not checked"
+    (is (= :ran (u.rec/with-unproven-write [::note-model ::other-model] "a test of the waiver"
+                  (u.rec/with-proven-write [::note-model ::other-model] Note [(assoc (rec/draft Note) ::id 1)]
+                    :ran)))))
+  (testing "a named exception of only some of the models waives nothing"
+    (is (= {:status-code 500 :types [(.getName Note)]}
+           (thrown-data #(u.rec/with-unproven-write [::note-model] "a test of the waiver"
+                           (u.rec/with-proven-write [::note-model ::other-model] Note [{::id 1}]
+                             :ran))))))
+  (testing "the models that one with-proven-write opened are not an exception for another inside it"
+    (is (= {:status-code 500 :types [(.getName Note)]}
+           (thrown-data #(u.rec/with-proven-write [::note-model] Note [(sealed Note)]
+                           (u.rec/with-proven-write [::note-model] Note [{::id 1}]
+                             :ran))))))
+  (testing "the models close after the body"
+    (is (= #{} @#'u.rec/*open-models*))))
+
 ;;; ---------------------------------------------- The guard ----------------------------------------------
 
 (rec/defproven GroupRow [name]
@@ -142,3 +173,32 @@
              (t2/with-call-count [n]
                (u.rec/write! (group-row GroupRow "recognitum guard 8"))
                (n)))))))
+
+;; a third model of the table, made proven as a model file makes its model
+(derive ::guarded-by-model-file :model/PermissionsGroup)
+(u.rec.toucan/proven-model! ::guarded-by-model-file)
+
+(defn- insert-group!
+  "A write function of `::guarded-by-model-file`, as a model file has them."
+  [{::keys [name] :as row}]
+  (u.rec/with-proven-write [::guarded-by-model-file] GroupRow [row]
+    (t2/insert! ::guarded-by-model-file {:name name})))
+
+(deftest write-function-guard-test
+  (t2/with-transaction [_conn nil {:rollback-only true}]
+    (testing "control: a write function given a sealed value of its type inserts"
+      (insert-group! (group-row GroupRow "recognitum write function 1"))
+      (is (t2/exists? ::guarded-by-model-file :name "recognitum write function 1")))
+    (testing "the same statement outside a write function fails with a 500 that says what to call"
+      (let [e (try (t2/insert! ::guarded-by-model-file {:name "recognitum write function 2"}) nil
+                   (catch clojure.lang.ExceptionInfo e e))]
+        (is (= {:status-code 500 :model ::guarded-by-model-file} (select-keys (ex-data e) [:status-code :model])))
+        (is (re-find #"write functions of its model namespace" (ex-message e)))))
+    (testing "the write function refuses a plain map and a sealed value of another type, and inserts nothing"
+      (is (= 500 (:status-code (thrown-data #(insert-group! {::name "recognitum write function 3"})))))
+      (is (= 500 (:status-code (thrown-data #(insert-group! (group-row UnlistedGroupRow "recognitum write function 3"))))))
+      (is (not (t2/exists? ::guarded-by-model-file :name "recognitum write function 3"))))
+    (testing "inside a named exception of its model, the write function takes a draft"
+      (u.rec/with-unproven-write [::guarded-by-model-file] "a test of the waiver"
+        (insert-group! (assoc (rec/draft GroupRow) ::name "recognitum write function 4")))
+      (is (t2/exists? ::guarded-by-model-file :name "recognitum write function 4")))))

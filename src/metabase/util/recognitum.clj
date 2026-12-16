@@ -2,6 +2,7 @@
   "Metabase's use of recognitum types: the write of a sealed value's rows through [[Write]], and the proven models
   that only such a write may insert into or update."
   (:require
+   [clojure.string :as str]
    [recognitum.core :as rec]))
 
 (set! *warn-on-reflection* true)
@@ -44,10 +45,16 @@
   [model]
   (sort (keep (fn [[type models]] (when (contains? models model) type)) @proofs)))
 
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:private ^:dynamic *unproven-models*
+  "The proven models that a [[with-unproven-write]] opened on the current thread."
+  #{})
+
 (defn do-with-unproven-write
   "Call `thunk` with the proven `models` open to inserts and updates. Use [[with-unproven-write]]."
   [models thunk]
-  (binding [*open-models* (into *open-models* models)]
+  (binding [*open-models*     (into *open-models* models)
+            *unproven-models* (into *unproven-models* models)]
     (thunk)))
 
 (defmacro with-unproven-write
@@ -70,6 +77,38 @@
                               :else          (str "a " (.getName (class x)))))
                     {:status-code 500
                      :type        (.getName cls)}))))
+
+(defn- check-proof!
+  "Throws a 500 unless every one of `values` is a sealed value of one of the classes `types`."
+  [types values]
+  (doseq [value values]
+    (when-not (and (rec/sealed? value) (some #(instance? % value) types))
+      (let [type-names (vec (sort (map #(.getName ^Class %) types)))]
+        (throw (ex-info (format "Expected a sealed %s, not %s"
+                                (str/join " or " type-names)
+                                (cond
+                                  (rec/draft? value) "a draft: seal it with rec/seal"
+                                  (nil? value)       "nil"
+                                  :else              (str "a " (.getName (class value)))))
+                        {:status-code 500
+                         :types       type-names}))))))
+
+(defn do-with-proven-write
+  "Call `thunk` as [[with-proven-write]] runs its body."
+  [models type values thunk]
+  ;; a named exception that covers every model of the write answers for it, as it does to the guard
+  (when-not (every? *unproven-models* models)
+    (check-proof! (if (set? type) type #{type}) values))
+  (binding [*open-models* (into *open-models* models)]
+    (thunk)))
+
+(defmacro with-proven-write
+  "Run `body`, the body of a function that inserts into or updates the proven `models`, with those models open.
+  `values` are the arguments that prove the write: throws a 500, before `body` runs, unless each is a sealed value of
+  `type`, the class of a recognitum type or a set of such classes. Inside a [[with-unproven-write]] that names every
+  one of `models`, `values` are not checked."
+  [models type values & body]
+  `(do-with-proven-write ~models ~type ~values (fn [] ~@body)))
 
 (defn write!
   "Write the rows of `sealed`, a sealed value of a type that [[Write]] is extended to, and return what its method
