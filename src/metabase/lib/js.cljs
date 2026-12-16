@@ -90,6 +90,7 @@
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.query.test-spec :as lib.query.test-spec]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.types.isa :as lib.types.isa]
@@ -2963,42 +2964,56 @@
   [the-query stage-number suggested-name]
   (lib.expression/unique-expression-name the-query stage-number suggested-name))
 
-(def ^:export analysis-compile-to-query
+(defn ^:export analysis-compile-to-query
   "Use the planner to compile the analysis state to a query."
-  lib.analysis/->mbql)
+  [analysis]
+  (lib.analysis/->mbql analysis))
 
 (defn- analysis-defaults [kind]
   {:kind kind
    :date-range "past90days"
    :counting :person
    :granularity :day
+   :breakout nil
+   :drill nil
    :display.settings {}
    :display.colors {}
+   :habit.active nil
    :habit.values :count})
 
 (defn ^:export analysis-from-js-analysis
-  "Take a JS analysis object and turn it into an analysis state."
+  "Take a JS analysis object and turn it into an analysis state, with defaults for the settings it lacks. Throws when the
+  result doesn't match the schema."
   [metadata-provider js-analysis]
   (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis
                                           (js->clj js-analysis))
         analysis (merge (analysis-defaults (:kind analysis)) analysis)]
-    (update analysis :base-query (partial lib.core/query metadata-provider))))
+    (-> analysis
+        (update :base-query (partial lib.core/query metadata-provider))
+        lib.analysis/validate!)))
 
 (defn ^:export analysis-to-js-analysis
-  "Turn an analysis into a JS object."
+  "Turn an analysis into a plain JS object, without the base query's metadata provider."
   [analysis]
-  (clj->js analysis))
+  (->> analysis
+       (lib.core/prepare-for-serialization :metabase.lib.analysis/analysis)
+       u/snake-keys
+       mbql5->js))
 
 (defn ^:export analysis-from-table-metadata
-  "idk lol"
-  [metadata-provider {:keys [event-settings] table-id :id} kind]
-  (let [{person :columns.person timestamp :columns.timestamp} event-settings
-        base-query (lib.core/query metadata-provider table-id)
-        person-column (lib.metadata.column/column-with-unique-key base-query person)
-        timestamp-column (lib.metadata.column/column-with-unique-key base-query timestamp)]
+  "A new analysis of an event table, with default values. The table's event settings name its role columns."
+  [metadata-provider {:keys [event-settings] :as table} kind]
+  (let [base-query (lib.core/query metadata-provider table)
+        columns    (lib.core/returned-columns base-query)
+        role->key  (fn [role]
+                     (let [column-name (get (js->clj event-settings) role)]
+                       (or (some #(when (= (:name %) column-name)
+                                    (lib.metadata.column/column-unique-key %))
+                                 columns)
+                           (throw (ex-info (str "No column for " role " in the event table") {:role role})))))]
     (doto (merge (analysis-defaults (keyword kind))
-                 {:columns.person person-column
-                  :columns.timestamp timestamp-column
+                 {:columns.person (role->key "columns.person")
+                  :columns.timestamp (role->key "columns.timestamp")
                   :base-query base-query})
       (lib.analysis/validate!))))
 
@@ -3016,16 +3031,23 @@
        "display.settings" (clj->js (:display.settings analysis))
        "display.colors" (clj->js (:display.colors analysis))
        ;; kind-specific fields:
-       "habit.active" (:habit.active analysis) ; opaque
+       "habit.active" (when-let [{event-name :name, :keys [conditions]} (:habit.active analysis)]
+                        #js {"name" event-name
+                             "conditions" (to-array conditions)}) ; opaque conditions
        "habit.values" (name (:habit.values analysis))})
 
+(defn- remove-filters [a-query]
+  (lib.util/update-query-stage a-query -1 dissoc :filters))
+
 (defn ^:export analysis-update
-  "Merge fields into the analysis state and validate the result."
-  [{:keys [base-query] :as analysis} {new-filters :filters :as update-fields}]
-  (let [update-fields (dissoc (js->clj update-fields :keywordize-keys true) :filters)
-        base-query (reduce lib.core/filter base-query new-filters)]
+  "Merge fields into the analysis state and validate the result. `filters` replaces every filter of the base query."
+  [{:keys [base-query] :as analysis} js-changes]
+  (let [{new-filters :filters :as changes} (lib.schema.common/normalize-map (js->clj js-changes))
+        base-query (if new-filters
+                     (reduce lib.core/filter (remove-filters base-query) new-filters)
+                     base-query)]
     (doto (lib.normalize/normalize :metabase.lib.analysis/analysis
-                                   (merge analysis update-fields {:base-query base-query}))
+                                   (merge analysis (dissoc changes :filters) {:base-query base-query}))
       (lib.analysis/validate!))))
 
 ;; for the time being these just return the base query; may change in the future
@@ -3042,5 +3064,4 @@
 (defn ^:export analysis-event-query
   "Return the query used for events."
   [analysis]
-  (update (:base-query analysis) :stages
-          (fn _remove-filters [stages] (map #(dissoc % :filters) stages))))
+  (remove-filters (:base-query analysis)))

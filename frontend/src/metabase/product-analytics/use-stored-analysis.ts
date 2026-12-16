@@ -37,6 +37,22 @@ const areQueriesEqual = (
   }
 };
 
+/** `null` when the hash isn't an analysis, or holds an invalid one. */
+const readHashAnalysis = (
+  hash: string,
+  metadataProvider: Lib.MetadataProvider,
+): LibAnalysis.Analysis | null => {
+  const jsAnalysis = decodeAnalysis(hash);
+  if (jsAnalysis === null) {
+    return null;
+  }
+  try {
+    return LibAnalysis.fromJsAnalysis(metadataProvider, jsAnalysis);
+  } catch {
+    return null;
+  }
+};
+
 type UseStoredAnalysisOptions = {
   /**
    * The analysis without unsaved changes: the saved one, or for a new
@@ -95,12 +111,13 @@ export const useStoredAnalysis = ({
         : undefined,
     [savedJsAnalysis, metadataProvider],
   );
-  const analysis = useMemo(() => {
-    const changedJsAnalysis = hash !== "" ? decodeAnalysis(hash) : null;
-    return savedAnalysis !== undefined && changedJsAnalysis !== null
-      ? LibAnalysis.fromJsAnalysis(metadataProvider, changedJsAnalysis)
-      : savedAnalysis;
-  }, [hash, metadataProvider, savedAnalysis]);
+  const analysis = useMemo(
+    () =>
+      savedAnalysis !== undefined && hash !== ""
+        ? (readHashAnalysis(hash, metadataProvider) ?? savedAnalysis)
+        : savedAnalysis,
+    [hash, metadataProvider, savedAnalysis],
+  );
   const analysisInfo = useMemo(
     () =>
       analysis !== undefined ? LibAnalysis.displayInfo(analysis) : undefined,

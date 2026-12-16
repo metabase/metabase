@@ -1098,7 +1098,7 @@
    [:owner-email             {:optional true} [:maybe :string]]
    [:owner-user-id           {:optional true} [:maybe ::lib.schema.id/user]]
    [:transform-target        {:optional true} [:maybe :boolean]]
-   [:event-settinsg          {:optional true} [:maybe ::event-settings]]])
+   [:event-settings          {:optional true} [:maybe ::event-settings]]])
 
 (mr/def ::database
   "Malli schema for the DatabaseMetadata as returned by `GET /api/database/:id/metadata` -- what should be available to

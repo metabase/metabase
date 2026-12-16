@@ -1,5 +1,6 @@
 (ns metabase.lib.analysis
   (:require
+   [malli.error :as me]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
@@ -7,14 +8,16 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.performance :as perf]))
 
 (mr/def ::drill.dimension
   "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
   [:map {:decode/normalize lib.schema.common/normalize-map}
    [:column [:ref ::lib.schema/column-unique-key]]
-   [:value  :any]])
+   [:value  [:ref ::mu/value]]])
 
 (mr/def ::drill
   "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
@@ -28,21 +31,21 @@
 ;; it needs to be persisted, and this map accepts :drill while the other does
 ;; not because it's never persisted.
 (mr/def ::analysis
-  [:map {:closed true}
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map}
    [:kind [:enum {:decode/normalize keyword} :habit]]
-   [:base-query ::query]
+   [:base-query ::lib.schema/query]
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:drill        {:optional true} [:maybe [:ref ::analysis-drill]]] ; never saved
-   [:habit.active {:optional true} [:maybe [:map
+   [:drill        {:optional true} [:maybe [:ref ::drill]]] ; never saved
+   [:habit.active {:optional true} [:maybe [:map {:decode/normalize lib.schema.common/normalize-map}
                                             [:name [:maybe :string]]
                                             [:conditions [:sequential {:min 1}
                                                           ::lib.schema.expression/boolean]]]]]
    [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
    [:granularity [:enum {:decode/normalize keyword} :day :week]]
    [:counting [:enum {:decode/normalize keyword} :person]]
-   [:breakout {:optional true} [:maybe ::breakout]]
+   [:breakout {:optional true} [:maybe ::lib.schema/breakout]]
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
@@ -51,7 +54,7 @@
                                       ;; Card model reads its JSON with keyword keys, so without this an analysis
                                       ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %)
-                                                                  (update-keys lib.schema.common/normalize-string-key))}
+                                                                  (perf/update-keys lib.schema.common/normalize-string-key))}
                                       :string :string]]])
 
 (defn- named [clause column-name]
@@ -148,8 +151,12 @@
     habit-values :habit.values
     habit-active :habit.active
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
-  (let [timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
-        person-column (column/column-with-unique-key base-query person-column-key)
+  (let [timestamp-column (or (column/column-with-unique-key base-query timestamp-column-key)
+                             (throw (ex-info (i18n/tru "Couldn''t find the Event time column")
+                                             {:column timestamp-column-key})))
+        person-column (or (column/column-with-unique-key base-query person-column-key)
+                          (throw (ex-info (i18n/tru "Couldn''t find the Person column")
+                                          {:column person-column-key})))
         base-query (add-events base-query
                                (cond-> {}
                                  habit-active (assoc "habit.active" (:conditions habit-active))))
@@ -171,8 +178,13 @@
           (cond-> breakout (add-breakout "breakout" breakout))
           (add-breakout "periods" nil)))))
 
-(mu/defn validate! :- ::lib.schema/product-analysis
-  "Throw an exception if the analysis state is invalid"
-  [analysis-state :- ::lib.schema/product-analysis]
-  ;; do we need other validations beyond what the malli schema gives us?
-  analysis-state)
+(defn validate!
+  "Returns `analysis`, or throws when it doesn't match the schema. It doesn't check that the columns it names exist, so
+  that an analysis whose column is gone can still be opened and changed: [[->mbql]] throws for those."
+  [analysis]
+  ;; An explicit check, because `mu/defn` doesn't check its schemas in cljs.
+  (when-let [error (mr/explain ::analysis analysis)]
+    (let [humanized (me/humanize error)]
+      (throw (ex-info (i18n/tru "Invalid analysis: {0}" (pr-str humanized))
+                      {:error humanized}))))
+  analysis)

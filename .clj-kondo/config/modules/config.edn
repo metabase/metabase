@@ -2427,6 +2427,7 @@
            events
            funnysql
            lib
+           lib.analysis
            lib.be
            lib.metadata
            lib.metric

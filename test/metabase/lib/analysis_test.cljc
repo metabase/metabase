@@ -127,7 +127,7 @@
         (is (=? {:stages [{:expressions [[:= {:lib/expression-name "habit.active"} some? "Widget"]]
                            :filters     [[:expression {} "habit.active"]]}
                           {}]}
-                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis-state state))))))
+                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "without an active event, every event counts"
       (is (=? {:stages [{:expressions (symbol "nil #_\"key is not present.\"")
                          :filters     (symbol "nil #_\"key is not present.\"")}
@@ -168,7 +168,7 @@
                        ->json
                        (assoc "base_query" base))]
         (is (=? {:stages [{} {:filters [[:= {} [:field {} "periods"] 6]]}]}
-                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis-state state))))))
+                (analysis/->mbql (lib.normalize/normalize ::analysis/analysis state))))))
     (testing "a drill whose column isn't one the actors have"
       ;; "people" only exists in the chart's final stage, not in the actors-query's.
       (let [people-key (column/column-unique-key (result-cols "people"))]

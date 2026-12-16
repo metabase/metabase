@@ -103,6 +103,18 @@ describe("useStoredAnalysis", () => {
     expect(getHash()).toBe("");
   });
 
+  it("drops a hash that holds an invalid analysis", () => {
+    const invalidAnalysis = { ...getJsAnalysis(), granularity: "month" };
+
+    const { result, getHash } = setup({
+      hash: `#${encodeAnalysis(invalidAnalysis)}`,
+    });
+
+    expect(result.current.analysisInfo?.granularity).toBe("week");
+    expect(result.current.hasUnsavedChanges).toBe(false);
+    expect(getHash()).toBe("");
+  });
+
   it("drops a hash that holds the saved analysis", () => {
     const { result, getHash } = setup({ hash: `#${encodeAnalysis(SAVED)}` });
 

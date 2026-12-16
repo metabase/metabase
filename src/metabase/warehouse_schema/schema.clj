@@ -3,6 +3,7 @@
    [malli.util :as mut]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.schema :as models.schema]
@@ -259,7 +260,7 @@
    [:data_authority          {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:is_published            {:optional true} [:maybe :boolean]]
    [:collection_id           {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:event_settings          {:optional true} [:maybe ::event-settings]]
+   [:event_settings          {:optional true} [:maybe ::lib.schema.metadata/event-settings]]
    [:description_set         {:optional true} :boolean]
    [:caveats_set             {:optional true} :boolean]
    [:points_of_interest_set  {:optional true} :boolean]
@@ -325,7 +326,7 @@
    [:owner_email             {:optional true} [:maybe :string]]
    [:owner_user_id           {:optional true} [:maybe ::lib.schema.id/user-or-older-export-id]]
    [:transform_target        {:optional true} [:maybe :boolean]]
-   [:event_settings          {:optional true} [:maybe ::event-settings]]])
+   [:event_settings          {:optional true} [:maybe ::lib.schema.metadata/event-settings]]])
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."

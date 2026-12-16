@@ -6691,6 +6691,7 @@
                      (lib.metadata.column/column-unique-key
                       (m/find-first (comp #{column-name} :name) (lib/returned-columns base-query))))]
     {:kind              "habit"
+     :counting "person"
      :base_query        base-query
      :date_range        "past100years"
      :columns.person    (column-key "USER_ID")
@@ -6711,6 +6712,7 @@
                                 (m/find-first (comp #{"CREATED_AT"} :name)
                                               (lib/returned-columns base-query)))
               analysis {:kind "habit"
+                        :counting "person"
                         :base_query base-query
                         :date_range "past100years"
                         :columns.person user-id-field
@@ -6844,7 +6846,7 @@
                                                    :display.colors   {:series "#EF8C8C"}))
             analysis (t2/select-one-fn :product_analysis :model/Card :id card-id)]
         (is (= {"series" "#EF8C8C"} (:display.colors analysis)))
-        (is (nil? (mr/explain :metabase.lib.schema/product-analysis analysis)))))))
+        (is (nil? (mr/explain :metabase.lib.analysis/analysis analysis)))))))
 
 (deftest product-analysis-query-metadata-test
   (mt/with-full-data-perms-for-all-users!
