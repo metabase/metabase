@@ -100,12 +100,12 @@
                               :metadata/key-constraints         false
                               :native-pivot-tables              true
                               :now                              true
+                              :percentile-aggregations/discrete true
                               :regex/lookaheads-and-lookbehinds false
                               :rename                           true
                               :schemas                          true
                               :set-timezone                     true
                               :split-part                       true
-                              :stage-ctes                       true
                               :standard-deviation-aggregations  true
                               :test/date-time-type              false
                               :test/jvm-timezone-setting        false
@@ -173,6 +173,14 @@
                        rset (.executeQuery stmt "SELECT currentDatabase()")]
              (when (.next rset)
                (.getString rset 1))))))))
+
+(defmethod driver.sql/unqualified-names-only-in-default-schema? :clickhouse
+  [_driver {:keys [dbname additional-options]} default-schema]
+  ;; ClickHouse looks for an unqualified table only in the current database. That is the one in the path of the JDBC
+  ;; URL, unless the additional options set another: the `database` parameter or the `X-ClickHouse-Database` header,
+  ;; either of which can be percent-encoded.
+  (and (= default-schema (or (first-db-name dbname) (:dbname default-connection-details)))
+       (not (re-find #"(?i)database|%" (or additional-options "")))))
 
 (defmethod sql-jdbc.conn/connection-details->spec :clickhouse
   [_ details]
@@ -251,6 +259,11 @@
       {:select [:*]
        :from   [[{:union-all [(edge-rows :asc) (edge-rows :desc)]}]]}
       (sample table-rows-sample/nested-field-sample-limit))))
+
+;; With `enable_global_with_statement = 0` and the analyzer, a CTE can't read an earlier CTE, so 2+ stage CTEs fail.
+;; Off until sync records that chained CTEs work.
+(defmethod driver/database-supports? [:clickhouse :stage-ctes] [_driver _feature db]
+  (true? (:chained-ctes (clickhouse-version/dbms-version db))))
 
 (defmethod driver/database-supports? [:clickhouse :uploads] [_driver _feature db]
   (let [{:keys [cloud single-node]} (clickhouse-version/dbms-version db)]

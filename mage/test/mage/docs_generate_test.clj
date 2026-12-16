@@ -76,3 +76,14 @@
         (with-out-str (docs-generate/run! nil {:dir "/tmp/release-checkout"})))
       (is (= (repeat (count docs-generate/suite-names) {:dir "/tmp/release-checkout"})
              (map first @calls))))))
+
+(deftest suites-to-run-test
+  (let [suites-to-run #'docs-generate/suites-to-run]
+    (testing "without `skip`, the named suite, or every suite"
+      (is (= ["backend"] (suites-to-run "backend" [])))
+      (is (= docs-generate/suite-names (suites-to-run nil []))))
+    (testing "skipped suites are left out, and the rest keep their order"
+      (is (= (remove #{"cli"} docs-generate/suite-names) (suites-to-run nil ["cli"]))))
+    (testing "an unknown suite throws"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown suite to skip: clii"
+                            (suites-to-run nil ["clii"]))))))

@@ -21,6 +21,8 @@ import {
   PLUGIN_OFFICIAL_COLLECTIONS,
   PLUGIN_TENANTS,
 } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { ActionIcon, Icon, Indicator, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
@@ -48,6 +50,7 @@ export const CollectionMenu = ({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const hasDqCandidates = useHasDashboardQuestionCandidates(collection.id);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
 
   const url = Urls.collection(collection);
   const isRoot = isRootCollection(collection);
@@ -57,6 +60,13 @@ export const CollectionMenu = ({
 
   const canWrite = collection.can_write;
   const canMove = canMoveCollection(collection);
+  const canToggleOfficial =
+    isAdmin &&
+    !isRoot &&
+    canWrite &&
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isSyncedContentOfficial &&
+    !isSharedTenantCollection;
 
   const moveItems = [];
   const cleanupItems = [];
@@ -74,14 +84,8 @@ export const CollectionMenu = ({
     );
   }
 
-  if (
-    isAdmin &&
-    !isRoot &&
-    canWrite &&
-    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
-    !isSharedTenantCollection
-  ) {
-    if (isOfficialCollection(collection)) {
+  if (canToggleOfficial) {
+    if (isOfficialCollection(collection, { isSyncedContentOfficial })) {
       editItems.push(
         <Menu.Item
           key="collection-remove-official"

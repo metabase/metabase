@@ -10,6 +10,7 @@ import type { GroupMappings } from "./group";
 import type { MetabotLimitPeriod, MetabotLimitType } from "./metabot";
 import type { NotificationRecipient } from "./notification";
 import type { UserId } from "./user";
+import type { MetabaseInfo } from "./util";
 
 export interface OidcAuthProvider {
   type: "oidc";
@@ -197,9 +198,7 @@ export interface FontFile {
 
 export type FontFormat = "woff" | "woff2" | "truetype";
 
-export interface Version {
-  tag?: string;
-}
+export type Version = Partial<MetabaseInfo["version"]>;
 
 export interface VersionInfoRecord {
   version: string; // tag
@@ -491,6 +490,8 @@ interface InstanceSettings {
   "example-dashboard-id": number | null;
   "has-sample-database?"?: boolean; // Careful! This can be undefined during setup!
   "instance-creation": string;
+  "mfa-enforcement": MfaEnforcement;
+  "mfa-requirement-deadline": string | null;
   "read-only-mode": boolean;
   "search-typeahead-enabled": boolean;
   "show-homepage-data": boolean;
@@ -531,6 +532,7 @@ interface AdminSettings {
   "premium-embedding-token": string | null;
   "oidc-login-providers"?: OidcAuthProvider[];
   "other-sso-enabled?"?: boolean; // yes the question mark is in the variable name
+  "session-cookie-samesite": SessionCookieSameSite;
   "show-database-syncing-modal": boolean;
   "token-status": TokenStatus | null;
   "version-info"?: VersionInfo | null;
@@ -581,7 +583,6 @@ interface SettingsManagerSettings {
   "openai-available-models"?: OpenAiModel[];
   "openai-model": string | null;
   "openai-organization": string | null;
-  "session-cookie-samesite": SessionCookieSameSite;
   "slack-app-token": string | null;
   "slack-bug-report-channel": string | null;
   "slack-token-valid?": boolean;
@@ -598,7 +599,6 @@ interface PublicSettings {
   "csp-img-allowed-hosts": string;
   "csp-img-enabled": boolean;
   "ai-features-enabled?": boolean;
-  "deprecated-agent-api-enabled?": boolean;
   "analytics-uuid": string;
   "anon-tracking-enabled": boolean;
   "metaplow-tracking-enabled": boolean;
@@ -624,8 +624,6 @@ interface PublicSettings {
   "llm-mini-model-configured?"?: boolean | null;
   "email-configured?": boolean;
   "embedding-app-origin": string | null;
-  "mfa-enforcement": MfaEnforcement;
-  "mfa-requirement-deadline": string | null;
   "embedding-app-origins-sdk": string | null;
   "embedding-app-origins-interactive": string | null;
   "enable-password-login": boolean;
@@ -716,6 +714,8 @@ export type UserSettings = {
   "expand-bookmarks-in-nav"?: boolean;
   "expand-collections-in-nav"?: boolean;
   "expand-library-in-nav"?: boolean;
+  "expand-official-collections-in-nav"?: boolean;
+  "expand-data-apps-in-nav"?: boolean;
   "browse-filter-only-verified-models"?: boolean;
   "browse-filter-only-verified-metrics"?: boolean;
   "show-updated-permission-modal": boolean;
@@ -802,6 +802,7 @@ export interface EnterpriseSettings extends Settings {
   "git-sync-type"?: RemoteSyncType | null;
   "git-sync-auto-import"?: boolean | null;
   "git-sync-branch-read-only"?: boolean | null;
+  "git-sync-mark-official"?: boolean | null;
   "git-sync-auto-import-rate"?: number | null;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;

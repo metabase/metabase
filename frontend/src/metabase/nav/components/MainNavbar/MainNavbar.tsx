@@ -1,12 +1,13 @@
+import { t } from "ttag";
+
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
-import { NavbarPromoSlot } from "metabase/nav/components/NavbarPromoSlot";
-import { Sidebar } from "metabase/nav/components/Sidebar";
-import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsNavbarOpen } from "metabase/selectors/app";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
-import { Box, Flex } from "metabase/ui";
+import { getIsSyncedContentOfficial } from "metabase/settings";
+import { Box, Flex, Icon, Text } from "metabase/ui";
+
+import { Sidebar } from "../Sidebar";
 
 import { BookmarksSection } from "./BookmarksSection";
 import { CollectionsSection } from "./CollectionsSection";
@@ -16,11 +17,15 @@ import { GettingStartedSection } from "./GettingStartedSection";
 import { HomeSection } from "./HomeSection";
 import { LibrarySection } from "./LibrarySection";
 import S from "./MainNavbar.module.css";
-import { NavbarErrorView } from "./NavbarErrorView";
 import { NavbarLoadingView } from "./NavbarLoadingView";
+import { NavbarPromoSlot } from "./NavbarPromoSlot";
 import { OfficialCollectionsSection } from "./OfficialCollectionsSection";
 import { TrashTree } from "./TrashTree";
-import { useNavbarData, useNavbarShortcut } from "./hooks";
+import {
+  useCloseNavbarOnSmallScreen,
+  useNavbarData,
+  useNavbarShortcut,
+} from "./hooks";
 
 export function MainNavbar() {
   const isOpen = useSelector(getIsNavbarOpen);
@@ -51,9 +56,9 @@ export function MainNavbar() {
 function NavbarContent() {
   const { data, isLoading, isError } = useNavbarData();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
-  const hasSyncedCollections =
-    PLUGIN_REMOTE_SYNC.isEnabled && isRemoteSyncEnabled;
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
+  const hasOfficialCollections =
+    PLUGIN_REMOTE_SYNC.isEnabled && isSyncedContentOfficial;
 
   if (isError) {
     return <NavbarErrorView />;
@@ -90,7 +95,7 @@ function NavbarContent() {
           libraryCollections={data.libraryCollections}
           treeSelection={data.treeSelection}
         />
-        {hasSyncedCollections && (
+        {hasOfficialCollections && (
           <OfficialCollectionsSection
             rootCollections={data.rootCollections}
             treeSelection={data.treeSelection}
@@ -120,5 +125,18 @@ function NavbarContent() {
         />
       </Box>
     </ErrorBoundary>
+  );
+}
+
+function NavbarErrorView() {
+  return (
+    <Flex flex={1} align="center" justify="center">
+      <Flex direction="column" align="center" c="core-brand" ta="center">
+        <Icon name="warning" size={24} />
+        <Text fw={400} mt="0.5rem" c="text-secondary" size="lg">
+          {t`An error occurred`}
+        </Text>
+      </Flex>
+    </Flex>
   );
 }

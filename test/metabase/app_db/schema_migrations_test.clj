@@ -26,6 +26,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations-test :as custom-migrations-test]
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
@@ -4923,8 +4924,8 @@
           (is (true? (:collection_preview (card)))))))))
 
 (deftest data-test-run-test
-  (testing "pwaj0l..k4zf7x: transform_test_run becomes data_test_run, and the rollback restores it"
-    (impl/test-migrations ["pwaj0l" "k4zf7x"] [migrate!]
+  (testing "pwaj0l..ks9hno: transform_test_run becomes data_test_run, and the rollback restores it"
+    (impl/test-migrations ["pwaj0l" "ks9hno"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
                                                               :last_name     "Owner"
                                                               :email         "data-test-owner@test.com"
@@ -5020,7 +5021,7 @@
                                      {"remote-sync-type" "read-write"}
                                      false]]]
     (testing (str "tlmp7c: " label)
-      (impl/test-migrations ["tlmp7c"] [migrate!]
+      (impl/test-migrations ["tlmp7c" "tlmp7c"] [migrate!]
         (doseq [[k v] settings]
           (t2/insert! :setting {:key k :value v}))
         (let [insert!    (fn [location entity-id]
@@ -5450,7 +5451,7 @@
           (is (zero? (t2/count :permissions :collection_id nil :object (format "/collection/%d/" trash-id)))))))))
 
 (deftest user-settings-id-primary-key-test
-  (impl/test-migrations ["zr3x3c" "mjumxg"] [migrate!]
+  (impl/test-migrations ["zr3x3c" "ks9hno"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "User Settings Id Test DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -5515,7 +5516,7 @@
         (is (not (t2/exists? :metabase_field_user_settings :field_id field-1)))))))
 
 (deftest osi-ai-context-id-primary-key-test
-  (impl/test-migrations ["xdt6kw" "rcp0pz"] [migrate!]
+  (impl/test-migrations ["xdt6kw" "ks9hno"] [migrate!]
     (let [row (fn [entity-type local-id]
                 {:entity_type     entity-type
                  :entity_local_id local-id
@@ -5591,8 +5592,8 @@
         (is (= {} (definition empty-one)))))))
 
 (deftest transform-tag-name-unique-test
-  (testing "tgn4u7 renames duplicate transform tag names and tgx7k2 makes the names unique"
-    (impl/test-migrations ["tgn4u7" "tgx7k2"] [migrate!]
+  (testing "tgn4u7 renames duplicate transform tag names and worktrees make the names unique per worktree"
+    (impl/test-migrations ["tgn4u7" "ks9hno"] [migrate!]
       (let [counter (atom 0)
             insert! (fn [tag-name]
                       (t2/insert-returning-pk! :transform_tag {:name      tag-name
@@ -5644,8 +5645,8 @@
           (is (= "no" (transforms builder-id))))))))
 
 (deftest dashboardcard-series-position-unique-test
-  (testing "dcs8w3 renumbers the series of a dashcard that share a position and dcs5n7 makes the positions unique"
-    (impl/test-migrations ["dcs8w3" "dcs5n7"] [migrate!]
+  (testing "dcs8w3 renumbers duplicate series positions and worktrees make the positions unique per dashcard and worktree"
+    (impl/test-migrations ["dcs8w3" "ks9hno"] [migrate!]
       (let [user-id     (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                              :last_name   "User"
                                                              :email       "user@example.com"
@@ -5755,7 +5756,7 @@
                    (mapv #(t2/select-one-fn :archived_directly table :id %) ids)))))))))
 
 (deftest drop-table-transform-id-test
-  (impl/test-migrations ["nqeyec" "p7c3vn"] [migrate!]
+  (impl/test-migrations ["nqeyec" "ks9hno"] [migrate!]
     (let [user-id    (t2/insert-returning-pk! :core_user {:first_name  "Test"
                                                           :last_name   "User"
                                                           :email       "user@example.com"
@@ -5808,7 +5809,7 @@
                (t2/select-pk->fn :transform_id :metabase_table :id [:in [only-table new-table old-table plain]])))))))
 
 (deftest drop-table-collection-id-and-is-published-test
-  (impl/test-migrations ["t5r8wm" "m6d9fx"] [migrate!]
+  (impl/test-migrations ["t5r8wm" "ks9hno"] [migrate!]
     (let [db-id         (t2/insert-returning-pk! :metabase_database {:name       "Published Tables DB"
                                                                      :engine     "h2"
                                                                      :created_at [:now]
@@ -6230,57 +6231,278 @@
                                        :created_at [:now]
                                        :updated_at [:now]})))
 
-(deftest remote-sync-auto-import-off-over-unsynced-content-test
-  (doseq [[label {:keys [library-synced? transforms-synced? content]} off?]
-          [["a snippet while the Library isn't synced turns auto-import off"
-            {:library-synced? false :content :snippet} true]
-           ["a snippet while the Library is synced keeps auto-import"
-            {:library-synced? true :content :snippet} false]
-           ["a collection in a Library that isn't synced turns auto-import off"
-            {:library-synced? false :content :library-collection} true]
-           ["a transform tag while transforms don't sync turns auto-import off"
-            {:library-synced? true :transforms-synced? false :content :transform-tag} true]
-           ["a transform tag while transforms sync keeps auto-import"
-            {:library-synced? true :transforms-synced? true :content :transform-tag} false]]]
-    (testing (str "zecel9: " label)
-      (impl/test-migrations "zecel9" [migrate!]
-        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-        (when transforms-synced?
-          (t2/insert! :setting {:key "remote-sync-transforms" :value "true"}))
-        (let [library-id (library-collection-id!)]
-          (t2/update! :collection :id library-id {:is_remote_synced library-synced?})
-          (case content
-            :snippet
-            (insert-snippet!)
+(deftest retired-remote-sync-auto-import-test
+  (impl/test-migrations "zecel9" [migrate!]
+    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
+    (insert-snippet!)
+    (migrate!)
+    (is (= "true" (t2/select-one-fn :value :setting :key "remote-sync-auto-import")))))
 
-            :library-collection
-            (t2/insert! :collection {:name       "Library collection"
-                                     :slug       "library_collection"
-                                     :location   (format "/%d/" library-id)
-                                     :entity_id  "remotesynctestcollect"
-                                     :created_at [:now]})
+(deftest retired-remote-sync-auto-import-before-rename-test
+  (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
+    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
+    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
+    (insert-snippet!)
+    (migrate!)
+    (is (= {"git-sync-auto-import" "true"}
+           (t2/select-fn->fn :key :value :setting
+                             :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
 
-            :transform-tag
-            (t2/insert! :transform_tag {:name       "Tag"
-                                        :entity_id  "remotesynctesttag0000"
-                                        :created_at [:now]
-                                        :updated_at [:now]}))
+(deftest collapsed-migration-checksums-rollback-test
+  (impl/test-migrations "csmr6k" [migrate!]
+    (let [changelog (liquibase/changelog-table-name (mdb/data-source))
+          checksum #(t2/select-one-fn :md5sum changelog :id %)
+          rewritten (checksum "w3nb6y")
+          unchanged (checksum "k4zf7x")
+          boundary (with-open [conn (.getConnection (mdb/data-source))]
+                     (liquibase/with-liquibase [liquibase conn]
+                       (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+      (is (some? rewritten))
+      (is (some? unchanged))
+      (migrate!)
+      (testing "the upgrade preserves existing checksums"
+        (is (= rewritten (checksum "w3nb6y"))))
+      (with-open [conn (.getConnection (mdb/data-source))]
+        (liquibase/with-liquibase [liquibase conn]
+          (rollback/rollback-to-deployment! conn liquibase boundary)))
+      (testing "rollback lets older builds recalculate rewritten checksums and preserves unrelated ones"
+        (is (nil? (checksum "w3nb6y")))
+        (is (= unchanged (checksum "k4zf7x")))))))
+
+(defn- insert-w29onf-fixture!
+  "Insert, by table name, what the tests of w29onf convert: a Database with ORDERS and PEOPLE and a foreign key from
+  ORDERS to PEOPLE. Returns a map: `:dimensions` and `:mappings`, the fixture's dimension list as the old columns hold
+  it; `:created-at`, a Field id; and `:insert-metric!`, a function of `card-schema` and an optional map `more` that
+  inserts a Metric on ORDERS with that `card_schema`, the fixture's list, and the columns of `more`, which win. The
+  JSON that the migration reads is written by hand: the app DB of a migration test has no tables of the test data, so
+  Lib cannot build the query."
+  []
+  (let [user-id       (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                           :last_name   "User"
+                                                           :email       "user@example.com"
+                                                           :password    "superstrong"
+                                                           :entity_id   (u/generate-nano-id)
+                                                           :date_joined [:now]})
+        db-id         (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                   :engine     "postgres"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+        insert-table! (fn [table-name]
+                        (t2/insert-returning-pk! :metabase_table {:active     true
+                                                                  :db_id      db-id
+                                                                  :name       table-name
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]}))
+        insert-field! (fn [table-id field-name base-type & [more]]
+                        (t2/insert-returning-pk! :metabase_field (merge {:table_id      table-id
+                                                                         :name          field-name
+                                                                         :active        true
+                                                                         :base_type     base-type
+                                                                         :database_type "TEXT"
+                                                                         :created_at    [:now]
+                                                                         :updated_at    [:now]}
+                                                                        more)))
+        orders-id     (insert-table! "ORDERS")
+        people-id     (insert-table! "PEOPLE")
+        created-at    (insert-field! orders-id "CREATED_AT" "type/DateTime")
+        people-pk     (insert-field! people-id "ID" "type/Integer" {:semantic_type "type/PK"})
+        user-fk       (insert-field! orders-id "USER_ID" "type/Integer" {:semantic_type      "type/FK"
+                                                                         :fk_target_field_id people-pk})
+        email         (insert-field! people-id "EMAIL" "type/Text")
+        dimensions    [{:id             "00000000-0000-0000-0000-000000000001"
+                        :name           "CREATED_AT"
+                        :display-name   "Created At"
+                        :effective-type "type/DateTime"
+                        :status         "status/active"
+                        :group          {:id "g1", :type "main", :display-name "Orders"}}
+                       {:id             "00000000-0000-0000-0000-000000000002"
+                        :name           "EMAIL"
+                        :display-name   "Email"
+                        :description    "Where to write"
+                        :effective-type "type/Text"
+                        :status         "status/active"
+                        :group          {:id "g2", :type "connection", :display-name "User"}}]
+        mappings      [{:type "table", :dimension-id "00000000-0000-0000-0000-000000000001"
+                        :target ["field" {"lib/uuid" "u1"} created-at]}
+                       {:type "table", :dimension-id "00000000-0000-0000-0000-000000000002"
+                        :target ["field" {"lib/uuid" "u2", "source-field" user-fk} email]}]
+        query         {"lib/type" "mbql/query"
+                       "database" db-id
+                       "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                    "source-table" orders-id
+                                    "aggregation"  [["count" {"lib/uuid" "u3"}]]
+                                    "breakout"     [["field" {"lib/uuid" "u4", "temporal-unit" "month"} created-at]]}]}]
+    {:dimensions     dimensions
+     :mappings       mappings
+     :created-at     created-at
+     :insert-metric! (fn [card-schema & [more]]
+                       (t2/insert-returning-pk! :report_card (merge {:name                   "Metric"
+                                                                     :type                   "metric"
+                                                                     :card_schema            card-schema
+                                                                     :entity_id              (u/generate-nano-id)
+                                                                     :display                "scalar"
+                                                                     :dataset_query          (json/encode query)
+                                                                     :dimensions             (json/encode dimensions)
+                                                                     :dimension_mappings     (json/encode mappings)
+                                                                     :visualization_settings "{}"
+                                                                     :creator_id             user-id
+                                                                     :database_id            db-id
+                                                                     :table_id               orders-id
+                                                                     :created_at             [:now]
+                                                                     :updated_at             [:now]}
+                                                                    more)))}))
+
+(defn- w29onf-stored
+  "The old columns of the `report_card` row with `card-id`, and its curated list, decoded."
+  [card-id]
+  (-> (t2/select-one [:report_card :dimensions :dimension_mappings :curated_dimensions] :id card-id)
+      (update :curated_dimensions json/decode+kw)))
+
+(deftest convert-metric-dimensions-to-curated-dimensions-test
+  (testing "w29onf converts a Metric's dimension list in the old columns to curated_dimensions, one batch after
+            another, and leaves the old columns"
+    (impl/test-migrations ["w29onf" "w29onf"] [migrate!]
+      (let [{:keys [dimensions mappings insert-metric!]} (insert-w29onf-fixture!)
+            current-id (insert-metric! 24)
+            old-id     (insert-metric! 23)
+            curated    [{:id "kept", :name "EMAIL", :column "EMAIL"}]
+            curated-id (insert-metric! 24 {:curated_dimensions (json/encode curated)})
+            stored     w29onf-stored]
+        ;; One row to a batch, so that each batch starts after the last row of the one before.
+        (with-redefs-fn {#'curated-dimensions/batch-size 1} migrate!)
+        (testing "a list at card_schema 24 converts entry for entry, and the old columns keep it"
+          (is (= {:dimensions         (json/encode dimensions)
+                  :dimension_mappings (json/encode mappings)
+                  :curated_dimensions [{:id           "00000000-0000-0000-0000-000000000001"
+                                        :name         "CREATED_AT"
+                                        :column       "CREATED_AT"
+                                        :display-name "Created At"}
+                                       {:id           "00000000-0000-0000-0000-000000000002"
+                                        :name         "EMAIL"
+                                        :column       "EMAIL"
+                                        :fk           "USER_ID"
+                                        :display-name "Email"
+                                        :description  "Where to write"}]}
+                 (stored current-id))))
+        (testing "a list below card_schema 24 gets the fixes of that upgrade"
+          (is (=? {:curated_dimensions [{:column                "CREATED_AT"
+                                         :default               true
+                                         :default-temporal-unit "month"}
+                                        {:column       "EMAIL"
+                                         :display-name "User - Email"}]}
+                  (stored old-id))))
+        (testing "a row that already holds a curated list keeps it, and its old columns"
+          (is (= {:dimensions         (json/encode dimensions)
+                  :dimension_mappings (json/encode mappings)
+                  :curated_dimensions curated}
+                 (stored curated-id))))
+        (testing "running it again changes nothing"
+          (let [before (mapv stored [current-id old-id curated-id])]
+            (curated-dimensions/migrate-up!)
+            (is (= before (mapv stored [current-id old-id curated-id])))))))))
+
+(deftest convert-metric-dimensions-rows-it-cannot-convert-test
+  (testing "w29onf leaves SQL NULL, not the JSON `null`, in a row it cannot convert, logs its Card id, and converts the
+            other rows of its batch"
+    (impl/test-migrations ["w29onf" "w29onf"] [migrate!]
+      (let [{:keys [dimensions insert-metric!]} (insert-w29onf-fixture!)
+            good-id (insert-metric! 24)
+            bad-id  (insert-metric! 24 {:dimensions "not JSON"})]
+        (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.curated-dimensions :warn]]
           (migrate!)
-          (is (= (not off?) (t2/exists? :setting :key "remote-sync-auto-import"))))))))
+          (is (some #(re-find (re-pattern (str "\\bCard " bad-id "\\b")) (str (:message %))) (messages))))
+        (is (nil? (:curated_dimensions (t2/select-one [:report_card :curated_dimensions] :id bad-id))))
+        (is (= (mapv :id dimensions) (mapv :id (:curated_dimensions (w29onf-stored good-id)))))))))
 
-(deftest remote-sync-auto-import-off-runs-before-rename-test
-  (doseq [[label library-synced? auto-import-value]
-          [["with the Library unsynced, zecel9 deletes the row before tes70v could move it" false nil]
-           ["with the Library synced, the row survives zecel9 and tes70v moves it" true "true"]]]
-    (testing (str "zecel9 and tes70v: " label)
-      (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
-        (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-        (t2/update! :collection :id (library-collection-id!) {:is_remote_synced library-synced?})
-        (insert-snippet!)
+(deftest convert-metric-dimensions-field-id-above-integer-range-test
+  (testing "w29onf is not stopped by a mapping target whose Field id is above the INTEGER range, and converts the other
+            row of its batch"
+    (impl/test-migrations ["w29onf" "w29onf"] [_migrate!]
+      (let [{:keys [dimensions mappings insert-metric!]} (insert-w29onf-fixture!)
+            good-id (insert-metric! 24)
+            bad-id  (insert-metric! 24)
+            migrate-with-field-id! (fn [field-id]
+                                     (t2/update! :report_card :id [:in [good-id bad-id]] {:curated_dimensions nil})
+                                     (t2/update! :report_card :id bad-id
+                                                 {:dimension_mappings (json/encode
+                                                                       (assoc-in mappings [0 :target 2] field-id))})
+                                     (try
+                                       (curated-dimensions/migrate-up!)
+                                       :returned
+                                       (catch Exception e
+                                         (ex-message e))))]
+        (testing "control: the largest INTEGER"
+          (is (= :returned (migrate-with-field-id! Integer/MAX_VALUE)))
+          (is (= (mapv :id dimensions) (mapv :id (:curated_dimensions (w29onf-stored good-id))))))
+        (testing "one above the largest INTEGER"
+          (is (= :returned (migrate-with-field-id! (inc (long Integer/MAX_VALUE)))))
+          (is (= (mapv :id dimensions) (mapv :id (:curated_dimensions (w29onf-stored good-id))))))))))
+
+(deftest rename-report-card-dimension-columns-for-downgrade-test
+  (testing "pbtzi0..rq7d2k rename dimensions, dimension_mappings and card_schema with their values, and the rollback
+            renames them back"
+    (impl/test-migrations ["pbtzi0" "rq7d2k"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                          :last_name   "User"
+                                                          :email       "user@example.com"
+                                                          :password    "superstrong"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :date_joined [:now]})
+            db-id    (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                  :engine     "postgres"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            card     (fn [more]
+                       (merge {:name                   "Metric"
+                               :type                   "metric"
+                               :entity_id              (u/generate-nano-id)
+                               :display                "scalar"
+                               :dataset_query          "{}"
+                               :visualization_settings "{}"
+                               :creator_id             user-id
+                               :database_id            db-id
+                               :created_at             [:now]
+                               :updated_at             [:now]}
+                              more))
+            stored   (fn [card-id columns]
+                       (t2/select-one (into [:report_card] columns) :id card-id))
+            old-id   (t2/insert-returning-pk! :report_card (card {:card_schema        22
+                                                                  :dimensions         "[{\"id\":\"d1\"}]"
+                                                                  :dimension_mappings "[{\"dimension-id\":\"d1\"}]"}))
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
         (migrate!)
-        (is (= {"git-sync-auto-import" auto-import-value}
-               (into {"git-sync-auto-import" nil}
-                     (map (juxt :key :value))
-                     (t2/query {:select [:key :value]
-                                :from   [:setting]
-                                :where  [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))))))
+        (testing "the renamed columns keep their values"
+          (is (= {:dimensions_for_downgrade         "[{\"id\":\"d1\"}]"
+                  :dimension_mappings_for_downgrade "[{\"dimension-id\":\"d1\"}]"
+                  :card_schema_for_downgrade        22}
+                 (stored old-id [:dimensions_for_downgrade :dimension_mappings_for_downgrade
+                                 :card_schema_for_downgrade]))))
+        (testing "the old names are gone"
+          (is (not-any? #{:dimensions :dimension_mappings :card_schema}
+                        (keys (t2/select-one :report_card :id old-id)))))
+        (let [new-id (t2/insert-returning-pk! :report_card (card {}))]
+          (testing "a Card created after the rename gets card_schema 24 and no list"
+            (is (= {:dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil
+                    :card_schema_for_downgrade        24}
+                   (stored new-id [:dimensions_for_downgrade :dimension_mappings_for_downgrade
+                                   :card_schema_for_downgrade]))))
+          (testing "card_schema_for_downgrade is still NOT NULL"
+            (is (thrown? Exception (t2/insert! :report_card (card {:card_schema_for_downgrade nil})))))
+          (testing "the rollback renames the columns back with their values"
+            (with-open [conn (.getConnection (mdb/data-source))]
+              (liquibase/with-liquibase [liquibase conn]
+                (rollback/rollback-to-deployment! conn liquibase boundary)))
+            (is (= {:dimensions         "[{\"id\":\"d1\"}]"
+                    :dimension_mappings "[{\"dimension-id\":\"d1\"}]"
+                    :card_schema        22}
+                   (stored old-id [:dimensions :dimension_mappings :card_schema])))
+            (is (= 24 (:card_schema (stored new-id [:card_schema])))))
+          (testing "the rollback restores the default of card_schema, 20, and its NOT NULL"
+            (is (= 20 (:card_schema (stored (t2/insert-returning-pk! :report_card (card {})) [:card_schema]))))
+            (is (thrown? Exception (t2/insert! :report_card (card {:card_schema nil}))))))))))

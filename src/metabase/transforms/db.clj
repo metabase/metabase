@@ -1,4 +1,4 @@
-(ns metabase.transforms.db
+(ns ^{:instrument/args true} metabase.transforms.db
   "Application database queries for the transforms module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
@@ -626,6 +626,16 @@
              +
              0
              (u/group-by val key id->dependencies-json)))
+
+(mu/defn forget-checkpoints-of-target-databases!
+  "Clear the last checkpoint value of every Transform whose target is in one of the Databases with `database-ids`, with
+  statements against their table that publish no event. Returns the number updated."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! (t2/table-name :model/Transform)
+                                {:target_db_id [:in %], :last_checkpoint_value [:not= nil]}
+                                {:last_checkpoint_value nil})
+                   database-ids))
 
 (mu/defn cancel-active-runs!
   "Mark the active TransformRuns among `run-ids` canceled because the user asked but the run could not be stopped."

@@ -163,6 +163,14 @@
                          (u/the-id new-group) {:root :write}}}
                (graph :clear-revisions? true, :groups [new-group])))))))
 
+(defn- update-graph-and-wait!
+  "`graph/update-graph!` updates the before and after values in the graph asyncronously, so we need to wait for them to be written"
+  ([new-graph] (update-graph-and-wait! nil new-graph))
+  ([namespaze new-graph]
+   (when-let [future (graph/update-graph! namespaze new-graph false)]
+     ;; Block until the entire graph has been `filled-in!`
+     @future)))
+
 (deftest no-op-test
   (testing "Can we do a no-op update?"
     ;; need to bind *current-user-id* or the Revision won't get updated
@@ -181,9 +189,9 @@
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection collection]
         (binding [*current-user-id* (mt/user->id :crowberto)]
-          (graph/update-graph! (assoc-in (graph :clear-revisions? true)
-                                         [:groups (u/the-id (perms-group/all-users)) (u/the-id collection)]
-                                         :read))
+          (update-graph-and-wait! (assoc-in (graph :clear-revisions? true)
+                                            [:groups (u/the-id (perms-group/all-users)) (u/the-id collection)]
+                                            :read))
           (is (= {:revision 1
                   :groups {(u/the-id (perms-group/all-users)) {:COLLECTION :read}
                            (u/the-id (perms-group/admin)) {:root :write, :COLLECTION :write}}}
@@ -193,9 +201,9 @@
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection collection]
         (binding [*current-user-id* (mt/user->id :crowberto)]
-          (graph/update-graph! (assoc-in (graph :clear-revisions? true)
-                                         [:groups (u/the-id (perms-group/all-users)) (u/the-id collection)]
-                                         :write))
+          (update-graph-and-wait! (assoc-in (graph :clear-revisions? true)
+                                            [:groups (u/the-id (perms-group/all-users)) (u/the-id collection)]
+                                            :write))
           (is (= {:revision 1
                   :groups {(u/the-id (perms-group/all-users)) {:COLLECTION :write}
                            (u/the-id (perms-group/admin)) {:root :write, :COLLECTION :write}}}
@@ -208,9 +216,9 @@
       (mt/with-temp [:model/Collection collection]
         (binding [*current-user-id* (mt/user->id :crowberto)]
           (perms/grant-collection-read-permissions! (perms-group/all-users) collection)
-          (graph/update-graph! (assoc-in (graph :clear-revisions? true)
-                                         [:groups (u/the-id (perms-group/all-users)) (u/the-id collection)]
-                                         :none))
+          (update-graph-and-wait! (assoc-in (graph :clear-revisions? true)
+                                            [:groups (u/the-id (perms-group/all-users)) (u/the-id collection)]
+                                            :none))
           (is (= {:revision 1
                   :groups {(u/the-id (perms-group/admin)) {:root :write, :COLLECTION :write}}}
                  (replace-collection-ids collection (graph :collections [collection])))))))))
@@ -221,9 +229,9 @@
       (clear-graph-revisions!)
       (mt/with-non-admin-groups-no-root-collection-perms
         (binding [*current-user-id* (mt/user->id :crowberto)]
-          (graph/update-graph! (assoc-in (graph :clear-revisions? true)
-                                         [:groups (u/the-id new-group) :root]
-                                         :read))
+          (update-graph-and-wait! (assoc-in (graph :clear-revisions? true)
+                                            [:groups (u/the-id new-group) :root]
+                                            :read))
           (is (= {:revision 1
                   :groups {(u/the-id (perms-group/admin)) {:root :write}
                            (u/the-id new-group) {:root :read}}}
@@ -233,9 +241,9 @@
       (clear-graph-revisions!)
       (mt/with-non-admin-groups-no-root-collection-perms
         (binding [*current-user-id* (mt/user->id :crowberto)]
-          (graph/update-graph! (assoc-in (graph :clear-revisions? true)
-                                         [:groups (u/the-id new-group) :root]
-                                         :write))
+          (update-graph-and-wait! (assoc-in (graph :clear-revisions? true)
+                                            [:groups (u/the-id new-group) :root]
+                                            :write))
           (is (= {:revision 1
                   :groups {(u/the-id (perms-group/admin)) {:root :write}
                            (u/the-id new-group) {:root :write}}}
@@ -248,9 +256,9 @@
       (mt/with-non-admin-groups-no-root-collection-perms
         (binding [*current-user-id* (mt/user->id :crowberto)]
           (perms/grant-collection-readwrite-permissions! new-group collection/root-collection)
-          (graph/update-graph! (assoc-in (graph :clear-revisions? true)
-                                         [:groups (u/the-id new-group) :root]
-                                         :none))
+          (update-graph-and-wait! (assoc-in (graph :clear-revisions? true)
+                                            [:groups (u/the-id new-group) :root]
+                                            :none))
           (is (= {:revision 1
                   :groups {(u/the-id (perms-group/admin)) {:root :write}}}
                  (graph :groups [new-group]))))))))
@@ -296,14 +304,6 @@
                                             :read))))))))
 
 (set! *warn-on-reflection* true)
-
-(defn- update-graph-and-wait!
-  "`graph/update-graph!` updates the before and after values in the graph asyncronously, so we need to wait for them to be written"
-  ([new-graph] (update-graph-and-wait! nil new-graph))
-  ([namespaze new-graph]
-   (when-let [future (graph/update-graph! namespaze new-graph false)]
-     ;; Block until the entire graph has been `filled-in!`
-     @future)))
 
 (deftest collection-namespace-fetch-default-test
   (testing "Fetching graph with no args should only show Collections in the default namespace (sparse - no :none entries)"

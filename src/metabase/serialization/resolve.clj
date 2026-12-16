@@ -13,6 +13,7 @@
   | any other model   | its entity id                      | its entity id                      |"
   (:require
    [metabase.app-db.core :as mdb]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.writes :as serialization.writes]
@@ -21,34 +22,20 @@
 
 (set! *warn-on-reflection* true)
 
-(defn target-not-found
-  "The error of the database id or reference `x` of a row of `model` that does not exist."
-  [model x]
-  (ex-info (format "%s %s was not found" (name model) (pr-str x))
-           {:model model
-            :id    x
-            ::type :target-not-found}))
-
-(defn target-not-found?
-  "Whether `e` is a [[target-not-found]] error."
-  [e]
-  (= :target-not-found (::type (ex-data e))))
-
 (defn resolved-value
-  "What `found`, a map from input to result, holds for the input `x` of `model`, or a [[target-not-found]] error when it
-  holds none."
+  "The result of `x`, an input of `model`, in `found`, or a [[serialization.error/missing-entity-error]]."
   [found model x]
   (if (contains? found x)
     (get found x)
-    (throw (target-not-found model x))))
+    (throw (serialization.error/missing-entity-error model x))))
 
 (defn found-or-nil
-  "What `f` returns, or nil when it throws a [[target-not-found]] error."
+  "What `f` returns, or nil when it throws a [[serialization.error/missing-entity-error]]."
   [f]
   (try
     (f)
     (catch clojure.lang.ExceptionInfo e
-      (when-not (target-not-found? e)
+      (when-not (serialization.error/missing-entity-error? e)
         (throw e)))))
 
 (defn- add-input
