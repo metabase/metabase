@@ -86,7 +86,9 @@
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
   :metabase/toucan-model-ns                                  {:level :warning}
+  :metabase/import-shape-checker                             {:level :warning}
   :metabase/require-shape-checker                            {:level :warning}
+  :metabase/single-import-clause                             {:level :warning}
   :metabase/tests-must-live-in-known-modules                 {:level :warning}
   :metabase/validate-defendpoint-route-uses-kebab-case       {:level :warning}
   :metabase/validate-defendpoint-query-params-use-kebab-case {:level :warning}
@@ -255,6 +257,11 @@
      ;; Safe in tests, where we typically use a private, temporary index per thread.
      metabase.search.core/reindex!
      metabase.util/reduce!
+     ;; mutate only the cache atom passed in, which every test creates for itself
+     metabase.util.timer-cache/clear!
+     metabase.util.timer-cache/mark!
+     metabase.util.timer-cache/prune!
+     metabase.util.timer-cache/record-if-due!
      metabase.util/run-count!
      next.jdbc/execute!
      ;; pure validator: parses a keyword and throws on a bad one, touches no state
@@ -529,7 +536,7 @@
   metabase.api.common/let-404                                                           clojure.core/let
   metabase.app-db.connection/with-unshared-connection                                   clojure.core/fn
   metabase.app-db.core/with-unshared-connection                                         clojure.core/fn
-  metabase.app-db.custom-migrations.util/with-temp-scheduler!                           clojure.core/fn
+  metabase.app-db.custom-migrations.util/with-temp-schedule!                            clojure.core/fn
   metabase.app-db.custom-migrations/define-migration                                    clj-kondo.lint-as/def-catch-all
   metabase.app-db.custom-migrations/define-reversible-migration                         clj-kondo.lint-as/def-catch-all
   metabase.app-db.liquibase/with-liquibase                                              clojure.core/let

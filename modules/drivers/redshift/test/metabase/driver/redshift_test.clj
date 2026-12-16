@@ -13,6 +13,7 @@
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
    [metabase.driver.sql-jdbc.sync.interface :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sync :as driver.s]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -1327,6 +1328,40 @@
               (try-execute! admin-spec (format "DROP USER IF EXISTS \"%s\"" iso-user)))))
         (finally
           (try-execute! admin-spec (format "DROP SCHEMA IF EXISTS \"%s\" CASCADE" schema)))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (testing "Redshift's only discrete percentile aggregate is APPROXIMATE PERCENTILE_DISC"
+    (sql.qp-test-util/test-percentile-sql
+     {:engine :redshift}
+     (-> sql.qp-test-util/standard-percentile-sql
+         (update :discrete-percentile #(str "APPROXIMATE " %))
+         (update :discrete-median #(str "APPROXIMATE " %))))))
+
+(deftest percentile-disc-group-limit-error-test
+  (let [group-limit-error "ERROR: GROUP BY limit for approximate percentile_disc exceeded."
+        other-error       "ERROR: relation \"venues\" does not exist"
+        prepared          (fn [message]
+                            (reify java.sql.PreparedStatement
+                              (executeQuery [_]
+                                (throw (java.sql.SQLException. ^String message)))))
+        statement         (fn [message]
+                            (reify java.sql.Statement
+                              (execute [_ _sql]
+                                (throw (java.sql.SQLException. ^String message)))))]
+    (testing "the error for a discrete percentile with too many groups says what to change"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"Redshift limits the number of groups a discrete median or percentile can have"
+                            (sql-jdbc.execute/execute-prepared-statement! :redshift (prepared group-limit-error))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"Redshift limits the number of groups a discrete median or percentile can have"
+                            (sql-jdbc.execute/execute-statement! :redshift (statement group-limit-error) "SELECT 1"))))
+    (testing "other errors are thrown as they are"
+      (is (thrown-with-msg? java.sql.SQLException
+                            #"relation \"venues\" does not exist"
+                            (sql-jdbc.execute/execute-prepared-statement! :redshift (prepared other-error))))
+      (is (thrown-with-msg? java.sql.SQLException
+                            #"relation \"venues\" does not exist"
+                            (sql-jdbc.execute/execute-statement! :redshift (statement other-error) "SELECT 1"))))))
 
 ;;; ------------------------------ Workspace provisioning: generated SQL, no Redshift ------------------------------
 

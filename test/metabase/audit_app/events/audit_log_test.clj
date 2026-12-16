@@ -17,6 +17,7 @@
    [metabase.glossary.models.glossary :as glossary]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.models.card :as card]
@@ -91,6 +92,23 @@
                              :new (cond-> {:name "My Cool Card"}
                                     (= card-type :model) (assoc :model? true))}}
                  (mt/latest-audit-log-entry "card-update" (:id card))))))))))
+
+(deftest card-update-of-curated-dimensions-event-test
+  (testing "an edit of the curated dimension list of a metric names the column and stores none of the list"
+    (mt/with-test-user :rasta
+      (mt/with-temp [:model/Card {metric-id :id, :as metric} {:type          :metric
+                                                              :dataset_query (metrics.tu/count-metric-query :venues)}]
+        (metrics.tu/store-default-dimensions! metric-id)
+        (card/update-cards! [{:id                 metric-id
+                              :curated_dimensions (vec (rest (metrics.tu/curated-dimensions metric-id)))}])
+        (is (= {:name        (:name metric)
+                :description nil
+                :database_id (mt/id)
+                :table_id    (mt/id :venues)
+                :archived    false
+                :model?      false
+                :redacted    ["curated_dimensions"]}
+               (:details (mt/latest-audit-log-entry "card-update" metric-id))))))))
 
 (deftest card-delete-event-test
   (testing :card-delete
@@ -226,18 +244,46 @@
                               :filters    []}}
                (mt/latest-audit-log-entry "subscription-send" id)))))))
 
+(deftest subscription-send-event-model-test
+  (testing ":subscription-send records the :model of the event, :model/Pulse by default"
+    (mt/with-model-cleanup [:model/AuditLog]
+      (mt/with-test-user :rasta
+        (events/publish-event! :event/subscription-send {:id      7
+                                                         :model   :model/Notification
+                                                         :user-id (mt/user->id :lucky)
+                                                         :object  {:recipients [] :filters []}}))
+      (is (= "Notification" (:model (mt/latest-audit-log-entry "subscription-send" 7)))))))
+
+(deftest audit-log-resolves-pulse-and-notification-subscription-rows-test
+  (testing "v_audit_log keys a pulse row as pulse_<id> and a Notification subscription row as notification_<id>"
+    (mt/with-model-cleanup [:model/AuditLog]
+      (let [insert! (fn [topic model id]
+                      (t2/insert! :model/AuditLog {:topic topic :model model :model_id id :user_id (mt/user->id :rasta)
+                                                   :details {}}))
+            view-row (fn [topic id]
+                       (t2/query-one {:select [:topic :entity_type :entity_qualified_id]
+                                      :from   [:v_audit_log]
+                                      :where  [:and [:= :topic topic] [:= :entity_id id]]}))]
+        (insert! "subscription-update" "Pulse" 424242)
+        (insert! "subscription-update" "Notification" 424243)
+        (is (= {:topic "subscription-update" :entity_type "pulse" :entity_qualified_id "pulse_424242"}
+               (view-row "subscription-update" 424242)))
+        (is (= {:topic "subscription-update" :entity_type "notification" :entity_qualified_id "notification_424243"}
+               (view-row "subscription-update" 424243)))))))
+
 (deftest alert-send-event-test
   (testing :alert-send
     (mt/with-model-cleanup [:model/AuditLog]
       (let [id 1]
         (mt/with-test-user :rasta
           (events/publish-event! :event/alert-send {:id      id
+                                                    :model   :model/Notification
                                                     :user-id (mt/user->id :lucky)
                                                     :object  {:recipients [[{:email "test"}]]
                                                               :filters    []}}))
         (is (= {:topic       :alert-send
                 :user_id     (mt/user->id :lucky)
-                :model       "Pulse"
+                :model       "Notification"
                 :model_id    id
                 :details     {:recipients [[{:email "test"}]]
                               :filters    []}}

@@ -7,7 +7,7 @@ summary: See what changed in questions, dashboards, metrics, models, transforms,
 
 Metabase keeps a version history for the previous fifteen versions of an entity.
 
-On Metabase Pro and Enterprise plans, you can also version control most entities in Metabase, see [Remote Sync](../data-modeling/semantic-layer/remote-sync.md).
+On Metabase Pro and Enterprise plans, you can also version control most entities in Metabase, see [Git integration](../data-modeling/semantic-layer/git-integration.md).
 
 ## History for questions, dashboards, metrics, and models
 

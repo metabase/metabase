@@ -1325,6 +1325,11 @@
         (mt/with-test-user :rasta
           (is (= [(assoc hit :can_write false)]
                  (#'search/validate-and-enrich-documents false [hit]))))
+        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-id)
+        (testing "a non-admin with write access gets can_write from the narrow rows"
+          (mt/with-test-user :rasta
+            (is (= [(assoc hit :can_write true)]
+                   (#'search/validate-and-enrich-documents false [hit])))))
         (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
         (mt/with-test-user :rasta
           (is (empty? (#'search/validate-and-enrich-documents false [hit]))))))))
@@ -1651,7 +1656,8 @@
                                (let [captured (atom ::unset)]
                                  (mt/with-dynamic-fn-redefs [search-core/ranked-results
                                                              (fn [context]
-                                                               (reset! captured (:collection context))
+                                                               (reset! captured
+                                                                       (get-in context [:filters :collection-id]))
                                                                [])]
                                    (search/search (merge {:term-queries ["anything"]
                                                           :entity-types ["dashboard"]

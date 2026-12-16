@@ -7,7 +7,6 @@
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
-   [metabase.queries.core :as queries]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]))
 
@@ -32,7 +31,6 @@
   (let [query (build-query table-id->db-id query)]
     {:entity_id              entity-id
      :name                   card-name
-     :card_schema            queries/current-card-schema-version
      :type                   :question
      :display                :table
      :creator_id             api/*current-user-id*

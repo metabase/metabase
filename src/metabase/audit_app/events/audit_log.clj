@@ -349,11 +349,11 @@
 (events/derive! :event/alert-send ::pulse-event)
 
 (methodical/defmethod events/publish-event! ::pulse-event
-  [topic {:keys [id object user-id] :as _event}]
+  [topic {:keys [id object user-id model] :as _event}]
   (record! topic
            {:details  object
             :user-id  user-id
-            :model    :model/Pulse
+            :model    (or model :model/Pulse)
             :model-id (or id (:id object))}))
 
 (defn- notification-details
@@ -370,6 +370,28 @@
                           handlers)})
     {}))
 
+(defn- dashboard-notification?
+  [notification]
+  (= :notification/dashboard (keyword (:payload_type notification))))
+
+(defn- subscription-topic
+  "The topic of a Notification event: the `subscription-*` topic of `topic` when `notification` is a dashboard one, so
+  that content on those topics keeps working, else `topic`."
+  [topic notification]
+  (if (dashboard-notification? notification)
+    (case topic
+      :event/notification-create :event/subscription-create
+      :event/notification-update :event/subscription-update
+      topic)
+    topic))
+
+(defn- notification-row-details
+  "The details of `notification` for its audit row, with the dashboard and parameters of a dashboard one."
+  [notification]
+  (cond-> (notification-details notification)
+    (and (dashboard-notification? notification) (t2/instance? notification))
+    (merge (select-keys (:payload notification) [:dashboard_id :parameters]))))
+
 (events/derive! ::notification-event ::event)
 (events/derive! :event/notification-update ::notification-event)
 (events/derive! :event/notification-unsubscribe ::notification-event)
@@ -380,12 +402,12 @@
   [topic {:keys [objects user-id] :as event}]
   (when (premium-features/log-enabled?)
     (record-each! (fn [{:keys [object previous-object]}]
-                    (audit-log/audit-row topic
+                    (audit-log/audit-row (subscription-topic topic object)
                                          {:details  (merge (:details event)
                                                            (if (not-empty previous-object)
-                                                             (audit-log/update-details (notification-details object)
-                                                                                       (notification-details previous-object))
-                                                             (notification-details object)))
+                                                             (audit-log/update-details (notification-row-details object)
+                                                                                       (notification-row-details previous-object))
+                                                             (notification-row-details object)))
                                           :object   object
                                           :model    :model/Notification
                                           :model-id (:id object)
@@ -400,8 +422,8 @@
   [topic {:keys [object objects user-id]}]
   (when (premium-features/log-enabled?)
     (record-each! (fn [notification]
-                    (audit-log/audit-row topic
-                                         {:details  (notification-details notification)
+                    (audit-log/audit-row (subscription-topic topic notification)
+                                         {:details  (notification-row-details notification)
                                           :object   notification
                                           :model    :model/Notification
                                           :model-id (:id notification)

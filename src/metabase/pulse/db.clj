@@ -28,12 +28,8 @@
   "The queries of the Cards with `card-ids`, by Card id."
   [card-ids :- [:set ::lib.schema.id/card]]
   ;; Written out by hand rather than using `metabase.queries.core/card-query-info`: `queries` already uses
-  ;; `pulse`, so requiring it back would add a module cycle for one query. Keep in sync with
-  ;; `metabase.queries.card-schema/schema-upgrade-triggers`.
-  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query
-                                                [:model/Card :id :dataset_query :card_schema :type
-                                                 :result_metadata :dimensions :dimension_mappings]
-                                                :id [:in %])
+  ;; `pulse`, so requiring it back would add a module cycle for one query.
+  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query [:model/Card :id :dataset_query] :id [:in %])
                              card-ids))
 
 (mu/defn dashboard

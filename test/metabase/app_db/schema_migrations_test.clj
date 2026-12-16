@@ -26,6 +26,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations-test :as custom-migrations-test]
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.liquibase.rollback :as rollback]
    [metabase.app-db.liquibase.versions :as versions]
@@ -42,6 +43,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
    [metabase.util.json :as json]
@@ -6268,3 +6270,454 @@
       (testing "rollback lets older builds recalculate rewritten checksums and preserves unrelated ones"
         (is (nil? (checksum "w3nb6y")))
         (is (= unchanged (checksum "k4zf7x")))))))
+
+(defn- insert-w29onf-fixture!
+  "Insert, by table name, what the tests of w29onf convert: a Database with ORDERS and PEOPLE and a foreign key from
+  ORDERS to PEOPLE. Returns a map: `:dimensions` and `:mappings`, the fixture's dimension list as the old columns hold
+  it; `:created-at`, a Field id; and `:insert-metric!`, a function of `card-schema` and an optional map `more` that
+  inserts a Metric on ORDERS with that `card_schema`, the fixture's list, and the columns of `more`, which win. The
+  JSON that the migration reads is written by hand: the app DB of a migration test has no tables of the test data, so
+  Lib cannot build the query."
+  []
+  (let [user-id       (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                           :last_name   "User"
+                                                           :email       "user@example.com"
+                                                           :password    "superstrong"
+                                                           :entity_id   (u/generate-nano-id)
+                                                           :date_joined [:now]})
+        db-id         (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                   :engine     "postgres"
+                                                                   :created_at [:now]
+                                                                   :updated_at [:now]
+                                                                   :details    "{}"})
+        insert-table! (fn [table-name]
+                        (t2/insert-returning-pk! :metabase_table {:active     true
+                                                                  :db_id      db-id
+                                                                  :name       table-name
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]}))
+        insert-field! (fn [table-id field-name base-type & [more]]
+                        (t2/insert-returning-pk! :metabase_field (merge {:table_id      table-id
+                                                                         :name          field-name
+                                                                         :active        true
+                                                                         :base_type     base-type
+                                                                         :database_type "TEXT"
+                                                                         :created_at    [:now]
+                                                                         :updated_at    [:now]}
+                                                                        more)))
+        orders-id     (insert-table! "ORDERS")
+        people-id     (insert-table! "PEOPLE")
+        created-at    (insert-field! orders-id "CREATED_AT" "type/DateTime")
+        people-pk     (insert-field! people-id "ID" "type/Integer" {:semantic_type "type/PK"})
+        user-fk       (insert-field! orders-id "USER_ID" "type/Integer" {:semantic_type      "type/FK"
+                                                                         :fk_target_field_id people-pk})
+        email         (insert-field! people-id "EMAIL" "type/Text")
+        dimensions    [{:id             "00000000-0000-0000-0000-000000000001"
+                        :name           "CREATED_AT"
+                        :display-name   "Created At"
+                        :effective-type "type/DateTime"
+                        :status         "status/active"
+                        :group          {:id "g1", :type "main", :display-name "Orders"}}
+                       {:id             "00000000-0000-0000-0000-000000000002"
+                        :name           "EMAIL"
+                        :display-name   "Email"
+                        :description    "Where to write"
+                        :effective-type "type/Text"
+                        :status         "status/active"
+                        :group          {:id "g2", :type "connection", :display-name "User"}}]
+        mappings      [{:type "table", :dimension-id "00000000-0000-0000-0000-000000000001"
+                        :target ["field" {"lib/uuid" "u1"} created-at]}
+                       {:type "table", :dimension-id "00000000-0000-0000-0000-000000000002"
+                        :target ["field" {"lib/uuid" "u2", "source-field" user-fk} email]}]
+        query         {"lib/type" "mbql/query"
+                       "database" db-id
+                       "stages"   [{"lib/type"     "mbql.stage/mbql"
+                                    "source-table" orders-id
+                                    "aggregation"  [["count" {"lib/uuid" "u3"}]]
+                                    "breakout"     [["field" {"lib/uuid" "u4", "temporal-unit" "month"} created-at]]}]}]
+    {:dimensions     dimensions
+     :mappings       mappings
+     :created-at     created-at
+     :insert-metric! (fn [card-schema & [more]]
+                       (t2/insert-returning-pk! :report_card (merge {:name                   "Metric"
+                                                                     :type                   "metric"
+                                                                     :card_schema            card-schema
+                                                                     :entity_id              (u/generate-nano-id)
+                                                                     :display                "scalar"
+                                                                     :dataset_query          (json/encode query)
+                                                                     :dimensions             (json/encode dimensions)
+                                                                     :dimension_mappings     (json/encode mappings)
+                                                                     :visualization_settings "{}"
+                                                                     :creator_id             user-id
+                                                                     :database_id            db-id
+                                                                     :table_id               orders-id
+                                                                     :created_at             [:now]
+                                                                     :updated_at             [:now]}
+                                                                    more)))}))
+
+(defn- w29onf-stored
+  "The old columns of the `report_card` row with `card-id`, and its curated list, decoded."
+  [card-id]
+  (-> (t2/select-one [:report_card :dimensions :dimension_mappings :curated_dimensions] :id card-id)
+      (update :curated_dimensions json/decode+kw)))
+
+(deftest convert-metric-dimensions-to-curated-dimensions-test
+  (testing "w29onf converts a Metric's dimension list in the old columns to curated_dimensions, one batch after
+            another, and leaves the old columns"
+    (impl/test-migrations ["w29onf" "w29onf"] [migrate!]
+      (let [{:keys [dimensions mappings insert-metric!]} (insert-w29onf-fixture!)
+            current-id (insert-metric! 24)
+            old-id     (insert-metric! 23)
+            curated    [{:id "kept", :name "EMAIL", :column "EMAIL"}]
+            curated-id (insert-metric! 24 {:curated_dimensions (json/encode curated)})
+            stored     w29onf-stored]
+        ;; One row to a batch, so that each batch starts after the last row of the one before.
+        (with-redefs-fn {#'curated-dimensions/batch-size 1} migrate!)
+        (testing "a list at card_schema 24 converts entry for entry, and the old columns keep it"
+          (is (= {:dimensions         (json/encode dimensions)
+                  :dimension_mappings (json/encode mappings)
+                  :curated_dimensions [{:id           "00000000-0000-0000-0000-000000000001"
+                                        :name         "CREATED_AT"
+                                        :column       "CREATED_AT"
+                                        :display-name "Created At"}
+                                       {:id           "00000000-0000-0000-0000-000000000002"
+                                        :name         "EMAIL"
+                                        :column       "EMAIL"
+                                        :fk           "USER_ID"
+                                        :display-name "Email"
+                                        :description  "Where to write"}]}
+                 (stored current-id))))
+        (testing "a list below card_schema 24 gets the fixes of that upgrade"
+          (is (=? {:curated_dimensions [{:column                "CREATED_AT"
+                                         :default               true
+                                         :default-temporal-unit "month"}
+                                        {:column       "EMAIL"
+                                         :display-name "User - Email"}]}
+                  (stored old-id))))
+        (testing "a row that already holds a curated list keeps it, and its old columns"
+          (is (= {:dimensions         (json/encode dimensions)
+                  :dimension_mappings (json/encode mappings)
+                  :curated_dimensions curated}
+                 (stored curated-id))))
+        (testing "running it again changes nothing"
+          (let [before (mapv stored [current-id old-id curated-id])]
+            (curated-dimensions/migrate-up!)
+            (is (= before (mapv stored [current-id old-id curated-id])))))))))
+
+(deftest convert-metric-dimensions-rows-it-cannot-convert-test
+  (testing "w29onf leaves SQL NULL, not the JSON `null`, in a row it cannot convert, logs its Card id, and converts the
+            other rows of its batch"
+    (impl/test-migrations ["w29onf" "w29onf"] [migrate!]
+      (let [{:keys [dimensions insert-metric!]} (insert-w29onf-fixture!)
+            good-id (insert-metric! 24)
+            bad-id  (insert-metric! 24 {:dimensions "not JSON"})]
+        (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.curated-dimensions :warn]]
+          (migrate!)
+          (is (some #(re-find (re-pattern (str "\\bCard " bad-id "\\b")) (str (:message %))) (messages))))
+        (is (nil? (:curated_dimensions (t2/select-one [:report_card :curated_dimensions] :id bad-id))))
+        (is (= (mapv :id dimensions) (mapv :id (:curated_dimensions (w29onf-stored good-id)))))))))
+
+(deftest convert-metric-dimensions-field-id-above-integer-range-test
+  (testing "w29onf is not stopped by a mapping target whose Field id is above the INTEGER range, and converts the other
+            row of its batch"
+    (impl/test-migrations ["w29onf" "w29onf"] [_migrate!]
+      (let [{:keys [dimensions mappings insert-metric!]} (insert-w29onf-fixture!)
+            good-id (insert-metric! 24)
+            bad-id  (insert-metric! 24)
+            migrate-with-field-id! (fn [field-id]
+                                     (t2/update! :report_card :id [:in [good-id bad-id]] {:curated_dimensions nil})
+                                     (t2/update! :report_card :id bad-id
+                                                 {:dimension_mappings (json/encode
+                                                                       (assoc-in mappings [0 :target 2] field-id))})
+                                     (try
+                                       (curated-dimensions/migrate-up!)
+                                       :returned
+                                       (catch Exception e
+                                         (ex-message e))))]
+        (testing "control: the largest INTEGER"
+          (is (= :returned (migrate-with-field-id! Integer/MAX_VALUE)))
+          (is (= (mapv :id dimensions) (mapv :id (:curated_dimensions (w29onf-stored good-id))))))
+        (testing "one above the largest INTEGER"
+          (is (= :returned (migrate-with-field-id! (inc (long Integer/MAX_VALUE)))))
+          (is (= (mapv :id dimensions) (mapv :id (:curated_dimensions (w29onf-stored good-id))))))))))
+
+(deftest rename-report-card-dimension-columns-for-downgrade-test
+  (testing "pbtzi0..rq7d2k rename dimensions, dimension_mappings and card_schema with their values, and the rollback
+            renames them back"
+    (impl/test-migrations ["pbtzi0" "rq7d2k"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                          :last_name   "User"
+                                                          :email       "user@example.com"
+                                                          :password    "superstrong"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :date_joined [:now]})
+            db-id    (t2/insert-returning-pk! :metabase_database {:name       "db"
+                                                                  :engine     "postgres"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            card     (fn [more]
+                       (merge {:name                   "Metric"
+                               :type                   "metric"
+                               :entity_id              (u/generate-nano-id)
+                               :display                "scalar"
+                               :dataset_query          "{}"
+                               :visualization_settings "{}"
+                               :creator_id             user-id
+                               :database_id            db-id
+                               :created_at             [:now]
+                               :updated_at             [:now]}
+                              more))
+            stored   (fn [card-id columns]
+                       (t2/select-one (into [:report_card] columns) :id card-id))
+            old-id   (t2/insert-returning-pk! :report_card (card {:card_schema        22
+                                                                  :dimensions         "[{\"id\":\"d1\"}]"
+                                                                  :dimension_mappings "[{\"dimension-id\":\"d1\"}]"}))
+            boundary (with-open [conn (.getConnection (mdb/data-source))]
+                       (liquibase/with-liquibase [liquibase conn]
+                         (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "the renamed columns keep their values"
+          (is (= {:dimensions_for_downgrade         "[{\"id\":\"d1\"}]"
+                  :dimension_mappings_for_downgrade "[{\"dimension-id\":\"d1\"}]"
+                  :card_schema_for_downgrade        22}
+                 (stored old-id [:dimensions_for_downgrade :dimension_mappings_for_downgrade
+                                 :card_schema_for_downgrade]))))
+        (testing "the old names are gone"
+          (is (not-any? #{:dimensions :dimension_mappings :card_schema}
+                        (keys (t2/select-one :report_card :id old-id)))))
+        (let [new-id (t2/insert-returning-pk! :report_card (card {}))]
+          (testing "a Card created after the rename gets card_schema 24 and no list"
+            (is (= {:dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil
+                    :card_schema_for_downgrade        24}
+                   (stored new-id [:dimensions_for_downgrade :dimension_mappings_for_downgrade
+                                   :card_schema_for_downgrade]))))
+          (testing "card_schema_for_downgrade is still NOT NULL"
+            (is (thrown? Exception (t2/insert! :report_card (card {:card_schema_for_downgrade nil})))))
+          (testing "the rollback renames the columns back with their values"
+            (with-open [conn (.getConnection (mdb/data-source))]
+              (liquibase/with-liquibase [liquibase conn]
+                (rollback/rollback-to-deployment! conn liquibase boundary)))
+            (is (= {:dimensions         "[{\"id\":\"d1\"}]"
+                    :dimension_mappings "[{\"dimension-id\":\"d1\"}]"
+                    :card_schema        22}
+                   (stored old-id [:dimensions :dimension_mappings :card_schema])))
+            (is (= 24 (:card_schema (stored new-id [:card_schema])))))
+          (testing "the rollback restores the default of card_schema, 20, and its NOT NULL"
+            (is (= 20 (:card_schema (stored (t2/insert-returning-pk! :report_card (card {})) [:card_schema]))))
+            (is (thrown? Exception (t2/insert! :report_card (card {:card_schema nil}))))))))))
+
+(defn- subscriptions-view-fixtures!
+  "Insert a user and a dashboard, and return functions that insert subscriptions in the shapes v_subscriptions reads."
+  []
+  (let [user!   (fn [email]
+                  (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                       :last_name   "User"
+                                                       :email       email
+                                                       :entity_id   (u/generate-nano-id)
+                                                       :date_joined [:now]
+                                                       :password    "password"}))
+        user-id (user! "creator@example.com")
+        dash-id (t2/insert-returning-pk! :report_dashboard {:name       "A dashboard"
+                                                            :entity_id  (u/generate-nano-id)
+                                                            :creator_id user-id
+                                                            :parameters "[]"
+                                                            :created_at [:now]
+                                                            :updated_at [:now]})]
+    {:user-id user-id
+     :dash-id dash-id
+     :user!   user!
+     :pulse!  (fn [attrs]
+                (t2/insert-returning-pk! :pulse (merge {:name         "Subscription"
+                                                        :entity_id    (u/generate-nano-id)
+                                                        :creator_id   user-id
+                                                        :dashboard_id dash-id
+                                                        :parameters   "[]"
+                                                        :created_at   [:now]
+                                                        :updated_at   [:now]}
+                                                       attrs)))
+     :channel! (fn [pulse-id attrs]
+                 (t2/insert! :pulse_channel (merge {:pulse_id      pulse-id
+                                                    :entity_id     (u/generate-nano-id)
+                                                    :channel_type  "email"
+                                                    :details       (json/encode {:emails ["user@example.com"]})
+                                                    :schedule_type "daily"
+                                                    :schedule_hour 8
+                                                    :created_at    [:now]
+                                                    :updated_at    [:now]}
+                                                   attrs)))
+     :dashboard-notification!
+     (fn [{:keys [cron active legacy-pulse-id parameters created-at]
+           :or   {cron "0 0 8 * * ? *", active true, parameters "[]"}}]
+       (let [nd-id (t2/insert-returning-pk! :notification_dashboard {:dashboard_id     dash-id
+                                                                     :parameters       parameters
+                                                                     :legacy_pulse_id legacy-pulse-id})
+             n-id  (t2/insert-returning-pk! :notification {:payload_type "notification/dashboard"
+                                                           :payload_id   nd-id
+                                                           :creator_id   user-id
+                                                           :active       active
+                                                           :created_at   (or created-at [:now])
+                                                           :updated_at   (or created-at [:now])})]
+         (t2/insert! :notification_subscription {:notification_id n-id
+                                                 :type            "notification-subscription/cron"
+                                                 :cron_schedule   cron
+                                                 :created_at      [:now]})
+         n-id))
+     :handler! (fn [notification-id channel-type]
+                 (t2/insert-returning-pk! :notification_handler {:notification_id notification-id
+                                                                 :channel_type    channel-type}))}))
+
+(defn- subscription-rows
+  "The rows of v_subscriptions with the entity_qualified_id `qualified-id`."
+  [qualified-id]
+  (t2/select :v_subscriptions :entity_qualified_id qualified-id))
+
+(defn- view-bool
+  "A boolean column of a view as a boolean, since MySQL returns a computed one as a number."
+  [x]
+  (if (number? x) (pos? x) x))
+
+(deftest usage-analytics-subscriptions-read-notifications-test
+  (impl/test-migrations ["bmvtfl"] [migrate!]
+    (let [{:keys [user-id dash-id user! pulse! channel! dashboard-notification! handler!]}
+          (subscriptions-view-fixtures!)
+          ;; a pulse that was migrated, and its notification
+          twin-pulse    (pulse! {})
+          _             (channel! twin-pulse {})
+          twin-notif    (dashboard-notification! {:legacy-pulse-id twin-pulse})
+          _             (handler! twin-notif "channel/email")
+          ;; a pulse split in two by schedule, and its two notifications
+          split-pulse   (pulse! {})
+          _             (channel! split-pulse {})
+          _             (channel! split-pulse {:channel_type "slack" :schedule_type "weekly" :schedule_day "mon"})
+          split-notif-1 (dashboard-notification! {:legacy-pulse-id split-pulse})
+          _             (handler! split-notif-1 "channel/email")
+          split-notif-2 (dashboard-notification! {:legacy-pulse-id split-pulse, :cron "0 0 9 ? * 2 *"})
+          _             (handler! split-notif-2 "channel/slack")
+          ;; a pulse without a notification
+          lone-pulse    (pulse! {})
+          _             (channel! lone-pulse {})
+          ;; an alert pulse
+          alert-pulse   (pulse! {:alert_condition "rows" :dashboard_id nil})
+          _             (channel! alert-pulse {})
+          ;; a notification created as such, with an email and a Slack handler and two user recipients
+          other-user    (user! "other@example.com")
+          created-at    (java.sql.Timestamp/valueOf "2020-01-02 03:04:05")
+          native-notif  (dashboard-notification! {:active false, :created-at created-at
+                                                  :parameters (json/encode [{:id "p1" :value "x"}])})
+          email-handler (handler! native-notif "channel/email")
+          _             (handler! native-notif "channel/slack")
+          _             (t2/insert! :notification_recipient
+                                    [{:notification_handler_id email-handler
+                                      :type                    "notification-recipient/user"
+                                      :user_id                 user-id}
+                                     {:notification_handler_id email-handler
+                                      :type                    "notification-recipient/user"
+                                      :user_id                 other-user}
+                                     {:notification_handler_id email-handler
+                                      :type                    "notification-recipient/raw-value"
+                                      :details                 (json/encode {:value "raw@example.com"})}])
+          ;; a card notification
+          card-notif    (t2/insert-returning-pk! :notification
+                                                 {:payload_type "notification/card"
+                                                  :payload_id   (t2/insert-returning-pk! :notification_card
+                                                                                         {:send_condition "has_result"})
+                                                  :creator_id   user-id
+                                                  :active       true
+                                                  :created_at   [:now]
+                                                  :updated_at   [:now]})
+          _             (t2/insert! :notification_subscription {:notification_id card-notif
+                                                                :type            "notification-subscription/cron"
+                                                                :cron_schedule   "0 0 8 * * ? *"
+                                                                :created_at      [:now]})
+          _             (handler! card-notif "channel/email")
+          pulse-rows    #(subscription-rows (str "pulse_" %))
+          notif-rows    #(subscription-rows (str "notification_" %))]
+      (testing "before, the view lists pulses only, the migrated ones included"
+        (is (= 1 (count (pulse-rows twin-pulse))))
+        (is (= 2 (count (pulse-rows split-pulse))))
+        (is (empty? (notif-rows twin-notif)))
+        (is (empty? (notif-rows native-notif))))
+      (migrate!)
+      (testing "a pulse that has a notification is listed through the notification only"
+        (is (empty? (pulse-rows twin-pulse)))
+        (is (=? [{:entity_id twin-notif :recipient_type "email" :schedule_type "daily" :schedule_hour 8}]
+                (notif-rows twin-notif))))
+      (testing "a pulse split into several notifications is listed once per notification"
+        (is (empty? (pulse-rows split-pulse)))
+        (is (=? [{:schedule_type "daily" :schedule_hour 8 :recipient_type "email"}] (notif-rows split-notif-1)))
+        (is (=? [{:schedule_type "weekly" :schedule_day "mon" :schedule_hour 9 :recipient_type "slack"}]
+                (notif-rows split-notif-2))))
+      (testing "a pulse without a notification stays, and alert pulses and card notifications are not listed"
+        (is (= 1 (count (pulse-rows lone-pulse))))
+        (is (empty? (pulse-rows alert-pulse)))
+        (is (empty? (notif-rows card-notif))))
+      (testing "a notification created as such is listed with one row per handler"
+        (let [rows (notif-rows native-notif)]
+          (is (= #{"email" "slack"} (set (map :recipient_type rows))))
+          (is (= 2 (count rows)))))
+      (testing "the columns of a notification row"
+        (let [rows      (notif-rows native-notif)
+              email-row (m/find-first #(= "email" (:recipient_type %)) rows)
+              slack-row (m/find-first #(= "slack" (:recipient_type %)) rows)
+              stored    (t2/select-one :notification :id native-notif)]
+          (is (=? {:entity_id                native-notif
+                   :entity_qualified_id      (str "notification_" native-notif)
+                   :creator_id               user-id
+                   :dashboard_qualified_id   (str "dashboard_" dash-id)
+                   :recipient_external       nil
+                   :parameters               (json/encode [{:id "p1" :value "x"}])}
+                  email-row))
+          (is (true? (view-bool (:archived email-row))))
+          (is (= (:created_at stored) (:created_at email-row)))
+          (is (= (:updated_at stored) (:updated_at email-row)))
+          (is (= #{"creator@example.com" "other@example.com"}
+                 (set (str/split (:recipients email-row) #","))))
+          (is (nil? (:recipients slack-row)))))
+      (testing "the columns of both kinds of row are those of the view before"
+        (is (= #{:entity_id :entity_qualified_id :created_at :updated_at :creator_id :archived
+                 :dashboard_qualified_id :schedule_type :schedule_day :schedule_hour :recipient_type
+                 :recipients :recipient_external :parameters}
+               (set (keys (first (notif-rows twin-notif))))
+               (set (keys (first (pulse-rows lone-pulse)))))))
+      (testing "an active notification is not archived"
+        (is (false? (view-bool (:archived (first (notif-rows twin-notif)))))))
+      (testing "rolling back lists the pulses again and drops the notifications"
+        (migrate! :down 64)
+        (is (= 1 (count (pulse-rows twin-pulse))))
+        (is (= 2 (count (pulse-rows split-pulse))))
+        (is (empty? (notif-rows twin-notif)))
+        (is (empty? (notif-rows native-notif)))))))
+
+(deftest usage-analytics-subscriptions-schedule-parity-test
+  (impl/test-migrations ["bmvtfl"] [migrate!]
+    (let [{:keys [pulse! channel! dashboard-notification! handler!]} (subscriptions-view-fixtures!)
+          schedules [{:schedule_type "hourly" :schedule_hour nil}
+                     {:schedule_type "daily" :schedule_hour 0}
+                     {:schedule_type "daily" :schedule_hour 8}
+                     {:schedule_type "daily" :schedule_hour 23}
+                     {:schedule_type "weekly" :schedule_day "sun" :schedule_hour 9}
+                     {:schedule_type "weekly" :schedule_day "wed" :schedule_hour 9}
+                     {:schedule_type "weekly" :schedule_day "sat" :schedule_hour 9}
+                     {:schedule_type "monthly" :schedule_frame "first" :schedule_hour 10}
+                     {:schedule_type "monthly" :schedule_frame "mid" :schedule_hour 11}
+                     {:schedule_type "monthly" :schedule_frame "last" :schedule_hour 12}
+                     {:schedule_type "monthly" :schedule_frame "first" :schedule_day "mon" :schedule_hour 13}
+                     {:schedule_type "monthly" :schedule_frame "last" :schedule_day "fri" :schedule_hour 14}]
+          cases     (mapv (fn [schedule]
+                            (let [pulse-id (pulse! {})
+                                  _        (channel! pulse-id schedule)
+                                  cron     (u.cron/schedule-map->cron-string (assoc schedule :schedule_minute 0))
+                                  n-id     (dashboard-notification! {:cron cron})
+                                  _        (handler! n-id "channel/email")]
+                              {:schedule schedule :cron cron :pulse-id pulse-id :notification-id n-id}))
+                          schedules)
+          schedule-columns (fn [qualified-id]
+                             (-> (first (subscription-rows qualified-id))
+                                 (select-keys [:schedule_type :schedule_day :schedule_hour])))]
+      (migrate!)
+      (doseq [{:keys [schedule cron pulse-id notification-id]} cases]
+        (testing (str "the schedule of " (pr-str schedule) " as cron " cron)
+          (is (= (schedule-columns (str "pulse_" pulse-id))
+                 (schedule-columns (str "notification_" notification-id)))))))))
