@@ -24,10 +24,6 @@
         e
         (throw e)))))
 
-(def ^:private data-models
-  "The models whose missing rows an import creates."
-  #{:model/Database :model/Table :model/Field})
-
 (defn- missing-entity?
   "Whether the dependency with the key `[model ref]`, which no entity has, is an error: when `ref` is an entity id, and
   not of an entity that every instance has."
@@ -35,6 +31,24 @@
   (and (mbql/entity-id? ref)
        (= [:entity_id] (protocol.util/ref-columns model))
        (not (contains? (serialization.spec/built-in-refs model) ref))))
+
+(defn- containing-keys
+  "The `[model ref]` keys of the Field, Table and Database that hold the Field or Table with the key `[model ref]`, from
+  the innermost."
+  [k]
+  (rest (take-while some? (iterate (fn [[model row-ref]]
+                                     (case model
+                                       :model/Field [(if (= 4 (count row-ref)) :model/Table :model/Field) (pop row-ref)]
+                                       :model/Table [:model/Database (first row-ref)]
+                                       nil))
+                                   k))))
+
+(defn- missing-data?
+  "Whether the dependency with the key `k`, a key of `missing`, is a warning: when it is a Database, Table or Field, and
+  nothing that holds it is missing too."
+  [missing [model :as k]]
+  (and (contains? serialization.dependencies/data-models model)
+       (not-any? #(contains? missing %) (containing-keys k))))
 
 (defn- missing-references
   "The map from each `[model ref]` that the entities with the keys `ks`, which `read-batch` reads, refer to and that is
@@ -64,11 +78,11 @@
   [ks read-batch]
   (let [invalid (into [] (keep (fn [k] (some->> (lint-entity k read-batch) (vector k)))) ks)
         exists? (into #{} (map first) invalid)
-        missing (remove (comp exists? key) (missing-references (remove exists? ks) read-batch))
+        missing (into {} (remove (comp exists? key)) (missing-references (remove exists? ks) read-batch))
         lint    (fn [reported?]
                   (for [[[model ref :as reference] referrers] missing
                         :when                                 (reported? reference)
                         k                                     referrers]
                     [k (serialization.error/missing-entity-error model ref)]))]
     {:errors   (into invalid (lint missing-entity?))
-     :warnings (vec (lint (comp data-models first)))}))
+     :warnings (vec (lint (partial missing-data? missing)))}))

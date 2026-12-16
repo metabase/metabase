@@ -670,14 +670,14 @@
   (post-archive "lint" status ba))
 
 (deftest lint-export-test
-  (testing "an export lints clean without importing anything or leaving files behind"
+  (testing "an export has no lint errors, only warning about database it leaves out, and nothing is imported or left behind"
     (with-serialization-test-data! [coll dash _card]
       (let [ba          (do-export (:id coll))
             known-files (set (.list (io/file api.serialization/parent-dir)))]
         (t2/update! :model/Dashboard :id (:id dash) {:name "urquan"})
         (let [report (lint! 200 ba)]
-          (is (= {:status "passed" :summary {:errors 0 :warnings 0} :rules {} :results []}
-                 (update report :summary dissoc :files)))
+          (is (=? {:status "passed" :summary {:errors 0 :warnings 1} :results [{:rule_id "missing-database"}]}
+                  report))
           (is (pos-int? (get-in report [:summary :files]))))
         (is (= "urquan" (t2/select-one-fn :name :model/Dashboard :id (:id dash))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
