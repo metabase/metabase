@@ -195,7 +195,8 @@
                                          {:channel_type :channel/http :channel_id hook-id}
                                          {:channel_type :channel/http :channel_id old-hook-id}]}]
       (let [card-id (-> notification :payload :card_id)
-            out     (setup-out "Puffin sightings")]
+            out     (mt/with-temporary-setting-values [report-timezone "UTC"]
+                      (setup-out "Puffin sightings"))]
         (testing "it gives the alert's question, state, send condition and schedule"
           (is (str/includes? out (str "- alert id " (:id notification) " on question "
                                       (quoting/quoted "Puffin sightings") " (id " card-id "), turned off, "
