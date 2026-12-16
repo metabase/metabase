@@ -5297,6 +5297,48 @@
         },
         "required" : [ "id", "type", "data", "dependents_count" ]
       },
+      "metabase-enterprise.dependencies.api.action-test-entity" : {
+        "description" : "An action test node.",
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "object",
+            "properties" : {
+              "action" : { },
+              "action_id" : { },
+              "created_at" : { },
+              "creator" : { },
+              "creator_id" : { },
+              "description" : { },
+              "last_run" : { },
+              "name" : { }
+            }
+          },
+          "dependents_count" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.usages"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "dependents_errors" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.dependent-error"
+            },
+            "uniqueItems" : true
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "type" : {
+            "const" : "action-test"
+          }
+        },
+        "required" : [ "id", "type", "data", "dependents_count" ]
+      },
       "metabase-enterprise.dependencies.api.base-entity" : {
         "type" : "object",
         "properties" : {
@@ -5396,6 +5438,48 @@
         },
         "required" : [ "id", "type", "data", "dependents_count" ]
       },
+      "metabase-enterprise.dependencies.api.card-test-entity" : {
+        "description" : "A card test node.",
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "object",
+            "properties" : {
+              "card" : { },
+              "card_id" : { },
+              "created_at" : { },
+              "creator" : { },
+              "creator_id" : { },
+              "description" : { },
+              "last_run" : { },
+              "name" : { }
+            }
+          },
+          "dependents_count" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.usages"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "dependents_errors" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.dependent-error"
+            },
+            "uniqueItems" : true
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "type" : {
+            "const" : "card-test"
+          }
+        },
+        "required" : [ "id", "type", "data", "dependents_count" ]
+      },
       "metabase-enterprise.dependencies.api.dashboard-entity" : {
         "type" : "object",
         "properties" : {
@@ -5476,12 +5560,8 @@
         "required" : [ "id", "type", "data", "dependents_count" ]
       },
       "metabase-enterprise.dependencies.api.dependent-error" : {
-        "description" : "One entry of `::base-entity`'s `:dependents_errors`: either the slim `{:type :detail}` shape\n  [[normalize-finding-error]] produces for an entity's own errors (`node-errors`), or the raw AnalysisFindingError row\n  `node-downstream-errors` keeps so callers can tell which downstream entity each error belongs to.",
-        "anyOf" : [ {
-          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.normalized-finding-error"
-        }, {
-          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.models.analysis-finding-error.analysis-finding-error"
-        } ]
+        "description" : "One entry of `::base-entity`'s `:dependents_errors`: the raw AnalysisFindingError row `node-downstream-errors` keeps,\n  so that callers can tell which downstream entity each error belongs to.",
+        "$ref" : "#/components/schemas/metabase-enterprise.dependencies.models.analysis-finding-error.analysis-finding-error"
       },
       "metabase-enterprise.dependencies.api.document-entity" : {
         "type" : "object",
@@ -5545,6 +5625,18 @@
           "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.action-entity"
         }, {
           "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.data-app-entity"
+        }, {
+          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.transform-test-entity"
+        }, {
+          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.card-test-entity"
+        }, {
+          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.segment-test-entity"
+        }, {
+          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.measure-test-entity"
+        }, {
+          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.action-test-entity"
+        }, {
+          "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.test-fixture-entity"
         } ]
       },
       "metabase-enterprise.dependencies.api.graph-response" : {
@@ -5619,23 +5711,47 @@
         },
         "required" : [ "id", "type", "data", "dependents_count" ]
       },
-      "metabase-enterprise.dependencies.api.normalized-finding-error" : {
-        "description" : "The slim `{:type :detail}` shape [[normalize-finding-error]] produces from an AnalysisFindingError.",
+      "metabase-enterprise.dependencies.api.measure-test-entity" : {
+        "description" : "A measure test node.",
         "type" : "object",
         "properties" : {
-          "detail" : {
+          "data" : {
+            "type" : "object",
+            "properties" : {
+              "created_at" : { },
+              "creator" : { },
+              "creator_id" : { },
+              "description" : { },
+              "last_run" : { },
+              "measure" : { },
+              "measure_id" : { },
+              "name" : { }
+            }
+          },
+          "dependents_count" : {
             "anyOf" : [ {
-              "type" : "string"
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.usages"
             }, {
               "type" : "null"
             } ]
           },
+          "dependents_errors" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.dependent-error"
+            },
+            "uniqueItems" : true
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
           "type" : {
-            "$ref" : "#/components/schemas/metabase.lib.schema.validate.validate-error-type"
+            "const" : "measure-test"
           }
         },
-        "required" : [ "type" ],
-        "additionalProperties" : false
+        "required" : [ "id", "type", "data", "dependents_count" ]
       },
       "metabase-enterprise.dependencies.api.sandbox-entity" : {
         "type" : "object",
@@ -5717,6 +5833,48 @@
           },
           "type" : {
             "const" : "segment"
+          }
+        },
+        "required" : [ "id", "type", "data", "dependents_count" ]
+      },
+      "metabase-enterprise.dependencies.api.segment-test-entity" : {
+        "description" : "A segment test node.",
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "object",
+            "properties" : {
+              "created_at" : { },
+              "creator" : { },
+              "creator_id" : { },
+              "description" : { },
+              "last_run" : { },
+              "name" : { },
+              "segment" : { },
+              "segment_id" : { }
+            }
+          },
+          "dependents_count" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.usages"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "dependents_errors" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.dependent-error"
+            },
+            "uniqueItems" : true
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "type" : {
+            "const" : "segment-test"
           }
         },
         "required" : [ "id", "type", "data", "dependents_count" ]
@@ -5803,6 +5961,44 @@
         },
         "required" : [ "id", "type", "data", "dependents_count" ]
       },
+      "metabase-enterprise.dependencies.api.test-fixture-entity" : {
+        "description" : "A test fixture node.",
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "object",
+            "properties" : {
+              "created_at" : { },
+              "creator" : { },
+              "creator_id" : { },
+              "name" : { }
+            }
+          },
+          "dependents_count" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.usages"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "dependents_errors" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.dependent-error"
+            },
+            "uniqueItems" : true
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "type" : {
+            "const" : "test-fixture"
+          }
+        },
+        "required" : [ "id", "type", "data", "dependents_count" ]
+      },
       "metabase-enterprise.dependencies.api.transform-entity" : {
         "type" : "object",
         "properties" : {
@@ -5843,6 +6039,48 @@
         },
         "required" : [ "id", "type", "data", "dependents_count" ]
       },
+      "metabase-enterprise.dependencies.api.transform-test-entity" : {
+        "description" : "A transform test node.",
+        "type" : "object",
+        "properties" : {
+          "data" : {
+            "type" : "object",
+            "properties" : {
+              "created_at" : { },
+              "creator" : { },
+              "creator_id" : { },
+              "description" : { },
+              "last_run" : { },
+              "name" : { },
+              "transform" : { },
+              "transform_id" : { }
+            }
+          },
+          "dependents_count" : {
+            "anyOf" : [ {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.usages"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "dependents_errors" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.dependencies.api.dependent-error"
+            },
+            "uniqueItems" : true
+          },
+          "id" : {
+            "description" : "value must be an integer greater than zero.",
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "type" : {
+            "const" : "transform-test"
+          }
+        },
+        "required" : [ "id", "type", "data", "dependents_count" ]
+      },
       "metabase-enterprise.dependencies.api.usages" : {
         "type" : "object",
         "additionalProperties" : {
@@ -5851,7 +6089,7 @@
       },
       "metabase-enterprise.dependencies.dependency-types.dependency-types" : {
         "type" : "string",
-        "enum" : [ "transform", "table", "snippet", "dashboard", "sandbox", "measure", "card", "document", "segment", "action", "data-app" ]
+        "enum" : [ "test-fixture", "segment-test", "transform", "table", "transform-test", "action-test", "snippet", "dashboard", "card-test", "sandbox", "measure", "card", "document", "segment", "action", "measure-test", "data-app" ]
       },
       "metabase-enterprise.dependencies.dependency-types.entity-id" : {
         "type" : "integer",
@@ -26346,11 +26584,11 @@
       "metabase.lib.schema.validate.source-entity-type" : {
         "description" : "The type of the source entity causing an error.",
         "type" : "string",
-        "enum" : [ "table", "card", "transform" ]
+        "enum" : [ "table", "card", "transform", "segment", "measure", "action" ]
       },
       "metabase.lib.schema.validate.validate-error-type" : {
         "type" : "string",
-        "enum" : [ "missing-column", "missing-table-alias", "missing-table", "missing-card", "duplicate-column", "syntax-error", "validation-exception-error" ]
+        "enum" : [ "missing-column", "missing-table-alias", "missing-table", "missing-card", "duplicate-column", "syntax-error", "validation-exception-error", "test-refusal" ]
       },
       "metabase.lib.schema.value" : {
         "anyOf" : [ {
@@ -61244,7 +61482,7 @@
       "get" : {
         "operationId" : "get-api-ee-dependencies-graph",
         "summary" : "GET /api/ee/dependencies/graph",
-        "description" : "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.\n  The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which\n  depends on the node type), and a map of :dependent_counts per entity type. Each edge is a :model/Dependency.",
+        "description" : "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.\n  The graph is represented by a list of :nodes and a list of :edges. Each node has an :id, :type, :data (which\n  depends on the node type), and a map :dependents_count of the number of its direct dependents per entity type, with\n  cards, and card tests, split by card type. Each edge is a :model/Dependency.",
         "parameters" : [ {
           "in" : "query",
           "name" : "id",
@@ -61287,7 +61525,7 @@
       "get" : {
         "operationId" : "get-api-ee-dependencies-graph-breaking",
         "summary" : "GET /api/ee/dependencies/graph/breaking",
-        "description" : "Returns a list of entities that are breaking other entities (sources of errors).\n   These are tables or cards that other entities depend on, where those dependents\n   have validation errors traced back to this source entity.\n\n   Accepts optional parameters for filtering:\n   - `types`: List of source entity types - only `:card` or `:table` (default: both)\n   - `card-types`: List of card types to include when filtering cards (e.g., `[:question :model :metric]`)\n   - `query`: Search string to filter by name or location\n   - `include-personal-collections`: Controls whether items in personal collections are included (default: false)\n   - `sort-column`: Sort column - `:name`, `:location`, `:dependents-errors`, or `:dependents-with-errors` (default: `:name`)\n   - `sort-direction`: Sort direction - `:asc` or `:desc` (default: `:asc`)\n   - `offset`: Default 0\n   - `limit`: Default 50\n\n   Returns a map with:\n   - `data`: List of breaking source entities\n   - `total`: Total count of matched items\n   - `offset`: Applied offset\n   - `limit`: Applied limit",
+        "description" : "Returns a list of entities that are breaking other entities (sources of errors).\n   These are entities that others depend on, where those dependents have validation errors traced back to this\n   source entity.\n\n   Accepts optional parameters for filtering:\n   - `types`: List of source entity types (default: every type an error can name as its source)\n   - `card-types`: List of card types to include when filtering cards (e.g., `[:question :model :metric]`)\n   - `query`: Search string to filter by name or location\n   - `include-personal-collections`: Controls whether items in personal collections are included (default: false)\n   - `sort-column`: Sort column - `:name`, `:location`, `:dependents-errors`, or `:dependents-with-errors` (default: `:name`)\n   - `sort-direction`: Sort direction - `:asc` or `:desc` (default: `:asc`)\n   - `offset`: Default 0\n   - `limit`: Default 50\n\n   Returns a map with:\n   - `data`: List of breaking source entities\n   - `total`: Total count of matched items\n   - `offset`: Applied offset\n   - `limit`: Applied limit",
         "parameters" : [ {
           "in" : "query",
           "name" : "types",
@@ -61407,7 +61645,7 @@
       "get" : {
         "operationId" : "get-api-ee-dependencies-graph-broken",
         "summary" : "GET /api/ee/dependencies/graph/broken",
-        "description" : "Returns the broken dependents for a specific source entity.\n   These are entities that have validation errors traced back to the specified source.\n\n   Required parameters:\n   - `id`: The ID of the source entity\n   - `type`: The type of the source entity (card, table)\n\n   Optional parameters:\n   - `dependent-types`: Dependency types to filter by. Can be single value or array.\n   - `dependent-card-types`: Card types to filter by when dependent-types includes :card.\n   - `include-personal-collections`: Include items in personal collections (default: false)\n   - `sort-column`: Column to sort by - name, location, or view-count (default: name)\n   - `sort-direction`: Sort direction - asc or desc (default: asc)",
+        "description" : "Returns the broken dependents for a specific source entity.\n   These are entities that have validation errors traced back to the specified source.\n\n   Required parameters:\n   - `id`: The ID of the source entity\n   - `type`: The type of the source entity (card, table)\n\n   Optional parameters:\n   - `dependent-types`: Dependency types to filter by. Can be single value or array.\n   - `dependent-card-types`: Card types to filter by when dependent-types includes :card.\n   - `dependent-card-test-types`: The types of the cards of the card tests to filter by when dependent-types includes\n     :card-test.\n   - `include-personal-collections`: Include items in personal collections (default: false)\n   - `sort-column`: Column to sort by - name, location, or view-count (default: name)\n   - `sort-direction`: Sort direction - asc or desc (default: asc)",
         "parameters" : [ {
           "in" : "query",
           "name" : "id",
@@ -61441,6 +61679,22 @@
         }, {
           "in" : "query",
           "name" : "dependent-card-types",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string",
+              "enum" : [ "question", "metric", "model" ]
+            }, {
+              "type" : "array",
+              "items" : {
+                "type" : "string",
+                "enum" : [ "question", "metric", "model" ]
+              }
+            } ]
+          }
+        }, {
+          "in" : "query",
+          "name" : "dependent-card-test-types",
           "required" : false,
           "schema" : {
             "anyOf" : [ {
@@ -61506,7 +61760,7 @@
       "get" : {
         "operationId" : "get-api-ee-dependencies-graph-dependents",
         "summary" : "GET /api/ee/dependencies/graph/dependents",
-        "description" : "Returns a list of dependents for the specified entity.\n\n   Required parameters:\n   - `id`: The ID of the entity\n   - `type`: The type of the entity (card, table, dashboard, etc.)\n\n   Optional parameters:\n   - `dependent-types`: Dependency types to filter by. Can be single value or array.\n     If not provided, returns all types. Example: ?dependent-types=card&dependent-types=dashboard\n   - `dependent-card-types`: Card types to filter by when dependent-types includes :card.\n     Ignored if dependent-types doesn't include :card. Example: ?dependent-card-types=question&dependent-card-types=model\n   - `broken`: Return only broken entities (default: false)\n   - `query`: Search string to filter results by name or location (case-insensitive)\n   - `include-personal-collections`: Include items in personal collections (default: false)\n   - `sort-column`: Column to sort by - name, location, or view-count (default: name)\n   - `sort-direction`: Sort direction - asc or desc (default: asc)",
+        "description" : "Returns a list of dependents for the specified entity.\n\n   Required parameters:\n   - `id`: The ID of the entity\n   - `type`: The type of the entity (card, table, dashboard, etc.)\n\n   Optional parameters:\n   - `dependent-types`: Dependency types to filter by. Can be single value or array.\n     If not provided, returns every type.\n     Example: ?dependent-types=card&dependent-types=dashboard\n   - `dependent-card-types`: Card types to filter by when dependent-types includes :card.\n     Ignored if dependent-types doesn't include :card. Example: ?dependent-card-types=question&dependent-card-types=model\n   - `dependent-card-test-types`: The types of the cards of the card tests to filter by when dependent-types includes\n     :card-test.\n   - `broken`: Return only broken entities (default: false)\n   - `query`: Search string to filter results by name or location (case-insensitive)\n   - `include-personal-collections`: Include items in personal collections (default: false)\n   - `sort-column`: Column to sort by - name, location, or view-count (default: name)\n   - `sort-direction`: Sort direction - asc or desc (default: asc)",
         "parameters" : [ {
           "in" : "query",
           "name" : "query",
@@ -61568,6 +61822,22 @@
           }
         }, {
           "in" : "query",
+          "name" : "dependent-card-test-types",
+          "required" : false,
+          "schema" : {
+            "anyOf" : [ {
+              "type" : "string",
+              "enum" : [ "question", "metric", "model" ]
+            }, {
+              "type" : "array",
+              "items" : {
+                "type" : "string",
+                "enum" : [ "question", "metric", "model" ]
+              }
+            } ]
+          }
+        }, {
+          "in" : "query",
           "name" : "dependent-card-types",
           "required" : false,
           "schema" : {
@@ -61619,7 +61889,7 @@
       "get" : {
         "operationId" : "get-api-ee-dependencies-graph-unreferenced",
         "summary" : "GET /api/ee/dependencies/graph/unreferenced",
-        "description" : "Returns a list of all unreferenced items in the instance.\n   An unreferenced item is one that is not a dependency of any other item.\n\n   Accepts optional parameters for filtering:\n   - `types`: List of entity types to include (e.g., [:card :transform :snippet :dashboard])\n   - `card-types`: List of card types to include when filtering cards (e.g., [:question :model :metric])\n   - `query`: Search string to filter by name or location\n   - `include-personal-collections`: Controls whether items in personal collections are included (default: false)\n   - `sort-column`: Sort column - `:name`, `:location`, `:dependents-errors`, or `:dependents-with-errors` (default: `:name`)\n   - `sort-direction`: Sort direction - `:asc` or `:desc` (default: `:asc`)\n   - `offset`: Default 0\n   - `limit`: Default 50\n\n   Returns a map with:\n   - `data`: List of unreferenced items, each with `:id`, `:type`, and `:data` fields\n   - `total`: Total count of matched items\n   - `offset`: Applied offset\n   - `limit`: Applied limit",
+        "description" : "Returns a list of all unreferenced items in the instance.\n   An unreferenced item is one that no other item uses. An edge from a saved test is not a use, except an edge to a\n   test fixture.\n\n   Accepts optional parameters for filtering:\n   - `types`: List of entity types to include (e.g., [:card :transform :snippet :dashboard]). If not provided, every\n     type but saved tests.\n   - `card-types`: List of card types to include when filtering cards (e.g., [:question :model :metric])\n   - `query`: Search string to filter by name or location\n   - `include-personal-collections`: Controls whether items in personal collections are included (default: false)\n   - `sort-column`: Sort column - `:name`, `:location`, `:dependents-errors`, or `:dependents-with-errors` (default: `:name`)\n   - `sort-direction`: Sort direction - `:asc` or `:desc` (default: `:asc`)\n   - `offset`: Default 0\n   - `limit`: Default 50\n\n   Returns a map with:\n   - `data`: List of unreferenced items, each with `:id`, `:type`, and `:data` fields\n   - `total`: Total count of matched items\n   - `offset`: Applied offset\n   - `limit`: Applied limit",
         "parameters" : [ {
           "in" : "query",
           "name" : "types",
@@ -62107,7 +62377,7 @@
       "post" : {
         "operationId" : "post-api-ee-lint",
         "summary" : "POST /api/ee/lint",
-        "description" : "Lint report of the instance's cards, transforms, segments and measures, for superusers, leaving out archived and\n  Metabase-managed content. Each entry of `results` is one error the query analysis found, with its rule and, when\n  traced, the entity that caused it, or, with the transforms testing feature, a warning for a testable entity with no\n  saved test. Pending analysis runs first. With `synced_only`, the report covers only the content remote sync syncs;\n  it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't run: a job is disabled or\n  Metabase is in read-only mode.",
+        "description" : "Lint report of the instance's cards, transforms, segments, measures and saved tests, for superusers, leaving out\n  archived and Metabase-managed content. Each entry of `results` is one error the query analysis found, with its\n  rule and, when traced, the entity that caused it, or, with the transforms testing feature, a warning for a\n  testable entity with no saved test. Pending analysis runs first. With `synced_only`, the report covers only the\n  content remote sync syncs; it fails with a 400 when remote sync is off. Fails with a 503 when the analysis can't\n  run: a job is disabled or Metabase is in read-only mode.",
         "parameters" : [ ],
         "responses" : {
           "4XX" : {
