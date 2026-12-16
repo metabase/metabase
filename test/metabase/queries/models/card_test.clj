@@ -1766,6 +1766,20 @@
           (is (= (mt/id :venues) (:table_id updated-card)))
           (is (= :query (:query_type updated-card))))))))
 
+(deftest ^:parallel populate-query-fields-analysis-table-test
+  (let [mp        meta/metadata-provider
+        analysis  {:kind :cohorts, :base-query (lib/query mp (meta/table-metadata :orders))}
+        generated (lib/sequence-query mp 3)]
+    (testing "an analysis whose query starts at a row generator is on the table of its base query"
+      (is (= (meta/id :orders)
+             (:table_id (card/populate-query-fields {:dataset_query generated, :product_analysis analysis})))))
+    (testing "a query that starts at a table gives the card that table"
+      (is (= (meta/id :venues)
+             (:table_id (card/populate-query-fields {:dataset_query    (lib/query mp (meta/table-metadata :venues))
+                                                     :product_analysis analysis})))))
+    (testing "a card that isn't an analysis has no table when its query has none"
+      (is (nil? (:table_id (card/populate-query-fields {:dataset_query generated})))))))
+
 (deftest source-card-id-cleared-on-conversion-to-native-test
   (testing "source_card_id should be set to nil when a model-based question is converted to native SQL (#68080)"
     (mt/with-temp [:model/Card {model-id :id} {:name          "Test Model"

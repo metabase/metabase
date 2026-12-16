@@ -321,17 +321,23 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
+(defn- analysis-table-id
+  "The Table the analysis of `card` is on, or nil for a card that isn't an analysis."
+  [{analysis :product_analysis}]
+  (some-> analysis :base-query lib-be/query-first-stage :source-table))
+
 (defn populate-query-fields
   "`card` with the `database_id`, `table_id`, `query_type` and `source_card_id` its query gives, read without the app
   DB. A query on a Card keeps the `table_id` given, and one on the virtual saved-questions database leaves
   `database_id` as it is, which [[assoc-source-card-tables]] fills; `clear-stale-table-id?` false keeps a `table_id`
-  the query no longer names."
+  the query no longer names. An analysis whose query doesn't start at a Table, like Cohorts, which starts at a row
+  generator, gets the `table_id` of its base query."
   ([card]
    (populate-query-fields card true))
   ([{query :dataset_query, :as card} clear-stale-table-id?]
    (if-let [stage (lib-be/query-first-stage query)]
      (let [source-card-id (:source-card stage)
-           table-id       (:source-table stage)]
+           table-id       (or (:source-table stage) (analysis-table-id card))]
        (merge card
               {:source_card_id source-card-id
                :query_type     (if (= :mbql.stage/native (:lib/type stage)) :native :query)}

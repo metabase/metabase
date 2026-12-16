@@ -7033,6 +7033,20 @@
                                       (assoc :type             "product-analysis"
                                              :product_analysis (assoc (orders-cohorts-analysis) :granularity "year"))))))))))
 
+(deftest product-analysis-cohorts-table-id-test
+  (mt/test-drivers (mt/normal-drivers-with-feature :stage-ctes :row-generators :window-functions
+                                                   :expressions/datetime :now)
+    (mt/with-model-cleanup [:model/Card]
+      (let [card-id (create-analysis-card! (orders-cohorts-analysis))]
+        (testing "a saved Cohorts analysis is on its events table, though its query starts at a row generator"
+          (is (= (mt/id :orders)
+                 (:table_id (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
+        (testing "and stays on it when the analysis changes"
+          (is (= (mt/id :orders)
+                 (:table_id (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
+                                                  {:product_analysis (assoc (orders-cohorts-analysis)
+                                                                            :granularity "week")})))))))))
+
 (deftest product-analysis-cohorts-unsupported-database-test
   (mt/test-drivers (mt/normal-driver-select {:-features [:row-generators]})
     (mt/with-model-cleanup [:model/Card]
