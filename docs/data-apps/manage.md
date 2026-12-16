@@ -7,8 +7,6 @@ summary: In Data Studio, admins see what each data app reads and writes, make ap
 
 _Data Studio > Data apps_
 
-> **Beta:** Data apps are in beta.
-
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
 Only admins can manage data apps.
@@ -91,7 +89,7 @@ Data Studio doesn't have an option to delete apps. To delete an app, ask your ag
 - `collections/data_apps/data_app__<slug>.yaml`
 - `collections/data_apps/data_app__<slug>/`
 
-Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/remote-sync.md#pulling-changes-from-git) into each Metabase that has the app.
+Then merge the branch into the branch that your production Metabase pulls from, and [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git) into each Metabase that has the app.
 
 Deleting an app also deletes its collection (with its questions and actions), its bundle, and its group access. To take an app offline without deleting it, [make it a draft](#make-an-app-live-or-a-draft).
 

@@ -122,38 +122,87 @@
       (is (= 2 (count tables)))
       (is (= #{(mt/id :orders) (mt/id :products)} (set (map :id tables)))))))
 
-(deftest ^:synchronized metadatas-fills-in-default-dimensions-test
-  (mt/with-temp [:model/Card {blank-metric :id}  {:type          :metric
-                                                  :database_id   (mt/id)
-                                                  :table_id      (mt/id :orders)
-                                                  :dataset_query (metrics.tu/count-metric-query :orders)}
-                 :model/Card {stored-metric :id} {:type          :metric
-                                                  :database_id   (mt/id)
-                                                  :table_id      (mt/id :orders)
-                                                  :dataset_query (metrics.tu/count-metric-query :orders)}
-                 :model/Card {empty-metric :id}  {:type          :metric
-                                                  :database_id   (mt/id)
-                                                  :table_id      (mt/id :orders)
-                                                  :dataset_query (metrics.tu/count-metric-query :orders)}]
+(deftest ^:synchronized metadatas-fills-in-dimensions-test
+  (mt/with-temp [:model/Card {blank-metric :id}   {:type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (metrics.tu/count-metric-query :orders)}
+                 :model/Card {curated-metric :id} {:type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (metrics.tu/count-metric-query :orders)}
+                 :model/Card {empty-metric :id}   {:type          :metric
+                                                   :database_id   (mt/id)
+                                                   :table_id      (mt/id :orders)
+                                                   :dataset_query (metrics.tu/count-metric-query :orders)}]
     (let [mp           (metric-jvm/metadata-provider)
           default-list (lib-metric.dimension.jvm/default-dimensions mp (metrics.tu/metric-metadata mp blank-metric))
-          one          (first (:dimensions default-list))]
-      (t2/update! :model/Card :id stored-metric
-                  {:dimensions         [one]
-                   :dimension_mappings (filterv #(= (:id one) (:dimension-id %)) (:dimension-mappings default-list))})
-      (t2/update! :model/Card :id empty-metric {:dimensions [], :dimension_mappings []})
-      (testing "a metric that stores no dimensions comes with its default ones"
+          curated      [{:id (str (random-uuid)), :name "TOTAL", :column "TOTAL", :display-name "Order total"}
+                        {:id (str (random-uuid)), :name "EMAIL", :column "EMAIL", :fk "USER_ID"}
+                        {:id (str (random-uuid)), :name "GONE", :column "NO_SUCH_COLUMN"}]]
+      (metrics.tu/store-curated-dimensions! curated-metric curated)
+      (metrics.tu/store-curated-dimensions! empty-metric [])
+      (testing "a metric with no curated dimensions comes with its default ones"
         (let [metric (metrics.tu/metric-metadata (metric-jvm/metadata-provider) blank-metric)]
           (is (seq (:dimensions metric)))
           (is (= (mapv :id (:dimensions default-list)) (mapv :id (:dimensions metric))))
-          (is (= (count (:dimension-mappings default-list)) (count (:dimension-mappings metric))))))
-      (testing "a metric that stores dimensions comes with those, even when it stores an empty list"
-        (let [fresh-mp (metric-jvm/metadata-provider)]
-          (is (= [(:id one)] (mapv :id (:dimensions (metrics.tu/metric-metadata fresh-mp stored-metric)))))
-          (is (= [] (:dimensions (metrics.tu/metric-metadata fresh-mp empty-metric))))))
+          (is (= (count (:dimension-mappings default-list)) (count (:dimension-mappings metric))))
+          (is (nil? (:curated-dimensions metric)))))
+      (testing "a metric with curated dimensions comes with those, resolved against the columns of its query"
+        (let [metric (metrics.tu/metric-metadata (metric-jvm/metadata-provider) curated-metric)]
+          (is (= curated (:curated-dimensions metric)))
+          (is (=? [{:id (:id (first curated)), :display-name "Order total", :effective-type :type/Float
+                    :status :status/active}
+                   {:id (:id (second curated)), :display-name "Email", :group {:type "connection"}
+                    :status :status/active}
+                   {:id (:id (last curated)), :status :status/orphaned}]
+                  (:dimensions metric)))
+          (is (= [[(mt/id :orders :total) nil]
+                  [(mt/id :people :email) (mt/id :orders :user_id)]]
+                 (mapv (fn [{[_tag opts field-id] :target}]
+                         [field-id (:source-field opts)])
+                       (:dimension-mappings metric))))))
+      (testing "a metric with an empty curated list comes with no dimensions"
+        (is (= [] (:dimensions (metrics.tu/metric-metadata (metric-jvm/metadata-provider) empty-metric)))))
       (testing "nothing is stored"
-        (is (= {:dimensions nil, :dimension_mappings nil}
+        (is (= {:curated_dimensions               nil
+                :dimensions_for_downgrade         nil
+                :dimension_mappings_for_downgrade nil}
                (metrics.tu/stored-dimension-list blank-metric)))))))
+
+(deftest ^:synchronized metadatas-without-dimension-lists-test
+  (testing "with :dimension-lists? false, a metric comes with no dimension list, and none is computed"
+    (mt/with-temp [:model/Card {blank-metric :id}   {:type          :metric
+                                                     :database_id   (mt/id)
+                                                     :table_id      (mt/id :orders)
+                                                     :dataset_query (metrics.tu/count-metric-query :orders)}
+                   :model/Card {curated-metric :id} {:type          :metric
+                                                     :database_id   (mt/id)
+                                                     :table_id      (mt/id :orders)
+                                                     :dataset_query (metrics.tu/count-metric-query :orders)}
+                   :model/Card {earlier-metric :id} {:type          :metric
+                                                     :database_id   (mt/id)
+                                                     :table_id      (mt/id :orders)
+                                                     :dataset_query (metrics.tu/count-metric-query :orders)}]
+      (metrics.tu/store-default-dimensions! curated-metric)
+      (metrics.tu/store-every-reachable-dimension! earlier-metric)
+      (let [calls    (atom 0)
+            original (mt/original-fn #'lib-metric.dimension.jvm/compute-dimension-pairs)
+            ids      #{blank-metric curated-metric earlier-metric}
+            fetch    (fn [mp]
+                       (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric, :id ids}))]
+        (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                    (fn [& args]
+                                      (swap! calls inc)
+                                      (apply original args))]
+          (let [metrics (fetch (metric-jvm/metadata-provider {:dimension-lists? false}))]
+            (is (= ids (into #{} (map :id) metrics)))
+            (is (every? #(nil? (:dimensions %)) metrics))
+            (is (every? #(nil? (:dimension-mappings %)) metrics))
+            (is (zero? @calls)))
+          (testing "while the provider computes one list for each of them by default"
+            (is (every? #(seq (:dimensions %)) (fetch (metric-jvm/metadata-provider))))
+            (is (= 3 @calls))))))))
 
 (deftest ^:synchronized metadatas-computes-default-dimensions-once-test
   (testing "a metadata provider computes the default dimensions of a metric once, however often it reads the metric"
@@ -201,3 +250,30 @@
                 (is (= 3 (count metrics)))
                 (is (every? (comp seq :dimensions) metrics))
                 (is (= 1 @calls))))))))))
+
+(deftest ^:synchronized metadatas-ignore-earlier-format-list-of-metric-without-query-test
+  (testing "a metric with no query and no curated list comes with no dimensions, even when the columns of the earlier
+            format hold a list"
+    (mt/with-temp [:model/Card {earlier-metric :id} {:type          :metric
+                                                     :database_id   (mt/id)
+                                                     :table_id      (mt/id :orders)
+                                                     :dataset_query (metrics.tu/count-metric-query :orders)}
+                   :model/Card {blank-metric :id}   {:type          :metric
+                                                     :database_id   (mt/id)
+                                                     :table_id      (mt/id :orders)
+                                                     :dataset_query (metrics.tu/count-metric-query :orders)}]
+      (let [{:keys [dimensions dimension-mappings]} (metrics.tu/every-reachable-dimension-list-of-card earlier-metric)]
+        (metrics.tu/store-earlier-format-list! earlier-metric dimensions dimension-mappings)
+        (t2/query-one {:update (t2/table-name :model/Card)
+                       :set    {:dataset_query "{}"}
+                       :where  [:in :id [earlier-metric blank-metric]]})
+        (is (=? {:curated_dimensions nil, :dimensions_for_downgrade string?, :dimension_mappings_for_downgrade string?}
+                (metrics.tu/stored-dimension-list earlier-metric)))
+        (testing "a metric with no query and nothing stored"
+          (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                   :dimension-mappings (symbol "nil #_\"key is not present.\"")}
+                  (metrics.tu/metric-metadata (metric-jvm/metadata-provider) blank-metric))))
+        (testing "a metric with no query and a list in the columns of the earlier format"
+          (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                   :dimension-mappings (symbol "nil #_\"key is not present.\"")}
+                  (metrics.tu/metric-metadata (metric-jvm/metadata-provider) earlier-metric))))))))

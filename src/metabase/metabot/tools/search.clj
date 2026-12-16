@@ -7,6 +7,7 @@
    [metabase.analytics.core :as analytics.core]
    [metabase.api.common :as api]
    [metabase.collections.core :as collections]
+   [metabase.collections.curation :as collections.curation]
    [metabase.global-system.system :as system]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.config :as metabot.config]
@@ -23,6 +24,7 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.queries.core :as queries.core]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -48,15 +50,19 @@
               "transform"))
 
 (defn- postprocess-search-result
-  "Transform a single search result to match the appropriate entity-specific schema."
+  "Transform a single search result to match the appropriate entity-specific schema, keeping `:curated` (from the
+  appdb and semantic engines) and `:data_layer` (tables only) where the result carries them."
   [{:keys [verified moderated_status collection curated data_layer can_write scores] :as result}]
   (let [model (:model result)
-        verified? (or (boolean verified) (= moderated_status "verified"))
-        collection-info (select-keys collection [:id :name :authority_level])
-        ;; Curation signals beyond verified, so the LLM can see *why* content is curated. `:curated` is
-        ;; the precomputed rollup (present on the appdb/semantic engines); `:data_layer` is table-only.
-        ;; assoc-some keeps them off results that don't carry them (e.g. the in-place fallback).
-        official? (= "official" (:authority_level collection-info))
+        counted (collections.curation/official-signals)
+        verified? (and (contains? counted :verified)
+                       (or (boolean verified) (= moderated_status "verified")))
+        collection-info (cond-> (select-keys collection [:id :name :authority_level])
+                          (not (contains? counted :official_collection))
+                          (m/update-existing :authority_level (constantly nil)))
+        official? (or (= "official" (:authority_level collection-info))
+                      (and (contains? counted :is_remote_synced)
+                           (true? (:is_remote_synced collection))))
         ;; Only the indexed engines score :official-collection, so only their results carry `:in_library`.
         indexed-engine? (u/seek #(= :official-collection (:name %)) scores)
         common-fields (m/assoc-some {:id          (:id result)
@@ -124,7 +130,22 @@
                   :collection  collection-info})
           (m/assoc-some :curated curated
                         :display (:display result)
-                        :moderated_status moderated_status)))))
+                        :moderated_status (when (contains? counted :verified) moderated_status))))))
+
+(defn- mark-synced-collections
+  "While synced content is official, set `:is_remote_synced` to true on the `:collection` of each of `results` that is
+  in a synced Collection."
+  [results]
+  (let [coll-ids   (when (contains? (collections.curation/official-signals) :is_remote_synced)
+                     (into #{} (comp (keep #(get-in % [:collection :id])) (filter pos-int?)) results))
+        synced-ids (when (seq coll-ids)
+                     (into #{}
+                           (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
+                           (queries.core/collection-curation-info-by-id coll-ids)))]
+    (cond->> results
+      (seq synced-ids) (map #(cond-> %
+                               (synced-ids (get-in % [:collection :id]))
+                               (assoc-in [:collection :is_remote_synced] true))))))
 
 (defn- enrich-with-collection-descriptions
   "Fetch and merge collection descriptions for all search results that have collection IDs."
@@ -462,7 +483,7 @@
   ;; A repeated query would only repeat a search, so each list is searched without repeats.
   (let [terms           (vec (distinct term-queries))
         phrases         (vec (distinct semantic-queries))
-        ;; The tool schema caps the lists too; this also covers callers that skip it, such as the Agent API.
+        ;; The tool schema caps the lists too; this also covers callers that skip it.
         _               (when (some #(> (count %) max-queries-per-list) [terms phrases])
                           (throw (ex-info (format (str "Pass at most %d keyword queries and %d semantic queries. "
                                                        "Combine related queries or drop some.")
@@ -474,7 +495,7 @@
                           (set (distinct (keep metabot.search-models/entity-type->search-model entity-types)))
                           metabot-search-models)
         _               (log/infof "[METABOT-SEARCH] Converted entity-types %s to search-models %s" entity-types search-models)
-        use-verified?   (curation/curated-search? metabot profile-id)
+        use-curated?   (curation/curated-search? metabot profile-id)
         ;; The confined collection is a containment boundary, not a default, so a caller-supplied
         ;; collection-id — which the v2 search tool fills from a request filter — can never
         ;; replace it. Unconfined, the caller's collection-id applies.
@@ -486,37 +507,38 @@
         vector-rule     (or vector-selection (metabot.settings/metabot-search-vector-selection))
         engines         (when debug? (atom (sorted-set)))
         vector-k        (when (= :floor vector-rule) (metabot.settings/metabot-search-vector-k))
-        ;; the user's data lens, computed once for every context built below
-        lens            {:is-impersonated-user? (perms/impersonated-user?)
+        ;; Reuse the same user restrictions across the per-query and fused-result contexts.
+        restrictions    {:is-impersonated-user? (perms/impersonated-user?)
                          :is-sandboxed-user?    (perms/sandboxed-user?)
                          :is-routed-user?       (perms/routed-user?)}
         ranked-fn       (fn [search-string search-engine]
                           (let [search-context (search/search-context
                                                 (cond-> (merge
-                                                         lens
+                                                         restrictions
                                                          {:search-string                       search-string
                                                           :models                              search-models
-                                                          :table-db-id                         database-id
-                                                          :created-at                          created-at
-                                                          :last-edited-at                      last-edited-at
+                                                          :filters
+                                                          {:database-id    database-id
+                                                           :created-at     created-at
+                                                           :last-edited-at last-edited-at}
                                                           :current-user-id                     api/*current-user-id*
                                                           :is-superuser?                       api/*is-superuser?*
                                                           :filter-items-in-personal-collection "exclude-others"
                                                           :context                             :metabot
-                                                          :archived                            (boolean archived)})
+                                                          :archived?                           (boolean archived)})
                                                   (not= :cutoff vector-rule)
                                                   (assoc :vector-selection vector-rule
                                                          :vector-k         vector-k)
-                                                  use-verified?
-                                                  (assoc :curated true)
+                                                  use-curated?
+                                                  (assoc-in [:filters :curated] true)
                                                   weights
                                                   (assoc :weights weights)
                                                   search-engine
                                                   (assoc :search-engine (name search-engine))
                                                   (seq created-by)
-                                                  (assoc :created-by (set created-by))
+                                                  (assoc-in [:filters :creator-id] (set created-by))
                                                   collection-id
-                                                  (assoc :collection collection-id)))
+                                                  (assoc-in [:filters :collection-id] collection-id)))
                                 search-context (cond-> search-context
                                                  telemetry-caller (assoc :telemetry-caller telemetry-caller))
                                 _              (log/infof "[METABOT-SEARCH] Search context models: %s"
@@ -584,12 +606,12 @@
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
-        page-ctx        (assoc (search/search-context (merge lens {:search-string   nil
-                                                                   :models          search-models
-                                                                   :current-user-id api/*current-user-id*
-                                                                   :is-superuser?   api/*is-superuser?*
-                                                                   :offset          (or offset 0)
-                                                                   :limit           limit}))
+        page-ctx        (assoc (search/search-context (merge restrictions {:search-string   nil
+                                                                           :models          search-models
+                                                                           :current-user-id api/*current-user-id*
+                                                                           :is-superuser?   api/*is-superuser?*
+                                                                           :offset-int      (or offset 0)
+                                                                           :limit-int       limit}))
                                :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
@@ -601,6 +623,7 @@
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
         visible         (search/with-stage page-ctx :enrich
                           #(->> data
+                                mark-synced-collections
                                 (map postprocess-search-result)
                                 enrich-with-collection-descriptions
                                 enrich-with-database-engines
@@ -649,8 +672,8 @@
         id->coll  (when (seq coll-ids)
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
         ;; verified is already a set (t2/select-fn-set), possibly nil when there were no ids
-        verified  (when (seq ids)
-                    (metabot.db/verified-item-ids ids "card"))]
+        verified  (when (and (seq ids) (contains? (collections.curation/official-signals) :verified))
+                    (queries.core/verified-item-ids ids "card"))]
     (for [id ids
           :let [c (id->card id)]
           :when c]
@@ -735,7 +758,7 @@
                ". If other types could match, add them to `entity_types`."))
 
     (curation/curated-search? metabot profile-id)
-    (conj "This Metabot searches only curated content, such as verified items and items in official collections.")
+    (conj "This Metabot searches only curated content.")
 
     (confined-collection-id metabot profile-id)
     (conj "This Metabot searches only inside its own collection.")))
@@ -845,12 +868,12 @@
    :text (apply str "Find the data with `read_resource` instead: " uri-text)})
 
 (mr/def ::search-scope
-  "What a search reaches: the collection or database it is limited to, if any. `verified-only` is true when the
-  search is limited to verified content but `read_resource` is not, as in the profiles exempt from curation."
+  "What a search reaches: the collection or database it is limited to, if any. `curated-only` is true when the
+  search is limited to curated content but `read_resource` is not, as in the profiles exempt from curation."
   [:map {:closed true}
    [:collection-id [:maybe :int]]
    [:database-id   [:maybe :int]]
-   [:verified-only :boolean]])
+   [:curated-only :boolean]])
 
 (defn search-scope
   "The [[::search-scope]] of a search for the Metabot row `metabot`.
@@ -859,15 +882,15 @@
   [metabot profile-id database-id]
   {:collection-id (confined-collection-id metabot profile-id)
    :database-id   database-id
-   :verified-only (and (curation/curated-search? metabot profile-id)
+   :curated-only  (and (curation/curated-search? metabot profile-id)
                        (not (shared/curated-only?)))})
 
 (defn browse-steps
   "The recovery steps that find with `read_resource` what a search over a [[::search-scope]] could have found.
-  They browse only what the search was limited to, so a `verified-only` scope gets none."
-  [{:keys [collection-id database-id verified-only]}]
+  They browse only what the search was limited to, so a `curated-only` scope gets none."
+  [{:keys [collection-id database-id curated-only]}]
   (cond
-    verified-only
+    curated-only
     []
 
     collection-id

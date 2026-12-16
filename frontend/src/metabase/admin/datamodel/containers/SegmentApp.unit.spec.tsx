@@ -394,7 +394,7 @@ describe("SegmentApp", () => {
       await userEvent.clear(interval);
       await userEvent.type(interval, "68");
       await pickUnit(
-        within(popover).getByRole("textbox", { name: "Unit" }),
+        within(popover).getByRole("combobox", { name: "Unit" }),
         unit,
       );
 
@@ -404,7 +404,7 @@ describe("SegmentApp", () => {
       await userEvent.clear(offsetInterval);
       await userEvent.type(offsetInterval, "70");
       await pickUnit(
-        within(popover).getByRole("textbox", { name: "Starting from unit" }),
+        within(popover).getByRole("combobox", { name: "Starting from unit" }),
         offsetUnit,
       );
 

@@ -318,7 +318,8 @@
   [:id :name :description :archived :created_at :updated_at])
 
 (def ^:private bookmark-col
-  "Case statement to return boolean values of `:bookmark` for Card, Collection and Dashboard."
+  "Case statement to return boolean values of `:bookmark` for the models whose query joins their bookmark table as
+  `:bookmark`."
   [[:case [:not= :bookmark.id nil] true :else false] :bookmark])
 
 (defn- dashboardcard-count-col
@@ -369,11 +370,11 @@
 
 (defmethod columns-for-model "document"
   [_]
-  [:id :name :archived :created_at :updated_at :collection_id :creator_id :document])
+  [:id :name :archived :created_at :updated_at :collection_id :creator_id :document bookmark-col])
 
 (defmethod columns-for-model "exploration"
   [_]
-  [:id :name :description :archived :created_at :updated_at :collection_id :creator_id])
+  [:id :name :description :archived :created_at :updated_at :collection_id :creator_id bookmark-col])
 
 (defmethod columns-for-model "transform"
   [_]
@@ -516,7 +517,7 @@
                                                :from [(t2/table-name :model/DashboardCard)]
                                                :where [:= :card_id :card.id]}])])
       (add-collection-join-and-where-clauses "card" search-ctx)
-      (add-card-db-id-clause (:table-db-id search-ctx))
+      (add-card-db-id-clause (get-in search-ctx [:filters :database-id]))
       (with-last-editing-info "card")
       (with-moderated-status "card")))
 
@@ -569,6 +570,10 @@
 (defmethod search-query-for-model "exploration"
   [model search-ctx]
   (-> (base-query-for-model "exploration" search-ctx)
+      (sql.helpers/left-join [(t2/table-name :model/ExplorationBookmark) :bookmark]
+                             [:and
+                              [:= :bookmark.exploration_id :exploration.id]
+                              [:= :bookmark.user_id (:current-user-id search-ctx)]])
       (add-collection-join-and-where-clauses model search-ctx)))
 
 (defmethod search-query-for-model "transform"
@@ -603,13 +608,11 @@
       (with-last-editing-info "dashboard")))
 
 (defn- add-model-index-permissions-clause
-  [query {:keys [current-user-id is-superuser? is-data-analyst?]}]
+  [query search-ctx]
   (sql.helpers/where
    query
    (perms/visible-collections-filter-clause :model.collection_id
-                                            {:user-id          current-user-id
-                                             :is-superuser?    (boolean is-superuser?)
-                                             :is-data-analyst? (boolean is-data-analyst?)}
+                                            (search.permissions/user-info search-ctx)
                                             {:root-namespace nil})))
 
 (defmethod search-query-for-model "indexed-entity"
@@ -636,9 +639,9 @@
                              [:= :table_settings.table_id :segment.table_id])))
 
 (defmethod search-query-for-model "table"
-  [model {:keys [table-db-id], :as search-ctx}]
+  [model search-ctx]
   (-> (base-query-for-model model search-ctx)
-      (add-table-db-id-clause table-db-id)
+      (add-table-db-id-clause (get-in search-ctx [:filters :database-id]))
       (add-table-where-clauses model search-ctx)
       (sql.helpers/left-join [(t2/table-name :model/TableUserSettings) :table_settings]
                              [:= :table_settings.table_id :table.id])

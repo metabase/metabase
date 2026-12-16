@@ -179,7 +179,6 @@ function useHasCuratedModels() {
     curatedFilterEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           limit: 0,
           curated: true,
         }
@@ -213,14 +212,12 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           ...filters,
         },
   );
 
   // Unjustified type cast. FIXME
   const models = modelsResult.data?.data as ModelResult[] | undefined;
-  const modelIds = new Set(models?.map((model) => model.id));
 
   const recentsCap = getMaxRecentModelCount(models?.length ?? 0);
 
@@ -245,7 +242,10 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 
     recentModels: (recentModelsResult.data ?? [])
       .filter(isRecentModel)
-      .filter((model) => !filters.curated || modelIds.has(model.id))
+      .filter(
+        (model) =>
+          !filters.curated || (model.curated && !model.collection_is_personal),
+      )
       .slice(0, recentsCap),
   };
 }

@@ -33,6 +33,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.recent-views :as warehouse-schema.recent-views]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.warehouse-schema.serialization :as warehouse-schema.serialization]
    [metabase.warehouse-schema.xrays :as warehouse-schema.xrays]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
@@ -358,13 +359,22 @@
    :id
    {:default nil}))
 
+(defn- readable-transforms-by-target-table-id
+  [table-ids]
+  (->> (warehouse-schema.db/transforms-by-target-table-id table-ids)
+       vals
+       mi/readable
+       ;; the Transform `:can_read` hydration also puts its answer in the row, not only in the metadata
+       (map #(dissoc % :can_read))
+       (u/index-by :target_table_id)))
+
 (methodical/defmethod t2/batched-hydrate [:model/Table :transform]
-  "Hydrate transforms that created the tables."
+  "Hydrate the transforms that created the tables, nil for a transform the current user cannot read."
   [_model k tables]
   (mi/instances-with-hydrated-data
    tables k
    #(if-let [table-ids (not-empty (into #{} (keep :id) tables))]
-      (warehouse-schema.db/transforms-by-target-table-id table-ids)
+      (readable-transforms-by-target-table-id table-ids)
       {})
    :id
    {:default nil}))
@@ -403,8 +413,8 @@
 
 (mi/define-batched-hydration-method with-metrics
   :metrics
-  "Efficiently hydrate the Metrics for a collection of `tables`. A metric that stores no `:dimensions` comes back
-  without any (see [[metabase.lib-metric.core/default-dimensions]])."
+  "Efficiently hydrate the Metrics for a collection of `tables`. A metric comes back without its dimensions (see
+  [[metabase.metrics.core/with-dimensions]] for those)."
   ;; Consumers of a Table's `:metrics` want an id, a name and a link, never a metric's dimensions, so none are
   ;; computed here: computing them costs time in proportion to metrics x columns (#83937).
   [tables]
@@ -685,6 +695,7 @@
                          :show_in_getting_started false}
    :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
+   :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)

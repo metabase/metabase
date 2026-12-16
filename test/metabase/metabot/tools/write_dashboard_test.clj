@@ -1030,7 +1030,7 @@
   (-> (select-keys card [:name :display :dataset_query :visualization_settings :type :creator_id :archived
                          :metabot_conversation_id :metabot_chart_id :result_metadata :parameters :parameter_mappings
                          :query_type :database_id :table_id :collection_position :description :cache_ttl
-                         :document_id :card_schema])
+                         :document_id])
       (update :result_metadata #(mapv (fn [col] (dissoc col :fingerprint)) %))))
 
 (deftest save-charts-same-as-one-chart-per-call-test
@@ -1134,8 +1134,7 @@
             (is (= {:class :recoverable
                     :code  ::write-dashboard/cards-not-curated
                     :text  (str "Question " plain-id " can't be added or give a filter its values: this Metabot"
-                                " only uses curated content (verified, official, or Library content). Nothing was"
-                                " saved.\n"
+                                " only uses curated content. Nothing was saved.\n"
                                 "Call `search` to find curated questions, models, or metrics and add one of those"
                                 " instead.")}
                    (failure {:dashboard_id dash-id

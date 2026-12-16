@@ -6,6 +6,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.api.response :as api.response]
    [metabase.audit-app.core :as audit]
    [metabase.collections.core :as collections]
@@ -18,6 +19,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -777,7 +779,11 @@
                                        :archived true
                                        :database_id (mt/id)
                                        :table_id (mt/id :categories)}]
-      (is (=? {:metrics [(assoc metric :type "metric" :display "table")]}
+      ;; The curated dimension list of a metric is not part of a Card as an API returns it.
+      (is (=? {:metrics [(assoc metric
+                                :type               "metric"
+                                :display            "table"
+                                :curated_dimensions (symbol "nil #_\"key is not present.\""))]}
               (mt/user-http-request :rasta :get 200 (format "table/%d/query_metadata" (mt/id :categories))))))))
 
 (deftest ^:parallel table-segment-query-metadata-test
@@ -1593,12 +1599,10 @@
       [(thunk) @calls])))
 
 (defn- make-pre-curation-metric!
-  "Put `card-id` back into the pre-64 shape: `card_schema` 23 with no stored dimensions. Needs a raw UPDATE because
-  before-insert forces `:card_schema` to current."
+  "Put `card-id` back into the pre-64 shape: no stored dimensions, and `card_schema` 23 in the column kept for a
+  downgrade."
   [card-id]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                 :where  [:= :id card-id]}))
+  (metrics.tu/make-old-metric! card-id))
 
 (deftest query-metadata-does-not-compute-metric-dimensions-test
   (testing "query_metadata must not compute the default dimensions of a table's metrics (#83937)"
@@ -1637,10 +1641,45 @@
                                                         (format "dashboard/%d/query_metadata" dash-id)))]
           (is (zero? calls)
               "dimensions were computed while loading dashboard query metadata")))
-      (testing "the stored row is untouched — still schema 23, so a later write still upgrades it"
-        (is (= 23 (:card_schema (t2/query-one {:select [:card_schema]
-                                               :from   [(t2/table-name :model/Card)]
-                                               :where  [:= :id metric-id]}))))))))
+      (testing "the stored row is untouched — still schema 23 for a downgrade"
+        (is (= 23 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id metric-id)))))))
+
+(deftest query-metadata-does-not-resolve-curated-metric-dimensions-test
+  (testing "query_metadata must not resolve the curated dimensions of a table's metrics"
+    (mt/with-temp [:model/Card {metric-id :id} {:type               :metric
+                                                :database_id        (mt/id)
+                                                :table_id           (mt/id :venues)
+                                                :dataset_query      (let [mp (mt/metadata-provider)]
+                                                                      (-> (lib/query mp (lib.metadata/table
+                                                                                         mp (mt/id :venues)))
+                                                                          (lib/aggregate (lib/count))))
+                                                :curated_dimensions [{:id     (str (random-uuid))
+                                                                      :name   "PRICE"
+                                                                      :column "PRICE"}
+                                                                     {:id     (str (random-uuid))
+                                                                      :name   "NAME"
+                                                                      :column "NAME"
+                                                                      :fk     "CATEGORY_ID"}]}]
+      (testing "the fixture really is a metric whose dimensions are resolved for a reader that asks for them"
+        (let [[[metric] calls] (counting-dimension-pairs
+                                #(metrics/with-dimensions [(t2/select-one :model/Card :id metric-id)]))]
+          (is (pos? calls))
+          (is (= ["PRICE" "NAME"] (mapv :name (:dimensions metric))))))
+      (testing "an ordinary read of the metric resolves none"
+        (is (zero? (second (counting-dimension-pairs
+                            #(t2/select-one :model/Card :id metric-id))))))
+      (testing "GET /api/table/:id/query_metadata"
+        (let [[response calls] (counting-dimension-pairs
+                                #(mt/user-http-request :crowberto :get 200
+                                                       (format "table/%d/query_metadata" (mt/id :venues))))
+              metric           (m/find-first #(= metric-id (:id %)) (:metrics response))]
+          (is (zero? calls)
+              "dimensions were resolved while hydrating a table's metrics")
+          (is (=? {:id                 metric-id
+                   :dimensions         (symbol "nil #_\"key is not present.\"")
+                   :curated_dimensions (symbol "nil #_\"key is not present.\"")}
+                  metric)
+              "the metric is hydrated without its dimensions, and without the list it stores"))))))
 
 (deftest table-by-name-test
   (testing "GET /api/table/by-name returns the same Table as GET /api/table/:id"

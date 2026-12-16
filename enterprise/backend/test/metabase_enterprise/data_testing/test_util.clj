@@ -9,6 +9,7 @@
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -114,12 +115,14 @@
        "cannot run such a statement; remove it."))
 
 (defn execute-on-test-data!
-  "Executes `sql` on the current driver's test-data database, outside any data test, and returns its rows."
+  "Executes `sql` on the current driver's test-data database, outside any data test, on its writable connection when
+  one is configured, and returns its rows."
   [sql]
-  (sql-jdbc.execute/do-with-connection-with-options
-   driver/*driver* (mt/id) nil
-   (fn [^java.sql.Connection conn]
-     (next.jdbc/execute! conn [sql]))))
+  (driver.conn/with-write-connection
+    (sql-jdbc.execute/do-with-connection-with-options
+     driver/*driver* (mt/id) nil
+     (fn [^java.sql.Connection conn]
+       (next.jdbc/execute! conn [sql])))))
 
 (defn do-with-counted-procedure!
   "Calls `f` with `called?`, while the Postgres test-data database holds the procedure `data_test_counted_procedure()`.
@@ -137,25 +140,6 @@
       (f #(-> (execute-on-test-data! "SELECT is_called FROM data_test_procedure_calls") first vals first boolean))
       (finally
         (drop!)))))
-
-(defn run-as-admin!
-  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
-  connection is impersonated, so it needs a current user, as every API call has."
-  [subject-type subject saved-test]
-  (mt/with-test-user :crowberto
-    (data-testing.runner/run-test! subject-type subject saved-test)))
-
-(defn run-card-test!
-  "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
-  by crowberto."
-  [card inputs expectations]
-  (mt/with-temp [:model/Card     {card-id :id} card
-                 :model/CardTest {test-id :id} {:card_id      card-id
-                                                :inputs       inputs
-                                                :expectations expectations}]
-    (run-as-admin! :card
-                   (t2/select-one :model/Card :id card-id)
-                   (t2/select-one :model/CardTest :id test-id))))
 
 (defn refusal-or
   "The refusal that `thunk` throws, as [[refusal]] gives it with `data-keys`, or, when `thunk` does not throw, what `f`
@@ -189,6 +173,12 @@
     :format  "rows"
     :columns [{:name "id" :cast_type "INTEGER"} {:name "source" :cast_type "VARCHAR"}]
     :rows    [{"id" 1 "source" "Google"} {"id" 2 "source" "Twitter"}]}])
+
+(defn changed-inputs
+  "`inputs` with the first input's first row repeated at the end of its rows: inputs that differ from `inputs`, with the
+  same tables and columns, so that an edit that sends them is checked again."
+  [inputs]
+  (update-in (vec inputs) [0 :rows] #(conj (vec %) (first %))))
 
 (def google-segment-expectations
   "Expectations for a segment test of [[from-google-segment]], which pass when the segment keeps no person whose source
@@ -296,7 +286,7 @@
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."
   [features & body]
-  `(mt/with-premium-features ~features
+  `(with-test-features ~features
      (mt/with-temporary-raw-setting-values [~'transforms-enabled "true"]
        ~@body)))
 
@@ -374,18 +364,124 @@
       (or (:error-type (ex-data e))
           (throw e)))))
 
+(def ^:private read-only-login
+  "The login that [[do-with-writable-connection!]] makes the default login of a database of a driver with a
+  [[grant-read-only-login!]] method: it may read the tables that exist when it is granted, and create temporary tables,
+  and may change no table."
+  "mb_data_test_reader")
+
+(def ^:private read-only-password
+  "The password of [[read-only-login]]. SQL Server refuses a password without characters of several kinds."
+  "Mb_data_test_reader1!")
+
+(defmulti ^:private grant-read-only-login!
+  "Create [[read-only-login]] on the database `database-id` of `driver` if it does not exist, and let it read every
+  table that is there now and create temporary tables."
+  {:arglists '([driver database-id])}
+  (fn [driver _database-id] driver))
+
+(defmethod grant-read-only-login! :postgres
+  [driver database-id]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver database-id nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [(str "DO $$ BEGIN "
+                                    "IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" read-only-login "') THEN "
+                                    "CREATE ROLE " read-only-login " LOGIN; "
+                                    "END IF; END $$")])
+     (next.jdbc/execute! conn [(str "ALTER ROLE " read-only-login " PASSWORD '" read-only-password "'")])
+     (next.jdbc/execute! conn [(str "DO $$ DECLARE s text; BEGIN "
+                                    "EXECUTE format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO " read-only-login "', "
+                                    "current_database()); "
+                                    "FOR s IN SELECT nspname FROM pg_namespace "
+                                    "WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' LOOP "
+                                    "EXECUTE format('GRANT USAGE ON SCHEMA %I TO " read-only-login "', s); "
+                                    "EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO "
+                                    read-only-login "', s); "
+                                    "END LOOP; END $$")]))))
+
+(defmethod grant-read-only-login! :sqlserver
+  [driver database-id]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver database-id nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [(str "IF NOT EXISTS (SELECT 1 FROM sys.server_principals "
+                                    "WHERE name = N'" read-only-login "') "
+                                    "CREATE LOGIN " read-only-login " WITH PASSWORD = N'" read-only-password "', "
+                                    "CHECK_POLICY = OFF")])
+     (next.jdbc/execute! conn [(str "ALTER LOGIN " read-only-login " WITH PASSWORD = N'" read-only-password "', "
+                                    "CHECK_POLICY = OFF")])
+     (next.jdbc/execute! conn [(str "IF NOT EXISTS (SELECT 1 FROM sys.database_principals "
+                                    "WHERE name = N'" read-only-login "') "
+                                    "CREATE USER " read-only-login " FOR LOGIN " read-only-login)])
+     (next.jdbc/execute! conn [(str "ALTER ROLE db_datareader ADD MEMBER " read-only-login)]))))
+
+(defn writable-copy
+  "`details` as the details of a stored writable connection, which holds the marker `:write-data-connection`, with one
+  detail added that no driver uses, so that the writable connection differs from a default connection with `details`."
+  [details]
+  (assoc details :write-data-connection true :data-test-writable-copy true))
+
 (defn do-with-writable-connection!
   "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
-  database): the details of its default connection, and the `:writable-connection` feature beside the features in
-  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
-  inside `thunk` that leaves the feature out takes the writable connection away again."
+  database), with the [[writable-copy]] of its default connection's details, and the `:writable-connection` feature
+  beside the features in force. On a driver with a [[grant-read-only-login!]] method, the default connection then logs
+  in as [[read-only-login]]. A `with-premium-features` inside `thunk` that leaves the feature out takes the writable
+  connection away again. Inside another call for the same Database, only adds the feature."
   ([thunk]
    (do-with-writable-connection! (mt/id) thunk))
   ([database-id thunk]
-   (mt/with-additional-premium-features #{:writable-connection}
-     (mt/with-temp-vals-in-db :model/Database database-id
-                              {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
-       (thunk)))))
+   (let [{:keys [engine details write_data_details]}
+         (t2/select-one [:model/Database :engine :details :write_data_details] :id database-id)
+         driver     (keyword engine)
+         read-only? (contains? (methods grant-read-only-login!) driver)]
+     (mt/with-additional-premium-features #{:writable-connection}
+       (if (:data-test-writable-copy write_data_details)
+         (thunk)
+         (do
+           (when read-only?
+             (grant-read-only-login! driver database-id))
+           (mt/with-temp-vals-in-db :model/Database database-id
+                                    (cond-> {:write_data_details (writable-copy details)}
+                                      read-only? (assoc :details (assoc details
+                                                                        :user     read-only-login
+                                                                        :password read-only-password)))
+             (thunk))))))))
+
+(defn run-as-admin!
+  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin, with a writable connection on the test
+  database. A run checks whether the current user's connection is impersonated, so it needs a current user, as every
+  API call has."
+  [subject-type subject saved-test]
+  (mt/with-test-user :crowberto
+    (do-with-writable-connection!
+     #(data-testing.runner/run-test! subject-type subject saved-test))))
+
+(defn validate-test!
+  "[[data-testing.runner/validate-test]], with a writable connection on the test database."
+  [subject-type subject definition]
+  (do-with-writable-connection!
+   #(data-testing.runner/validate-test subject-type subject definition)))
+
+(defn run-card-test!
+  "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
+  by crowberto."
+  [card inputs expectations]
+  (mt/with-temp [:model/Card     {card-id :id} card
+                 :model/CardTest {test-id :id} {:card_id      card-id
+                                                :inputs       inputs
+                                                :expectations expectations}]
+    (run-as-admin! :card
+                   (t2/select-one :model/Card :id card-id)
+                   (t2/select-one :model/CardTest :id test-id))))
+
+(defmacro with-test-features
+  "Body with exactly `features` and `:writable-connection` licensed, and a writable connection configured on the test
+  database of the current driver, as [[do-with-writable-connection!]] configures one."
+  {:style/indent 1}
+  [features & body]
+  `(mt/with-premium-features (conj (set ~features) :writable-connection)
+     (do-with-writable-connection! (fn [] ~@body))))
 
 (defmacro with-actions-test-data-and-a-writable-connection
   "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as
@@ -433,3 +529,55 @@
               (testing (str "GET /api/" path " of a subject with three tests sends as many statements as of a "
                             "subject with one")
                 (is (= (:calls one) (:calls three)))))))))))
+
+(defn subjects-on!
+  "Creates, on the Database `db-id`, a Table and one subject of each kind a saved test can have, and returns their ids
+  by kind: a model card, and a card, a transform, a segment and a measure on the Table, a query action, an implicit
+  action of the Table, and an implicit action of the model card."
+  [db-id]
+  (let [table-id (t2/insert-returning-pk! :model/Table {:db_id db-id :schema "PUBLIC" :name "ORDERS" :active true})
+        mp       (lib-be/application-database-metadata-provider db-id)
+        native   (lib/native-query mp "SELECT * FROM ORDERS")
+        card!    #(t2/insert-returning-pk! :model/Card (merge (mt/with-temp-defaults :model/Card)
+                                                              {:database_id db-id :dataset_query native}
+                                                              %))
+        action!  #(t2/insert-returning-pk! :model/Action (merge {:name                   "action"
+                                                                 :parameters             []
+                                                                 :visualization_settings {}}
+                                                                %))
+        model-id (card! {:type :model})
+        query    (action! {:type :query})
+        by-table (action! {:type :implicit})
+        by-model (action! {:type :implicit :model_id model-id})]
+    (t2/insert! :model/QueryAction {:action_id     query
+                                    :database_id   db-id
+                                    :dataset_query (lib/native-query mp "UPDATE ORDERS SET ID = 1")})
+    (t2/insert! :model/ImplicitAction [{:action_id by-table :kind "row/create" :table_id table-id}
+                                       {:action_id by-model :kind "row/create"}])
+    {:model        model-id
+     :card         (card! {})
+     :transform    (t2/insert-returning-pk! :model/Transform
+                                            {:name   "on the database"
+                                             :source {:type :query :query (lib/native-query mp "SELECT * FROM ORDERS")}
+                                             :target {:type "table" :schema "PUBLIC" :name "out" :database db-id}})
+     :segment      (t2/insert-returning-pk! :model/Segment
+                                            {:name       "on the database"
+                                             :creator_id (mt/user->id :crowberto)
+                                             :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
+                                                                     (lib/= 1 1))})
+     :measure      (t2/insert-returning-pk! :model/Measure
+                                            (assoc (measure-on table-id "on the database")
+                                                   :creator_id (mt/user->id :crowberto)))
+     :query-action query
+     :table-action by-table
+     :model-action by-model}))
+
+(defmacro with-subject-cleanup
+  "Runs `body`, then deletes the subjects that [[subjects-on!]] created, their Tables and saved tests, and the Databases
+  created meanwhile."
+  [& body]
+  `(mt/with-model-cleanup [:model/CardTest :model/TransformTest :model/SegmentTest :model/MeasureTest :model/ActionTest
+                           :model/DependencyStatus :model/Dependency :model/QueryAction :model/ImplicitAction
+                           :model/Action :model/Segment :model/Measure :model/Transform :model/Card :model/Table
+                           :model/Database]
+     ~@body))

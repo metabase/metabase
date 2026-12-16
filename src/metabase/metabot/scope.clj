@@ -17,10 +17,17 @@
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Scope declarations
 ;;; ──────────────────────────────────────────────────────────────────
+;;
+;; A scope that only an endpoint of the Agent API (removed in 0.67) declared is not registered here any more, for
+;; example `agent:query:execute`. A stored OAuth client or token can still hold such a name. It gives no access: no
+;; endpoint or tool declares it, and it is not a wildcard. The OAuth server drops an unregistered scope that a
+;; registration, an authorization request or a refresh names. A refresh without `scope` returns the stored scopes.
+;;
+;; Do not give one of those names to a new scope. A token that still holds the name would get the access of the new
+;; scope without a new consent. `metabase.mcp.v2.api-test/removed-agent-api-scopes-reach-nothing-test` lists the names
+;; and fails when an endpoint or the MCP surface accepts one.
 
 ;; SQL
-(api-scope/defscope agent-sql-construct "agent:sql:construct"
-  (deferred-tru "Construct SQL queries"))
 (api-scope/defscope agent-sql-create "agent:sql:create"
   (deferred-tru "Create SQL queries"))
 (api-scope/defscope agent-sql-edit "agent:sql:edit"
@@ -28,27 +35,21 @@
 (api-scope/defscope agent-sql-read "agent:sql:read"
   (deferred-tru "Read and clarify SQL queries"))
 
-;; Notebook / Query
+;; Notebook
 (api-scope/defscope agent-notebook-create "agent:notebook:create"
   (deferred-tru "Create notebook queries"))
-(api-scope/defscope agent-query "agent:query"
-  (deferred-tru "Construct and execute queries"))
-(api-scope/defscope agent-query-construct "agent:query:construct"
-  (deferred-tru "Construct queries"))
-(api-scope/defscope agent-query-execute "agent:query:execute"
-  (deferred-tru "Execute queries"))
 
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; Rationalized MCP v2 scopes (GHY-4225)
 ;;; ──────────────────────────────────────────────────────────────────
 ;;
 ;; Five scopes a human can actually read on a consent screen, replacing the per-entity leaves below
-;; across the MCP surface. Those leaves stay declared: the agent API and Metabot's own tools still
-;; gate on them, and a token carrying one satisfies no other name, so they can never be renamed
+;; across the MCP surface. Those leaves stay declared: Metabot's own tools still gate on some of
+;; them, and a token carrying one satisfies no other name, so they can never be renamed
 ;; away. (MCP v1's UI resources still register the `agent:viz:mcp-ui:*` leaves too; that surface
 ;; goes with v1's retirement.)
 ;;
-;; The `agent:` prefix is deliberate — these gate the agent API and Metabot too, not only MCP, so an
+;; The `agent:` prefix is deliberate — these gate Metabot too, not only MCP, so an
 ;; `mcp:` prefix would both misdescribe them and strand two prefixes side by side forever.
 
 (api-scope/defscope agent-content-read "agent:content:read"
@@ -62,19 +63,9 @@
 (api-scope/defscope agent-delivery-write "agent:delivery:write"
   (deferred-tru "Set up scheduled delivery of your data to email addresses and Slack channels it chooses"))
 
-;; Question (saved cards via Agent API)
+;; Question (saved cards)
 (api-scope/defscope agent-question-create "agent:question:create"
   (deferred-tru "Create saved questions"))
-(api-scope/defscope agent-question-update "agent:question:update"
-  (deferred-tru "Update saved questions"))
-(api-scope/defscope agent-question-execute "agent:question:execute"
-  (deferred-tru "Run saved questions"))
-
-;; Metric (saved metric cards via Agent API)
-(api-scope/defscope agent-metric-create "agent:metric:create"
-  (deferred-tru "Create metrics"))
-(api-scope/defscope agent-metric-update "agent:metric:update"
-  (deferred-tru "Update metrics"))
 
 ;; Snippets
 (api-scope/defscope agent-snippets-read "agent:snippets:read"
@@ -93,20 +84,8 @@
 ;; Dashboard
 (api-scope/defscope agent-dashboard-create "agent:dashboard:create"
   (deferred-tru "Create dashboards"))
-(api-scope/defscope agent-dashboard-update "agent:dashboard:update"
-  (deferred-tru "Update dashboards"))
 (api-scope/defscope agent-dashboard-subscribe "agent:dashboard:subscribe"
   (deferred-tru "Subscribe to dashboard alerts"))
-
-;; Collection
-;; `create` still gates the v1 `create_collection` endpoint; tokens carry the literal string, so it
-;; can never be renamed away. The v2 surface gates on `agent:content:write` instead.
-(api-scope/defscope agent-collection-create "agent:collection:create"
-  (deferred-tru "Create collections"))
-
-;; SQL execution (MCP execute_sql tool, distinct from execute_query)
-(api-scope/defscope agent-sql-execute "agent:sql:execute"
-  (deferred-tru "Execute raw SQL queries"))
 
 ;; Document
 (api-scope/defscope agent-document-read "agent:document:read"
@@ -142,7 +121,7 @@
 ;; `agent:viz:*` wildcard covers them as well).
 
 ;; Alert
-;; Gates the agent-API create-alert endpoint; v2's alert_write gates on `agent:delivery:write`.
+;; Gates the Metabot create-alert tool; v2's alert_write gates on `agent:delivery:write`.
 (api-scope/defscope agent-alert-create "agent:alert:create"
   (deferred-tru "Create alerts"))
 
@@ -232,7 +211,6 @@
    :permission/metabot-nlq            #{"agent:notebook:*"
                                         "agent:query:*"
                                         "agent:question:*"
-                                        "agent:metric:*"
                                         "agent:timelines:*"
                                         "agent:explorations:*"
                                         "agent:content:read"}
@@ -245,7 +223,6 @@
                                         "agent:alert:*"
                                         "agent:delivery:*"
                                         "agent:timelines:*"
-                                        "agent:collection:*"
                                         "agent:content:*"}})
 
 (def always-granted-scopes

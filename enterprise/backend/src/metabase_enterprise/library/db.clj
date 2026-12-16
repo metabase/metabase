@@ -1,4 +1,4 @@
-(ns metabase-enterprise.library.db
+(ns ^{:instrument/args true} metabase-enterprise.library.db
   "Application database queries for the library module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require

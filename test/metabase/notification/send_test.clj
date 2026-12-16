@@ -439,7 +439,24 @@
                                                                                  {:error-type :slack/channel-not-found}))
                                                                  nil)]
             (#'notification.send/channel-send-retrying! 1 :notification/card {:channel_type :channel/slack} fake-slack-notification)
-            (is (= {:success false, :retries 0} @state))))))))
+            (is (= {:success false, :retries 0} @state))))))
+    (testing "post slack message rejected by slack fails without retry"
+      (let [[hook state] (rt/retry-analytics-config-hook)]
+        (binding [retry/*test-time-config-hook* hook]
+          (mt/with-dynamic-fn-redefs [slack/post-chat-message! (fn [& _]
+                                                                 (throw (ex-info "Slack API error: not_in_channel"
+                                                                                 {:error-type :slack/rejected})))]
+            (#'notification.send/channel-send-retrying! 1 :notification/card {:channel_type :channel/slack} fake-slack-notification)
+            (is (= {:success false, :retries 0} @state))))))
+    (testing "post slack message rate limited by slack is retried"
+      (let [[hook state] (rt/retry-analytics-config-hook {:max-retries 1})]
+        (binding [retry/*test-time-config-hook* hook]
+          (mt/with-dynamic-fn-redefs [slack/post-chat-message! (fn [& _]
+                                                                 (throw (ex-info "clj-http: status 429"
+                                                                                 {:status     429
+                                                                                  :error-type :slack/rate-limited})))]
+            (#'notification.send/channel-send-retrying! 1 :notification/card {:channel_type :channel/slack} fake-slack-notification)
+            (is (= {:success false, :retries 1} @state))))))))
 
 (deftest send-channel-record-task-history-test
   (with-redefs [notification.send/default-retry-config {:max-retries             4
