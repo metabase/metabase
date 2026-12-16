@@ -475,9 +475,10 @@
 ;;; ------------------------------------ NotificationHandler / Recipient ------------------------------------
 
 (mu/defn handlers-for-notifications
-  "The NotificationHandlers of the Notifications with `notification-ids`."
+  "The NotificationHandlers of the Notifications with `notification-ids`, each Notification's in id order."
   [notification-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/NotificationHandler :notification_id [:in %]) notification-ids))
+  (mdb/select-batched #(t2/select :model/NotificationHandler :notification_id [:in %] {:order-by [[:id :asc]]})
+                      notification-ids))
 
 (mu/defn handlers-for-channels
   "The NotificationHandlers that send to the Channels with `channel-ids`."
