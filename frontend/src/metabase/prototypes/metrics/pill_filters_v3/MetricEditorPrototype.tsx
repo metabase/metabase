@@ -74,6 +74,7 @@ import {
   Text,
   TextInput,
   Textarea,
+  rem,
 } from "metabase/ui";
 import type * as LibMetric from "metabase-lib/metric";
 import type {
@@ -1755,7 +1756,7 @@ function EmbeddedExplorer({
             }}
           />
         )}
-        <ExplorerBody />
+        <ExplorerBody withPreviewTitle={isV7 && !isReadOnly} />
       </Stack>
     </MetricsViewerProvider>
   );
@@ -1764,8 +1765,10 @@ function EmbeddedExplorer({
 /** MetricsViewerPage's body without its search panel. */
 function ExplorerBody({
   withoutSidebar = false,
+  withPreviewTitle = false,
 }: {
   withoutSidebar?: boolean;
+  withPreviewTitle?: boolean;
 }) {
   const { definitions, activeDimensionBreakout, isSidebarOpen, metricSlots } =
     useMetricsViewerContext();
@@ -1803,6 +1806,11 @@ function ExplorerBody({
         className={cx(PageS.content, { [S.staticBreakout]: withoutSidebar })}
         style={withoutSidebar ? labelStyle : undefined}
       >
+        {withPreviewTitle && (
+          <Text fz="sm" lh={rem(16)} fw={400} c="text-secondary" mb="md">
+            Preview
+          </Text>
+        )}
         {!hasDefinitions ? (
           <MetricsViewerEmptyState
             hideTitle
