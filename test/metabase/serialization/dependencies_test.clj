@@ -105,6 +105,45 @@
               [:model/Card (eid \g)]       #{[:model/Dashboard (eid \c)]}}
              escapes)))))
 
+(deftest import-escapes-data-model-test
+  (let [card     (fn [eid & stage]
+                   {:serdes/meta   [{:model "Card"}]
+                    :entity_id     (apply str (repeat 21 eid))
+                    :dataset_query {:lib/type "mbql/query"
+                                    :database "db"
+                                    :stages   [(apply hash-map :lib/type "mbql.stage/mbql" stage)]}})
+        a        (card \a :source-table ["db" "s" "t"] :fields [["field" {} ["db" "s" "t" "f"]]])
+        b        (card \b :source-table ["db" nil "u"])
+        a-key    (serialization/key-of a)
+        b-key    (serialization/key-of b)
+        database {:serdes/meta [{:model "Database"}] :name "db"}
+        table    {:serdes/meta [{:model "Table"}] :db_id "db" :schema "s" :name "t"}
+        field    {:serdes/meta [{:model "Field"}] :table_id ["db" "s" "t"] :name "f"}
+        escapes  (fn [by-model] (serialization/import-escapes by-model {:data-model? true}))]
+    (testing "databases, tables and fields are dependencies only with the option"
+      (is (= {} (serialization/import-escapes {:model/Card [a b]}))))
+    (testing "only the outermost missing one is an escape"
+      (is (= {[:model/Database "db"] #{a-key b-key}}
+             (escapes {:model/Card [a b]})))
+      (is (= {[:model/Table ["db" "s" "t"]] #{a-key}
+              [:model/Table ["db" nil "u"]] #{b-key}}
+             (escapes {:model/Card [a b] :model/Database [database]})))
+      (is (= {[:model/Field ["db" "s" "t" "f"]] #{a-key}}
+             (escapes {:model/Card [a] :model/Database [database] :model/Table [table]}))))
+    (testing "present ones are no escapes"
+      (is (= {} (escapes {:model/Card [a] :model/Database [database] :model/Table [table] :model/Field [field]}))))
+    (testing "references in visualization settings and result metadata count"
+      (is (= #{[:model/Field ["db" "s" "t" "key"]] [:model/Field ["db" "s" "t" "column"]]}
+             (set (keys (escapes {:model/Card     [(assoc a
+                                                          :visualization_settings
+                                                          {:column_settings
+                                                           {(keyword "[\"ref\",[\"field\",[\"db\",\"s\",\"t\",\"key\"],null]]") {}}}
+                                                          :result_metadata
+                                                          [{:name "c" :id ["db" "s" "t" "column"]}])]
+                                  :model/Database [database]
+                                  :model/Table    [table]
+                                  :model/Field    [field]}))))))))
+
 (deftest ^:parallel click-behavior-dependencies-test
   (let [dashboard-eid "dash00000000000000001"
         tab-eid       "tab000000000000000001"
