@@ -63,6 +63,7 @@
   display: inline-block;
   width: 0;
   color: var(--filter-bar-placeholder-color, var(--mb-color-text-disabled));
+  font-size: 0.75rem;
   white-space: nowrap;
   vertical-align: top;
   pointer-events: none;
@@ -70,6 +71,19 @@
 
   &::after {
     content: attr(data-prompt-text);
+  }
+
+  & kbd {
+    display: inline-block;
+    min-width: 1rem;
+    padding: 0 0.125rem;
+    border-radius: var(--mantine-radius-xxs);
+    background-color: var(--mb-color-background_surface-secondary);
+    color: var(--mb-color-text-primary);
+    font-family: inherit;
+    font-weight: 500;
+    line-height: 1rem;
+    text-align: center;
   }
 }
 

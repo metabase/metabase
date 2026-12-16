@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { Selection } from "@tiptap/pm/state";
 import {
   type ReactNode,
   createRef,
@@ -16,6 +17,7 @@ import {
 } from "__support__/filter-bar";
 import {
   act,
+  getConfig,
   renderWithProviders,
   screen,
   waitFor,
@@ -182,7 +184,11 @@ const setup = async ({
   await act(() => Promise.resolve());
   const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
-  return { onChange, sendValue, renderValuePicker };
+  const focus = () =>
+    getConfig().asyncWrapper(async () =>
+      getConfig().eventWrapper(() => ref.current?.focus()),
+    );
+  return { onChange, sendValue, focus, renderValuePicker };
 };
 
 const getErrorElements = () =>
@@ -640,6 +646,19 @@ describe("FilterBar", () => {
       expect(screen.getByText("Active users")).toBeInTheDocument();
       expect(screen.getByText("Summaries")).toBeInTheDocument();
       expect(screen.getByText("Count")).toBeInTheDocument();
+    });
+
+    it("shows the column groups when the host focuses the bar", async () => {
+      const { focus } = await setup({
+        value: [leaf(mockFilter("status", "=", "paid"))],
+      });
+
+      await focus();
+
+      const { state } = checkNotNull(getTiptapEditor());
+      expect(getEditor()).toHaveFocus();
+      expect(state.selection.from).toBe(Selection.atEnd(state.doc).from);
+      expect(screen.getByText("Orders")).toBeInTheDocument();
     });
 
     it("filters the columns by the typed text", async () => {

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { getFilterItems } from "metabase/querying/filters/components/FilterPanel/utils";
 import { Badge, Button, Icon } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
@@ -12,6 +13,7 @@ type FilterBarButtonProps = {
   isExpanded: boolean;
   onExpand: () => void;
   onCollapse: () => void;
+  onFocus: () => void;
 };
 
 export const FilterBarButton = ({
@@ -19,17 +21,25 @@ export const FilterBarButton = ({
   isExpanded,
   onExpand,
   onCollapse,
+  onFocus,
 }: FilterBarButtonProps) => {
   const query = question.query();
   const filterCount = useMemo(() => getFilterItems(query).length, [query]);
   const hasFilters = filterCount > 0;
 
   const getLabel = () => {
-    if (!hasFilters) {
-      return t`Filter`;
+    if (isExpanded) {
+      return t`Hide filters`;
     }
-    return isExpanded ? t`Hide filters` : t`Show filters`;
+    return hasFilters ? t`Show filters` : t`Filter`;
   };
+
+  useRegisterShortcut([
+    {
+      id: "query-builder-visualization-open-filter",
+      perform: isExpanded ? onFocus : onExpand,
+    },
+  ]);
 
   return (
     <Button
@@ -53,7 +63,7 @@ export const FilterBarButton = ({
           </Badge>
         )
       }
-      onClick={hasFilters && isExpanded ? onCollapse : onExpand}
+      onClick={isExpanded ? onCollapse : onExpand}
       data-testid="filters-visibility-control"
       data-expanded={isExpanded}
     >

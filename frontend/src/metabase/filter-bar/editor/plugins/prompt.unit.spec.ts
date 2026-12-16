@@ -10,11 +10,12 @@ const B = pill("B");
 
 type SetupOpts = {
   tokens: Token<string>[];
+  focusHotkey?: string;
 };
 
-const setup = ({ tokens }: SetupOpts) =>
+const setup = ({ tokens, focusHotkey }: SetupOpts) =>
   new Editor({
-    extensions: createTestExtensions(),
+    extensions: createTestExtensions({ focusHotkey }),
     content: tokensToContent([tokens]),
   });
 
@@ -34,8 +35,15 @@ describe("prompt", () => {
     const editor = setup({ tokens: [] });
     expect(getPrompt(editor)).toEqual({
       kind: "long",
-      text: "Start typing to add a filter…",
+      text: "Start typing to add a filter",
     });
+  });
+
+  it("shows the hotkey in the long prompt of a bar that is not focused", () => {
+    const editor = setup({ tokens: [], focusHotkey: "F" });
+    expect(editor.view.dom.querySelector(".prompt")).toHaveTextContent(
+      "Start typing or press F to add a filter",
+    );
   });
 
   it("shows the short prompt when the caret is at the end of the bar", () => {
@@ -43,7 +51,7 @@ describe("prompt", () => {
     editor.commands.setTextSelection(editor.state.doc.content.size);
     expect(getPrompt(editor)).toEqual({
       kind: "short",
-      text: "Add a filter…",
+      text: "Add a filter",
     });
   });
 
