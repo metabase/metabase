@@ -15,6 +15,7 @@
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
+   [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.send :as notification.send]
    [metabase.notification.settings :as notification.settings]
    [metabase.notification.test-util :as notification.tu]
@@ -1364,3 +1365,101 @@
                             {:include_csv true})
                 (is (= #{"everything@example.com" "attachments@example.com"}
                        (sent-email-recipients (send-stored! (:id n)))))))))))))
+
+;;; ------------------------------------- no deliverable handler (GDGT-3724) -------------------------------------
+
+(defn- send-stored-counting-executions!
+  "Send the stored notification with `notification-id` as the job does. Returns its result, the messages sent and the
+  number of dashboard and card executions."
+  [notification-id]
+  (let [executions          (atom 0)
+        execute-dashboard   (mt/original-fn #'notification.execute/execute-dashboard)
+        execute-card        (mt/original-fn #'notification.execute/execute-card)
+        result              (volatile! nil)]
+    (mt/with-dynamic-fn-redefs [notification.execute/execute-dashboard (fn [& args] (swap! executions inc) (apply execute-dashboard args))
+                                notification.execute/execute-card      (fn [& args] (swap! executions inc) (apply execute-card args))]
+      (let [messages (notification.tu/with-captured-channel-send!
+                       (vreset! result (notification/send-notification!
+                                        (t2/select-one :model/Notification :id notification-id)
+                                        :notification/sync? true)))]
+        {:result     @result
+         :messages   messages
+         :executions @executions}))))
+
+(defn- slack-handler
+  [channels]
+  {:channel_type :channel/slack
+   :recipients   (mapv (fn [c] {:type :notification-recipient/raw-value :details {:value c}}) channels)})
+
+(deftest send-notification-without-deliverable-handler-skips-before-payload-test
+  (mt/with-prometheus-system! [_ system]
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/User {inactive-id :id} {:is_active false}]
+        (doseq [[payload-type with-notification] [[:dashboard notification.tu/do-with-dashboard-notification]
+                                                  [:card      notification.tu/do-with-card-notification]]
+                [case-name handlers inactive?] [["only a deactivated user"         [(email-handler [inactive-id])] false]
+                                                ["every recipient unsubscribed"    [(email-handler [])] false]
+                                                ["every handler inactive"          [(email-handler ["someone@example.com"])] true]
+                                                ["no email recipient and no Slack channel"
+                                                 [(email-handler []) (slack-handler [])] false]]]
+          (testing (str "a " (name payload-type) " notification with " case-name)
+            (with-notification
+              {:handlers handlers}
+              (fn [n]
+                (when inactive?
+                  (t2/update! :model/NotificationHandler :notification_id (:id n) {:active false}))
+                (let [metric-label {:payload-type (str "notification/" (name payload-type))}
+                      ok-before    (mt/metric-value system :metabase-notification/send-ok metric-label)
+                      {:keys [result messages executions]} (send-stored-counting-executions! (:id n))]
+                  (testing "runs no query"
+                    (is (zero? executions)))
+                  (is (empty? messages))
+                  (testing "records the skip"
+                    (is (= {:status :skipped :skip_reason "No recipients"} result))
+                    (is (=? {:status :success} (latest-task-history-entry "notification-send" (:id n))))
+                    (is (prometheus-test/approx= (inc (or ok-before 0))
+                                                 (mt/metric-value system :metabase-notification/send-ok metric-label)))))))))))))
+
+(deftest send-notification-with-a-deliverable-recipient-sends-test
+  (testing "a notification with a deactivated user and a valid address still runs and sends to the address"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/User {inactive-id :id} {:is_active false}]
+        (doseq [[payload-type with-notification] [[:dashboard notification.tu/do-with-dashboard-notification]
+                                                  [:card      notification.tu/do-with-card-notification]]]
+          (testing (name payload-type)
+            (with-notification
+              {:handlers [(email-handler [inactive-id "outsider@example.com"])]}
+              (fn [n]
+                (let [{:keys [result messages executions]} (send-stored-counting-executions! (:id n))]
+                  (is (= 1 executions))
+                  (is (= {:status :sent} result))
+                  (is (= #{"outsider@example.com"} (sent-email-recipients messages))))))))))))
+
+(deftest deliverable-handler-matches-render-test
+  (testing "a handler is deliverable exactly when the email or Slack render of a dashboard builds a message"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/User {inactive-id :id} {:is_active false}]
+        (let [cases [["an active user"         (email-handler [(mt/user->id :rasta)])]
+                     ["a deactivated user"     (email-handler [inactive-id])]
+                     ["a valid raw email"      (email-handler ["someone@example.com"])]
+                     ["an invalid raw email"   (email-handler ["not an email"])]
+                     ["no email recipients"    (email-handler [])]
+                     ["a Slack channel"        (slack-handler ["#general"])]
+                     ["no Slack channel"       (slack-handler [])]]]
+          (notification.tu/with-dashboard-notification
+            [n {:handlers (mapv (fn [[_ handler]] (assoc handler :details {:attachment_only false :include_pdf false}))
+                                cases)}]
+            (let [hydrated (models.notification/hydrate-notification (t2/select-one :model/Notification :id (:id n)))
+                  payload  (notification.payload/notification-payload hydrated)]
+              (doseq [[[case-name] handler] (map vector cases (sort-by :id (:handlers hydrated)))]
+                (testing case-name
+                  (let [attachment-dir (channel/attachment-dir)]
+                    (try
+                      (is (= (boolean (#'notification.send/deliverable-handler? handler))
+                             (boolean (seq (channel/render-notification (:channel_type handler) payload
+                                                                        (assoc handler :attachment_dir attachment-dir))))))
+                      (finally
+                        (channel/delete-attachment-dir! attachment-dir))))))
+              (testing "control: the cases cover both answers"
+                (is (= #{true false}
+                       (set (map #(boolean (#'notification.send/deliverable-handler? %)) (:handlers hydrated)))))))))))))
