@@ -469,6 +469,7 @@ interface AdminSettings {
   "google-auth-configured": boolean;
   "premium-embedding-token": string | null;
   "other-sso-enabled?"?: boolean; // yes the question mark is in the variable name
+  "session-cookie-samesite": SessionCookieSameSite;
   "show-database-syncing-modal": boolean;
   "token-status": TokenStatus | null;
   "version-info"?: VersionInfo | null;
@@ -494,7 +495,6 @@ interface SettingsManagerSettings {
   "openai-available-models"?: OpenAiModel[];
   "openai-model": string | null;
   "openai-organization": string | null;
-  "session-cookie-samesite": SessionCookieSameSite;
   "slack-app-token": string | null;
   "slack-bug-report-channel": string | null;
   "slack-token": string | null;

@@ -124,7 +124,7 @@
 (defsetting ldap-enabled
   (deferred-tru "Is LDAP currently enabled?")
   :type       :boolean
-  :visibility :public
+  :visibility :admin-write-public-read
   :setter     (fn [new-value]
                 (let [new-value (boolean new-value)]
                   (when new-value
@@ -151,7 +151,7 @@
 (defsetting google-auth-client-id
   (deferred-tru "Client ID for Google Sign-In.")
   :encryption :when-encryption-key-set
-  :visibility :public
+  :visibility :admin-write-public-read
   :audit      :getter
   :setter     (fn [client-id]
                 (if (seq client-id)
@@ -172,7 +172,7 @@
 
 (defsetting google-auth-enabled
   (deferred-tru "Is Google Sign-in currently enabled?")
-  :visibility :public
+  :visibility :admin-write-public-read
   :type       :boolean
   :audit      :getter
   :getter     (fn []

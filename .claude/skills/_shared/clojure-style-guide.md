@@ -151,3 +151,13 @@ This guide covers Clojure and ClojureScript coding conventions for Metabase. See
 
 - Don't define configurable options that can only be set with environment variables
 - Use `:internal` `defsetting` instead
+
+**Setting visibility:**
+
+- Pick the narrowest `:visibility` from the table in the `defsetting` docstring. Only `:public`, `:authenticated`
+  and `:settings-manager` let Settings Managers change a setting.
+- If only admins may change a setting but everyone must read it, even before login (like `enable-password-login`),
+  use `:admin-write-public-read`.
+- Don't hardcode sets of visibilities or compare `:visibility` with `:admin`. Use the helpers in
+  `metabase.settings.core`: `anonymous-readable-visibilities`, `authenticated-readable-visibilities`,
+  and `current-user-readable-visibilities` with `can-read-setting?`.
