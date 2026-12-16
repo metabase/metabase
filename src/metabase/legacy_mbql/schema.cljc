@@ -2040,18 +2040,11 @@
         (and (map? m)
              (every? (complement disallowed-key?) (keys m))))])])
 
-(def source-table-card-id-regex
-  "Pattern that matches `card__id` strings that can be used as the `:source-table` of MBQL queries."
-  #"^card__[1-9]\d*$")
-
 (mr/def ::SourceTable
   "Schema for a valid value for the `:source-table` clause of an MBQL query."
   [:or
    ::lib.schema.id/table
-   [:re
-    {:error/message "'card__<id>' string Table ID"
-     :description   "`card__<id>` string Table ID"}
-    source-table-card-id-regex]])
+   ::lib.schema.id/legacy-source-card])
 
 (mr/def ::JoinFields
   [:or

@@ -357,6 +357,17 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
+(defn- do-with-unpacked
+  "What `f` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
+  a temporary directory that it deletes afterwards with the upload."
+  [file f]
+  (let [dst (io/file parent-dir (u.random/random-name))]
+    (try
+      (f (unpack! (:tempfile file) dst))
+      (finally
+        (delete-dir! dst)
+        (io/delete-file (:tempfile file) true)))))
+
 (api.macros/defendpoint :post "/lint" :- ::v2.schema/lint-report
   "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.
 
@@ -379,12 +390,7 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (let [dst (io/file parent-dir (u.random/random-name))]
-    (try
-      (v2.lint/lint-dir (unpack! (:tempfile file) dst))
-      (finally
-        (delete-dir! dst)
-        (io/delete-file (:tempfile file) true)))))
+  (do-with-unpacked file v2.lint/lint-dir))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/serialization` routes."

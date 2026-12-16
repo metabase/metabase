@@ -40,7 +40,7 @@
   [m]
   (when (map? m)
     (let [m (-> m
-                common/normalize-options-map
+                common/normalize-map
                 ;; rename old long-namespaced keys to short :lib/* equivalents
                 common/rename-deprecated-lib-keys)]
       ;; remove nil values

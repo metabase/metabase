@@ -1,12 +1,12 @@
-(ns metabase.api.macros.defendpoint.params
-  "Parameter decoding shared by defendpoint and its OpenAPI description."
+(ns metabase.util.malli.decoder
+  "Decoding of JSON values, such as request parameters and serialized entities, by their schemas."
   (:require
    [malli.core :as mc]
    [malli.transform :as mtx]
    [metabase.util.malli.registry :as mr]))
 
 (def decode-transformer
-  "The request parameter transformations in execution order."
+  "The transformations of a decoded value in execution order."
   (mtx/transformer
    (mtx/string-transformer)
    (mtx/json-transformer)
@@ -23,6 +23,6 @@
    (mtx/strip-extra-keys-transformer)))
 
 (defn decoder
-  "Cached decoder for one endpoint parameter schema."
+  "Cached decoder for `schema`."
   [schema]
   (mr/cached ::decoder schema #(mc/decoder schema decode-transformer)))
