@@ -25,11 +25,14 @@
                                                             :query    {:source-table (meta/id :orders)}}))))
   (testing "the timestamps may be strings or carry different offsets"
     (is (true? (lib-be/pre-existing-question? (assoc table :required-filter-set-at "2026-12-01T00:00:00Z")
-                                              "2026-11-30T23:00:00-00:30"
+                                              "2026-12-01T00:30:00+01:00"
                                               orders-query)))
     (is (false? (lib-be/pre-existing-question? table
                                                (t/offset-date-time 2026 12 1 0 30 0 0 (t/zone-offset 0))
                                                orders-query))))
+  (testing "a timestamp with no offset is read as UTC"
+    (is (true? (lib-be/pre-existing-question? table (t/local-date-time 2026 11 30 23 30) orders-query)))
+    (is (false? (lib-be/pre-existing-question? table (t/local-date-time 2026 12 1 0 30) orders-query))))
   (testing "a question created at or after the rule is not pre-existing"
     (is (false? (lib-be/pre-existing-question? table after orders-query)))
     (is (false? (lib-be/pre-existing-question? table set-at orders-query))))
