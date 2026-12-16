@@ -34,9 +34,9 @@ interface ProcessWithBuiltins {
   };
 }
 
-// Vite is ESM-only. The harness runner loads it with Node's `require`, but
-// Jest's own runner can't, so there it comes from Node's `require` directly.
-// Jest swaps `node:module` for its own copy, hence `process.getBuiltinModule`.
+// Vite is ESM-only, so Jest's own runner can't load it and it comes from
+// Node's `require`. Jest swaps `node:module` for its own copy, hence
+// `process.getBuiltinModule`.
 jest.mock("vite", () => {
   try {
     return jest.requireActual("vite");

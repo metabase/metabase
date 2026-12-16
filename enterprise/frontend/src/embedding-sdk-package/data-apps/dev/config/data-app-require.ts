@@ -5,10 +5,8 @@ import { DATA_APP_GLOBALS } from "../constants/bundle";
 const REQUIRE_CALL = /(?<![\w$.])require\s*\(/;
 
 /**
- * The helper throws a `MODULE_NOT_FOUND` error for a module outside
- * `DATA_APP_GLOBALS`, which a dependency's optional `require` can catch. It is a
- * function declaration, so an app module's own top-level `function require`
- * overrides it.
+ * CommonJS packages detect a missing optional module by its `MODULE_NOT_FOUND`
+ * code.
  */
 function getDataAppRequireSource() {
   const cases = Object.entries(DATA_APP_GLOBALS).map(
