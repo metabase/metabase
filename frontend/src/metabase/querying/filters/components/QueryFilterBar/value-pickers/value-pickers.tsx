@@ -8,6 +8,7 @@ import type { FieldId } from "metabase-types/api";
 
 import {
   canListFieldValues,
+  canRemapFieldValues,
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
 import { getDatePickerType } from "../dates";
@@ -15,6 +16,7 @@ import { replaceStageFilters } from "../trees-to-query";
 
 import { DateValuePicker } from "./DateValuePicker";
 import { FieldValuesList } from "./FieldValuesList";
+import { NumberValuePicker } from "./NumberValuePicker";
 
 type ValuePickerType =
   | {
@@ -28,9 +30,27 @@ type ValuePickerType =
       type: "date";
       column: Lib.ColumnMetadata;
       pickerType: DatePickerValueType;
-    };
+    }
+  | { type: "number"; column: Lib.ColumnMetadata };
 
 const LIST_OPERATORS = ["=", "!="];
+const SLIDER_OPERATORS = ["between", "=", "!=", ">", ">=", "<", "<="];
+
+const canShowSlider = (column: Lib.ColumnMetadata, operator: string) =>
+  SLIDER_OPERATORS.includes(operator) &&
+  Lib.isNumeric(column) &&
+  !Lib.isID(column) &&
+  !Lib.isCategory(column) &&
+  !Lib.isCoordinate(column);
+
+const canShowFieldValues = (
+  operator: string,
+  text: string,
+  canListValues: boolean,
+  canSearchValues: boolean,
+) =>
+  LIST_OPERATORS.includes(operator) &&
+  (canListValues || canSearchValues || text.trim() !== "");
 
 const getValuePickerType = (
   query: Lib.Query,
@@ -48,37 +68,45 @@ const getValuePickerType = (
     const pickerType = getDatePickerType(operator.operator);
     return pickerType ? { type: "date", column, pickerType } : null;
   }
-  if (Lib.isTemporal(column) || !LIST_OPERATORS.includes(operator.operator)) {
+  if (Lib.isTemporal(column)) {
     return null;
   }
 
   const fieldInfo = Lib.fieldSearchInfo(query, column);
   const { fieldId, searchFieldId } = fieldInfo;
-  if (fieldId == null) {
-    return null;
+  if (
+    !canRemapFieldValues(fieldInfo) &&
+    canShowSlider(column, operator.operator)
+  ) {
+    return { type: "number", column };
   }
 
   const canListValues = canListFieldValues(fieldInfo);
   const canSearchValues = canSearchFieldValues(fieldInfo);
-  if (!canListValues && !canSearchValues && text.trim() === "") {
-    return null;
+  if (
+    fieldId != null &&
+    canShowFieldValues(operator.operator, text, canListValues, canSearchValues)
+  ) {
+    return {
+      type: "field-values",
+      fieldId,
+      searchFieldId,
+      canListValues,
+      canSearchValues,
+    };
   }
-
-  return {
-    type: "field-values",
-    fieldId,
-    searchFieldId,
-    canListValues,
-    canSearchValues,
-  };
+  return null;
 };
 
 export const renderValuePicker = (
   query: Lib.Query,
   stageIndex: number,
   props: ValuePickerProps<Lib.FilterClause>,
-) =>
-  match(getValuePickerType(query, props))
+) => {
+  const baseQuery = props.otherFilters
+    ? replaceStageFilters(query, stageIndex, props.otherFilters)
+    : query;
+  return match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
       ({ fieldId, searchFieldId, canListValues, canSearchValues }) => (
@@ -86,11 +114,7 @@ export const renderValuePicker = (
           <FieldValuesList
             key={fieldId}
             {...props}
-            baseQuery={
-              props.otherFilters
-                ? replaceStageFilters(query, stageIndex, props.otherFilters)
-                : query
-            }
+            baseQuery={baseQuery}
             stageIndex={stageIndex}
             fieldId={fieldId}
             searchFieldId={searchFieldId}
@@ -113,5 +137,14 @@ export const renderValuePicker = (
         onBack={props.onBack}
       />
     ))
+    .with({ type: "number" }, ({ column }) => (
+      <NumberValuePicker
+        {...props}
+        column={column}
+        baseQuery={baseQuery}
+        stageIndex={stageIndex}
+      />
+    ))
     .with(null, () => null)
     .exhaustive();
+};

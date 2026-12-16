@@ -24,6 +24,7 @@ import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
 import type { FilterBarAdapter, KeyHandler } from "../../types";
 
 import { AnchorTarget } from "./AnchorTarget";
+import S from "./FilterPopover.module.css";
 import { SuggestionList } from "./SuggestionList/SuggestionList";
 import type { SuggestionGroup } from "./SuggestionList/utils";
 import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
@@ -146,12 +147,17 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
           }
         />
       </Popover.Target>
-      <Popover.Dropdown ref={setDropdown} p={0}>
+      <Popover.Dropdown ref={setDropdown} className={S.dropdown} p={0}>
         <PopoverContext>
           {match(view)
             .with({ type: "externalEditor" }, ({ content }) => content)
             .with({ type: "valuePicker" }, ({ content }) => (
-              <Box onMouseDown={handlePickerMouseDown}>{content}</Box>
+              <Box
+                className={S.valuePicker}
+                onMouseDown={handlePickerMouseDown}
+              >
+                {content}
+              </Box>
             ))
             .with(
               { type: "suggestionList" },
