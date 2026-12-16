@@ -1,4 +1,5 @@
 import { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 
 import type { Token } from "../../model";
 import {
@@ -76,6 +77,13 @@ const createWithDraft = (
   type(editor, text);
   return { editor };
 };
+
+const selectText = (editor: Editor, anchor: number, head: number) =>
+  editor.view.dispatch(
+    editor.state.tr.setSelection(
+      TextSelection.create(editor.state.doc, anchor, head),
+    ),
+  );
 
 const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
   const { editor } = setup({ tokensByTree: [[A]] });
@@ -185,6 +193,37 @@ describe("draft", () => {
         expect(editor.state.selection.from).toBe(caret);
       },
     );
+
+    it.each([
+      { key: "ArrowLeft", anchor: 6, head: 4 },
+      { key: "ArrowRight", anchor: 4, head: 6 },
+    ])(
+      "lets the browser collapse a selection at the draft edge on $key",
+      ({ key, anchor, head }) => {
+        const { editor } = createWithDraft([A, AND, B], 2, "xy");
+        selectText(editor, anchor, head);
+        expect(press(editor, key)).toBe(false);
+      },
+    );
+
+    it.each([
+      { key: "ArrowLeft", anchor: 6, head: 4 },
+      { key: "ArrowRight", anchor: 4, head: 6 },
+    ])(
+      "keeps a selection at the draft edge in the draft on Shift-$key",
+      ({ key, anchor, head }) => {
+        const { editor } = createWithDraft([A, AND, B], 2, "xy");
+        selectText(editor, anchor, head);
+        expect(press(editor, key, { shiftKey: true })).toBe(true);
+        expect(findDraft(editor)).toMatchObject({ text: "xy" });
+      },
+    );
+
+    it("keeps the caret in the draft on ArrowUp with a selection", () => {
+      const { editor } = createWithDraft([A, AND, B], 2, "xy");
+      selectText(editor, 4, 6);
+      expect(press(editor, "ArrowUp")).toBe(true);
+    });
 
     it("keeps a new filter on ← from the operator to the column", () => {
       const { editor } = setup({ tokensByTree: [[]] });

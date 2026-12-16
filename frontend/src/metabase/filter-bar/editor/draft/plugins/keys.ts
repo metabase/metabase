@@ -167,10 +167,23 @@ const keepCaretInDraft = ({ selection }: EditorState, event: KeyboardEvent) => {
   if (!bounds) {
     return false;
   }
+  // allow collapsing selection ending on draft edge by pressing arrow
+  const isCollapsingSelection =
+    !selection.empty &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey;
   return match(event.key)
     .with("ArrowUp", "ArrowDown", () => true)
-    .with("ArrowLeft", () => selection.head <= bounds.start)
-    .with("ArrowRight", () => selection.head >= bounds.end)
+    .with(
+      "ArrowLeft",
+      () => !isCollapsingSelection && selection.head <= bounds.start,
+    )
+    .with(
+      "ArrowRight",
+      () => !isCollapsingSelection && selection.head >= bounds.end,
+    )
     .otherwise(() => false);
 };
 
