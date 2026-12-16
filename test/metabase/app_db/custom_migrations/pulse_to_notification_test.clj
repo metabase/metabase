@@ -8,6 +8,7 @@
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.task.send-pulses :as task.send-pulses]
@@ -598,3 +599,365 @@
               (is (= #{worktree-id} (mdb/with-all-worktrees-scope (t2/select-fn-set :worktree_id table))))))
           (finally
             (t2/delete! :remote_sync_worktree :id worktree-id)))))))
+
+;;; ---------------------------------------- Restoring dashboard subscriptions ----------------------------------------
+
+(defn- restore!
+  "Run the restore and delete the triggers it returns, as the rollback does. Return its pulse counts."
+  []
+  (let [{:keys [counts trigger-keys]} (#'pulse-to-notification/restore-subscriptions!)]
+    (run! #(qs/delete-trigger (task/scheduler) %) trigger-keys)
+    counts))
+
+(defn- decode-pc-details
+  [details]
+  (-> details encryption/maybe-decrypt-accepting-plaintext json/decode+kw))
+
+(defn- restored-rows
+  "[[pulse-rows]] of `pulse-id` without what a restore makes anew, the ids and entity_ids of its channels and cards:
+  the cards and channels as sets, a channel with its details decoded and its recipients' user ids."
+  [pulse-id]
+  (let [{:keys [pulse pulse_card pulse_channel pulse_channel_recipient]} (pulse-rows pulse-id)
+        pc-id->users (update-vals (group-by :pulse_channel_id pulse_channel_recipient) #(set (map :user_id %)))]
+    {:pulse         pulse
+     :pulse_card    (set (map #(dissoc % :id :entity_id) pulse_card))
+     :pulse_channel (set (map (fn [pc] (-> pc
+                                           (dissoc :id :entity_id)
+                                           (update :details decode-pc-details)
+                                           (assoc :users (get pc-id->users (:id pc) #{}))))
+                              pulse_channel))}))
+
+(defn- channels-of
+  [pulse-id]
+  (sort-by (juxt :channel_type :schedule_hour (comp :channel :details)) (:pulse_channel (restored-rows pulse-id))))
+
+(defn- dashboard-notification-count
+  []
+  (t2/count :notification :payload_type "notification/dashboard"))
+
+(defn- notification-ids-of
+  "The ids of the notifications migrated from the pulse `pulse-id`, in id order."
+  [pulse-id]
+  (t2/select-pks-vec :model/Notification
+                     {:where    [:and
+                                 [:= :payload_type "notification/dashboard"]
+                                 [:in :payload_id ^:allow-subquery {:select [:id]
+                                                                    :from   [:notification_dashboard]
+                                                                    :where  [:= :legacy_pulse_id pulse-id]}]]
+                      :order-by [[:id :asc]]}))
+
+(defn- handler-of
+  [notification-id channel-type]
+  (t2/select-one :notification_handler :notification_id notification-id :channel_type channel-type))
+
+(deftest restore-subscription-round-trip-test
+  (testing "a pulse that was not edited after the upgrade comes back as it was, split schedules recombined"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription!
+                      dash-id
+                      {:name          (t2/select-one-fn :name :report_dashboard :id dash-id)
+                       :skip_if_empty true
+                       :disable_links true
+                       :parameters    (json/encode [{:id "p1" :type "category" :value ["a"]}])}
+                      [{:card_id card-id :position 3 :include_csv true :include_xls false :format_rows false}]
+                      [(email-channel :details {:emails ["a@metabase.com"] :subject "Weekly" :attachment_only true})
+                       {:channel_type "slack" :schedule_hour 7 :details {:channel "#general" :channel_id "C1"}}
+                       {:channel_type "http" :details {}}])
+            before   (restored-rows pulse-id)]
+        (migrate!)
+        (is (= 2 (count (notification-ids-of pulse-id))) "it was split by schedule")
+        (is (= {:restored 1} (restore!)))
+        (is (= before (restored-rows pulse-id)))
+        (is (= 0 (dashboard-notification-count)) "the dashboard notifications are gone")
+        (is (= 2 (t2/count :notification_dashboard :legacy_pulse_id pulse-id))
+            "their notification_dashboard rows stay for the table rollback")))))
+
+(deftest restore-subscription-edits-test
+  (testing "edits made to a migrated notification are in the restored pulse, which keeps its id and entity_id"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription!
+                      dash-id {} [{:card_id card-id :position 0}]
+                      [(email-channel :details {:emails ["a@metabase.com" "b@metabase.com"]}
+                                      :recipients [{:user_id (mt/user->id :rasta)} {:user_id (mt/user->id :crowberto)}])
+                       {:channel_type "slack" :details {:channel "#general"}}])
+            pulse    (t2/select-one :pulse :id pulse-id)
+            _        (migrate!)
+            [nid]    (notification-ids-of pulse-id)
+            email    (handler-of nid "channel/email")
+            nd-id    (t2/select-one-fn :payload_id :notification :id nid)]
+        (t2/update! :notification_subscription {:notification_id nid} {:cron_schedule "0 0 9 ? * 2 *"})
+        (t2/delete! :notification_recipient :notification_handler_id (:id email) :user_id (mt/user->id :crowberto))
+        (t2/delete! :notification_recipient :id (some #(when (= "b@metabase.com" (get (decode-pc-details (:details %)) :value))
+                                                         (:id %))
+                                                      (t2/select :notification_recipient :notification_handler_id (:id email))))
+        (t2/update! :notification_handler :id (:id email) {:details (json/encode {:subject "New" :attachment_only false :include_pdf true})})
+        (t2/update! :notification_handler :id (:id (handler-of nid "channel/slack")) {:active false})
+        (t2/update! :notification :id nid {:creator_id (mt/user->id :lucky)})
+        (t2/update! :notification_dashboard :id nd-id {:parameters (json/encode [{:id "p2" :value ["b"]}]) :skip_if_empty true})
+        (t2/update! :notification_dashboard_card {:notification_dashboard_id nd-id} {:include_xls true})
+        (is (= {:restored 1} (restore!)))
+        (let [{[row] :pulse cards :pulse_card} (restored-rows pulse-id)]
+          (is (=? {:entity_id     (:entity_id pulse)
+                   :creator_id    (mt/user->id :lucky)
+                   :skip_if_empty true
+                   :archived      false}
+                  row))
+          (is (= [{:id "p2" :value ["b"]}] (json/decode+kw (:parameters row))))
+          (is (=? [{:card_id card-id :include_xls true}] (vec cards))))
+        (is (=? [{:channel_type  "email"
+                  :schedule_type "weekly" :schedule_hour 9 :schedule_day "mon"
+                  :enabled       true
+                  :details       {:emails ["a@metabase.com"] :subject "New" :include_pdf true}
+                  :users         #{(mt/user->id :rasta)}}
+                 {:channel_type "slack"
+                  :enabled      false
+                  :details      {:channel "#general"}}]
+                (channels-of pulse-id)))
+        (is (not (contains? (:details (first (channels-of pulse-id))) :attachment_only)) "false flags are left out")))))
+
+(deftest restore-subscription-archive-test
+  (testing "an inactive notification archives its pulse and turns every channel off, the skipped ones too"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}]
+                                           [(email-channel) {:channel_type "http" :details {}}])]
+        (migrate!)
+        (t2/update! :notification :id (first (notification-ids-of pulse-id)) {:active false})
+        (restore!)
+        (is (=? [{:archived true :archived_directly true}] (t2/select :pulse :id pulse-id)))
+        (is (= {"email" false "http" false}
+               (t2/select-fn->fn :channel_type :enabled :pulse_channel :pulse_id pulse-id))))))
+  (testing "an archived pulse whose notification was made active again is unarchived, with its channels on"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {:archived true :archived_directly true} [{:card_id card-id :position 0}]
+                                           [(email-channel :enabled false) {:channel_type "http" :enabled false :details {}}])]
+        (migrate!)
+        (t2/update! :notification :id (first (notification-ids-of pulse-id)) {:active true})
+        (restore!)
+        (is (=? [{:archived false :archived_directly false}] (t2/select :pulse :id pulse-id)))
+        (is (= {"email" true "http" true}
+               (t2/select-fn->fn :channel_type :enabled :pulse_channel :pulse_id pulse-id)))))))
+
+(deftest restore-subscription-deleted-test
+  (testing "a pulse whose notification was deleted is deleted, and the pulses the migration skipped stay"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card     [{:card_id card-id :position 0}]
+            deleted  (create-subscription! dash-id {} card [(email-channel)])
+            kept     (create-subscription! dash-id {} card [(email-channel)])
+            skipped  {:collection-pulse (create-subscription! nil {} card [(email-channel)])
+                      :http             (create-subscription! dash-id {} card [{:channel_type "http" :details {}}])
+                      :no-recipients    (create-subscription! dash-id {} card [(email-channel :recipients [])])
+                      :alert            (create-alert! {:dashboard_id dash-id} card-id [(email-channel)])}]
+        (migrate!)
+        (models.notification/delete-notifications! (notification-ids-of deleted))
+        (is (= {:restored 1 :deleted 1} (restore!)))
+        (is (empty? (t2/select :pulse :id deleted)))
+        (is (= 1 (t2/count :pulse :id kept)))
+        (doseq [[k pulse-id] skipped]
+          (testing k
+            (is (= 1 (t2/count :pulse :id pulse-id)))))))))
+
+(deftest restore-subscription-twice-test
+  (testing "running the restore again changes nothing, as the notification_dashboard rows it keeps mark the pulses"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])]
+        (migrate!)
+        (t2/update! :notification_subscription {:notification_id (first (notification-ids-of pulse-id))}
+                    {:cron_schedule "0 0 9 * * ? *"})
+        (restore!)
+        (is (=? [{:schedule_hour 9}] (channels-of pulse-id)))
+        (let [after (restored-rows pulse-id)]
+          (is (= {} (restore!)))
+          (is (= after (restored-rows pulse-id))))))))
+
+(deftest restore-subscription-new-notification-test
+  (testing "a dashboard notification made after the upgrade becomes a new pulse"
+    (with-subscriptions-setup! [dash-id card-id]
+      (task/init! ::task.notification/SendNotifications)
+      (mt/with-temp [:model/Collection    {coll-id :id}  {}
+                     :model/DashboardCard {dashcard :id} {:dashboard_id dash-id :card_id card-id}]
+        (t2/update! :model/Dashboard :id dash-id {:collection_id coll-id :name "Sales"})
+        (let [[{nid :id}] (models.notification/create-notifications!
+                           [{:payload_type  :notification/dashboard
+                             :creator_id    (mt/user->id :rasta)
+                             :payload       {:dashboard_id dash-id
+                                             :parameters   [{:id "p1" :type :category :value ["a"]}]
+                                             :dashboard_subscription_dashcards
+                                             [{:card_id card-id :dashboard_card_id dashcard :include_csv true}]}
+                             :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 ? * 6L *"}]
+                             :handlers      [{:channel_type :channel/email
+                                              :details      {:subject "Sales" :attachment_only false :include_pdf false}
+                                              :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                                                             {:type    :notification-recipient/raw-value
+                                                              :details {:value "x@metabase.com"}}]}]}])
+              before-max (reduce max 0 (t2/select-fn-vec :id :pulse))]
+          (is (= 1 (dashboard-notification-count)))
+          (is (= {:inserted 1} (restore!)))
+          (let [[pulse :as pulses] (t2/select :pulse :id [:> before-max])]
+            (is (= 1 (count pulses)))
+            (is (=? {:dashboard_id      dash-id
+                     :name              "Sales"
+                     :collection_id     coll-id
+                     :creator_id        (mt/user->id :rasta)
+                     :archived          false
+                     :archived_directly false
+                     :alert_condition   nil
+                     :entity_id         #"\S{21}"}
+                    pulse))
+            (is (= [{:id "p1" :type "category" :value ["a"]}] (json/decode+kw (:parameters pulse))))
+            (is (=? [{:card_id card-id :dashboard_card_id dashcard :include_csv true :position 0}]
+                    (vec (:pulse_card (restored-rows (:id pulse))))))
+            (is (=? [{:channel_type   "email"
+                      :schedule_type  "monthly" :schedule_hour 8 :schedule_day "fri" :schedule_frame "last"
+                      :enabled        true
+                      :details        {:emails ["x@metabase.com"] :subject "Sales"}
+                      :users          #{(mt/user->id :rasta)}}]
+                    (channels-of (:id pulse))))
+            (is (not= nid (:id pulse)) "sanity check: the ids are unrelated")))))))
+
+(deftest restore-subscription-split-pulse-test
+  (testing "the notifications of a split pulse go back to it when they share a payload"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}]
+                                           [(email-channel) (email-channel :schedule_hour 7 :enabled false)])]
+        (migrate!)
+        (is (= {:restored 1} (restore!)))
+        (is (=? [{:schedule_hour 6 :enabled true} {:schedule_hour 7 :enabled false}] (channels-of pulse-id))))))
+  (testing "a notification whose payload changed apart from the others becomes a new pulse"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id   (create-subscription! dash-id {} [{:card_id card-id :position 0}]
+                                             [(email-channel) (email-channel :schedule_hour 7)])
+            _          (migrate!)
+            [_ second-nid] (notification-ids-of pulse-id)
+            before-max (reduce max 0 (t2/select-fn-vec :id :pulse))]
+        (t2/update! :notification_dashboard :id (t2/select-one-fn :payload_id :notification :id second-nid) {:skip_if_empty true})
+        (is (= {:restored 1 :split-off 1} (restore!)))
+        (is (=? [{:schedule_hour 6}] (channels-of pulse-id)))
+        (let [[new-pulse :as new-pulses] (t2/select :pulse :id [:> before-max])]
+          (is (= 1 (count new-pulses)))
+          (is (=? {:skip_if_empty true :dashboard_id dash-id} new-pulse))
+          (is (=? [{:schedule_hour 7}] (channels-of (:id new-pulse)))))))))
+
+(defn- warnings
+  [messages]
+  (into [] (comp (filter #(= :warn (:level %))) (map :message)) messages))
+
+(deftest restore-subscription-losses-test
+  (testing "what a pulse cannot hold is logged and dropped, and the rest is restored"
+    (with-subscriptions-setup! [dash-id card-id]
+      (mt/with-temp [:model/User             {inactive-id :id} {:is_active false}
+                     :model/PermissionsGroup {group-id :id}    {}]
+        (let [pulse-id (create-subscription!
+                        dash-id {} [{:card_id card-id :position 0}]
+                        [(email-channel :recipients [{:user_id (mt/user->id :rasta)} {:user_id inactive-id}])
+                         {:channel_type "slack" :details {:channel "#general"}}])
+              other-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
+              _        (migrate!)
+              [nid]    (notification-ids-of pulse-id)
+              [other]  (notification-ids-of other-id)
+              email    (handler-of nid "channel/email")
+              slack    (handler-of nid "channel/slack")
+              now      {:created_at [:now] :updated_at [:now]}]
+          ;; a second cron, a cron a pulse cannot express, and a non-cron subscription
+          (t2/insert! :notification_subscription [{:notification_id nid :type "notification-subscription/cron"
+                                                   :cron_schedule "0 0 10 * * ? *" :created_at [:now]}
+                                                  {:notification_id nid :type "notification-subscription/cron"
+                                                   :cron_schedule "0 30 8 * * ? *" :created_at [:now]}
+                                                  {:notification_id nid :type "notification-subscription/system-event"
+                                                   :event_name "event/user-invited" :created_at [:now]}])
+          ;; the other notification has only a non-cron subscription
+          (t2/update! :notification_subscription {:notification_id other}
+                      {:type "notification-subscription/system-event" :cron_schedule nil :event_name "event/user-invited"})
+          (t2/insert! :notification_recipient [(merge now {:notification_handler_id (:id email)
+                                                           :type "notification-recipient/group"
+                                                           :permissions_group_id group-id})
+                                               (merge now {:notification_handler_id (:id slack)
+                                                           :type "notification-recipient/raw-value"
+                                                           :details (encryption/maybe-encrypt (json/encode {:value "#sales"}))})])
+          (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :warn]]
+            (is (= {:restored 2} (restore!)))
+            (let [logged (warnings (messages))]
+              (is (some #(re-find #"dropped its \"notification-subscription/system-event\" subscription" %) logged))
+              (is (some #(re-find #"dropped its schedule \"0 30 8 \* \* \? \*\"" %) logged))
+              (is (some #(re-find #"dropped 1 notification-recipient/group recipient" %) logged))
+              (is (some #(re-find (re-pattern (str "Dashboard notification " other ": has no schedule")) %) logged))))
+          (testing "one channel for each handler, cron and Slack channel; the deactivated user stays a recipient"
+            (is (=? [{:channel_type "email" :schedule_hour 6  :users #{(mt/user->id :rasta) inactive-id}}
+                     {:channel_type "email" :schedule_hour 10 :users #{(mt/user->id :rasta) inactive-id}}
+                     {:channel_type "slack" :schedule_hour 6  :details {:channel "#general"}}
+                     {:channel_type "slack" :schedule_hour 6  :details {:channel "#sales"}}
+                     {:channel_type "slack" :schedule_hour 10 :details {:channel "#general"}}
+                     {:channel_type "slack" :schedule_hour 10 :details {:channel "#sales"}}]
+                    (channels-of pulse-id))))
+          (testing "the pulse of a notification with no schedule a pulse can hold stays, without its channels"
+            (is (= 1 (t2/count :pulse :id other-id)))
+            (is (empty? (channels-of other-id)))))))))
+
+(deftest restore-subscription-encryption-test
+  (testing "with an encryption key, the restored channel details are encrypted"
+    (encryption-test/with-secret-key "dashboard-subscription-restore-key"
+      (with-subscriptions-setup! [dash-id card-id]
+        (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}]
+                                             [(email-channel :details {:emails ["enc@metabase.com"]} :recipients [])])]
+          (migrate!)
+          (t2/update! :notification_subscription {:notification_id (first (notification-ids-of pulse-id))}
+                      {:cron_schedule "0 0 9 * * ? *"})
+          (restore!)
+          (is (= 9 (t2/select-one-fn :schedule_hour :pulse_channel :pulse_id pulse-id)) "the channel was rebuilt")
+          (let [stored (t2/select-one-fn :details :pulse_channel :pulse_id pulse-id)]
+            (is (not (str/includes? stored "enc@metabase.com")))
+            (is (= {:emails ["enc@metabase.com"]} (decode-pc-details stored)))))))))
+
+(deftest restore-subscription-triggers-test
+  (testing "the SendNotification triggers of dashboard notifications are deleted, those of card alerts stay"
+    (with-subscriptions-setup! [dash-id card-id]
+      (task/init! ::task.notification/SendNotifications)
+      (let [cron      {:type :notification-subscription/cron :cron_schedule "0 0 8 * * ? *"}
+            handlers  [{:channel_type :channel/email
+                        :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]
+            [dash-n card-n] (models.notification/create-notifications!
+                             [{:payload_type  :notification/dashboard
+                               :creator_id    (mt/user->id :rasta)
+                               :payload       {:dashboard_id dash-id
+                                               :dashboard_subscription_dashcards [{:card_id card-id}]}
+                               :subscriptions [cron]
+                               :handlers      handlers}
+                              {:payload_type  :notification/card
+                               :creator_id    (mt/user->id :rasta)
+                               :payload       {:card_id card-id}
+                               :subscriptions [cron]
+                               :handlers      handlers}])]
+        (is (= [1 1] (map (comp count notification.tu/notification-triggers :id) [dash-n card-n])))
+        (let [dash-sub-id (t2/select-one-pk :notification_subscription :notification_id (:id dash-n))]
+          (restore!)
+          (is (empty? (notification.tu/send-notification-triggers dash-sub-id)))
+          (is (= 1 (count (notification.tu/notification-triggers (:id card-n))))))))))
+
+(deftest restore-subscription-send-pulse-triggers-test
+  (testing "after a restore, the SendPulse startup job makes triggers for the enabled channels of live pulses"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [card     [{:card_id card-id :position 0}]
+            live     (create-subscription! dash-id {} card [(email-channel)])
+            archived (create-subscription! dash-id {} card [(email-channel)])]
+        (migrate!)
+        (t2/update! :notification :id (first (notification-ids-of archived)) {:active false})
+        (t2/update! :notification_subscription {:notification_id (first (notification-ids-of live))}
+                    {:cron_schedule "0 0 9 * * ? *"})
+        (restore!)
+        (task.send-pulses-trigger/init-dashboard-subscription-triggers!)
+        (is (=? [{:schedule "0 0 9 * * ? *"}] (vec (pulse-channel-test/send-pulse-triggers live))))
+        (is (empty? (pulse-channel-test/send-pulse-triggers archived)))))))
+
+(deftest restore-then-migrate-again-test
+  (testing "migrating again after a restore moves the restored pulse once more, and adds no duplicate"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])]
+        (migrate!)
+        (t2/update! :notification_subscription {:notification_id (first (notification-ids-of pulse-id))}
+                    {:cron_schedule "0 0 9 * * ? *"})
+        (restore!)
+        (is (=? {:migrated 1} (migrate!)))
+        (let [nids (notification-ids-of pulse-id)]
+          (is (= 1 (count nids)))
+          (is (= ["0 0 9 * * ? *"] (t2/select-fn-vec :cron_schedule :notification_subscription :notification_id (first nids)))))
+        (is (=? {:already-migrated 1} (migrate!)))
+        (is (= 1 (count (notification-ids-of pulse-id))))))))
