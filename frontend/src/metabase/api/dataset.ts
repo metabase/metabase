@@ -54,7 +54,10 @@ const getMetabotChartRunHeaders = ({
   [METABOT_RERUN_HEADER]: String(rerun),
 });
 
-/** The request error, or the error of a query that ran and failed. */
+/**
+ * The request error, or the error of a query that ran and failed. A query error is
+ * wrapped because RTK fails a query only on a truthy error, and its message can be blank.
+ */
 function getAdhocQueryError({
   data,
   error,
@@ -66,7 +69,9 @@ function getAdhocQueryError({
     return error;
   }
   const queryError = isObject(data) ? data.error : undefined;
-  return queryError === null ? undefined : queryError;
+  return queryError === null || queryError === undefined
+    ? undefined
+    : { error: queryError };
 }
 
 export type DownloadDatasetArgs = {

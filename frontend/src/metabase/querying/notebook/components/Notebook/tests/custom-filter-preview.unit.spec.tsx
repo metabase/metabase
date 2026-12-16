@@ -385,9 +385,9 @@ describe("Notebook > custom filter preview", () => {
         "Subtotal + Tax is greater than 2000",
       ),
     );
-    expect(
-      getPreviewRequests(SAMPLE_METADATA).map(({ kind }) => kind),
-    ).toHaveLength(4);
+    const kinds = getPreviewRequests(SAMPLE_METADATA).map(({ kind }) => kind);
+    expect(kinds).toHaveLength(4);
+    expect(kinds.slice(2).sort()).toEqual(["excluded", "matches"]);
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
@@ -410,14 +410,17 @@ describe("Notebook > custom filter preview", () => {
     expect(await within(getPreview()).findByRole("alert")).toHaveTextContent(
       "The query took too long.",
     );
-    await respondWithRows(0);
+    // the matching half of the failed run answers late, with rows that no other run has
+    await responses.respond(0, (query) =>
+      createPreviewDataset(query, [[901, 5, 1]]),
+    );
 
     await userEvent.click(
       within(getPreview()).getByRole("button", { name: "Refresh" }),
     );
-    await respondWithRows(2);
-    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
     await respondWithRows(3);
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+    await respondWithRows(2);
 
     await waitFor(() =>
       expect(getPreviewRows()).toEqual([
@@ -427,6 +430,27 @@ describe("Notebook > custom filter preview", () => {
       ]),
     );
     expect(responses.getCount()).toBe(4);
+  });
+
+  it("should show Retry for a matching half whose error has no message, without waiting for the other half", async () => {
+    const responses = createPreviewResponses(SAMPLE_METADATA);
+    setup({
+      query: createOrdersQuery([DISCOUNT_IS_POSITIVE]),
+      getDataset: responses.getDataset,
+    });
+
+    await openStepPreview();
+    await responses.respond(0, () => createMockDataset({ error: "" }));
+
+    expect(await within(getPreview()).findByRole("alert")).toHaveTextContent(
+      "Could not fetch preview",
+    );
+    expect(
+      within(getPreview()).getByRole("button", { name: "Refresh" }),
+    ).toBeInTheDocument();
+    await responses.respond(1, (query) =>
+      createPreviewDataset(query, DISCOUNT_ROWS.excluded),
+    );
   });
 
   it("should ignore the responses of a run that a newer run replaced", async () => {
