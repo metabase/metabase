@@ -274,7 +274,8 @@
             (mapv (fn [[tag-name template-tag]]
                     ;; prefer the tag name that was used as a map key over the `:name` in the tag itself; they should
                     ;; agree but just in case they don't use the map key as the source of truth.
-                    (assoc template-tag :name tag-name))
+                    (cond-> template-tag
+                      (map? template-tag) (assoc :name tag-name)))
                   tags-map))]
     (cond-> template-tags
       (map? template-tags) normalize-map)))

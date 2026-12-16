@@ -183,21 +183,26 @@
   {:as     :dimension_mappings
    :import import-dimension-mappings})
 
-(defn- dimension-mappings-dependencies
-  "The dependencies of the `:dimension_mappings` a Card entity of an older export holds: what their targets refer to,
-  found with `clause`."
-  [mappings {:keys [clause]}]
-  (into #{} (comp (keep :target) (mapcat clause)) mappings))
+(defn- dimension-list-dependencies
+  "The dependencies of the `dimensions` and `mappings` a Card entity of an older export holds: the Fields of their
+  sources, and the Tables and the targets of the mappings."
+  [dimensions mappings]
+  (concat (for [{:keys [sources]}  dimensions
+                {:keys [field-id]} sources
+                :when (vector? field-id)]
+            [:model/Field field-id])
+          (for [{:keys [table-id]} mappings :when (vector? table-id)]
+            [:model/Table table-id])
+          (mapcat (:clause import-walkers) (keep :target mappings))))
 
 (defn- card-dependencies
   "The dependencies of a Card, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
-  [{:keys [collection_id dataset_query dimension_mappings parameter_mappings result_metadata source_card_id
+  [{:keys [collection_id dataset_query parameter_mappings result_metadata source_card_id
            dashboard_id document_id] :as card}
    {:keys [mbql parameter-mappings parameters visualization-settings] :as walkers}]
   (set
    (concat
     (parameter-mappings parameter_mappings)
-    (dimension-mappings-dependencies dimension_mappings walkers)
     (parameters (:parameters card))
     (when source_card_id #{[:model/Card source_card_id]})
     (when collection_id #{[:model/Collection collection_id]})
@@ -215,8 +220,9 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [{:keys [database_id result_metadata] :as card}]
-  (cond-> (into (card-dependencies card import-walkers)
+  [{:keys [database_id dimensions dimension_mappings result_metadata] :as card}]
+  (cond-> (into (into (card-dependencies card import-walkers)
+                      (dimension-list-dependencies dimensions dimension_mappings))
                 (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
                           (concat (when (vector? table_id) [[:model/Table table_id]])
                                   (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]

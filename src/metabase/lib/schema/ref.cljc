@@ -32,7 +32,8 @@
                       :type/Time     temporal-bucketing/time-bucketing-units
                       :type/DateTime temporal-bucketing/datetime-bucketing-units
                       nil))]
-     (contains? units temporal-unit)
+     (and (keyword? temporal-unit)
+          (contains? units temporal-unit))
      true)))
 
 (defn normalize-field-options-map

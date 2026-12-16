@@ -261,25 +261,28 @@
 ;;; only support fixing really broken types like `:type/creationtime` to `:type/CreationTime` in prod... Malli checks
 ;;; will throw in dev. See [[metabase.lib.schema.common-test/normalize-base-type-test]] for more info
 
-(mu/defn- normalize-base-type* :- [:maybe [:ref ::base-type]]
-  [x :- [:or :nil :string :keyword]]
-  (normalize-keyword x))
+(mu/defn- check-base-type :- [:maybe [:ref ::base-type]]
+  [x :- :keyword]
+  x)
+
+(defn- lower-cased-base-type
+  "The base type whose lower-cased name the keyword `k` is, or nil."
+  [k]
+  (when (and (= (namespace k) "type")
+             (not (isa? k :type/*))
+             (= (u/lower-case-en (name k)) (name k)))
+    (m/find-first (fn [base-type]
+                    (= (u/lower-case-en (name base-type)) (name k)))
+                  (descendants :type/*))))
 
 (defn normalize-base-type
   "Normalize `x` to a base type keyword, repairing the lower-cased type names some prod fingerprints were stored
-  under (#63397). Returns `nil` if it isn't keyword-able."
+  under (#63397), which throws where Malli is enforced. Returns anything else as it is, for the schema to reject."
   [x]
-  (when-let [k (normalize-base-type* x)]
-    (or (cond
-          (isa? k :type/*)
-          k
-
-          (and (= (namespace k) "type")
-               (= (u/lower-case-en (name k)) (name k)))
-          (m/find-first (fn [base-type]
-                          (= (u/lower-case-en (name base-type)) (name k)))
-                        (descendants :type/*)))
-        k)))
+  (let [k (normalize-keyword x)]
+    (if-let [base-type (when (keyword? k) (lower-cased-base-type k))]
+      (do (check-base-type k) base-type)
+      k)))
 
 (mr/def ::base-type
   [:and

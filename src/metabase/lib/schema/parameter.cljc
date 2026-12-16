@@ -148,6 +148,7 @@
                                     ;; `:type/Text`... fix it
                                     (when-let [param-type (lib.schema.common/normalize-keyword param-type)]
                                       (cond
+                                        (not (keyword? param-type))       param-type
                                         (= (namespace param-type) "type") (keyword (u/lower-case-en (name param-type)))
                                         (= param-type :category/=)        :category
                                         :else                             param-type)))}]

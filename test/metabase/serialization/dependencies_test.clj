@@ -27,6 +27,19 @@
                                                                                    :stages   [{:lib/type    :mbql.stage/mbql
                                                                                                :source-card "AAAAAAAAAAAAAAAAAAAAA"}]}}]))))))
 
+(deftest ^:parallel import-dependencies-earlier-dimensions-test
+  (testing "a metric of an earlier export depends on the Tables and Fields of its dimension list"
+    (is (= #{[:model/Field ["db" nil "t" "source"]]
+             [:model/Field ["db" nil "t" "target"]]
+             [:model/Table ["db" nil "t"]]}
+           (first (serialization/import-dependencies
+                   :model/Card
+                   [{:serdes/meta        [{:model "Card"}]
+                     :dimensions         [{:id "a", :sources [{:type "field", :field-id ["db" nil "t" "source"]}]}]
+                     :dimension_mappings [{:dimension-id "a"
+                                           :table-id     ["db" nil "t"]
+                                           :target       ["field" {} ["db" nil "t" "target"]]}]}]))))))
+
 (deftest ^:parallel visualization-settings-dependencies-test
   (let [eid (fn [c] (apply str (repeat 21 c)))]
     (testing "excluded events of older exports' [timeline-eid eid] pairs depend on the events by their entity ids"

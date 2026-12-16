@@ -46,7 +46,7 @@
   [:map {:closed true, :decode/normalize #(cond-> % (map? %) (dissoc :query))}
    [:source-database {:optional true} [:maybe ::lib.schema.id/database-or-older-export-id]]
    ;; NB: if source is checkpoint, only one table allowed
-   [:source-tables   {:decode/normalize #(cond-> % (map? %) (-> (update-keys name) transforms-base.u/source-tables-map->vec))}
+   [:source-tables   {:decode/normalize #(cond-> % (and (map? %) (every? (some-fn int? map?) (vals %))) (-> (update-keys name) transforms-base.u/source-tables-map->vec))}
     [:sequential ::transforms-base.u/source-table-entry]]
    [:type {:decode/normalize lib.schema.common/normalize-keyword} [:= :python]]
    [:body :string]
