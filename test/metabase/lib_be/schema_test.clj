@@ -49,6 +49,19 @@
                                             :condition    [:= 1 1]}]}}]
       (is (= query (normalize-external ::lib-be.schema/maybe-legacy-query query))))))
 
+(deftest ^:parallel normalize-external-legacy-aggregations-test
+  (testing "the clauses in an aggregation of a legacy query keep their portable references"
+    (let [field [:field ["db" "PUBLIC" "T" "C"] nil]]
+      (doseq [aggregation [[:sum field]
+                           [:+ [:sum field] 1]
+                           [:offset {:name "x"} [:sum field] -1]
+                           [:aggregation-options [:share [:= field 1]] {:name "x"}]]
+              :let        [query {:database "db", :type :query, :query {:source-table ["db" "PUBLIC" "T"], :aggregation [aggregation]}}]]
+        (is (= query
+               (lib/normalize [:schema {:registry lib-be.schema/external-registry} [:ref ::lib-be.schema/maybe-legacy-query]]
+                              (json/decode (json/encode query) keyword)
+                              {:throw? true})))))))
+
 (deftest ^:parallel normalize-external-action-click-behavior-test
   (testing "the table and the dashcard of an exported click behavior are kept"
     (let [settings {:click_behavior {:type                   "action"
