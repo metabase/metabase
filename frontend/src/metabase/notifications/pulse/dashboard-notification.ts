@@ -247,6 +247,24 @@ function withRecipientIds<T extends DashboardNotificationRecipient>(
   });
 }
 
+/**
+ * The saved user recipients whose user is deactivated: the server sends them
+ * with `user: null`, the sidebar doesn't show them, and a save keeps them.
+ */
+function getDeactivatedUserRecipients(
+  savedHandler: DashboardNotificationHandler | undefined,
+): NotificationRecipientUser[] {
+  const savedRecipients: DashboardNotificationRecipient[] =
+    savedHandler?.recipients ?? [];
+  return savedRecipients
+    .filter(
+      (recipient): recipient is NotificationRecipientUser =>
+        recipient.type === "notification-recipient/user" &&
+        recipient.user == null,
+    )
+    .map(({ id, type, user_id, details }) => ({ id, type, user_id, details }));
+}
+
 function getEmailRecipient(
   recipient: ChannelRecipient,
 ): DashboardNotificationRecipient {
@@ -293,10 +311,13 @@ function getChannelHandler(
     .with("email", () => ({
       ...common,
       channel_type: "channel/email" as const,
-      recipients: withRecipientIds(
-        (channel.recipients ?? []).map(getEmailRecipient),
-        savedHandler,
-      ),
+      recipients: [
+        ...withRecipientIds(
+          (channel.recipients ?? []).map(getEmailRecipient),
+          savedHandler,
+        ),
+        ...getDeactivatedUserRecipients(savedHandler),
+      ],
     }))
     .with("slack", () => ({
       ...common,

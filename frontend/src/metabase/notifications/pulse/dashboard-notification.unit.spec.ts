@@ -479,6 +479,44 @@ describe("getUpdateDashboardNotificationRequest", () => {
       },
     ]);
   });
+
+  it("keeps the recipients of deactivated users, which the sidebar doesn't show", () => {
+    const deactivatedRecipient = createMockNotificationRecipientUser({
+      id: 21,
+      user_id: 2,
+      user: null,
+    });
+    const withDeactivated = {
+      ...notification,
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          id: 12,
+          recipients: [
+            createMockNotificationRecipientUser({ id: 20, user_id: 1 }),
+            deactivatedRecipient,
+          ],
+        }),
+      ],
+    };
+    const subscription = getDashboardSubscription(withDeactivated, opts);
+    const [channel] = subscription.channels;
+
+    expect(channel.recipients).toEqual([opts.users[0]]);
+
+    const request = getUpdateDashboardNotificationRequest(
+      { ...subscription, channels: [{ ...channel, recipients: [] }] },
+      withDeactivated,
+    );
+
+    expect(request.handlers[0].recipients).toEqual([
+      {
+        id: 21,
+        type: "notification-recipient/user",
+        user_id: 2,
+        details: null,
+      },
+    ]);
+  });
 });
 
 describe("getDashboardNotificationUpdate", () => {
