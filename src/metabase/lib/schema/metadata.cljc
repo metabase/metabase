@@ -1049,6 +1049,16 @@
    [:collection-id {:optional true} [:maybe ::lib.schema.id/collection]]
    [:template-tags {:optional true} [:maybe [:ref ::lib.schema.template-tag/template-tag-map]]]])
 
+(mr/def ::event-settings
+  "Product analytics settings for an event table, as a user sets them: each role names a column, or nil when the user
+  says no column plays it."
+  [:map {:closed true}
+   [:columns.timestamp  {:optional true} [:maybe :string]]
+   [:columns.person     {:optional true} [:maybe :string]]
+   [:columns.session    {:optional true} [:maybe :string]]
+   [:columns.event_name {:optional true} [:maybe :string]]
+   [:columns.url_path   {:optional true} [:maybe :string]]])
+
 (mr/def ::table
   "Schema for metadata about a specific [[metabase.warehouse-schema.models.table]]. More or less the same but with
   kebab-case keys."
@@ -1087,7 +1097,8 @@
    [:data-layer              {:optional true} [:maybe [:or :keyword :string]]]
    [:owner-email             {:optional true} [:maybe :string]]
    [:owner-user-id           {:optional true} [:maybe ::lib.schema.id/user]]
-   [:transform-target        {:optional true} [:maybe :boolean]]])
+   [:transform-target        {:optional true} [:maybe :boolean]]
+   [:event-settinsg          {:optional true} [:maybe ::event-settings]]])
 
 (mr/def ::database
   "Malli schema for the DatabaseMetadata as returned by `GET /api/database/:id/metadata` -- what should be available to

@@ -228,16 +228,6 @@
    [:map
     [:field_id ::lib.schema.id/field]]])
 
-(mr/def ::event-settings
-  "Product analytics settings for an event table, as a user sets them: each role names a column, or nil when the user
-  says no column plays it."
-  [:map {:closed true}
-   [:columns.timestamp  {:optional true} [:maybe :string]]
-   [:columns.person     {:optional true} [:maybe :string]]
-   [:columns.session    {:optional true} [:maybe :string]]
-   [:columns.event_name {:optional true} [:maybe :string]]
-   [:columns.url_path   {:optional true} [:maybe :string]]])
-
 (mr/def ::table-user-settings
   "A TableUserSettings as selected from the app DB: every column of `:metabase_table_user_settings`."
   [:merge
