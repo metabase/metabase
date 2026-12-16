@@ -20,7 +20,7 @@
       qp.i/*skip-required-filter-check*))
 
 (defn- can-build-queries?
-  "Whether the current user can build queries on the Table with `table-id` in the Database with `database-id`."
+  "Whether the current user can build new queries on the Table."
   [database-id table-id]
   (perms/user-has-permission-for-tables? (api/current-user-info) :perms/create-queries :query-builder
                                          {table-id database-id}))
