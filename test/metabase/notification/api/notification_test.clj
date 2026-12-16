@@ -12,7 +12,9 @@
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.api.notification :as notification-api]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
@@ -2120,3 +2122,87 @@
                 {:card_id card-a :dashboard_card_id second-a :include_csv false :include_xls false}
                 {:card_id card-b :dashboard_card_id b        :include_csv false :include_xls false}]
                (notification.api/dashboard-subscription-dashcards dashcards)))))))
+
+;;; ---------------------------------------------- payload.dashboard -----------------------------------------------
+
+(defn- rasta-recipient-handler []
+  {:channel_type :channel/email
+   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]})
+
+(deftest dashboard-notification-payload-dashboard-test
+  (testing "GET /api/notification and GET /api/notification/:id add the dashboard's id, name and archived flag"
+    (notification.tu/with-dashboard-notification
+      [live {:dashboard {:name "Live dashboard"}
+             :handlers  [(rasta-recipient-handler)]}]
+      (notification.tu/with-dashboard-notification
+        [archived {:dashboard {:name "Archived dashboard" :archived true}
+                   :handlers  [(rasta-recipient-handler)]}]
+        (notification.tu/with-card-notification
+          [card-notification {:handlers [(rasta-recipient-handler)]}]
+          (let [live-dashboard     {:id       (-> live :payload :dashboard_id)
+                                    :name     "Live dashboard"
+                                    :archived false}
+                archived-dashboard {:id       (-> archived :payload :dashboard_id)
+                                    :name     "Archived dashboard"
+                                    :archived true}
+                listed             (fn [user]
+                                     (m/index-by :id (mt/user-http-request user :get 200 "notification"
+                                                                           :recipient_id (mt/user->id :rasta))))
+                fetched            (fn [user notification]
+                                     (mt/user-http-request user :get 200 (format "notification/%d" (:id notification))))]
+            (doseq [user [:crowberto :rasta]]
+              (testing (str user)
+                (let [by-id (listed user)]
+                  (testing "list"
+                    (is (= live-dashboard (-> (by-id (:id live)) :payload :dashboard)))
+                    (is (= archived-dashboard (-> (by-id (:id archived)) :payload :dashboard))))
+                  (testing "GET /:id"
+                    (is (= live-dashboard (-> (fetched user live) :payload :dashboard)))
+                    (is (= archived-dashboard (-> (fetched user archived) :payload :dashboard))))
+                  (testing "a card notification has no payload.dashboard"
+                    (is (contains? by-id (:id card-notification)))
+                    (is (not (contains? (:payload (by-id (:id card-notification))) :dashboard)))
+                    (is (not (contains? (:payload (fetched user card-notification)) :dashboard)))))))))))))
+
+(deftest dashboard-notification-payload-dashboard-without-dashboard-access-test
+  (testing "a recipient who cannot read the dashboard still sees its id, name and archived flag, and nothing else"
+    (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+      (notification.tu/with-dashboard-notification
+        [notification {:dashboard {:name "Private dashboard" :collection_id coll-id}
+                       :card      {:collection_id coll-id}
+                       :handlers  [(rasta-recipient-handler)]}]
+        (let [dashboard-id (-> notification :payload :dashboard_id)
+              expected     {:id dashboard-id :name "Private dashboard" :archived false}]
+          (is (empty? (mt/with-current-user (mt/user->id :rasta)
+                        (mi/readable [(t2/select-one :model/Dashboard :id dashboard-id)]))))
+          (testing "GET /:id"
+            (is (= expected (-> (mt/user-http-request :rasta :get 200 (format "notification/%d" (:id notification)))
+                                :payload :dashboard))))
+          (testing "list"
+            (is (= expected (->> (mt/user-http-request :rasta :get 200 "notification"
+                                                       :recipient_id (mt/user->id :rasta))
+                                 (m/find-first #(= (:id notification) (:id %)))
+                                 :payload :dashboard)))))))))
+
+(deftest assoc-payload-dashboards-statement-count-test
+  (testing "the Dashboards of any number of dashboard notifications are read in one statement"
+    (notification.tu/with-dashboard-notification
+      [a {:dashboard {:name "A"}}]
+      (notification.tu/with-dashboard-notification
+        [b {:dashboard {:name "B"}}]
+        (notification.tu/with-dashboard-notification
+          [c {:dashboard {:name "C"}}]
+          (notification.tu/with-card-notification
+            [card-notification {}]
+            (let [notifications (models.notification/hydrate-notification
+                                 (t2/select :model/Notification :id [:in (map :id [a b c card-notification])]))
+                  calls         (fn [notifications]
+                                  (t2/with-call-count [call-count]
+                                    (notification-api/assoc-payload-dashboards notifications [:id :name])
+                                    (call-count)))]
+              (is (= 1 (calls notifications)))
+              (is (= #{"A" "B" "C"}
+                     (into #{} (keep (comp :name :dashboard :payload))
+                           (notification-api/assoc-payload-dashboards notifications [:id :name]))))
+              (testing "and none without dashboard notifications"
+                (is (= 0 (calls (filter #(= :notification/card (:payload_type %)) notifications))))))))))))

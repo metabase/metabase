@@ -20,7 +20,10 @@ export { createModerationReview } from "./createModerationReview";
 export { createNativeQuestion } from "./createNativeQuestion";
 export type { NativeQuestionDetails } from "./createNativeQuestion";
 export { createNativeQuestionAndDashboard } from "./createNativeQuestionAndDashboard";
-export { createQuestionAlert } from "./createNotification";
+export {
+  createDashboardSubscription,
+  createQuestionAlert,
+} from "./createNotification";
 export { createPulse } from "./createPulse";
 export { createQuestion } from "./createQuestion";
 export type {

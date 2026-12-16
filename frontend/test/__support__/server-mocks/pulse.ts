@@ -37,26 +37,6 @@ export const setupUndoUnsubscribeFromPulseEndpoint = (
   }));
 };
 
-export const setupSubscriptionEndpoint = (
-  subscription: DashboardSubscription,
-) => {
-  fetchMock.get(`path:/api/pulse/${subscription.id}`, subscription);
-};
-
-export const setupUpdateSubscriptionEndpoint = (
-  subscription: DashboardSubscription,
-  response: object | number = subscription,
-) => {
-  fetchMock.put(`path:/api/pulse/${subscription.id}`, response);
-};
-
-export const setupUnsubscribeFromSubscriptionEndpoint = (
-  subscription: DashboardSubscription,
-  response: object | number = 204,
-) => {
-  fetchMock.delete(`path:/api/pulse/${subscription.id}/subscription`, response);
-};
-
 export const setupSubscriptionsEndpoint = (
   subscriptions: DashboardSubscription[],
   {

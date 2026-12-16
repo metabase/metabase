@@ -66,6 +66,7 @@ export const UnsubscribeAlertModal = ({
       {() =>
         notification ? (
           <UnsubscribeConfirmModal
+            payloadType={notification.payload_type}
             onConfirm={() => handleUnsubscribe(notification)}
             onClose={onClose}
           />
