@@ -1,44 +1,36 @@
 /* eslint-disable boundaries/element-types -- throwaway prototype: embeds the real measure editor. */
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 
-import { useGetMeasureQuery, useUpdateMeasureMutation } from "metabase/api";
-import { EditableText } from "metabase/common/components/EditableText";
+import { useGetMeasureQuery } from "metabase/api";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
 import { useMeasureQuery } from "metabase/data-studio/measures/hooks/use-measure-query";
 import { MeasureAggregationPicker } from "metabase/querying/measures";
 import {
   ActionIcon,
   Box,
-  Button,
   Group,
   Icon,
   Loader,
   Stack,
   Text,
-  Textarea,
   Tooltip,
 } from "metabase/ui";
-import * as Lib from "metabase-lib";
 import type { Measure } from "metabase-types/api";
 import type { IconName } from "metabase-types/api/icon";
 
-import { useInlineMeasures } from "./inlineCreate";
-
 export const SIDEBAR_WIDTH = 560;
 
-/** The side panel's frame: icon, editable name, open in a new tab and close. */
+/** The side panel's frame: icon, name, open in a new tab and close. Read only. */
 export function EntitySidebar({
   icon,
   name,
   href,
-  onRename,
   onClose,
   children,
 }: {
   icon: IconName;
   name: string;
   href: string;
-  onRename: (name: string) => void;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -62,9 +54,9 @@ export function EntitySidebar({
           name={icon}
           c={icon === "ruler" ? "core-summarize" : "core-brand"}
         />
-        <Box flex={1} miw={0} fz="lg" fw="bold">
-          <EditableText initialValue={name} onChange={onRename} />
-        </Box>
+        <Text flex={1} miw={0} fz="lg" fw="bold" truncate>
+          {name}
+        </Text>
         <Tooltip label="Open in a new tab">
           <ActionIcon
             component="a"
@@ -107,13 +99,7 @@ export function MeasureSidebar({
   });
   if (!measure || !table) {
     return (
-      <EntitySidebar
-        icon="ruler"
-        name=""
-        href="#"
-        onRename={() => undefined}
-        onClose={onClose}
-      >
+      <EntitySidebar icon="ruler" name="" href="#" onClose={onClose}>
         <Loader m="xl" />
       </EntitySidebar>
     );
@@ -127,7 +113,7 @@ export function MeasureSidebar({
   );
 }
 
-/** Saves every change at once; Revert puts back the measure as it was when opened. */
+/** The measure's Definition and description, read only. */
 function MeasureSidebarBody({
   measure,
   tableName,
@@ -137,41 +123,13 @@ function MeasureSidebarBody({
   tableName: string;
   onClose: () => void;
 }) {
-  const [updateMeasure] = useUpdateMeasureMutation();
-  const inlineMeasures = useInlineMeasures();
-  const [original] = useState(measure);
-  const [definition, setDefinition] = useState(measure.definition);
-  const [description, setDescription] = useState(measure.description ?? "");
-  const { query } = useMeasureQuery(definition);
-
-  const save = (changes: Pick<Measure, "definition" | "description">) =>
-    updateMeasure({
-      id: measure.id,
-      ...changes,
-      description: changes.description?.trim() || undefined,
-      revision_message: "Updated from a metric",
-    });
-
-  const isDirty =
-    description !== (original.description ?? "") ||
-    !Lib.areQueriesEqual(definition, original.definition);
-  const revert = () => {
-    setDefinition(original.definition);
-    setDescription(original.description ?? "");
-    save({
-      definition: original.definition,
-      description: original.description,
-    });
-  };
+  const { query } = useMeasureQuery(measure.definition);
 
   return (
     <EntitySidebar
       icon="ruler"
       name={measure.name}
       href={`/data-studio/library/tables/${measure.table_id}/measures/${measure.id}`}
-      onRename={(name) =>
-        inlineMeasures.rename(`measure:${measure.id}`, measure.name, name)
-      }
       onClose={onClose}
     >
       {query ? (
@@ -185,43 +143,22 @@ function MeasureSidebarBody({
           <SidebarSection label="Definition">
             <MeasureAggregationPicker
               query={query}
-              onChange={(next) => {
-                const nextDefinition = Lib.toJsQuery(next);
-                setDefinition(nextDefinition);
-                save({ definition: nextDefinition, description });
-              }}
+              onChange={() => undefined}
+              readOnly
             />
           </SidebarSection>
-          <SidebarSection label="Description">
-            <Textarea
-              placeholder="Only if it really needs it"
-              value={description}
-              onChange={(event) => setDescription(event.currentTarget.value)}
-              onBlur={() => save({ definition, description })}
-              autosize
-              minRows={3}
-            />
-          </SidebarSection>
-          {isDirty && <RevertChangesButton onClick={revert} />}
+          {measure.description && (
+            <SidebarSection label="Description">
+              <Text style={{ whiteSpace: "pre-wrap" }}>
+                {measure.description}
+              </Text>
+            </SidebarSection>
+          )}
         </Stack>
       ) : (
         <Loader m="xl" />
       )}
     </EntitySidebar>
-  );
-}
-
-/** Under a panel's content, only while there are changes to undo. */
-export function RevertChangesButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button
-      variant="subtle"
-      leftSection={<Icon name="undo" />}
-      w="fit-content"
-      onClick={onClick}
-    >
-      Revert changes
-    </Button>
   );
 }
 

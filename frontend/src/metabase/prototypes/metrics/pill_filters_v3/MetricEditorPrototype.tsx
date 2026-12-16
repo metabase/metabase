@@ -14,7 +14,6 @@ import {
   useCreateCardMutation,
   useGetCardQuery,
   useListMeasuresQuery,
-  useUpdateCardMutation,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
@@ -25,7 +24,10 @@ import {
   PaneHeaderInput,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
-import { useIsV7 } from "metabase/common/metrics/definition-prototype";
+import {
+  ReadOnlyContext,
+  useIsV7,
+} from "metabase/common/metrics/definition-prototype";
 import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
 import { DimensionPickerSidebar } from "metabase/metrics-viewer/components/DimensionPickerSidebar";
 import {
@@ -158,11 +160,7 @@ import {
   type MatchState,
 } from "./ComponentDimensionsTab";
 import { DefinitionEditor } from "./DefinitionEditor";
-import {
-  EntitySidebar,
-  MeasureSidebar,
-  RevertChangesButton,
-} from "./EntitySidebar";
+import { EntitySidebar, MeasureSidebar } from "./EntitySidebar";
 import { HeadlineValue } from "./HeadlineValue";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
@@ -1155,13 +1153,7 @@ function MetricSidebar({
   const sources = useSourceItems();
   if (!card || sources.isLoading) {
     return (
-      <EntitySidebar
-        icon="metric"
-        name=""
-        href="#"
-        onRename={() => undefined}
-        onClose={onClose}
-      >
+      <EntitySidebar icon="metric" name="" href="#" onClose={onClose}>
         <Loader m="xl" />
       </EntitySidebar>
     );
@@ -1190,7 +1182,6 @@ function MetricSidebarBody({
   onCreateSegment: (segment: Segment) => void;
   onClose: () => void;
 }) {
-  const [updateCard] = useUpdateCardMutation();
   const metricFilters = useMetricFilters(card);
   const example = EXAMPLES.find(({ name }) => name === card.name);
   const initial = example
@@ -1202,51 +1193,34 @@ function MetricSidebarBody({
     : initialDraftFor(card, sources.measures, (name) =>
         filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
       );
-  const [draft, setDraft] = useSessionState(
-    DRAFTS,
-    `sidebar:${card.id}:draft`,
-    initial,
-  );
+  const draft = initial;
   const filterProblem = findFilterProblem(
     expandSegments(withoutDrafts(draft), segments),
     sources.resolver,
   );
-  // Remounts the bar on Revert, so it shows the initial draft again.
-  const [revision, setRevision] = useState(0);
-  const isDirty = signature(draft) !== signature(initial);
   return (
     <EntitySidebar
       icon="metric"
       name={card.name}
       href={`/data-studio/library/metrics/${card.id}/query`}
-      onRename={(name) => updateCard({ id: card.id, name })}
       onClose={onClose}
     >
       <DetachedViewerContext.Provider value>
-        <Box h={DEFINITION_CHART_HEIGHT}>
-          <EmbeddedExplorer
-            key={revision}
-            draft={draft}
-            items={sources.items}
-            nameOf={sources.nameOf}
-            resolver={sources.resolver}
-            filterProblem={filterProblem}
-            segments={segments}
-            onCreateSegment={onCreateSegment}
-            onChange={setDraft}
-          />
-        </Box>
+        <ReadOnlyContext.Provider value>
+          <Box h={DEFINITION_CHART_HEIGHT}>
+            <EmbeddedExplorer
+              draft={draft}
+              items={sources.items}
+              nameOf={sources.nameOf}
+              resolver={sources.resolver}
+              filterProblem={filterProblem}
+              segments={segments}
+              onCreateSegment={onCreateSegment}
+              onChange={() => undefined}
+            />
+          </Box>
+        </ReadOnlyContext.Provider>
       </DetachedViewerContext.Provider>
-      {isDirty && (
-        <Box px="xxl" py="md">
-          <RevertChangesButton
-            onClick={() => {
-              setDraft(initial);
-              setRevision(revision + 1);
-            }}
-          />
-        </Box>
-      )}
     </EntitySidebar>
   );
 }

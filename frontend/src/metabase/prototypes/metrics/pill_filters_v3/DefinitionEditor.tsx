@@ -680,7 +680,7 @@ export function DefinitionEditor({
                     leftSection={<Icon name={isMeasure ? "ruler" : "metric"} />}
                     onClick={() => openEntity(token.measureId)}
                   >
-                    {isMeasure ? "Open measure" : "Open metric"}
+                    View details
                   </Menu.Item>
                 </>
               )}
