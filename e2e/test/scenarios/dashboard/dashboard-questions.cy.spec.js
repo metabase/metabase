@@ -878,7 +878,8 @@ describe("Dashboard > Dashboard Questions", () => {
 
       H.saveDashboard();
       H.dashboardCards()
-        .findByText(/Average Quantity by Month/)
+        .findByLabelText("Legend")
+        .findByText("Average Quantity by Month Question")
         .should("be.visible");
 
       // move the quantity question to an entirely different dashboard
