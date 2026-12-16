@@ -23,6 +23,14 @@ summary: Breaking changes to the Metabase API, listed by release.
   `400 Bad Request` for a dashboard notification with a group recipient, without exactly one cron subscription, or
   whose cron is not hourly, daily, weekly or monthly at second 0 and minute 0. `PUT` also returns `400 Bad Request`
   for a change of `payload.dashboard_id`.
+  They also return `400 Bad Request` for a dashboard notification with an http handler, a template recipient, a
+  handler with `template_id` or `template`, or a subscription that is not a cron one, and for a card or dashboard
+  notification with a system-event subscription. `PUT` returns `400 Bad Request` for a change of `payload_type`, and
+  applies these checks to the stored `payload_type`. `POST /api/notification/send` returns `403 Forbidden` for a
+  handler with `template_id` or `template` unless the caller may write channel templates, as `POST` and `PUT` do.
+  `POST`, `PUT` and `POST /api/notification/send` return `403 Forbidden` for a caller who is not a superuser and sends
+  a `notification/testing` or `notification/system-event` notification. `PUT` ignores `payload.disable_links` and keeps
+  the stored value.
 - `GET /api/notification` takes an optional `dashboard_id`, and then returns only the dashboard notifications of that
   dashboard. Without `payload_type` the list includes dashboard notifications; pass `payload_type=notification/card`
   for alerts only.

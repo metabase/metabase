@@ -1034,6 +1034,37 @@
             (testing "unrelated users cannot send"
               (send! other-user-id 403))))))))
 
+(deftest send-unsaved-notification-template-permissions-test
+  (testing "POST /api/notification/send - attaching a ChannelTemplate requires the same permission as writing one"
+    (mt/with-premium-features #{}
+      (binding [collection/*allow-deleting-personal-collections* true]
+        (mt/with-user-in-groups [_group {:name "template-perms send"}
+                                 user   [_group]]
+          (mt/with-temp
+            [:model/Card            {card-id :id}            {:collection_id (personal-collection-id user)}
+             :model/ChannelTemplate {system-template-id :id} notification.tu/channel-template-email-with-handlebars-body]
+            (let [inline-template (-> notification.tu/channel-template-email-with-handlebars-body
+                                      (update :channel_type u/qualified-name)
+                                      (update-in [:details :type] u/qualified-name))
+                  send!           (fn [user-or-id expected-status handler]
+                                    (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _args] {:status :sent})]
+                                      (mt/user-http-request user-or-id :post expected-status "notification/send"
+                                                            {:payload_type  "notification/card"
+                                                             :payload       {:card_id card-id}
+                                                             :subscriptions []
+                                                             :handlers      [(merge {:channel_type :channel/email
+                                                                                     :recipients   [{:type    :notification-recipient/user
+                                                                                                     :user_id (:id user)}]}
+                                                                                    handler)]})))]
+              (testing "a handler with no template is unaffected"
+                (send! user 200 {}))
+              (testing "a non-admin who can view the card cannot send with a template id or an inline template"
+                (send! user 403 {:template_id system-template-id})
+                (send! user 403 {:template inline-template}))
+              (testing "an admin can"
+                (send! :crowberto 200 {:template_id system-template-id})
+                (send! :crowberto 200 {:template inline-template})))))))))
+
 (deftest send-unsaved-notification-inline-channel-permissions-test
   (testing "POST /api/notification/send with an inline channel requires channel write permission"
     (mt/with-premium-features #{}
@@ -1868,6 +1899,31 @@
            (testing "PUT with the same dashboard is fine"
              (mt/user-http-request :crowberto :put 200 url created))))))))
 
+(deftest update-notification-payload-type-is-fixed-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}
+                   :model/PermissionsGroup {group-id :id} {}]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [dashboard (mt/user-http-request :crowberto :post 200 "notification" (dashboard-body dashboard-id dashcards))
+               card      (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))
+               url       #(format "notification/%d" (:id %))]
+           (testing "a dashboard notification cannot be sent as a card one, to skip the dashboard rules"
+             (mt/user-http-request :crowberto :put 400 (url dashboard)
+                                   (-> dashboard
+                                       (assoc :payload_type "notification/card" :payload {:card_id card-id})
+                                       (assoc :handlers [(group-handler group-id)]))))
+           (testing "a card notification cannot be sent as a dashboard one"
+             (mt/user-http-request :crowberto :put 400 (url card)
+                                   (assoc (dashboard-body dashboard-id dashcards) :payload_type "notification/dashboard")))
+           (testing "the notifications are as they were"
+             (is (= :notification/dashboard (keyword (:payload_type (mt/user-http-request :crowberto :get 200 (url dashboard))))))
+             (is (= :notification/card (keyword (:payload_type (mt/user-http-request :crowberto :get 200 (url card)))))))
+           (testing "an update that keeps the type is fine"
+             (mt/user-http-request :crowberto :put 200 (url dashboard) dashboard)
+             (mt/user-http-request :crowberto :put 200 (url card) card))))))))
+
 (deftest send-dashboard-notification-api-test
   (notification.tu/with-channel-fixtures [:channel/email :channel/slack]
     (let [handlers [{:channel_type "channel/email"
@@ -2206,3 +2262,92 @@
                            (notification-api/assoc-payload-dashboards notifications [:id :name]))))
               (testing "and none without dashboard notifications"
                 (is (= 0 (calls (filter #(= :notification/card (:payload_type %)) notifications))))))))))))
+
+(deftest dashboard-notification-shape-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Channel         {http-channel-id :id} {:type    :channel/http
+                                                                 :details {:url "https://metabase.com/testhttp" :auth-method "none"}}
+                   :model/ChannelTemplate {template-id :id}     notification.tu/channel-template-email-with-handlebars-body]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [dashboard   (dashboard-body dashboard-id dashcards)
+               email       (first (:handlers dashboard))
+               with-handler (fn [handler] (assoc dashboard :handlers [(merge email handler)]))
+               bad-bodies  {"an http handler"       (assoc dashboard :handlers [{:channel_type "channel/http" :channel_id http-channel-id}])
+                            "a template recipient"  (update-in dashboard [:handlers 0 :recipients] conj
+                                                               {:type "notification-recipient/template" :details {:pattern "{{x}}"}})
+                            "a template_id"         (with-handler {:template_id template-id})
+                            "an inline template"    (with-handler {:template (-> notification.tu/channel-template-email-with-handlebars-body
+                                                                                 (update :channel_type u/qualified-name)
+                                                                                 (update-in [:details :type] u/qualified-name))})
+                            "a system-event subscription"
+                            (update dashboard :subscriptions conj {:type "notification-subscription/system-event" :event_name "event/user-invited"})}
+               send!       (fn [status body]
+                             (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _] {:status :sent})]
+                               (mt/user-http-request :crowberto :post status "notification/send" body)))
+               created     (mt/user-http-request :crowberto :post 200 "notification" dashboard)]
+           (doseq [[desc body] bad-bodies]
+             (testing desc
+               (testing "POST"
+                 (mt/user-http-request :crowberto :post 400 "notification" body))
+               (testing "PUT"
+                 (mt/user-http-request :crowberto :put 400 (format "notification/%d" (:id created))
+                                       (merge created (select-keys body [:handlers :subscriptions]))))
+               (testing "POST /send"
+                 (send! 400 body))))
+           (testing "the notification is as it was"
+             (is (= 1 (count (:handlers (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id created))))))))
+           (testing "a dashboard notification that keeps to the options is fine"
+             (send! 200 dashboard))))))))
+
+(deftest card-notification-system-event-subscription-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [body (update (card-body card-id) :subscriptions conj
+                         {:type "notification-subscription/system-event" :event_name "event/user-invited"})]
+        (testing "a card notification cannot have a system-event subscription"
+          (mt/user-http-request :crowberto :post 400 "notification" body)
+          (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _] {:status :sent})]
+            (mt/user-http-request :crowberto :post 400 "notification/send" body))
+          (let [created (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))]
+            (mt/user-http-request :crowberto :put 400 (format "notification/%d" (:id created))
+                                  (assoc created :subscriptions (:subscriptions body)))))))))
+
+(deftest testing-and-system-event-notifications-are-superuser-only-test
+  (mt/with-model-cleanup [:model/Notification]
+    (let [bodies {"notification/testing"      {:payload_type "notification/testing" :payload {} :subscriptions [] :handlers []}
+                  "notification/system-event" {:payload_type  "notification/system-event"
+                                               :payload       {}
+                                               :subscriptions [{:type "notification-subscription/system-event" :event_name "event/user-invited"}]
+                                               :handlers      []}}]
+      (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _] {:status :sent})]
+        (doseq [[payload-type body] bodies]
+          (testing payload-type
+            (testing "a non-superuser is refused"
+              (mt/user-http-request :rasta :post 403 "notification/send" body)
+              (mt/user-http-request :rasta :post 403 "notification" body))
+            (testing "a superuser sends"
+              (mt/user-http-request :crowberto :post 200 "notification/send" body))))))))
+
+(deftest update-notification-keeps-disable-links-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (doseq [[kind body] {:card (card-body card-id) :dashboard (dashboard-body dashboard-id dashcards)}]
+           (testing kind
+             (let [created (mt/user-http-request :crowberto :post 200 "notification"
+                                                 {:request-options {:headers {"x-metabase-client" "embedding-sdk-react"}}}
+                                                 body)
+                   url     (format "notification/%d" (:id created))
+                   stored  #(-> (mt/user-http-request :crowberto :get 200 url) :payload :disable_links)]
+               (is (true? (stored)))
+               (testing "PUT does not change it, whether the body sets it, echoes the notification or leaves it out"
+                 (mt/user-http-request :crowberto :put 200 url (assoc-in created [:payload :disable_links] false))
+                 (is (true? (stored)))
+                 (mt/user-http-request :crowberto :put 200 url (mt/user-http-request :crowberto :get 200 url))
+                 (is (true? (stored)))
+                 (mt/user-http-request :crowberto :put 200 url (update created :payload dissoc :disable_links))
+                 (is (true? (stored))))))))))))

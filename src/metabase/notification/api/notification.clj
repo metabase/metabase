@@ -123,10 +123,16 @@
         (throw (ex-info (tru "Dashboard notifications need exactly one hourly, daily, weekly or monthly schedule.")
                         {:status-code 400}))))))
 
+(defn- check-payload-type-unchanged!
+  "Throw a 400 if `body` gives the notification `existing` another payload type."
+  [body existing]
+  (when (not= (some-> (:payload_type body) keyword) (some-> (:payload_type existing) keyword))
+    (throw (ex-info (tru "The payload type of a notification cannot be changed.") {:status-code 400}))))
+
 (defn- check-dashboard-id-unchanged!
   "Throw a 400 if `body` moves the dashboard notification `existing` to another dashboard."
   [body existing]
-  (when (and (dashboard-notification? body)
+  (when (and (dashboard-notification? existing)
              (not= (get-in body [:payload :dashboard_id]) (get-in existing [:payload :dashboard_id])))
     (throw (ex-info (tru "The dashboard of a dashboard notification cannot be changed.") {:status-code 400}))))
 
@@ -135,6 +141,40 @@
   [body]
   (check-dashboard-recipients! body)
   (check-dashboard-schedule! body))
+
+(defn- handler-type [handler] (some-> (:channel_type handler) keyword))
+
+(defn- check-dashboard-shape!
+  "Throw a 400 if the dashboard notification `body` has an http handler, a template recipient, a template of its own,
+  or a subscription that is not a cron schedule."
+  [{:keys [handlers subscriptions] :as body}]
+  (when (dashboard-notification? body)
+    (when (some #(= :channel/http (handler-type %)) handlers)
+      (throw (ex-info (tru "Dashboard notifications cannot use an http channel.") {:status-code 400})))
+    (when (some #(= :notification-recipient/template (some-> (:type %) keyword)) (mapcat :recipients handlers))
+      (throw (ex-info (tru "Dashboard notifications cannot have template recipients.") {:status-code 400})))
+    (when (some #(or (some? (:template_id %)) (some? (:template %))) handlers)
+      (throw (ex-info (tru "Dashboard notifications cannot have a custom template.") {:status-code 400})))
+    (when (some #(not= :notification-subscription/cron (some-> (:type %) keyword)) subscriptions)
+      (throw (ex-info (tru "Dashboard notifications can only have cron subscriptions.") {:status-code 400})))))
+
+(defn- check-no-system-event-subscriptions!
+  "Throw a 400 if the card or dashboard notification `body` has a system-event subscription."
+  [{:keys [subscriptions] :as body}]
+  (when (and (contains? #{:notification/card :notification/dashboard} (some-> (:payload_type body) keyword))
+             (some #(= :notification-subscription/system-event (some-> (:type %) keyword)) subscriptions))
+    (throw (ex-info (tru "Card and dashboard notifications cannot have system-event subscriptions.")
+                    {:status-code 400}))))
+
+(defn- check-notification-shape!
+  "The checks of a notification request `body` by its payload type, which for an update is the stored one: only a
+  superuser makes a testing or system-event notification, and a card or dashboard notification keeps to the options of
+  its kind."
+  [body]
+  (when (contains? #{:notification/testing :notification/system-event} (some-> (:payload_type body) keyword))
+    (api/check-superuser))
+  (check-dashboard-shape! body)
+  (check-no-system-event-subscriptions! body))
 
 (defn- check-request-shape
   "Throws a 400 unless `value` is valid for `schema`, the request schema of the endpoint that shares the entry function
@@ -316,6 +356,7 @@
   (check-request-shape ::CreateNotificationParams notification-info)
   (check-handler-templates! (:handlers notification-info))
   (check-dashboard-notification! notification-info)
+  (check-notification-shape! notification-info)
   (api/create-check :model/Notification notification-info)
   (let [notification (models.notification/hydrate-notification
                       (first (models.notification/create-notifications! [notification-info])))]
@@ -394,11 +435,15 @@
    body :- ::NotificationApiUpdateInput]
   (check-request-shape ::NotificationApiUpdateInput body)
   (let [existing-notification (fetch-notification id)]
+    (check-payload-type-unchanged! body existing-notification)
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))
-    (check-dashboard-notification! body)
+    (check-dashboard-notification! (assoc body :payload_type (:payload_type existing-notification)))
+    (check-notification-shape! (assoc body :payload_type (:payload_type existing-notification)))
     (check-dashboard-id-unchanged! body existing-notification)
     (let [body (-> body
+                   ;; set on create, from the request that made the notification, and not by an update
+                   (m/update-existing :payload dissoc :disable_links)
                    (body-with-authoritative-ids existing-notification)
                    (recipients/restore-hidden-recipients existing-notification))]
       (models.notification/update-notification! id body {:notifications [existing-notification]})
@@ -448,9 +493,10 @@
 (api.macros/defendpoint :post "/send" :- ::SendNotificationResponse
   "Send an unsaved notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (check-no-resource-templates! (:handlers body))
+  (check-handler-templates! (:handlers body))
   (check-inline-channels! (:handlers body))
   (check-dashboard-notification! body)
+  (check-notification-shape! body)
   (api/create-check :model/Notification body)
   (models.notification/validate-email-handlers! (:handlers body))
   (let [notification (-> body
