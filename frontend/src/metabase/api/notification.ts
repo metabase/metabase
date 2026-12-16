@@ -97,19 +97,17 @@ export const notificationApi = Api.injectEndpoints({
           ...(notification ? [idTag("notification", notification.id)] : []),
         ]),
     }),
-    unsubscribeFromNotification: builder.mutation<Notification, NotificationId>(
-      {
-        query: (id) => ({
-          method: "POST",
-          url: `/api/notification/${id}/unsubscribe`,
-        }),
-        invalidatesTags: (notification, error) =>
-          invalidateTags(error, [
-            listTag("notification"),
-            ...(notification ? [idTag("notification", notification.id)] : []),
-          ]),
-      },
-    ),
+    unsubscribeFromNotification: builder.mutation<void, NotificationId>({
+      query: (id) => ({
+        method: "POST",
+        url: `/api/notification/${id}/unsubscribe`,
+      }),
+      invalidatesTags: (_result, error, id) =>
+        invalidateTags(error, [
+          listTag("notification"),
+          idTag("notification", id),
+        ]),
+    }),
     sendUnsavedNotification: builder.mutation<
       SendNotificationResponse,
       CreateNotificationRequest | UpdateNotificationRequest

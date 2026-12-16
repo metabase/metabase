@@ -1,279 +1,206 @@
-import { fireEvent, render, screen } from "__support__/ui";
-import type { DashboardSubscriptionListItem } from "metabase/notifications/types";
-import type { Channel } from "metabase-types/api";
+import userEvent from "@testing-library/user-event";
+
+import { renderWithProviders, screen } from "__support__/ui";
+import type { DashboardNotificationListItem } from "metabase/notifications/types";
+import type {
+  DashboardNotificationHandler,
+  NotificationCronSubscription,
+  User,
+} from "metabase-types/api";
 import {
-  createMockChannel,
-  createMockDashboardSubscription,
+  createMockDashboardNotification,
+  createMockNotificationCronSubscription,
+  createMockNotificationDashboardHandlerEmail,
+  createMockNotificationDashboardPayload,
+  createMockNotificationHandlerSlack,
+  createMockNotificationRecipientUser,
   createMockUser,
+  createMockUserInfo,
 } from "metabase-types/api/mocks";
 
 import { DashboardNotificationCard } from "./DashboardNotificationCard";
 
-const getPulseItem = ({
-  creator = getUser(),
-  channels = [getChannel()],
-} = {}): DashboardSubscriptionListItem => ({
-  item: createMockDashboardSubscription({
-    creator,
-    channels,
-    created_at: "2021-05-08T02:02:07.441Z",
-  }),
-  type: "pulse",
+const CREATOR = createMockUser({ id: 1, common_name: "John Doe" });
+const OTHER_USER = createMockUser({ id: 2, common_name: "Jane Roe" });
+
+const DAILY_AT_8 = createMockNotificationCronSubscription({
+  cron_schedule: "0 0 8 * * ? *",
 });
 
-const getUser = ({ id = 1 } = {}) =>
-  createMockUser({
-    id,
-    common_name: "John Doe",
+const getEmailHandler = (userIds: number[] = []) =>
+  createMockNotificationDashboardHandlerEmail({
+    recipients: userIds.map((user_id) =>
+      createMockNotificationRecipientUser({ user_id }),
+    ),
   });
 
-const getChannel = ({
-  channel_type = "email",
-  schedule_type = "hourly",
-  recipients = [],
-}: Partial<Channel> = {}) =>
-  createMockChannel({
-    channel_type,
-    schedule_type,
-    recipients,
-    schedule_hour: 8,
-    schedule_day: "mon",
-    schedule_frame: "first",
-    details: {
-      channel: "@channel",
-    },
+const getSlackHandler = (channels: string[]) =>
+  createMockNotificationHandlerSlack({
+    recipients: channels.map((value) => ({
+      type: "notification-recipient/raw-value",
+      details: { value },
+    })),
   });
+
+type ListItemOpts = {
+  dashboardName?: string;
+  handlers?: DashboardNotificationHandler[];
+  subscription?: NotificationCronSubscription;
+};
+
+const getListItem = ({
+  dashboardName = "Sales overview",
+  handlers = [getEmailHandler()],
+  subscription = DAILY_AT_8,
+}: ListItemOpts = {}): DashboardNotificationListItem => ({
+  item: createMockDashboardNotification({
+    payload: createMockNotificationDashboardPayload({
+      dashboard_id: 42,
+      dashboard: { id: 42, name: dashboardName, archived: false },
+    }),
+    creator: createMockUserInfo({ id: CREATOR.id, common_name: "John Doe" }),
+    creator_id: CREATOR.id,
+    handlers,
+    subscriptions: [subscription],
+    created_at: "2021-05-08T02:02:07.441Z",
+  }),
+  type: "dashboard-notification",
+});
+
+type SetupOpts = {
+  listItem?: DashboardNotificationListItem;
+  user?: User;
+  isEditable?: boolean;
+};
+
+const setup = ({
+  listItem = getListItem(),
+  user = CREATOR,
+  isEditable = true,
+}: SetupOpts = {}) => {
+  const onUnsubscribe = jest.fn<void, [DashboardNotificationListItem]>();
+  const onArchive = jest.fn<void, [DashboardNotificationListItem]>();
+
+  renderWithProviders(
+    <DashboardNotificationCard
+      listItem={listItem}
+      user={user}
+      isEditable={isEditable}
+      onUnsubscribe={onUnsubscribe}
+      onArchive={onArchive}
+    />,
+  );
+
+  return { listItem, onUnsubscribe, onArchive };
+};
 
 describe("DashboardNotificationCard", () => {
-  it("should render a pulse", () => {
-    const pulse = getPulseItem();
-    const user = getUser();
+  it("shows the dashboard name linking to the dashboard, the schedule and the creator", () => {
+    setup();
 
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onArchive={jest.fn()}
-        onUnsubscribe={jest.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Pulse")).toBeInTheDocument();
-    expect(screen.getByText("Emailed hourly")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Sales overview" }),
+    ).toHaveAttribute("href", "/dashboard/42");
+    expect(screen.getByText("Emailed daily at 8:00 AM")).toBeInTheDocument();
     expect(
       screen.getByText("Created by you on May 8, 2021"),
     ).toBeInTheDocument();
   });
 
-  it("should render a slack pulse", () => {
-    const pulse = getPulseItem({
-      channels: [getChannel({ channel_type: "slack" })],
-    });
-    const user = getUser();
-
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onArchive={jest.fn()}
-        onUnsubscribe={jest.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Slack’d hourly to @channel")).toBeInTheDocument();
-  });
-
-  it("should render a daily pulse", () => {
-    const pulse = getPulseItem({
-      channels: [getChannel({ schedule_type: "daily" })],
-    });
-    const user = getUser();
-
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onArchive={jest.fn()}
-        onUnsubscribe={jest.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Emailed daily at 8:00 AM")).toBeInTheDocument();
-  });
-
-  it("should render a weekly pulse", () => {
-    const pulse = getPulseItem({
-      channels: [getChannel({ schedule_type: "weekly" })],
-    });
-    const user = getUser();
-
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onArchive={jest.fn()}
-        onUnsubscribe={jest.fn()}
-      />,
-    );
-
-    expect(screen.getByText("Emailed Monday at 8:00 AM")).toBeInTheDocument();
-  });
-
-  it("should render a monthly pulse", () => {
-    const pulse = getPulseItem({
-      channels: [getChannel({ schedule_type: "monthly" })],
-    });
-    const user = getUser();
-
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onArchive={jest.fn()}
-        onUnsubscribe={jest.fn()}
-      />,
-    );
+  it("falls back to a generic title without a dashboard name", () => {
+    setup({ listItem: getListItem({ dashboardName: "" }) });
 
     expect(
-      screen.getByText("Emailed monthly on the first Monday at 8:00 AM"),
+      screen.getByRole("link", { name: "Subscription" }),
     ).toBeInTheDocument();
   });
 
-  it("should render an pulse created by another user", () => {
-    const pulse = getPulseItem();
-    const user = getUser({ id: 2 });
+  it("shows one line per channel, with the Slack channels", () => {
+    setup({
+      listItem: getListItem({
+        handlers: [getEmailHandler(), getSlackHandler(["#sales", "#ops"])],
+      }),
+    });
 
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onArchive={jest.fn()}
-        onUnsubscribe={jest.fn()}
-      />,
-    );
+    expect(screen.getByText("Emailed daily at 8:00 AM")).toBeInTheDocument();
+    expect(
+      screen.getByText("Slack’d daily at 8:00 AM to #sales, #ops"),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["0 0 * * * ? *", "Emailed hourly"],
+    ["0 0 8 ? * 2 *", "Emailed Monday at 8:00 AM"],
+    ["0 0 8 ? * 2#1 *", "Emailed monthly on the first Monday at 8:00 AM"],
+    ["0 0 8 L * ? *", "Emailed monthly on the last day at 8:00 AM"],
+  ])("formats the schedule %s", (cron_schedule, message) => {
+    setup({
+      listItem: getListItem({
+        subscription: createMockNotificationCronSubscription({ cron_schedule }),
+      }),
+    });
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
+  it("names another creator", () => {
+    setup({ user: OTHER_USER });
 
     expect(
       screen.getByText("Created by John Doe on May 8, 2021"),
     ).toBeInTheDocument();
   });
 
-  it("should unsubscribe when the user is not the creator and subscribed", () => {
-    const creator = getUser({ id: 1 });
-    const user = getUser({ id: 2 });
-    const pulse = getPulseItem({
-      creator,
-      channels: [getChannel({ recipients: [user] })],
+  it("unsubscribes a recipient who is not the creator", async () => {
+    const { listItem, onUnsubscribe, onArchive } = setup({
+      listItem: getListItem({ handlers: [getEmailHandler([OTHER_USER.id])] }),
+      user: OTHER_USER,
     });
-    const onUnsubscribe = jest.fn();
-    const onArchive = jest.fn();
 
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={user}
-        isEditable
-        onUnsubscribe={onUnsubscribe}
-        onArchive={onArchive}
-      />,
-    );
+    await userEvent.click(screen.getByLabelText("close icon"));
 
-    fireEvent.click(screen.getByLabelText("close icon"));
-    expect(onUnsubscribe).toHaveBeenCalledWith(pulse);
+    expect(onUnsubscribe).toHaveBeenCalledWith(listItem);
     expect(onArchive).not.toHaveBeenCalled();
   });
 
-  it("should unsubscribe when user user is the creator and subscribed with another user", () => {
-    const creator = getUser({ id: 1 });
-    const recipient = getUser({ id: 2 });
-    const pulse = getPulseItem({
-      creator,
-      channels: [getChannel({ recipients: [creator, recipient] })],
+  it("unsubscribes the creator when others receive it too", async () => {
+    const { listItem, onUnsubscribe, onArchive } = setup({
+      listItem: getListItem({
+        handlers: [getEmailHandler([CREATOR.id, OTHER_USER.id])],
+      }),
     });
-    const onUnsubscribe = jest.fn();
-    const onArchive = jest.fn();
 
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={creator}
-        onUnsubscribe={onUnsubscribe}
-        onArchive={onArchive}
-        isEditable
-      />,
-    );
+    await userEvent.click(screen.getByLabelText("close icon"));
 
-    fireEvent.click(screen.getByLabelText("close icon"));
-    expect(onUnsubscribe).toHaveBeenCalledWith(pulse);
+    expect(onUnsubscribe).toHaveBeenCalledWith(listItem);
     expect(onArchive).not.toHaveBeenCalled();
   });
 
-  it("should hide archive button when not editable", () => {
-    const creator = getUser();
-    const pulse = getPulseItem({ creator });
-    const onUnsubscribe = jest.fn();
-    const onArchive = jest.fn();
+  it("archives when the creator is not a recipient", async () => {
+    const { listItem, onUnsubscribe, onArchive } = setup({
+      listItem: getListItem({ handlers: [getEmailHandler([OTHER_USER.id])] }),
+    });
 
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={creator}
-        onUnsubscribe={onUnsubscribe}
-        onArchive={onArchive}
-        isEditable={false}
-      />,
-    );
+    await userEvent.click(screen.getByLabelText("close icon"));
+
+    expect(onArchive).toHaveBeenCalledWith(listItem);
+    expect(onUnsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("archives when the creator is the only recipient", async () => {
+    const { listItem, onUnsubscribe, onArchive } = setup({
+      listItem: getListItem({ handlers: [getEmailHandler([CREATOR.id])] }),
+    });
+
+    await userEvent.click(screen.getByLabelText("close icon"));
+
+    expect(onArchive).toHaveBeenCalledWith(listItem);
+    expect(onUnsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("offers no action when not editable", () => {
+    setup({ isEditable: false });
 
     expect(screen.queryByLabelText("close icon")).not.toBeInTheDocument();
-  });
-
-  it("should archive when the user is the creator and not subscribed", () => {
-    const creator = getUser();
-    const pulse = getPulseItem({ creator });
-    const onUnsubscribe = jest.fn();
-    const onArchive = jest.fn();
-
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={creator}
-        onUnsubscribe={onUnsubscribe}
-        onArchive={onArchive}
-        isEditable
-      />,
-    );
-
-    fireEvent.click(screen.getByLabelText("close icon"));
-    expect(onUnsubscribe).not.toHaveBeenCalled();
-    expect(onArchive).toHaveBeenCalledWith(pulse);
-  });
-
-  it("should archive when the user is the creator and is the only one subscribed", () => {
-    const creator = getUser();
-    const pulse = getPulseItem({
-      creator,
-      channels: [getChannel({ recipients: [creator] })],
-    });
-    const onUnsubscribe = jest.fn();
-    const onArchive = jest.fn();
-
-    render(
-      <DashboardNotificationCard
-        listItem={pulse}
-        user={creator}
-        onUnsubscribe={onUnsubscribe}
-        onArchive={onArchive}
-        isEditable
-      />,
-    );
-
-    fireEvent.click(screen.getByLabelText("close icon"));
-    expect(onUnsubscribe).not.toHaveBeenCalled();
-    expect(onArchive).toHaveBeenCalledWith(pulse);
   });
 });

@@ -162,6 +162,28 @@
   [notification]
   (= :notification/card (:payload_type notification)))
 
+(defn assoc-payload-dashboards
+  "`notifications` with `[:payload :dashboard]`, the `dashboard-keys` of its Dashboard, on each dashboard notification,
+  with one query for all their Dashboards."
+  [notifications dashboard-keys]
+  (let [dashboard-ids (into #{} (keep #(when (= :notification/dashboard (:payload_type %))
+                                         (get-in % [:payload :dashboard_id])))
+                            notifications)
+        dashboards    (when (seq dashboard-ids)
+                        (into {} (map (juxt :id #(select-keys % dashboard-keys)))
+                              (notification.db/dashboards dashboard-ids)))]
+    (mapv (fn [{:keys [payload] :as notification}]
+            (if-let [dashboard (get dashboards (:dashboard_id payload))]
+              (assoc-in notification [:payload :dashboard] dashboard)
+              notification))
+          notifications)))
+
+(defn- assoc-caller-dashboards
+  "`notifications` with the `id`, `name` and `archived` of its Dashboard on each dashboard notification, which every
+  caller who may read the notification sees."
+  [notifications]
+  (assoc-payload-dashboards notifications [:id :name :archived]))
+
 (defn list-notifications
   "List notifications. See `GET /` for parameters."
   [{:keys [creator_id creator_or_recipient_id recipient_id card_id dashboard_id payload_type include_inactive]}]
@@ -176,7 +198,8 @@
        (into [] (map t2.realize/realize))
        mi/readable
        models.notification/hydrate-notification
-       recipients/for-caller))
+       recipients/for-caller
+       assoc-caller-dashboards))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -192,7 +215,9 @@
   - `recipient_id`: if provided returns only notification that has recipient_id as a recipient
   - `creator_or_recipient_id`: if provided returns only notification that has user_id as creator or recipient
   - `card_id`: if provided returns only notification that has card_id as payload
-  - `dashboard_id`: if provided returns only notification that has dashboard_id as payload"
+  - `dashboard_id`: if provided returns only notification that has dashboard_id as payload
+
+  A dashboard notification's `payload.dashboard` has the `id`, `name` and `archived` of its dashboard."
   [_route-params
    {:keys [creator_id creator_or_recipient_id recipient_id card_id dashboard_id include_inactive payload_type]} :-
    [:map {:closed true}
@@ -216,12 +241,14 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
-  "Get a notification by id."
+  "Get a notification by id. A dashboard notification's `payload.dashboard` has the `id`, `name` and `archived` of its
+  dashboard."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (-> (fetch-notification id)
       api/read-check
       vector
       recipients/for-caller
+      assoc-caller-dashboards
       first))
 
 (defn- email-recipients
@@ -269,6 +296,19 @@
                                                 seq)]
         (messages/send-you-were-added-card-notification-email!
          (update notification :payload #(t2/hydrate % :card)) recipients-except-creator @api/*current-user*)))))
+
+(mu/defn dashboard-subscription-dashcards :- [:sequential ::notification.schema/notification-dashboard-card.create]
+  "The `:dashboard_subscription_dashcards` of a dashboard notification payload that sends `dashcards`, the
+  DashboardCards of a dashboard: one row per dashcard with a card, in the order given, with no attachments."
+  [dashcards :- [:sequential [:map [:id ms/PositiveInt] [:card_id {:optional true} [:maybe ms/PositiveInt]]]]]
+  (into []
+        (keep (fn [{:keys [id card_id]}]
+                (when card_id
+                  {:card_id           card_id
+                   :dashboard_card_id id
+                   :include_csv       false
+                   :include_xls       false})))
+        dashcards))
 
 (mu/defn create-notification! :- ::models.notification/FullyHydratedNotification
   "Create a notification with permission checks, hydration, email notifications, and event publishing."

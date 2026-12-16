@@ -7,6 +7,7 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `POST /api/notification/unsubscribe` takes either `notification-handler-id` or `pulse-id`, exactly one, together with `email` and `hash`. With `pulse-id` it accepts the `hash` of an old dashboard subscription email link, and removes the address from the email handlers of every dashboard notification migrated from that pulse. It returns `404 Not Found` when no notification was migrated from the pulse. The `undo_token` it returns restores only the handlers that lost the address.
 - New endpoint `GET /api/channel/form-input` returns the same body as `GET /api/pulse/form_input`: the channel types (email, Slack, HTTP), whether each is configured, and the Slack channels and users to post to. It needs the `subscription` application permission and omits Slack for sandboxed, impersonated and tenant users. `GET /api/pulse/form_input` still works, and the pulse API will go in a later release.
 - `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.
 - `POST /api/pulse/test` ignores the alert fields `alert_condition`, `alert_first_only` and `alert_above_goal`, which have no effect, and it requires `dashboard_id`: it only sends a test of a dashboard subscription, and returns `400 Bad Request` without `dashboard_id`. To test an alert, use `POST /api/notification/send`.
@@ -25,12 +26,23 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/notification` takes an optional `dashboard_id`, and then returns only the dashboard notifications of that
   dashboard. Without `payload_type` the list includes dashboard notifications; pass `payload_type=notification/card`
   for alerts only.
+- `GET /api/notification/admin`, `GET /api/notification/admin/counts`, `GET /api/notification/admin/:id` and
+  `POST /api/notification/admin/bulk` include dashboard notifications as well as card notifications, never system-event
+  ones. `GET /api/notification/admin` and `GET /api/notification/admin/counts` take an optional `payload_type`
+  (`notification/card` or `notification/dashboard`) to return only one kind. `GET /api/notification/admin` also takes
+  `dashboard_id`, matches `query` against the dashboard name, and accepts `sort_column=dashboard_name`. List and
+  detail rows have `dashboard_name`, and the `payload` of a dashboard notification has `dashboard`, with `id`, `name`,
+  `collection_id` and `archived`. `last_check`, `last_send`, `check_history` and `send_history` cover the sends of
+  dashboard notifications. `POST /api/notification/admin/bulk` with `action=change-creator` returns
+  `400 Bad Request` when `creator_id` is not an active user.
 - For a caller who is not a superuser, `/api/notification` responses cut the creator and the user recipients to `id`,
   `email`, `first_name`, `last_name` and `common_name`, and group recipients to `id` and `name`, without members.
   They leave out user recipients outside the caller's tenant (internal users see only internal users), all user
   recipients but the caller for a sandboxed or impersonated caller, and, for a sandboxed, impersonated or tenant
   caller, the group recipients of groups it is not in.
   A `PUT` keeps the recipients hidden from the caller.
+- In `GET /api/notification` and `GET /api/notification/:id`, the `payload` of a dashboard notification has
+  `dashboard`, with the `id`, `name` and `archived` of its dashboard, for every caller who can read the notification.
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
@@ -54,6 +66,42 @@ summary: Breaking changes to the Metabase API, listed by release.
 - With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
   with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled". This change is
   backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
+
+- The Agent API is removed. Every endpoint under `/api/agent`, `/api/agent/v1/*` and `/api/agent/v2/*`, returns
+  `404 Not Found`. Use the MCP server at `/api/metabase-mcp` instead. The settings `deprecated-agent-api-enabled?` and
+  `agent-api-enabled?` are removed: `GET /api/session/properties` no longer returns `deprecated-agent-api-enabled?`,
+  `GET` and `PUT /api/setting/:key` treat both keys as unknown settings, and the env vars
+  `MB_DEPRECATED_AGENT_API_ENABLED` and `MB_AGENT_API_ENABLED` have no effect.
+
+  A serialization export made by Metabase 66 lists `deprecated-agent-api-enabled?`, and one made by Metabase 65 lists
+  `agent-api-enabled?`. Its import stores the content and then fails with "Unknown setting". Remove the line from
+  `settings.yaml`, or import with `continue_on_error`.
+
+- The OAuth server no longer advertises the scopes of the Agent API endpoints, for example `agent:search` and
+  `agent:question:create`, in `scopes_supported`. No endpoint accepts these scopes. A client registration or token
+  from before 0.67 that holds one stays valid, and the scope gives no access.
+
+  `GET /oauth/authorize` now drops a requested scope that the client may not request, and continues with the other
+  scopes. Before, it returned `invalid_scope` for the whole request. So a client that still names an Agent API scope
+  next to an MCP scope reaches the consent page for the MCP scope. A request in which the client may request none of
+  the scopes still gets `invalid_scope`.
+
+  Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
+  `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
+  `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
+  `agent:collection:create`. The OAuth server treats them as any other scope that is not registered:
+
+  - `POST /oauth/register` now drops a scope that is not registered from `scope`, registers the client with the other
+    scopes, and returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the
+    whole request. A `scope` in which no scope is registered still gets `invalid_client_metadata`.
+  - `GET /oauth/authorize` drops them, and returns `invalid_scope` when the request names no other scope.
+  - A refresh that names a `scope` drops them, and returns `invalid_scope` when it names no other scope. A refresh
+    without `scope` returns the scopes that the refresh token holds, as before.
+
+  The other four stay registered, because Metabot tools use them: `agent:search`, `agent:resource:read`,
+  `agent:question:create` and `agent:dashboard:create`. A client whose registration holds one of them can still be
+  granted it, and it gives no access. As before, when such a client sends no `resource` parameter and names one of them
+  together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,

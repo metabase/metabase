@@ -1,11 +1,7 @@
 import type { JSX } from "react";
 import { useMemo } from "react";
 
-import {
-  skipToken,
-  useListNotificationsQuery,
-  useListSubscriptionsQuery,
-} from "metabase/api";
+import { skipToken, useListNotificationsQuery } from "metabase/api";
 import {
   canManageSubscriptions as canManageSubscriptionsSelector,
   getUser,
@@ -14,7 +10,11 @@ import type { NotificationListItem } from "metabase/notifications/types";
 import { useSelector } from "metabase/redux";
 import { Outlet, useNavigate } from "metabase/router";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
-import { isCardNotification } from "metabase-types/guards";
+import type { Notification, User } from "metabase-types/api";
+import {
+  isCardNotification,
+  isDashboardNotification,
+} from "metabase-types/guards";
 
 import { getArchiveUrl, getHelpUrl, getUnsubscribeUrl } from "../../actions";
 import { NotificationList } from "../../components/NotificationList";
@@ -25,29 +25,26 @@ export const NotificationsApp = (): JSX.Element | null => {
 
   const navigate = useNavigate();
 
-  const { data: pulses = [] } = useListSubscriptionsQuery({
-    creator_or_recipient: true,
-  });
-
-  const { data: notifications = [] } = useListNotificationsQuery(
-    user
-      ? {
-          creator_or_recipient_id: user.id,
-          include_inactive: false,
-        }
-      : skipToken,
+  const { data: alerts = [] } = useListNotificationsQuery(
+    getListRequest(user, "notification/card"),
+  );
+  const { data: subscriptions = [] } = useListNotificationsQuery(
+    getListRequest(user, "notification/dashboard"),
   );
 
   const items = useMemo(() => {
     const combinedItems: NotificationListItem[] = [
-      ...notifications.filter(isCardNotification).map((alert) => ({
+      ...alerts.filter(isCardNotification).map((alert) => ({
         item: alert,
         type: "question-notification" as const,
       })),
-      ...pulses.map((pulse) => ({
-        item: pulse,
-        type: "pulse" as const,
-      })),
+      ...subscriptions
+        .filter(isDashboardNotification)
+        .filter((subscription) => !subscription.payload.dashboard?.archived)
+        .map((subscription) => ({
+          item: subscription,
+          type: "dashboard-notification" as const,
+        })),
     ];
 
     return combinedItems.sort(
@@ -55,7 +52,7 @@ export const NotificationsApp = (): JSX.Element | null => {
         parseTimestamp(b.item.created_at).unix() -
         parseTimestamp(a.item.created_at).unix(),
     );
-  }, [pulses, notifications]);
+  }, [alerts, subscriptions]);
 
   const onHelp = () => navigate(getHelpUrl());
   const onUnsubscribe = ({ item, type }: NotificationListItem) =>
@@ -80,3 +77,17 @@ export const NotificationsApp = (): JSX.Element | null => {
     </NotificationList>
   );
 };
+
+// Each payload type is requested on its own: without one, superusers also get
+// system-event notifications.
+const getListRequest = (
+  user: User | null,
+  payloadType: Notification["payload_type"],
+) =>
+  user
+    ? {
+        creator_or_recipient_id: user.id,
+        include_inactive: false,
+        payload_type: payloadType,
+      }
+    : skipToken;

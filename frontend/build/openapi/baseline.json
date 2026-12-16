@@ -401,7 +401,6 @@
   "snippetApi:updateSnippet",
   "subscriptionApi:createSubscription",
   "subscriptionApi:getChannelInfo",
-  "subscriptionApi:getSubscription",
   "subscriptionApi:listSubscriptions",
   "subscriptionApi:testSubscription",
   "subscriptionApi:updateSubscription",

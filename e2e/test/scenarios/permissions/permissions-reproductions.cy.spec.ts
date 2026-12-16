@@ -4,7 +4,9 @@ import { SAMPLE_DATABASE } from "e2e/support/cypress_sample_database";
 import {
   ADMIN_PERSONAL_COLLECTION_ID,
   FIRST_COLLECTION_ID,
+  NOCOLLECTION_USER_ID,
   NODATA_USER_ID,
+  ORDERS_DASHBOARD_DASHCARD_ID,
   ORDERS_DASHBOARD_ID,
   ORDERS_QUESTION_ID,
 } from "e2e/support/cypress_sample_instance_data";
@@ -442,16 +444,26 @@ describe("issue 22473", () => {
   });
 
   it("nocollection user should be able to view and unsubscribe themselves from a subscription", () => {
-    cy.visit(`/dashboard/${ORDERS_DASHBOARD_ID}`);
-    H.toggleDashboardSubscriptionsSidebar();
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Email it").click();
-    cy.findByPlaceholderText("Enter user names or email addresses")
-      .click()
-      .type(`${nocollection.first_name} ${nocollection.last_name}{enter}`)
-      .blur();
-    H.sidebar().within(() => {
-      cy.button("Done").click();
+    H.createDashboardSubscription({
+      dashboard_id: ORDERS_DASHBOARD_ID,
+      dashcards: [
+        {
+          card_id: ORDERS_QUESTION_ID,
+          dashboard_card_id: ORDERS_DASHBOARD_DASHCARD_ID,
+          include_csv: false,
+          include_xls: false,
+        },
+      ],
+      handler: {
+        channel_type: "channel/email",
+        recipients: [
+          {
+            type: "notification-recipient/user",
+            user_id: NOCOLLECTION_USER_ID,
+            details: null,
+          },
+        ],
+      },
     });
 
     cy.signIn("nocollection");

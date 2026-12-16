@@ -14,7 +14,6 @@ import {
   listTag,
   provideSubscriptionChannelListTags,
   provideSubscriptionListTags,
-  provideSubscriptionTags,
 } from "./tags";
 
 export const subscriptionApi = Api.injectEndpoints({
@@ -30,14 +29,6 @@ export const subscriptionApi = Api.injectEndpoints({
       }),
       providesTags: (subscriptions = []) =>
         provideSubscriptionListTags(subscriptions),
-    }),
-    getSubscription: builder.query<DashboardSubscription, number>({
-      query: (id) => ({
-        method: "GET",
-        url: `/api/pulse/${id}`,
-      }),
-      providesTags: (subscription) =>
-        subscription ? provideSubscriptionTags(subscription) : [],
     }),
     createSubscription: builder.mutation<
       DashboardSubscription,
@@ -66,17 +57,6 @@ export const subscriptionApi = Api.injectEndpoints({
           idTag("subscription", id),
         ]),
     }),
-    unsubscribe: builder.mutation<void, number>({
-      query: (id) => ({
-        method: "DELETE",
-        url: `/api/pulse/${id}/subscription`,
-      }),
-      invalidatesTags: (_, error, id) =>
-        invalidateTags(error, [
-          listTag("subscription"),
-          idTag("subscription", id),
-        ]),
-    }),
     testSubscription: builder.mutation<
       { ok: boolean },
       DashboardSubscriptionData
@@ -99,10 +79,8 @@ export const subscriptionApi = Api.injectEndpoints({
 
 export const {
   useListSubscriptionsQuery,
-  useGetSubscriptionQuery,
   useCreateSubscriptionMutation,
   useUpdateSubscriptionMutation,
-  useUnsubscribeMutation,
   useTestSubscriptionMutation,
   useGetChannelInfoQuery,
 } = subscriptionApi;

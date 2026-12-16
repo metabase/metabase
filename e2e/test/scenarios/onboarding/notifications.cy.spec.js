@@ -10,23 +10,17 @@ const getQuestionDetails = () => ({
   },
 });
 
-const getPulseDetails = ({ card_id, dashboard_id }) => ({
-  name: "Subscription",
+const getSubscriptionDetails = ({ card_id, dashboard_id, dashcard_id }) => ({
   dashboard_id,
-  cards: [
+  dashcards: [
     {
-      id: card_id,
+      card_id,
+      dashboard_card_id: dashcard_id,
       include_csv: false,
       include_xls: false,
     },
   ],
-  channels: [
-    {
-      enabled: true,
-      channel_type: "slack",
-      schedule_type: "hourly",
-    },
-  ],
+  handler: { channel_type: "channel/slack", recipients: [] },
 });
 
 describe("scenarios > account > notifications", () => {
@@ -204,33 +198,38 @@ describe("scenarios > account > notifications", () => {
     });
   });
 
-  describe("pulses", () => {
+  describe("dashboard subscriptions", () => {
     beforeEach(() => {
       cy.signInAsNormalUser().then(() => {
         H.createQuestionAndDashboard({
           questionDetails: getQuestionDetails(),
-        }).then(({ body: { card_id, dashboard_id } }) => {
-          H.createPulse(getPulseDetails({ card_id, dashboard_id }));
+          dashboardDetails: { name: "Subscription" },
+        }).then(({ body: { id: dashcard_id, card_id, dashboard_id } }) => {
+          H.createDashboardSubscription(
+            getSubscriptionDetails({ card_id, dashboard_id, dashcard_id }),
+          );
         });
       });
     });
 
-    it("should be able to unsubscribe and delete a pulse when the user has created it", () => {
+    it("should be able to unsubscribe and delete a subscription when the user has created it", () => {
       openUserNotifications();
 
       cy.findByTestId("notifications-list")
         .should("contain", "Subscription")
         .and("contain", "Slack’d hourly")
         .and("contain", "Created by you");
-      cy.intercept("PUT", "/api/pulse/*").as("archivePulse");
+      cy.intercept("PUT", "/api/notification/*").as("archiveSubscription");
       clickUnsubscribe();
 
       H.modal().within(() => {
         cy.findByText("Delete this subscription?");
-        cy.findByText("Yes, delete this subscription").click();
+        cy.findByText("Delete it").click();
       });
 
-      cy.wait("@archivePulse").its("response.body.archived").should("eq", true);
+      cy.wait("@archiveSubscription")
+        .its("response.body.active")
+        .should("eq", false);
       H.modal().should("not.exist");
       cy.findByTestId("notifications-list").should("not.exist");
     });
@@ -244,9 +243,10 @@ function clickUnsubscribe() {
 }
 
 function openUserNotifications() {
-  cy.intercept("GET", "/api/pulse?*").as("loadSubscriptions");
+  // one request for alerts and one for dashboard subscriptions
+  cy.intercept("GET", "/api/notification?*").as("loadNotifications");
   cy.visit("/account/notifications");
-  cy.wait("@loadSubscriptions");
+  cy.wait(["@loadNotifications", "@loadNotifications"]);
 }
 
 function checkNotificationHelp() {

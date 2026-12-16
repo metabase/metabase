@@ -42,9 +42,17 @@ export type NotificationDashboardCard = {
   pivot_results?: boolean | null;
 };
 
+// hydrated by GET /api/notification and GET /api/notification/:id only
+export type NotificationPayloadDashboard = {
+  id: DashboardId;
+  name: string;
+  archived: boolean;
+};
+
 export type NotificationDashboardPayload = {
   // the server rejects a change of dashboard_id on update
   readonly dashboard_id: DashboardId;
+  dashboard?: NotificationPayloadDashboard;
   parameters?: Parameter[] | null;
   skip_if_empty?: boolean | null;
   disable_links?: boolean | null;

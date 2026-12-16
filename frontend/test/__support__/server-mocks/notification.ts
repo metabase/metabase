@@ -56,13 +56,20 @@ export const setupListNotificationEndpoints = (
 };
 
 export const setupListUserNotificationsEndpoint = (
-  { creator_or_recipient_id }: { creator_or_recipient_id: UserId },
+  {
+    creator_or_recipient_id,
+    payload_type,
+  }: {
+    creator_or_recipient_id: UserId;
+    payload_type: Notification["payload_type"];
+  },
   notifications: Notification[],
 ) => {
   fetchMock.get("path:/api/notification", notifications, {
     query: {
       creator_or_recipient_id: creator_or_recipient_id.toString(),
       include_inactive: false.toString(),
+      payload_type,
     },
   });
 };
@@ -94,6 +101,12 @@ export const setupCreateNotificationEndpoint = () => {
 
 export const setupUpdateNotificationEndpoint = (notification: Notification) => {
   fetchMock.put(`path:/api/notification/${notification.id}`, notification);
+};
+
+export const setupUnsubscribeFromNotificationEndpoint = (
+  id: NotificationId,
+) => {
+  fetchMock.post(`path:/api/notification/${id}/unsubscribe`, 204);
 };
 
 export const setupSendUnsavedNotificationEndpoint = (
