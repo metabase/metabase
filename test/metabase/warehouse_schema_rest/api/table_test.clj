@@ -303,6 +303,7 @@
                    (mt/user-http-request :rasta :get 400 path))))
           (finally
             (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:required_filter_field_id nil
+                                                                               :required_filter_default  nil
                                                                                :default_segment_id       nil})))))))
 
 (deftest ^:parallel sensitive-fields-included-test
