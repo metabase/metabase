@@ -1,6 +1,12 @@
 import { useClickOutside } from "@mantine/hooks";
 import type { Editor } from "@tiptap/core";
-import { type MouseEvent, type ReactNode, type Ref, useState } from "react";
+import {
+  Fragment,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+  useState,
+} from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -90,7 +96,8 @@ type FilterPopoverProps<F> = {
 };
 
 export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
-  const { editor, keyHandlerRef, onDismiss } = props;
+  const { editor, adapter, keyHandlerRef, onDismiss } = props;
+  const PopoverContext = adapter.PopoverContext ?? Fragment;
   const view = getPopoverView(props);
   const isFocusedPicker = view?.type === "valuePicker" && view.ownsFocus;
   const [dropdown, setDropdown] = useState<HTMLDivElement | null>(null);
@@ -141,30 +148,35 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
         />
       </Popover.Target>
       <Popover.Dropdown ref={setDropdown} className={S.dropdown} p={0}>
-        {match(view)
-          .with({ type: "externalEditor" }, ({ content }) => content)
-          .with({ type: "valuePicker" }, ({ content }) => (
-            <Box className={S.valuePicker} onMouseDown={handlePickerMouseDown}>
-              {content}
-            </Box>
-          ))
-          .with(
-            { type: "suggestionList" },
-            ({ suggestion, step, groups, exact }) => (
-              <SuggestionList
-                key={step}
-                groups={groups}
-                query={suggestion.query}
-                exact={exact}
-                keys={keyHandlerRef}
-                footer={step === "column" && <LogicOperatorsFooter />}
-                selectFirstByDefault={step !== "column"}
-                onPick={suggestion.pick}
-              />
-            ),
-          )
-          .with(null, () => null)
-          .exhaustive()}
+        <PopoverContext>
+          {match(view)
+            .with({ type: "externalEditor" }, ({ content }) => content)
+            .with({ type: "valuePicker" }, ({ content }) => (
+              <Box
+                className={S.valuePicker}
+                onMouseDown={handlePickerMouseDown}
+              >
+                {content}
+              </Box>
+            ))
+            .with(
+              { type: "suggestionList" },
+              ({ suggestion, step, groups, exact }) => (
+                <SuggestionList
+                  key={step}
+                  groups={groups}
+                  query={suggestion.query}
+                  exact={exact}
+                  keys={keyHandlerRef}
+                  footer={step === "column" && <LogicOperatorsFooter />}
+                  selectFirstByDefault={step !== "column"}
+                  onPick={suggestion.pick}
+                />
+              ),
+            )
+            .with(null, () => null)
+            .exhaustive()}
+        </PopoverContext>
       </Popover.Dropdown>
     </Popover>
   );
