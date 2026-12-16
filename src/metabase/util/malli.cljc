@@ -213,9 +213,8 @@
   (never {:decode/api (core/fn [_] (throw (ex-info (message-fn) {:status-code 400})))}))
 
 (metabase.util.malli/defn map-of
-  "A closed `:map` schema of the entries of `properties`, the map from each property of a model to its schema. The
-  `required` ones can't be nil, the `optional` ones can be missing or nil, and the `optional-not-nil` ones can be
-  missing but not nil."
+  "A closed `:map` schema of `properties`, a map from key to schema: the `required` ones can't be nil, the `optional`
+  ones can be missing or nil, and the `optional-not-nil` ones can be missing but not nil."
   [properties :- :map
    {:keys [required optional optional-not-nil]}
    :- [:map {:closed true}

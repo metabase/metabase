@@ -150,15 +150,13 @@
     (run! io/delete-file (reverse (file-seq dir)))))
 
 (def ^:private unpack-limits
-  "The [[u.compress/untgz]] limits of an uploaded archive, which refuse one that unpacks to too many files or bytes,
-  before it fills the disk."
+  "The [[u.compress/untgz]] limits of an uploaded archive."
   {:max-entries            100000
    :max-uncompressed-bytes (* 1024 1024 1024)})
 
 (defn- unpack!
-  "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
-  with the `:status-code` of the client error when the archive does not unpack, unpacks beyond the [[unpack-limits]],
-  or holds no such directory."
+  "Unpacks the archive `file` into `dst` and returns the directory of serialization data in it, or throws a client
+  error."
   ^File [file ^File dst]
   (let [cnt  (try (u.compress/untgz file dst unpack-limits)
                   (catch Exception e

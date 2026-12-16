@@ -23,8 +23,7 @@
 (set! *warn-on-reflection* true)
 
 (defn resolved-value
-  "What `found`, a map from input to result, holds for the input `x` of `model`, or a
-  [[serialization.error/missing-entity-error]] when it holds none."
+  "The result of `x`, an input of `model`, in `found`, or a [[serialization.error/missing-entity-error]]."
   [found model x]
   (if (contains? found x)
     (get found x)

@@ -82,8 +82,7 @@
   (or (= x local) (= (comparable x) (comparable local))))
 
 (defn- changes
-  "The columns of `row` whose values differ from those of `local`, the row it updates, or that `local`, selected with
-  the default columns of its model, lacks."
+  "The columns of `row` that `local`, the row it updates, lacks or has with other values."
   [row local]
   (into {} (remove (fn [[k v]] (and (contains? local k) (same? v (get local k))))) row))
 
@@ -271,8 +270,7 @@
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
 (defn- load-error
-  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`. Its ex-data
-  names the entity by `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`."
   [model entity e]
   (let [id (serialization.entity/entity-ref model entity)]
     (serialization.error/load-error (format "Failed to load %s %s" (name model) (pr-str id))

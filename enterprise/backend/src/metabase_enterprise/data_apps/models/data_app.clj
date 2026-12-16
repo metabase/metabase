@@ -170,8 +170,7 @@
         bundles))
 
 (defn- import-bundles
-  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file, as for an
-  app created without a bundle."
+  "Imports the bundles of data app `entities` from the `files` at their bundle paths, nil for a missing file."
   [_store entities files _opts]
   (mapv (fn [app files]
           (some-> (get files (entity-bundle-path app)) file->bundle))
@@ -293,8 +292,7 @@
                            :after-create  #(events/publish-event! :event/data-app-create (events/create-event %))}))
 
 (defn- without-held-bundles
-  "The `updates` of an import without the bundle that the stored app of the row already holds, or that both
-  lack."
+  "The `updates` of an import without the bundles that the stored apps already have."
   [updates id->stored]
   (mapv (fn [{:keys [id bundle] :as row}]
           (cond-> row

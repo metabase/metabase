@@ -1,6 +1,5 @@
 (ns metabase.serialization.error
-  "The errors serialization throws or returns, each an `ex-info` whose ex-data has a `:type`, one of
-  `:metabase.serialization.schema/error-type`."
+  "The errors of serialization, each with a `:metabase.serialization.schema/error-type` as the `:type` of its ex-data."
   (:require
    [metabase.serialization.schema :as serialization.schema]
    [metabase.util.malli.registry :as mr]))
@@ -27,8 +26,7 @@
   (= ::serialization.schema/read-error (error-type e)))
 
 (defn schema-error
-  "The error of a value not matching its schema, with `message`, the humanized `errors` of the schema, more `data` and
-  the `cause`, if any."
+  "The error of a value not matching its schema, with the humanized `errors` of the schema."
   ([message errors]
    (schema-error message errors nil nil))
   ([message errors data cause]

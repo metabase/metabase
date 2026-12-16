@@ -135,8 +135,7 @@
   [:sequential [:ref ::action.parameter]])
 
 (def ^:private properties
-  "The schema of each property of an Action: its columns, those of its QueryAction or ImplicitAction, what callers
-  hydrate, and what serialization adds."
+  "The schema of each property of an Action, hydrated and serialized keys included."
   {:id                     ::id
    :name                   :string
    :type                   ::type
@@ -174,8 +173,7 @@
   (assoc properties :dataset_query ::query-action.native-dataset-query))
 
 (mr/def ::action
-  "An Action as it should appear when we `SELECT` it from the app DB, with the columns of its QueryAction or
-  ImplicitAction."
+  "An Action from the app DB, with the columns of its QueryAction or ImplicitAction."
   (mu/map-of
    properties
    {:required         [:id]

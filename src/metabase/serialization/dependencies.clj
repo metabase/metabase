@@ -31,8 +31,7 @@
    :event-id   identity})
 
 (def ^:private import-opts
-  "How the walkers read an entity: integers are stray values, vectors refer to Tables and Fields, strings to Databases,
-  and excluded timeline events are entity ids, or the `[timeline-eid eid]` of older exports."
+  "How the walkers read an entity: vectors refer to Tables and Fields, strings to Databases, and integers to nothing."
   {:id-ref?    (constantly false)
    :row-ref?   vector?
    :name-ref?  #(and (string? %) (not= "database/__virtual" %))
@@ -139,8 +138,7 @@
       #{[(viz/link-card-model->toucan-model model) id]})))
 
 (defn- viz-click-behavior-deps
-  "The `[model id]` of what the click behavior in `settings` links to. A dashboard tab is one only in an entity, since
-  an export of its dashboard contains it."
+  "The `[model id]` of what the click behavior in `settings` links to, with dashboard tabs only for an entity."
   [settings]
   (let [{:keys [linkType targetId tabId type]} (:click_behavior settings)
         model  (when linkType (viz/link-card-model->toucan-model linkType))
@@ -197,8 +195,7 @@
   (mbql-deps form export-opts))
 
 (defn import-mbql-dependencies
-  "The `[model ref]` of the cards, segments, measures, snippets, databases, tables and fields an MBQL form of an entity
-  refers to."
+  "The `[model ref]` dependencies of an MBQL form of an entity."
   [form]
   (mbql-deps form import-opts))
 
@@ -229,8 +226,7 @@
   (serialization.spec/export-dependencies model rows))
 
 (defn import-dependencies
-  "For each of `entities`, entities of `model`, the set of `[model ref]` of the rows it depends on, by the
-  `:import-dependencies` of the spec of `model`, none by default."
+  "For each of `entities`, entities of `model`, the set of `[model ref]` it depends on."
   [model entities]
   (serialization.spec/import-dependencies model entities))
 
@@ -248,13 +244,12 @@
   (into [] (keep (fn [[child-model x]] (some->> (:entity_id x) (vector child-model)))) (child-entities model entity)))
 
 (def data-models
-  "The models whose rows an import creates when they are missing, so it loads the entities that depend on them without
-  them."
+  "The models whose missing rows an import creates."
   #{:model/Database :model/Table :model/Field})
 
 (defn import-dependencies-with-children
-  "For each of `entities`, entities of `model`, the set of `[model ref]` of the entities it and its child entities
-  depend on, with those of the [[data-models]] only when `:data-model?` is set."
+  "For each of `entities`, entities of `model`, the set of `[model ref]` it and its child entities depend on, with the
+  [[data-models]] only when `:data-model?` is set."
   ([model entities]
    (import-dependencies-with-children model entities nil))
   ([model entities {:keys [data-model?]}]
@@ -305,9 +300,9 @@
                 :deps (map vector ks (export-dependencies model rows))}))))
 
 (defn import-escapes
-  "The map from each `[model ref]` dependency of the entities of `entities-by-model`, a map of model to a reducible of
-  them, and of their child entities, that is not among them to the set of the keys of the entities depending on it.
-  Takes the options of [[import-dependencies-with-children]]."
+  "The map from each `[model ref]` dependency that is not among the entities of `entities-by-model`, a map of model to a
+  reducible, to the set of the keys of the entities depending on it. Takes the options of
+  [[import-dependencies-with-children]]."
   ([entities-by-model]
    (import-escapes entities-by-model nil))
   ([entities-by-model opts]

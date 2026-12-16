@@ -66,9 +66,8 @@
    #(and (or (keyword? %) (string? %)) (contains? channel-type->details-schema (keyword %)))])
 
 (mr/def ::channel.details
-  "The `:details` column of a Channel of any type, decoded: the write functions check that they fit the `:type`.
-  Decoding an `:or` keeps the first branch the value satisfies once decoded, and the request decoder strips undeclared
-  keys, so the branches run from the most to the least demanding: the empty `::email-details` would swallow anything."
+  "The decoded `:details` of a Channel of any type. The strictest branches come first, since decoding keeps the first
+  one that matches."
   (into [:or]
         (keep channel-type->details-schema)
         [:channel/slack :channel/http :channel/metabase-test :channel/email]))

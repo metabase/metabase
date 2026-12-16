@@ -63,8 +63,7 @@
                :points_of_interest :caveats :show_in_getting_started :entity_id :creator :table]}))
 
 (mr/def ::segment.create
-  "What a caller gives to create a Segment, whose table follows its definition: its name and definition, and the other
-  columns but those the product sets."
+  "What a caller gives to create a Segment, without the columns the product sets."
   (mu/map-of
    properties
    {:required [:name :definition]

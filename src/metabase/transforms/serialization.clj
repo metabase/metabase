@@ -114,8 +114,7 @@
         entities))
 
 (defn- source-dependencies
-  "The `[model ref]` of the Databases, Tables and checkpoint Field that the exported `source` of a Transform names
-  outside its query."
+  "The `[model ref]` dependencies of the exported `source` of a Transform outside its query."
   [{:keys [source-database source-tables source-incremental-strategy]}]
   (let [tables           (if (map? source-tables) (vals source-tables) source-tables)
         checkpoint-field (:checkpoint-filter-field-id source-incremental-strategy)]

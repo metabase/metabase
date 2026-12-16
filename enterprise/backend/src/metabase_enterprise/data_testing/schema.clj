@@ -133,8 +133,7 @@
   [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
 
 (def ^:private fixture-properties
-  "The schema of each property of a TestFixture, with its rows as the app DB holds them, the creator that the dependency
-  graph hydrates, and the key that serialization adds."
+  "The schema of each property of a TestFixture, hydrated and serialized keys included."
   {:id           ms/PositiveInt
    :entity_id    ms/NanoIdString
    :name         ::lib.schema.common/non-blank-string
@@ -327,8 +326,7 @@
     #(or (not (string? %)) (mr/validate ::now (->offset-date-time %)))]])
 
 (def ^:private test-properties
-  "The schema of each property of a saved test of any type, with the keys that hydration and serialization add. A test
-  has the subject of its type, and either the `:now` or the `:parameters` of it."
+  "The schema of each property of a saved test of any type, hydrated and serialized keys included."
   {:id           ms/PositiveInt
    :entity_id    ms/NanoIdString
    :name         ::lib.schema.common/non-blank-string
@@ -353,8 +351,7 @@
    :serdes/meta  ::models.schema/external-meta})
 
 (defn test-create
-  "What a client sends to create a test of the subject under `subject-key`, whose type has the `option` `:now` or
-  `:parameters`."
+  "The request to create a test of the subject under `subject-key`, with the `option` `:now` or `:parameters`."
   [subject-key option]
   (mu/map-of
    test-properties
@@ -362,8 +359,7 @@
     :optional [:description option]}))
 
 (defn test-update
-  "What a client sends to update a test of the subject under `subject-key`, whose type has the `option` `:now` or
-  `:parameters`. Omitted fields are left unchanged."
+  "The request to update a test of the subject under `subject-key`, with the `option` `:now` or `:parameters`."
   [subject-key option]
   (mu/map-of
    test-properties
@@ -371,7 +367,7 @@
     :optional         [:description option]}))
 
 (defn- saved-test
-  "A saved test of the subject under `subject-key`, hydrated under `subject`, whose type has the `option` `:now` or
+  "A saved test of the subject under `subject-key`, hydrated under `subject`, with the `option` `:now` or
   `:parameters`."
   [subject-key subject option]
   (mu/map-of
@@ -895,8 +891,7 @@
     [:session-id :string]]])
 
 (defn- external-test
-  "A saved test as serialization writes it, with references in place of ids and its `now` as an ISO-8601 string: a test
-  of the subject under `subject-key`, whose type has the `option` `:now` or `:parameters`."
+  "An exported test of the subject under `subject-key`, with the `option` `:now` or `:parameters`."
   [subject-key option]
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
