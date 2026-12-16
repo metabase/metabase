@@ -29,8 +29,12 @@
 
   Also hydrates the declared indexes and their request ids onto the target so the base reads them off
   `(:indexes target)` and `(:index-request-ids target)` at every table-creation seam, and stashes
-  `:full-incremental-run?` so that (DB-backed) decision is made once and stays stable for the whole run."
+  `:full-incremental-run?` so that (DB-backed) decision is made once and stays stable for the whole run.
+
+  In a remote sync worktree other than the default one, first makes sure that the worktree has a workspace for the
+  target database, which its first run there makes (see [[transforms-base.u/ensure-target-workspace!]])."
   [transform :- ::transforms.schema/transform]
+  (transforms-base.u/ensure-target-workspace! transform)
   (let [requests (table-index/select-applicable-for-transform (:id transform))]
     (-> (transforms-base.u/resolve-workspace-target transform)
         (assoc-in [:target :indexes] (mapv :structured requests))
