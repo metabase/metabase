@@ -84,6 +84,7 @@ export const renderValuePicker = (
       ({ fieldId, searchFieldId, canListValues, canSearchValues }) => (
         <Box miw="20rem">
           <FieldValuesList
+            key={fieldId}
             {...props}
             baseQuery={
               props.otherFilters
