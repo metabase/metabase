@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
+   [metabase.models.schema :as models.schema]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -265,3 +267,27 @@
         (is (= (t2/select-one-pk :model/DashboardCard :entity_id (eid \b))
                (detail-of)))
         (is (pos-int? (detail-of)))))))
+
+(deftest import-without-creator-test
+  (mt/with-temp [:model/Collection {coll-id :id} {:name "serdes creator"}
+                 :model/Card       card          {:collection_id coll-id :name "card"}]
+    (let [[exported] (export-all :model/Card [card])
+          without    (fn [c] (-> exported (assoc :entity_id (eid c)) (dissoc :creator_id)))
+          creator-of (fn [c] (t2/select-one-fn :creator_id :model/Card :entity_id (eid c)))]
+      (mt/with-model-cleanup [:model/Card]
+        (testing "an entity that names no creator is created by the user who imports it"
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (= [] (load-all [(without \r)]))))
+          (is (= (mt/user->id :rasta) (creator-of \r))))
+        (testing "and by the internal user when no user imports it"
+          (is (= [] (load-all [(without \i)])))
+          (is (= config/internal-mb-user-id (creator-of \i))))
+        (testing "while an entity that names its creator keeps it"
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (= [] (load-all [(-> exported (assoc :entity_id (eid \k)) (assoc :creator_id "crowberto@metabase.com"))]))))
+          (is (= (mt/user->id :crowberto) (creator-of \k))))))))
+
+(deftest creator-id-default-only-in-files-test
+  (testing "a creator outside a file, a user id, takes no default"
+    (mt/with-current-user (mt/user->id :rasta)
+      (is (nil? (:creator_id (lib/normalize [:map [:creator_id ::models.schema/creator-id]] {:creator_id nil})))))))
