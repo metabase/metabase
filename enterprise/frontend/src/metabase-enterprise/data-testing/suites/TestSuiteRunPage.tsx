@@ -10,8 +10,9 @@ import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 
 import { DataTestRunInfo } from "../components/DataTestRunInfo";
 
-import { type SuiteMemberRow, SuiteMemberTable } from "./SuiteMemberTable";
+import { SuiteMemberTable } from "./SuiteMemberTable";
 import { SuiteHeader } from "./components";
+import type { SuiteMemberRow } from "./types";
 import {
   parseRouteId,
   useRouteTestSuite,
