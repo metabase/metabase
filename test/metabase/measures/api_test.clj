@@ -239,24 +239,22 @@
                  :definition  map?}
                 (mt/user-http-request :rasta :get 200 (format "measure/%d" id))))))))
 
-(deftest fetch-measure-saves-dimensions-on-read-test
-  (testing "GET /api/measure/:id saves dimensions and dimension_mappings to the database"
+(deftest fetch-measure-dimensions-test
+  (testing "GET /api/measure/:id returns computed dimensions and stores nothing"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
-      (testing "no dimensions saved initially"
-        (let [initial-measure (t2/select-one :model/Measure :id id)]
-          (is (nil? (:dimensions initial-measure)))
-          (is (nil? (:dimension_mappings initial-measure)))))
-      (testing "response contains dimensions with active status"
-        (mt/with-full-data-perms-for-all-users!
-          (let [response (mt/user-http-request :rasta :get 200 (format "measure/%d" id))]
-            (is (seq (:dimensions response)))
-            (is (seq (:dimension_mappings response)))
-            (is (every? #(= "status/active" (:status %)) (:dimensions response))))))
-      (testing "dimensions persisted to database"
-        (let [updated-measure (t2/select-one :model/Measure :id id)]
-          (is (seq (:dimensions updated-measure)))
-          (is (seq (:dimension_mappings updated-measure))))))))
+      (mt/with-full-data-perms-for-all-users!
+        (let [stored   #(t2/query-one {:select [:*]
+                                       :from   [(t2/table-name :model/Measure)]
+                                       :where  [:= :id id]})
+              before   (stored)
+              response (mt/user-http-request :rasta :get 200 (format "measure/%d" id))]
+          (is (seq (:dimensions response)))
+          (is (seq (:dimension_mappings response)))
+          (is (every? #(= "status/active" (:status %)) (:dimensions response)))
+          (is (= before (stored)))
+          (testing "and leaves out the columns kept for a downgrade"
+            (is (not-any? #{:dimensions_for_downgrade :dimension_mappings_for_downgrade} (keys response)))))))))
 
 (deftest fetch-measure-dimensions-have-has-field-values-test
   (testing "GET /api/measure/:id returns dimensions with has-field-values populated"
@@ -275,7 +273,7 @@
                     (str "dimension " (:name dim) " has_field_values should be list, search, or none"))))))))))
 
 (deftest fetch-measure-dimension-wire-format-test
-  (testing "GET /api/measure/:id and GET /api/measure/ serve dimensions and mappings with snake_case keys"
+  (testing "GET /api/measure/:id serves dimensions and mappings with snake_case keys, and GET /api/measure/ serves none"
     (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
                                                 :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
       (mt/with-full-data-perms-for-all-users!
@@ -309,7 +307,8 @@
             (let [listed (mt/user-http-request :rasta :get 200 "measure/")
                   mine   (first (filter #(= id (:id %)) listed))]
               (is (some? mine))
-              (check-wire (:dimensions mine) (:dimension_mappings mine)))))))))
+              (is (= {} (select-keys mine [:dimensions :dimension_mappings :dimensions_for_downgrade
+                                           :dimension_mappings_for_downgrade]))))))))))
 
 (deftest list-test
   (testing "GET /api/measure/"
@@ -461,25 +460,9 @@
             audit-id (fn [] (or (t2/select-one-fn :id :model/AuditLog {:order-by [[:id :desc]]}) 0))
             before   (audit-id)
             revs     (t2/count :model/Revision :model "Measure" :model_id id)]
-        (t2/update! :model/Measure :id id {:dimensions nil :dimension_mappings nil})
         (mt/user-http-request :rasta :get 200 (str "measure/" id))
-        (testing "the read syncs the dimensions"
-          (is (seq (t2/select-one-fn :dimensions :model/Measure :id id))))
-        (testing "the sync is not an update by the reader"
-          (is (= [] (t2/select :model/AuditLog :id [:> before])))
-          (is (= revs (t2/count :model/Revision :model "Measure" :model_id id))))))))
-
-(deftest get-measure-keeps-updated-at-test
-  (testing "GET /api/measure/:id syncs dimensions of measure without changing its updated_at"
-    (mt/with-temp [:model/Measure {id :id} {:name       "Measure"
-                                            :table_id   (mt/id :venues)
-                                            :definition (mbql5-measure-definition (mt/id :venues) (mt/id :venues :price))}]
-      (t2/update! :model/Measure :id id {:dimensions nil :dimension_mappings nil :updated_at #t "2000-01-01T00:00:00Z"})
-      (let [before (t2/select-one :model/Measure :id id)]
-        (mt/user-http-request :crowberto :get 200 (str "measure/" id))
-        (let [after (t2/select-one :model/Measure :id id)]
-          (is (seq (:dimensions after)))
-          (is (= (:updated_at before) (:updated_at after))))))))
+        (is (= [] (t2/select :model/AuditLog :id [:> before])))
+        (is (= revs (t2/count :model/Revision :model "Measure" :model_id id)))))))
 
 (deftest measure-entity-id-test
   (testing "GET and PUT /api/measure/:id accept an entity id"

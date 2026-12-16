@@ -197,8 +197,7 @@
 (defn- dimensions-section
   "The `dimensions` include for metrics and measures: the same permission-filtered
    `dimensions`/`dimension_mappings` pair `GET /api/metric/:id` and `GET /api/measure/:id`
-   return — computed on read but, unlike those endpoints, never persisted, so this stays within
-   the tool's `readOnlyHint` contract."
+   return, computed on read."
   [type row]
   (let [[metadata-type model] (case type
                                 :metric  [:metadata/metric :model/Card]

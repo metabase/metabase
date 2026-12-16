@@ -13,7 +13,6 @@
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.content :as tools.content]
-   [metabase.metrics.core :as metrics]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.schema :as parameters.schema]
@@ -1237,9 +1236,8 @@
                [:dimensions :dimension_mappings]))
 
 (defn- without-clause-uuids
-  "`pair` with the MBQL `:lib/uuid` clause identifiers stripped. A mapping target rebuilt by
-   `reconcile-dimensions-and-mappings` — the path measures take on every load — carries the same
-   field ref under a freshly minted clause uuid each time, so the uuids differ between two reads
+  "`pair` with the MBQL `:lib/uuid` clause identifiers stripped. A mapping target is computed on each read and
+   carries the same field ref under a freshly minted clause uuid each time, so the uuids differ between two reads
    that agree on everything that identifies the column."
   [pair]
   (match/replace-all pair #'map? (dissoc &match :lib/uuid)))
@@ -1247,9 +1245,7 @@
 (deftest get-content-dimensions-match-the-rest-endpoint-test
   (testing "GHY-4140: the `dimensions` include documents itself as returning the same
             `dimensions`/`dimension_mappings` pair `GET /api/metric/:id` and `GET /api/measure/:id`
-            return, but nothing ever compared the two. Each block reads through MCP BEFORE REST:
-            a REST read of a measure persists its dimensions as a side effect, so reading it first
-            would paper over any divergence on the not-yet-persisted path."
+            return, but nothing ever compared the two."
     (testing "a metric that stores no dimensions"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
@@ -1298,9 +1294,6 @@
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "M1"
                                                       :creator_id (mt/user->id :crowberto)
                                                       :definition (measure-definition (lib/count))}]
-        ;; Seed first so the generated dimension ids are persisted and both reads reconcile against
-        ;; the same set — this block is here for the encoded wire shape, not the unseeded path.
-        (metrics/sync-dimensions! :metadata/measure [measure-id])
         (let [mcp  (mcp-dimensions "measure" measure-id)
               rest (rest-dimensions "measure" measure-id)]
           (testing "the pair matches outright"
