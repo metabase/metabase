@@ -1115,7 +1115,15 @@
   ([]
    (reset-ns-routes! *ns*))
   ([nmspace]
-   (let [metadata (alter-meta! (the-ns nmspace) dissoc :api/endpoints)]
+   (let [metadata (alter-meta!
+                   (the-ns nmspace)
+                   (fn [metadata]
+                     (-> metadata
+                         (dissoc :api/endpoints)
+                         ;; The handler goes with the routes, so no request reaches a route that is not in the
+                         ;; route table any more. A handler with no routes takes its place, not nil: in dev, a
+                         ;; handler that [[ns-handler]] returned before calls the one stored here on each request.
+                         (assoc :api/handler (build-ns-handler (ordered-map/ordered-map))))))]
      (record-ns-endpoint-scopes! nmspace)
      metadata)))
 

@@ -323,3 +323,36 @@
         (finally
           (remove-ns ns-symbol)
           (remove-ns other-ns-symbol))))))
+
+(defn- dispatch
+  "The response of the handler of `nmspace` to a GET request for `uri`, or nil when no route matches."
+  [nmspace uri]
+  (let [response (promise)]
+    ((api.macros/ns-handler nmspace) {:request-method :get, :uri uri} response #(throw %))
+    (deref response 10000 ::timeout)))
+
+(deftest reset-ns-routes-stops-dispatch-test
+  (testing (str "BOT-3028: after `reset-ns-routes!` the handler of the namespace serves no route. So the handler, the "
+                "route table and the endpoint scopes agree.")
+    (let [ns-symbol (symbol (str "metabase.api.macros-test.scratch-" (random-uuid)))
+          nmspace   (create-ns ns-symbol)]
+      (try
+        ;; an empty registry that only this thread sees
+        (mc/with-bindings {@#'api-scope/endpoint-scopes-component {}}
+          (testing "a namespace with no endpoints is reset"
+            (api.macros/reset-ns-routes! nmspace)
+            (is (nil? (dispatch nmspace "/thing"))))
+          (define-endpoint! nmspace "/thing" {:scope "test:thing"})
+          (is (=? {:status 200, :body {:ok true}} (dispatch nmspace "/thing")))
+          (is (= #{"test:thing"} (api-scope/endpoint-scopes)))
+          (testing "the routes are reset"
+            (api.macros/reset-ns-routes! nmspace)
+            (is (= {} (api.macros/ns-routes nmspace)))
+            (is (= #{} (api-scope/endpoint-scopes)))
+            (is (nil? (dispatch nmspace "/thing"))))
+          (testing "the endpoint is defined again"
+            (define-endpoint! nmspace "/thing" {:scope "test:thing"})
+            (is (=? {:status 200, :body {:ok true}} (dispatch nmspace "/thing")))
+            (is (= #{"test:thing"} (api-scope/endpoint-scopes)))))
+        (finally
+          (remove-ns ns-symbol))))))

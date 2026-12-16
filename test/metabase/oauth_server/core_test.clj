@@ -6,6 +6,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.mcp.core :as mcp]
    [metabase.mcp.v2.api :as v2.api]
    [metabase.oauth-server.api.metadata :as metadata]
@@ -117,11 +118,14 @@
 (deftest registered-wildcard-is-not-grantable-test
   (testing "BOT-3028: registration does not make a wildcard grantable. A token that held one would satisfy every
             endpoint scope that the wildcard covers."
-    (require 'metabase.api-routes.routes)
-    (is (contains? (api-scope/endpoint-scopes) "data-apps:base"))
-    (mt/with-dynamic-fn-redefs [api-scope/registered-scope? (constantly true)]
-      (is (= "data-apps:base agent:content:read"
-             (oauth-server/grantable-scopes-only "* data-apps:* data-apps:base agent:* mb:* agent:content:read"))))))
+    ;; Endpoint scopes that only this thread sees. They hold wildcards, so only the wildcard check of the rule refuses
+    ;; them: without that check each one is registered here and an endpoint declares it.
+    (mc/with-bindings {@#'api-scope/endpoint-scopes-component
+                       {'synthetic #{"*" "data-apps:*" "data-apps:base"}}}
+      (mt/with-dynamic-fn-redefs [api-scope/registered-scope? (constantly true)]
+        (is (= "data-apps:base agent:content:read"
+               (oauth-server/grantable-scopes-only
+                "* data-apps:* data-apps:base agent:* mb:* agent:content:read")))))))
 
 (deftest grantable-scopes-test
   (testing "BOT-3028: the OAuth server grants a scope only when an OAuth token can use it. That is a registered scope
