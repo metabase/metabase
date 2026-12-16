@@ -3500,58 +3500,65 @@
               (migrate!)
               (is (nil? (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))))
 
+(defn- insert-subscription-fixtures!
+  "Insert a user, a card and a dashboard. Return the dashboard id and a function that inserts a pulse of the card
+  with `props`, an email channel daily at 6 am and the user as its recipient, and returns its id."
+  []
+  (let [user-id      (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                          :last_name   "User"
+                                                          :email       "user@example.com"
+                                                          :password    "superstrong"
+                                                          :entity_id   (u/generate-nano-id)
+                                                          :date_joined [:now]})
+        database-id  (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+        card-id      (t2/insert-returning-pk! :report_card {:name                   "Card"
+                                                            :entity_id              (u/generate-nano-id)
+                                                            :display                "table"
+                                                            :dataset_query          "{}"
+                                                            :visualization_settings "{}"
+                                                            :creator_id             user-id
+                                                            :database_id            database-id
+                                                            :created_at             [:now]
+                                                            :updated_at             [:now]})
+        dashboard-id (t2/insert-returning-pk! :report_dashboard {:name       "Dashboard"
+                                                                 :creator_id user-id
+                                                                 :parameters "[]"
+                                                                 :entity_id  (u/generate-nano-id)
+                                                                 :created_at [:now]
+                                                                 :updated_at [:now]})
+        insert-pulse (fn [props]
+                       (let [pulse-id (t2/insert-returning-pk! :pulse
+                                                               (merge {:creator_id   user-id
+                                                                       :name         "Pulse"
+                                                                       :parameters   "[]"
+                                                                       :entity_id    (u/generate-nano-id)
+                                                                       :created_at   [:now]
+                                                                       :updated_at   [:now]}
+                                                                      props))]
+                         (t2/insert! :pulse_card {:pulse_id pulse-id :card_id card-id :position 0
+                                                  :entity_id (u/generate-nano-id)})
+                         (let [pc-id (t2/insert-returning-pk! :pulse_channel
+                                                              {:pulse_id      pulse-id
+                                                               :channel_type  "email"
+                                                               :details       (json/encode {:emails ["a@metabase.com"]})
+                                                               :schedule_type "daily"
+                                                               :schedule_hour 6
+                                                               :entity_id     (u/generate-nano-id)
+                                                               :created_at    [:now]
+                                                               :updated_at    [:now]})]
+                           (t2/insert! :pulse_channel_recipient {:pulse_channel_id pc-id :user_id user-id}))
+                         pulse-id))]
+    {:dashboard-id dashboard-id :insert-pulse insert-pulse}))
+
 (deftest migrate-dashboard-subscriptions-to-notifications-test
   (testing "d3byyt : a dashboard subscription becomes a dashboard notification, and the pulse rows stay"
     (encryption-test/with-secret-key nil
       (impl/test-migrations "d3byyt" [migrate!]
-        (let [user-id      (t2/insert-returning-pk! :core_user {:first_name  "Test"
-                                                                :last_name   "User"
-                                                                :email       "user@example.com"
-                                                                :password    "superstrong"
-                                                                :entity_id   (u/generate-nano-id)
-                                                                :date_joined [:now]})
-              database-id  (t2/insert-returning-pk! :metabase_database {:name       "DB"
-                                                                        :engine     "h2"
-                                                                        :created_at [:now]
-                                                                        :updated_at [:now]
-                                                                        :details    "{}"})
-              card-id      (t2/insert-returning-pk! :report_card {:name                   "Card"
-                                                                  :entity_id              (u/generate-nano-id)
-                                                                  :display                "table"
-                                                                  :dataset_query          "{}"
-                                                                  :visualization_settings "{}"
-                                                                  :creator_id             user-id
-                                                                  :database_id            database-id
-                                                                  :created_at             [:now]
-                                                                  :updated_at             [:now]})
-              dashboard-id (t2/insert-returning-pk! :report_dashboard {:name       "Dashboard"
-                                                                       :creator_id user-id
-                                                                       :parameters "[]"
-                                                                       :entity_id  (u/generate-nano-id)
-                                                                       :created_at [:now]
-                                                                       :updated_at [:now]})
-              insert-pulse (fn [props]
-                             (let [pulse-id (t2/insert-returning-pk! :pulse
-                                                                     (merge {:creator_id   user-id
-                                                                             :name         "Pulse"
-                                                                             :parameters   "[]"
-                                                                             :entity_id    (u/generate-nano-id)
-                                                                             :created_at   [:now]
-                                                                             :updated_at   [:now]}
-                                                                            props))]
-                               (t2/insert! :pulse_card {:pulse_id pulse-id :card_id card-id :position 0
-                                                        :entity_id (u/generate-nano-id)})
-                               (let [pc-id (t2/insert-returning-pk! :pulse_channel
-                                                                    {:pulse_id      pulse-id
-                                                                     :channel_type  "email"
-                                                                     :details       (json/encode {:emails ["a@metabase.com"]})
-                                                                     :schedule_type "daily"
-                                                                     :schedule_hour 6
-                                                                     :entity_id     (u/generate-nano-id)
-                                                                     :created_at    [:now]
-                                                                     :updated_at    [:now]})]
-                                 (t2/insert! :pulse_channel_recipient {:pulse_channel_id pc-id :user_id user-id}))
-                               pulse-id))
+        (let [{:keys [dashboard-id insert-pulse]} (insert-subscription-fixtures!)
               live-id      (insert-pulse {:dashboard_id dashboard-id})
               archived-id  (insert-pulse {:dashboard_id dashboard-id :archived true})
               collection-id (insert-pulse {})
@@ -3572,3 +3579,32 @@
           (is (= 2 (t2/count :notification_handler)))
           (is (= 4 (t2/count :notification_recipient)))
           (is (not-any? #{collection-id alert-id} (t2/select-fn-vec :legacy_pulse_id :notification_dashboard))))))))
+
+(deftest restore-dashboard-subscriptions-on-rollback-test
+  (testing "d3byyt : a rollback rebuilds the pulses from the dashboard notifications, and migrating again moves them once"
+    (encryption-test/with-secret-key nil
+      (impl/test-migrations "d3byyt" [migrate!]
+        (let [{:keys [dashboard-id insert-pulse]} (insert-subscription-fixtures!)
+              edited-id     (insert-pulse {:dashboard_id dashboard-id})
+              deleted-id    (insert-pulse {:dashboard_id dashboard-id})
+              collection-id (insert-pulse {})
+              notification  (fn [pulse-id]
+                              (t2/select-one :notification
+                                             :payload_type "notification/dashboard"
+                                             :payload_id   (t2/select-one-pk :notification_dashboard :legacy_pulse_id pulse-id)))]
+          (migrate!)
+          (t2/update! :notification_subscription {:notification_id (:id (notification edited-id))}
+                      {:cron_schedule "0 0 9 * * ? *"})
+          (let [{:keys [id payload_id]} (notification deleted-id)]
+            (t2/delete! :notification :id id)
+            (t2/delete! :notification_dashboard :id payload_id))
+          (migrate! :down 64)
+          (is (= [9] (t2/select-fn-vec :schedule_hour :pulse_channel :pulse_id edited-id)) "the edit is on the pulse")
+          (is (= 0 (t2/count :pulse :id deleted-id)) "the deleted subscription is gone")
+          (is (= 1 (t2/count :pulse :id collection-id)) "the pulse the migration skipped stays")
+          (is (= 0 (t2/count :notification :payload_type "notification/dashboard")))
+          (migrate!)
+          (is (= [edited-id] (t2/select-fn-vec :legacy_pulse_id :notification_dashboard)))
+          (is (= ["0 0 9 * * ? *"]
+                 (t2/select-fn-vec :cron_schedule :notification_subscription
+                                   :notification_id (:id (notification edited-id))))))))))
