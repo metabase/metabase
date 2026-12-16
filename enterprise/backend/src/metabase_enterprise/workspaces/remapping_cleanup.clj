@@ -9,7 +9,9 @@
    derivation goes through [[metabase.driver.sql/db-slot-value]] so this ns
    has no workspace deps beyond the model registration."
   (:require
+   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as app-db]
    [metabase.driver.sql :as driver.sql]))
 
 (defn- iso-db-slot
@@ -35,3 +37,13 @@
   [database database-id output-namespace]
   (long
    (table-remapping/delete-table-remappings-into! database-id (iso-db-slot database) (or output-namespace ""))))
+
+(defn clear-mappings-of-workspace-database!
+  "[[clear-mappings-for-iso!]] for the WorkspaceDatabase `wsd` of `database`, whose output namespace is
+   `output-namespace`, in the remote sync worktree whose workspace it is: that of its Workspace, which a teardown in
+   another scope must not miss, or the worktree of this thread for a Workspace that has none."
+  [database wsd output-namespace]
+  (if-let [worktree-id (ws.db/workspace-worktree-id (:workspace_id wsd))]
+    (app-db/with-worktree-scope worktree-id
+      (clear-mappings-for-iso! database (:database_id wsd) output-namespace))
+    (clear-mappings-for-iso! database (:database_id wsd) output-namespace)))

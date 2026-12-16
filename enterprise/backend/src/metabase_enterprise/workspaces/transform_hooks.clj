@@ -25,6 +25,13 @@
   ;; so we can `assoc` directly without a per-call shim.
   (assoc target :db to-db :schema to-schema :name to-name))
 
+(defenterprise ensure-workspace!
+  "Enterprise impl: [[ws/ensure-worktree-workspace!]]. Without the workspaces feature the OSS fallback makes no
+   workspace, and the run's write connections need one that the worktree already has."
+  :feature :workspaces
+  [db-id]
+  (ws/ensure-worktree-workspace! db-id))
+
 (defenterprise worktree-runs-transforms?
   "Enterprise impl: [[ws/worktree-runs-transforms?]]. Without the workspaces feature the OSS fallback says that no
    transform runs in the worktree."
