@@ -1,6 +1,6 @@
 (ns metabase.serialization.protocol.memory
-  "A [[metabase.serialization.protocol/Store]] in memory, which resolves the references of entities to primary keys of
-  its own and back, without an app DB."
+  "A [[metabase.serialization.protocol/Store]] in memory, for an import that writes nothing. It resolves every ref, by
+  an entry with a primary key of its own, and keeps track of which of them the import confirms to exist."
   (:require
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.util :as protocol.util]
@@ -9,71 +9,75 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- ref-pk!
-  "The primary key that `ref`, a ref of `model`, stands for in `state`."
-  [state model ref]
-  (or (get-in @state [:pks model ref])
-      (let [pk (:last-pk (vswap! state update :last-pk inc))]
-        (vswap! state #(-> %
-                           (assoc-in [:pks model ref] pk)
-                           (assoc-in [:refs model pk] ref)))
+(defprotocol MemoryStore
+  "What a store in memory does besides a [[metabase.serialization.protocol/Store]]. A key is the `[model ref]` of a
+  row."
+  (confirm! [store k]
+    "Confirms that the row with the key `k` exists, as writing it would. Returns its primary key.")
+  (referring-from [store k]
+    "The same store, taking the rows it resolves as what the entity with the key `k` refers to.")
+  (unconfirmed [store]
+    "The map from the key of each row resolved but not confirmed to the set of the keys of the entities referring to it."))
+
+(defn- entry-pk!
+  "The primary key of the entry of the row with the key `k` in `state`, adding an entry when it has none."
+  [state [model ref :as k]]
+  (or (get-in @state [:pks k])
+      (let [pk (inc (count (:pks @state)))]
+        (vswap! state #(-> % (assoc-in [:pks k] pk) (assoc-in [:refs model pk] ref)))
         pk)))
 
+(defn- resolve-pk!
+  "The primary key of the entry of the row with the key `k` in `state`, which the entity with the key `referrer` refers
+  to."
+  [state referrer k]
+  (vswap! state update-in [:referrers k] (fnil conj #{}) referrer)
+  (entry-pk! state k))
+
 (defn- ref-columns
-  "The columns of the row of `model` that `ref` names, with the root as the parent of a Collection."
-  [state model ref]
+  "The columns of the row of `model` that `ref` names, `resolve-pk` returning the primary key of the row with a key. The
+  parent of a Collection is the root."
+  [model ref resolve-pk]
   (case model
     :model/Collection {:entity_id ref :location "/"}
-    :model/Table (let [[db-name schema table-name] ref]
-                   {:db_id (ref-pk! state :model/Database db-name) :schema schema :name table-name})
-    :model/Field {:table_id  (ref-pk! state :model/Table (subvec ref 0 3))
-                  :parent_id (when (> (count ref) 4) (ref-pk! state :model/Field (pop ref)))
-                  :name      (peek ref)}
-    :model/User  {:email (u/lower-case-en ref)}
+    :model/Table      (let [[db-name schema table-name] ref]
+                        {:db_id (resolve-pk [:model/Database db-name]) :schema schema :name table-name})
+    :model/Field      {:table_id  (resolve-pk [:model/Table (subvec ref 0 3)])
+                       :parent_id (when (> (count ref) 4) (resolve-pk [:model/Field (pop ref)]))
+                       :name      (peek ref)}
+    :model/User       {:email (u/lower-case-en ref)}
     (zipmap (protocol.util/ref-columns model) (if (vector? ref) ref [ref]))))
 
-(defn add-row!
-  "Adds `row`, a row of `model` that `ref` names, to the memory `store`, in place of the one with its primary key, and
-  returns it with its primary key, which a child row keyed by its parent already has."
-  [{:keys [state]} model ref row]
-  (let [pk-column (serialization.spec/primary-key model)
-        pk        (or (get row pk-column) (ref-pk! state model ref))
-        row       (assoc row pk-column pk)]
-    (vswap! state assoc-in [:rows model pk] row)
-    row))
-
-(defn missing-keys
-  "The `[model ref]` keys of the rows looked up in the memory `store` that [[add-row!]] did not add."
-  [{:keys [state]}]
-  (let [{:keys [refs rows]} @state]
-    (into #{}
-          (for [[model pk->ref] refs
-                [pk ref]        pk->ref
-                :when           (not (contains? (get rows model) pk))]
-            [model ref]))))
-
-(defrecord ^:private MemoryStore [state]
+(defrecord ^:private Store [state referrer]
   protocol/Store
   (select-by-pks [_ model pks _columns]
     (into []
           (keep (fn [pk]
-                  (or (get-in @state [:rows model pk])
-                      (when-let [ref (get-in @state [:refs model pk])]
-                        (assoc (ref-columns state model ref) (serialization.spec/primary-key model) pk)))))
+                  (when-let [ref (get-in @state [:refs model pk])]
+                    (assoc (ref-columns model ref #(resolve-pk! state referrer %))
+                           (serialization.spec/primary-key model) pk))))
           pks))
   (select-by-refs [store model refs columns]
     (into {}
           (map (fn [ref]
-                 [ref (first (protocol/select-by-pks store model [(ref-pk! state model ref)] columns))]))
+                 [ref (first (protocol/select-by-pks store model [(resolve-pk! state referrer [model ref])] columns))]))
           refs))
-  (select-by-parent-pks [_ model parent-pks _columns]
-    (let [parent-key (:key (serialization.spec/parent model))]
-      (filterv #(contains? parent-pks (get % parent-key)) (vals (get-in @state [:rows model])))))
+  (select-by-parent-pks [_ _model _parent-pks _columns]
+    [])
   (transact [_ _opts f]
-    (f)))
+    (f))
+
+  MemoryStore
+  (confirm! [_ k]
+    (vswap! state update :confirmed conj k)
+    (entry-pk! state k))
+  (referring-from [store k]
+    (assoc store :referrer k))
+  (unconfirmed [_]
+    (let [{:keys [referrers confirmed]} @state]
+      (into {} (remove (comp confirmed key)) referrers))))
 
 (defn store
-  "A new memory store, which finds a row for every ref: the one [[add-row!]] added, or one with only the columns the ref
-  gives."
+  "A new, empty store."
   []
-  (->MemoryStore (volatile! {:last-pk 0 :pks {} :refs {} :rows {}})))
+  (->Store (volatile! {:pks {} :refs {} :referrers {} :confirmed #{}}) nil))

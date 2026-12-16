@@ -90,8 +90,8 @@
       (is (= [] (lint-entities [dashboard link-to-tab]))))
     (testing "returns an error for each entity id that none of the entities has, with the key of the entity naming it"
       (is (= [(not-found :model/Card card-id)] (lint-entities [card])))
-      (is (= [(not-found :model/Card card-id) (not-found :model/Collection missing-id)]
-             (lint-entities [(assoc card :collection_id missing-id)])))
+      (is (= #{(not-found :model/Card card-id) (not-found :model/Collection missing-id)}
+             (set (lint-entities [(assoc card :collection_id missing-id)]))))
       (is (= [(serialization/key-of card)]
              (map first (serialization/lint-all [(serialization/key-of card)] (constantly [card]))))))
     (testing "an entity whose child entities are malformed has only a schema error"
