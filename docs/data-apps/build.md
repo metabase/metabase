@@ -54,15 +54,15 @@ If your app needs a table that isn't published, your agent stops and tells you w
 
 A data app runs with the permissions of the person who opens it. Their [data permissions](../permissions/data.md), including [row and column security](../permissions/row-and-column-security.md), apply to everything the app reads from Metabase. If row and column security applies to a person on any table in a database, that person can't run the app's actions on that database.
 
-A live app can read only the questions in its own collection. The app's code can also run queries that start from those questions. The app can't query tables, [segments](../data-modeling/semantic-layer/segments.md), [measures](../data-modeling/semantic-layer/measures.md), or metrics directly. Tables and the metrics in your [semantic layer](../data-modeling/semantic-layer/library.md) can be sources for the app's questions.
+A live app can run only the questions in its own collection. The app's code can also run unsaved queries on the results of those questions, like a filter or a summary. The app can't query tables, [segments](../data-modeling/semantic-layer/segments.md), [measures](../data-modeling/semantic-layer/measures.md), or metrics directly. Tables and the metrics in your [semantic layer](../data-modeling/semantic-layer/library.md) can be sources for the app's questions. The app can also read table and field metadata, and the field values that the person who opens the app has access to.
 
-The [preview on your computer](#preview-the-app-on-your-computer) runs the app's questions from the app's code, not from the app's collection. So the preview can query tables directly, with their segments, measures, and metrics, but can't run saved questions.
+The [preview on your computer](#preview-the-app-on-your-computer) runs the app's questions from the app's code, not from the app's collection. This means the preview can query tables directly, with their segments, measures, and metrics, but can't run saved questions.
 
 An app can write data only through the actions in its own collection.
 
 Your agent writes the questions and actions that the app needs in the app's code, and generates the app's collection with those items. The collection can hold only questions and actions. Items follow these rules:
 
-- Questions must be built with the query builder, not SQL, and must start from a table. So a question can't start from another saved question or model, even one in the app's collection. Questions also can't have explicit joins, custom columns, parameters, or more than one stage. But a question can use columns from linked tables through foreign keys, and the metrics in your semantic layer.
+- Questions must be built with the query builder, not SQL, and must start from a table. So a question in the collection can't start from another saved question or model, even one in the same collection. Questions also can't have explicit joins, custom columns, parameters, or more than one stage. But a question can use columns from linked tables through foreign keys, and the metrics in your semantic layer.
 - Actions are table actions, which insert, update, or delete one row of a table by its primary key. Apps can't use SQL actions or model actions.
 - Items in the collection can't be archived or made public. Questions in the collection can't be embedded.
 
