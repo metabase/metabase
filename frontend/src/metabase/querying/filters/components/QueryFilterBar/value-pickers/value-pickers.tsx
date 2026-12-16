@@ -20,6 +20,7 @@ type ValuePickerType =
   | {
       type: "field-values";
       fieldId: FieldId;
+      searchFieldId: FieldId | null;
       canListValues: boolean;
       canSearchValues: boolean;
     }
@@ -62,12 +63,14 @@ const getValuePickerType = (
   if (!canListValues && !canSearchValues && text.trim() === "") {
     return null;
   }
-  if (searchFieldId != null && fieldId !== searchFieldId) {
-    // FIXME: Unimplemented (remapped values)
-    return null;
-  }
 
-  return { type: "field-values", fieldId, canListValues, canSearchValues };
+  return {
+    type: "field-values",
+    fieldId,
+    searchFieldId,
+    canListValues,
+    canSearchValues,
+  };
 };
 
 export const renderValuePicker = (
@@ -78,7 +81,7 @@ export const renderValuePicker = (
   match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
-      ({ fieldId, canListValues, canSearchValues }) => (
+      ({ fieldId, searchFieldId, canListValues, canSearchValues }) => (
         <Box miw="20rem">
           <FieldValuesList
             {...props}
@@ -89,6 +92,7 @@ export const renderValuePicker = (
             }
             stageIndex={stageIndex}
             fieldId={fieldId}
+            searchFieldId={searchFieldId}
             canListValues={canListValues}
             canSearchValues={canSearchValues}
           />

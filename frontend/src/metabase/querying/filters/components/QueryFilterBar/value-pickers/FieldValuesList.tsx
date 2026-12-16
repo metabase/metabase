@@ -59,6 +59,8 @@ const SEARCH_DELAY_MS = 250;
 
 type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
+  /** Differs from `fieldId` when values are remapped, e.g. product title for product ID */
+  searchFieldId: FieldId | null;
   canListValues: boolean;
   canSearchValues: boolean;
   baseQuery: Lib.Query;
@@ -76,9 +78,11 @@ type FieldValuesState = {
 
 // If we can list all field values, we fetch once and filter client-side.
 // If there's too many values to list or if a field is searchable but not listable,
-// we search server-side (with debounce).
+// we search server-side (with debounce) by the search field. Without a search
+// field, we filter the values we could fetch client-side.
 const useFieldValues = ({
   fieldId,
+  searchFieldId,
   canListValues,
   canSearchValues,
   parts,
@@ -93,12 +97,12 @@ const useFieldValues = ({
 
   const searchText = query.trim();
   const searchQuery = useDebouncedValue(searchText, SEARCH_DELAY_MS);
-  const isSearching = canSearch && searchText !== "";
+  const isSearching = canSearch && searchFieldId != null && searchText !== "";
   const search = useSearchFieldValuesQuery(
     isSearching && searchQuery !== ""
       ? {
           fieldId,
-          searchFieldId: fieldId,
+          searchFieldId,
           value: searchQuery,
           limit: SEARCH_LIMIT,
         }
