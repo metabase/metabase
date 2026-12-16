@@ -1,0 +1,99 @@
+(ns metabase.lib.required-filter
+  "A Table's required filter and default segment: finding a query that has no filter on the required field, and adding
+  the defaults to a new query."
+  (:require
+   [metabase.lib.fe-util :as lib.fe-util]
+   [metabase.lib.filter :as lib.filter]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.lib.util :as lib.util]
+   [metabase.util.i18n :as i18n]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.match :as match]
+   [metabase.util.performance :as perf]))
+
+(mr/def ::violation
+  "A query that starts from `:table` has no first-stage filter on `:field`, the Table's required field."
+  [:map
+   [:table ::lib.schema.metadata/table]
+   [:field ::lib.schema.metadata/column]])
+
+(defn- starting-table
+  "The metadata of the Table that the first stage of `query` reads from, or nil when it reads from a card or is native."
+  [query]
+  (when-let [table-id (lib.util/source-table-id query)]
+    (lib.metadata.protocols/table (lib.metadata/->metadata-provider query) table-id)))
+
+(defn- required-field
+  "The required field of `table`, or nil when the Table has none or the field is inactive, sensitive or retired."
+  [query table]
+  (when-let [field-id (:required-filter-field-id table)]
+    (when-let [field (lib.metadata/field query field-id)]
+      (when ((lib.metadata.protocols/active-column-pred) field)
+        field))))
+
+(defn- refers-to-field?
+  "Whether `filter-clause` has a `:field` ref anywhere inside it to `field` as a column of the starting Table. A ref
+  with a `:join-alias` or a `:source-field` is to a joined copy of the field."
+  [filter-clause field]
+  (let [own-column? (fn [opts] (not (or (:join-alias opts) (:source-field opts))))
+        field-key?  #{(:id field) (:name field)}]
+    (boolean (match/match-one filter-clause
+               [:field (_ :guard own-column?) (_ :guard field-key?)] true))))
+
+(mu/defn required-filter-violation :- [:maybe ::violation]
+  "Returns the starting Table and its required field when `query` starts from a Table whose required filter is in
+  effect and no first-stage filter refers to the field. Returns nil otherwise."
+  [query :- ::lib.schema/query]
+  (when-let [table (starting-table query)]
+    (when-let [field (required-field query table)]
+      (when-not (perf/some #(refers-to-field? % field) (lib.filter/filters query 0))
+        {:table table, :field field}))))
+
+(mu/defn required-filter-violation-error
+  "Returns an exception with status code 400 that names the Table and the field of `violation`."
+  [{:keys [table field]} :- ::violation]
+  (ex-info (i18n/tru "Queries on {0} need a filter on {1}."
+                     (or (:display-name table) (:name table))
+                     (or (:display-name field) (:name field)))
+           {:status-code 400
+            :type        ::missing-required-filter
+            :table-id    (:id table)
+            :field-id    (:id field)}))
+
+(defn- default-filter-clause
+  "The filter clause for the Table's default value on `field`, or nil when there is no default value that fits."
+  [{:keys [table field]}]
+  (let [{default-type :type, :keys [value unit offset_value offset_unit include_current]} (:required-filter-default table)]
+    (when (and (= default-type "relative-date")
+               (isa? (:effective-type field) :type/Temporal))
+      (lib.fe-util/relative-date-filter-clause
+       field
+       value
+       (keyword unit)
+       offset_value
+       (some-> offset_unit keyword)
+       (when (some? include_current) {:include-current include_current})))))
+
+(mu/defn apply-new-query-defaults :- [:map
+                                      [:query ::lib.schema/query]
+                                      [:needs-value {:optional true} ::violation]]
+  "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
+  from a Table. Returns `{:query query}`. When the rule is in effect and has no default value that fits the field, adds
+  no filter and also returns the violation under `:needs-value`. A query that already has the required filter gets no
+  second one."
+  [query :- ::lib.schema/query]
+  (if-let [table (starting-table query)]
+    (let [segment   (some->> (:default-segment-id table) (lib.metadata/segment query))
+          query     (cond-> query
+                      segment (lib.filter/filter 0 segment))
+          violation (required-filter-violation query)]
+      (if-not violation
+        {:query query}
+        (if-let [clause (default-filter-clause violation)]
+          {:query (lib.filter/filter query 0 clause)}
+          {:query query, :needs-value violation})))
+    {:query query}))
