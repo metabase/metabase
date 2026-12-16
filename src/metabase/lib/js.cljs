@@ -88,9 +88,7 @@
    [metabase.lib.options :as lib.options]
    [metabase.lib.order-by :as lib.order-by]
    [metabase.lib.query.test-spec :as lib.query.test-spec]
-   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.ref :as lib.schema.ref]
-   [metabase.lib.schema.util :as lib.schema.util]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
    [metabase.lib.util.unique-name-generator :as lib.util.unique-name-generator]
@@ -768,30 +766,6 @@
   (let [clause-uuid (lib.options/uuid a-clause)]
     (and (some? clause-uuid)
          (= clause-uuid (lib.options/uuid other-clause)))))
-
-(defn- nested-clause-distinct-key
-  "[[lib.schema.util/mbql-clause-distinct-key]] applied to every clause in `x`, also to the clauses inside the
-  branches of `case` and `if`, which it doesn't reach on its own."
-  [x]
-  (perf/postwalk (fn [form]
-                   (if (and (vector? form)
-                            (keyword? (first form))
-                            (map? (second form)))
-                     (lib.schema.util/mbql-clause-distinct-key form)
-                     form))
-                 x))
-
-(defn ^:export clause-distinct-key
-  "A string that is the same for clauses with the same content: operators, values, refs and the options that tell
-  them apart, such as join aliases, temporal units, binning and names. UUIDs, namespaced keys and type information
-  don't count, at any depth. Unlike [[same-clause?]], two `Count()` aggregations get the same key.
-
-  > **Code health:** Healthy"
-  [a-clause]
-  (-> a-clause
-      nested-clause-distinct-key
-      (lib.schema.util/sorted-maps lib.schema.common/unfussy-sorted-map)
-      pr-str))
 
 (defn- -unwrap
   "Sometimes JS queries are passed in with a `Join` or `Aggregation` clause object instead of a simple Array.

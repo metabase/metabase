@@ -26,6 +26,7 @@ import {
 import {
   ORDERS,
   ORDERS_ID,
+  PRODUCTS_ID,
   createOrdersSubtotalField,
   createOrdersTable,
   createOrdersTotalField,
@@ -200,6 +201,50 @@ describe("getSummaryPreview", () => {
     expect(getPreviewNames(query).inputs).toEqual([
       "Sum([Total] * 1.5)",
       "Count()",
+    ]);
+  });
+
+  it("should keep aggregations of the same column from different joins apart", () => {
+    const sumOfPrice = (joinAlias: string): TestExpressionSpec => ({
+      type: "operator",
+      operator: "sum",
+      args: [{ type: "column", name: "PRICE", joinAlias }],
+    });
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          joins: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              strategy: "left-join",
+              alias: "P1",
+            },
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              strategy: "left-join",
+              alias: "P2",
+            },
+          ],
+          aggregations: [
+            {
+              type: "operator",
+              operator: "-",
+              args: [sumOfPrice("P1"), sumOfPrice("P2")],
+            },
+            {
+              type: "operator",
+              operator: "*",
+              args: [sumOfPrice("P1"), { type: "literal", value: 2 }],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(getPreviewNames(query).inputs).toEqual([
+      "Sum([P1 → Price])",
+      "Sum([P2 → Price])",
     ]);
   });
 

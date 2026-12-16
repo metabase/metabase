@@ -1,5 +1,6 @@
 import type { ExpressionPartsPrinter } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
+import { isObject } from "metabase-types/guards";
 
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
@@ -77,32 +78,82 @@ export function getSummaryPreview(
 
 /**
  * The aggregations inside the summaries, in the order they first appear. A summary that
- * is a single aggregation or a metric has none, and the same aggregation of the same
- * column shows once.
+ * is a single aggregation or a metric has none, and an aggregation that several summaries
+ * share shows once.
  */
 function getAggregationParts(
   query: Lib.Query,
   stageIndex: number,
   summaries: Lib.AggregationClause[],
 ) {
-  const partsByKey = new Map<
-    string,
-    { expressionParts: Lib.ExpressionParts; clause: Lib.ExpressionClause }
-  >();
-  summaries.forEach((summary) => {
+  const keys = new Set<string>();
+  return summaries.flatMap((summary) => {
     const root = Lib.expressionParts(query, stageIndex, summary);
     if (isAggregationParts(root)) {
-      return;
+      return [];
     }
-    findAggregationParts(root).forEach((expressionParts) => {
-      const clause = Lib.expressionClause(expressionParts);
-      const key = Lib.clauseDistinctKey(clause);
-      if (!partsByKey.has(key)) {
-        partsByKey.set(key, { expressionParts, clause });
+    return findAggregationParts(root).flatMap((expressionParts) => {
+      const key = getAggregationKey(query, stageIndex, expressionParts);
+      if (key !== null) {
+        if (keys.has(key)) {
+          return [];
+        }
+        keys.add(key);
       }
+      return [
+        { expressionParts, clause: Lib.expressionClause(expressionParts) },
+      ];
     });
   });
-  return [...partsByKey.values()];
+}
+
+/**
+ * Equal for aggregations with the same operators, options, values and column refs,
+ * including join aliases, so different columns with the same name stay apart. Type
+ * information doesn't count.
+ *
+ * Null for an aggregation that reads a segment, metric or measure, which shows on its own,
+ * because only their names identify them here.
+ */
+function getAggregationKey(
+  query: Lib.Query,
+  stageIndex: number,
+  expressionParts: Lib.ExpressionParts,
+) {
+  let isComparable = true;
+  const getNodeKey = (
+    node: Lib.ExpressionParts | Lib.ExpressionArg,
+  ): unknown => {
+    if (Lib.isExpressionParts(node)) {
+      return [
+        node.operator,
+        getOptionsKey(node.options),
+        node.args.map(getNodeKey),
+      ];
+    }
+    if (Lib.isColumnMetadata(node)) {
+      const [type, id, options] = Lib.legacyRef(query, stageIndex, node);
+      return [type, id, isObject(options) ? getOptionsKey(options) : options];
+    }
+    const isOpaqueReference =
+      Lib.isSegmentMetadata(node) ||
+      Lib.isMetricMetadata(node) ||
+      Lib.isMeasureMetadata(node);
+    if (isOpaqueReference) {
+      isComparable = false;
+      return null;
+    }
+    // JSON has no big integers
+    return typeof node === "bigint" ? { bigint: String(node) } : node;
+  };
+  const key = JSON.stringify(getNodeKey(expressionParts));
+  return isComparable ? key : null;
+}
+
+function getOptionsKey(options: object) {
+  return Object.entries(options)
+    .filter(([key]) => key !== "base-type" && key !== "effective-type")
+    .sort(([a], [b]) => a.localeCompare(b));
 }
 
 function findAggregationParts(
