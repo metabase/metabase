@@ -11,7 +11,6 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -58,15 +57,11 @@
 
 (mr/def ::create-request
   "What a client sends to create a test."
-  [:merge
-   (data-testing.schema/test-create :action_id ::lib.schema.id/action)
-   ::data-testing.schema/action-test.parameters])
+  (data-testing.schema/test-create :action_id :parameters))
 
 (mr/def ::update-request
   "What a client sends to update a test. Omitted fields are left unchanged."
-  [:merge
-   (data-testing.schema/test-update :action_id ::lib.schema.id/action)
-   ::data-testing.schema/action-test.parameters])
+  (data-testing.schema/test-update :action_id :parameters))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/action-test
   "Create an action test. A run gives the action's parameters the test's `parameters`, by parameter id or slug, as

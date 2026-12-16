@@ -1,5 +1,6 @@
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import { createMockColumn } from "metabase-types/api/mocks";
 
 import {
   createQuery,
@@ -76,13 +77,25 @@ describe("getValueCountsQuery", () => {
 });
 
 describe("parseValueCounts", () => {
+  const VALUE_COLUMN = createMockColumn({
+    name: "CATEGORY",
+    source: "breakout",
+  });
+  const COUNT_COLUMN = createMockColumn({
+    name: "count",
+    source: "aggregation",
+  });
+
   it("reads the count of each value and skips empty values", () => {
     expect(
-      parseValueCounts([
-        ["Gadget", 53],
-        [2, 7],
-        [null, 3],
-      ]),
+      parseValueCounts({
+        cols: [VALUE_COLUMN, COUNT_COLUMN],
+        rows: [
+          ["Gadget", 53],
+          [2, 7],
+          [null, 3],
+        ],
+      }),
     ).toEqual(
       new Map([
         ["Gadget", 53],
@@ -93,10 +106,71 @@ describe("parseValueCounts", () => {
 
   it("returns nothing when no value repeats", () => {
     expect(
-      parseValueCounts([
-        ["Gadget", 1],
-        ["Widget", 1],
-      ]),
+      parseValueCounts({
+        cols: [VALUE_COLUMN, COUNT_COLUMN],
+        rows: [
+          ["Gadget", 1],
+          ["Widget", 1],
+        ],
+      }),
     ).toBeNull();
+  });
+
+  it("reads the raw values of a column remapped to another column", () => {
+    expect(
+      parseValueCounts({
+        cols: [
+          createMockColumn({
+            name: "TITLE",
+            source: "breakout",
+            remapped_from: "PRODUCT_ID",
+          }),
+          createMockColumn({
+            name: "PRODUCT_ID",
+            source: "breakout",
+            remapped_to: "TITLE",
+          }),
+          COUNT_COLUMN,
+        ],
+        rows: [
+          ["Rustic Paper Wallet", 1, 93],
+          ["Small Marble Shoes", 2, 98],
+        ],
+      }),
+    ).toEqual(
+      new Map([
+        ["1", 93],
+        ["2", 98],
+      ]),
+    );
+  });
+
+  it("reads the raw values of a column with custom display values", () => {
+    expect(
+      parseValueCounts({
+        cols: [
+          createMockColumn({
+            name: "RATING",
+            source: "breakout",
+            remapped_to: "RATING [internal remap]",
+          }),
+          COUNT_COLUMN,
+          createMockColumn({
+            name: "RATING [internal remap]",
+            source: "breakout",
+            remapped_from: "RATING",
+          }),
+        ],
+        rows: [
+          [1, 22, "Awful"],
+          [2, 59, "Bad"],
+        ],
+      }),
+    ).toEqual(
+      new Map([
+        ["1", 22],
+        ["2", 59],
+      ]),
+    );
   });
 });

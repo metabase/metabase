@@ -734,7 +734,7 @@
    [:slug                  {:optional true} :string]
    [:namespace             {:optional true} [:maybe [:or :keyword :string]]]
    [:authority_level       {:optional true} [:maybe [:or :keyword :string]]]
-   [:entity_id             {:optional true} :string]
+   [:entity_id             {:optional true} ms/NanoIdString]
    [:created_at            {:optional true} ms/TemporalInstant]
    [:type                  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_sample             {:optional true} :boolean]
@@ -3298,10 +3298,8 @@
                    :created-at           true
                    ;; intentionally not tracked
                    :updated-at           false}
-    :search-terms [:name]
+    :search-terms [:name :description]
     :render-terms {:archived-directly          true
-                   ;; Why not make this a search term? I suspect it was just overlooked before.
-                   :description                true
                    :collection_authority_level :authority_level
                    :collection_name            :name
                    ;; `:location` is read by the toucan2 effective-location hydration when collection

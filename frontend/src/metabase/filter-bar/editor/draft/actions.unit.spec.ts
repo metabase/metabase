@@ -2,7 +2,7 @@ import { Editor } from "@tiptap/core";
 
 import { checkNotNull } from "metabase/utils/types";
 
-import { type Token, boolOpToken, pillToken } from "../../model";
+import { type Token, boolOpToken, isPillToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
   type MockFilter,
@@ -24,29 +24,15 @@ import type {
 import { tokensToContent } from "../document";
 
 import {
-  addListValues,
   commitDraft,
   editPill,
   pickColumn,
   pickExternalEditor,
   pickOperator,
 } from "./actions";
+import { setDraftValues } from "./layout";
 import { findPartStep, getDraftRange, getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
-
-describe("addListValues", () => {
-  it.each<[unknown[], string, unknown[]]>([
-    [[], "", []],
-    [[], "a, b,, c", ["a", "b", "c"]],
-    [["a"], "b", ["a", "b"]],
-    [["a"], "a, b", ["a", "b"]],
-    [["a"], "b, b", ["a", "b"]],
-    [[10], "10, 20", [10, "20"]],
-    [["a"], "", ["a"]],
-  ])("adds %j to %j", (values, text, expected) => {
-    expect(addListValues(values, text)).toEqual(expected);
-  });
-});
 
 const ID: FilterColumn = { value: "id", label: "ID", icon: "int" };
 const SUBTOTAL: FilterColumn = {
@@ -106,6 +92,11 @@ const SPECIFIC: FilterOperator = {
 const mockPill = (filter: MockFilter) =>
   pillToken(filter, MOCK_ADAPTER.tree(0).toPill(filter));
 
+const getFirstFilter = (editor: Editor) => {
+  const [[token]] = getTokensByTree<MockFilter>(editor);
+  return isPillToken(token) ? token.filter : null;
+};
+
 const START = { from: 0, to: 0 };
 
 type SetupOpts = {
@@ -154,6 +145,73 @@ const setupPill = (filter: MockFilter) => {
 };
 
 describe("draft actions", () => {
+  // the rest of leaving a draft is in draft.unit.spec.ts; these need an
+  // adapter that makes filters
+  describe("leaving the draft", () => {
+    it.each<{
+      change: string;
+      edit: (editor: Editor) => void;
+      expected: MockFilter;
+    }>([
+      {
+        change: "value",
+        edit: (editor) => {
+          editPill(editor, 0);
+          type(editor, "2");
+        },
+        expected: mockFilter("subtotal", "=", "1", "2"),
+      },
+      {
+        change: "operator",
+        edit: (editor) => {
+          editPill(editor, 0, "operator");
+          pickOperator(editor, START, IS_NOT);
+        },
+        expected: mockFilter("subtotal", "!=", "1"),
+      },
+      {
+        change: "column",
+        edit: (editor) => {
+          editPill(editor, 0, "column");
+          pickColumn(editor, START, ID, 0);
+        },
+        expected: mockFilter("id", "=", "1"),
+      },
+    ])("commits a pill with a changed $change", ({ edit, expected }) => {
+      const { editor } = setupPill(mockFilter("subtotal", "=", "1"));
+      edit(editor);
+      editor.commands.setTextSelection(0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[mockPill(expected)]]);
+    });
+
+    it("commits a new filter", () => {
+      const { editor } = setup(SUBTOTAL, GREATER);
+      type(editor, "10");
+      editor.commands.setTextSelection(0);
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", ">", "10"))],
+      ]);
+    });
+
+    it.each(["10", 10])(
+      "keeps the filter of an unchanged pill with the value %p",
+      (value) => {
+        const filter = mockFilter("subtotal", ">", "10");
+        const pill = pillToken(filter, {
+          type: "parts",
+          parts: { column: SUBTOTAL, operator: GREATER, values: [value] },
+        });
+        const { editor } = setupEditor({ tokensByTree: [[pill]] });
+        editPill(editor, 0);
+        editor.commands.setTextSelection(0);
+        expect(findDraft(editor)).toBeNull();
+        expect(getFirstFilter(editor)).toBe(filter);
+      },
+    );
+  });
+
   describe("commitDraft", () => {
     it("does not commit a range with an empty end", () => {
       const { editor } = setup(SUBTOTAL, BETWEEN);
@@ -161,6 +219,15 @@ describe("draft actions", () => {
       press(editor, "Enter");
       expect(findDraft(editor)).not.toBeNull();
       expect(getTokensByTree(editor)).toEqual([[]]);
+    });
+
+    it("keeps the filter of an unchanged pill on Enter", () => {
+      const filter = mockFilter("status", "=", "paid", "shipped");
+      const { editor } = setupPill(filter);
+      editPill(editor, 0);
+      expect(press(editor, "Enter")).toBe(true);
+      expect(findDraft(editor)).toBeNull();
+      expect(getFirstFilter(editor)).toBe(filter);
     });
 
     it("commits a filter with no values at its operator step", () => {
@@ -192,6 +259,16 @@ describe("draft actions", () => {
       type(editor, "1");
       press(editor, ",");
       type(editor, "2");
+      press(editor, "Enter");
+      expect(getTokensByTree(editor)).toEqual([
+        [mockPill(mockFilter("subtotal", "=", "1", "2"))],
+      ]);
+    });
+
+    it("adds the typed list to the values, skipping empty and repeated ones", () => {
+      const { editor } = setup(SUBTOTAL, IS);
+      setDraftValues(editor, getCaretDraft(editor), [1]);
+      type(editor, "1, 2,, 2");
       press(editor, "Enter");
       expect(getTokensByTree(editor)).toEqual([
         [mockPill(mockFilter("subtotal", "=", "1", "2"))],
@@ -384,16 +461,20 @@ describe("draft actions", () => {
       });
     });
 
-    it.each(["ArrowRight", "Escape"])(
-      "puts the pill back on %s at the operator",
-      (key) => {
-        const { editor } = setupPill(filter);
-        editPill(editor, 0, "operator");
-        press(editor, key);
-        expect(findDraft(editor)).toBeNull();
-        expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
-      },
-    );
+    it("puts the pill back on Escape at the operator", () => {
+      const { editor } = setupPill(filter);
+      editPill(editor, 0, "operator");
+      press(editor, "Escape");
+      expect(findDraft(editor)).toBeNull();
+      expect(getTokensByTree(editor)).toEqual([[mockPill(filter)]]);
+    });
+
+    it("stays at the operator on ArrowRight", () => {
+      const { editor, read } = setupPill(filter);
+      editPill(editor, 0, "operator");
+      press(editor, "ArrowRight");
+      expect(read()).toMatchObject({ step: "operator" });
+    });
   });
 
   describe("pick external editor", () => {

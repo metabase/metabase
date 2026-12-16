@@ -22,6 +22,7 @@ type ValuePickerType =
   | {
       type: "field-values";
       fieldId: FieldId;
+      searchFieldId: FieldId | null;
       canListValues: boolean;
       canSearchValues: boolean;
     }
@@ -72,12 +73,11 @@ const getValuePickerType = (
   }
 
   const fieldInfo = Lib.fieldSearchInfo(query, column);
-  const { fieldId } = fieldInfo;
-  if (canRemapFieldValues(fieldInfo)) {
-    // FIXME: Unimplemented (remapped values)
-    return null;
-  }
-  if (canShowSlider(column, operator.operator)) {
+  const { fieldId, searchFieldId } = fieldInfo;
+  if (
+    !canRemapFieldValues(fieldInfo) &&
+    canShowSlider(column, operator.operator)
+  ) {
     return { type: "number", column };
   }
 
@@ -87,7 +87,13 @@ const getValuePickerType = (
     fieldId != null &&
     canShowFieldValues(operator.operator, text, canListValues, canSearchValues)
   ) {
-    return { type: "field-values", fieldId, canListValues, canSearchValues };
+    return {
+      type: "field-values",
+      fieldId,
+      searchFieldId,
+      canListValues,
+      canSearchValues,
+    };
   }
   return null;
 };
@@ -103,13 +109,15 @@ export const renderValuePicker = (
   return match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
-      ({ fieldId, canListValues, canSearchValues }) => (
+      ({ fieldId, searchFieldId, canListValues, canSearchValues }) => (
         <Box miw="20rem">
           <FieldValuesList
+            key={fieldId}
             {...props}
             baseQuery={baseQuery}
             stageIndex={stageIndex}
             fieldId={fieldId}
+            searchFieldId={searchFieldId}
             canListValues={canListValues}
             canSearchValues={canSearchValues}
           />

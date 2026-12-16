@@ -84,4 +84,39 @@
   & .remove:not(:hover) {
     color: var(--filter-bar-pill-remove-color, var(--ai-color));
   }
+
+  /* outranks ActionIcon's own `.root[data-variant]:hover:not([data-loading])` */
+  & .remove[data-variant]:not([data-loading]) {
+    &:hover {
+      background-color: var(--filter-bar-pill-remove-hover-bg, var(--ai-hover));
+      color: var(--filter-bar-pill-remove-hover-color, var(--ai-hover-color));
+    }
+
+    &:active {
+      background-color: var(
+        --filter-bar-pill-remove-hover-bg,
+        var(--ai-pressed, var(--ai-hover))
+      );
+      color: var(--filter-bar-pill-remove-hover-color, var(--ai-hover-color));
+    }
+  }
+
+  &[data-editing] .remove[data-variant]:not([data-loading]) {
+    &:hover {
+      background-color: var(
+        --filter-bar-draft-remove-hover-bg,
+        var(--filter-bar-pill-remove-hover-bg, var(--ai-hover))
+      );
+    }
+
+    &:active {
+      background-color: var(
+        --filter-bar-draft-remove-hover-bg,
+        var(
+          --filter-bar-pill-remove-hover-bg,
+          var(--ai-pressed, var(--ai-hover))
+        )
+      );
+    }
+  }
 }

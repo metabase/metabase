@@ -1,4 +1,5 @@
 import { Editor } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 
 import type { Token } from "../../model";
 import {
@@ -76,6 +77,13 @@ const createWithDraft = (
   type(editor, text);
   return { editor };
 };
+
+const selectText = (editor: Editor, anchor: number, head: number) =>
+  editor.view.dispatch(
+    editor.state.tr.setSelection(
+      TextSelection.create(editor.state.doc, anchor, head),
+    ),
+  );
 
 const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
   const { editor } = setup({ tokensByTree: [[A]] });
@@ -167,19 +175,74 @@ describe("draft", () => {
       expect(findDraft(editor)).toBeNull();
     });
 
-    it("selects the token before on ← at its start", () => {
-      const { editor } = createWithDraft([A, AND, B], 2, "x");
-      editor.commands.setTextSelection(4);
-      press(editor, "ArrowLeft");
-      expect(findDraft(editor)).toBeNull();
-      expect(editor.state.selection).toMatchObject({ from: 1, to: 2 });
+    it.each([
+      { key: "ArrowLeft", modifiers: {}, caret: 4 },
+      { key: "ArrowLeft", modifiers: { shiftKey: true }, caret: 4 },
+      { key: "ArrowLeft", modifiers: { altKey: true }, caret: 4 },
+      { key: "ArrowRight", modifiers: {}, caret: 5 },
+      { key: "ArrowRight", modifiers: { shiftKey: true }, caret: 5 },
+      { key: "ArrowUp", modifiers: {}, caret: 5 },
+      { key: "ArrowDown", modifiers: {}, caret: 5 },
+    ])(
+      "keeps the caret in the draft on $key with $modifiers",
+      ({ key, modifiers, caret }) => {
+        const { editor } = createWithDraft([A, AND, B], 2, "x");
+        editor.commands.setTextSelection(caret);
+        expect(press(editor, key, modifiers)).toBe(true);
+        expect(findDraft(editor)).toMatchObject({ text: "x" });
+        expect(editor.state.selection.from).toBe(caret);
+      },
+    );
+
+    it.each([
+      { key: "ArrowLeft", anchor: 6, head: 4 },
+      { key: "ArrowRight", anchor: 4, head: 6 },
+    ])(
+      "lets the browser collapse a selection at the draft edge on $key",
+      ({ key, anchor, head }) => {
+        const { editor } = createWithDraft([A, AND, B], 2, "xy");
+        selectText(editor, anchor, head);
+        expect(press(editor, key)).toBe(false);
+      },
+    );
+
+    it.each([
+      { key: "ArrowLeft", anchor: 6, head: 4 },
+      { key: "ArrowRight", anchor: 4, head: 6 },
+    ])(
+      "keeps a selection at the draft edge in the draft on Shift-$key",
+      ({ key, anchor, head }) => {
+        const { editor } = createWithDraft([A, AND, B], 2, "xy");
+        selectText(editor, anchor, head);
+        expect(press(editor, key, { shiftKey: true })).toBe(true);
+        expect(findDraft(editor)).toMatchObject({ text: "xy" });
+      },
+    );
+
+    it("keeps the caret in the draft on ArrowUp with a selection", () => {
+      const { editor } = createWithDraft([A, AND, B], 2, "xy");
+      selectText(editor, 4, 6);
+      expect(press(editor, "ArrowUp")).toBe(true);
     });
 
-    it("selects the token after on → at its end", () => {
+    it("keeps a new filter on ← from the operator to the column", () => {
+      const { editor } = setup({ tokensByTree: [[]] });
+      insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
+      press(editor, "ArrowLeft");
+      expect(readDraft(getCaretDraft(editor))).toMatchObject({
+        step: "column",
+        edited: COLUMN_PART,
+      });
+      press(editor, "ArrowLeft");
+      expect(readDraft(getCaretDraft(editor))).toMatchObject({
+        step: "column",
+      });
+    });
+
+    it("lets the browser move the caret within the text", () => {
       const { editor } = createWithDraft([A, AND, B], 2, "x");
-      press(editor, "ArrowRight");
-      expect(findDraft(editor)).toBeNull();
-      expect(editor.state.selection).toMatchObject({ from: 2, to: 3 });
+      expect(press(editor, "ArrowLeft", { shiftKey: true })).toBe(false);
+      expect(press(editor, "ArrowLeft", { altKey: true })).toBe(false);
     });
 
     it("removes the draft on Escape", () => {
@@ -478,7 +541,8 @@ describe("draft", () => {
       expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
 
-    it("puts the pill back when the caret leaves", () => {
+    // TEST_ADAPTER makes no filters, so no draft here can be committed
+    it("puts the pill back when the caret leaves a draft that is not a valid filter", () => {
       const { editor } = editA();
       editor.commands.setTextSelection(editor.state.doc.content.size);
       expect(findDraft(editor)).toBeNull();
@@ -493,8 +557,9 @@ describe("draft", () => {
       expect(getTokensByTree(editor)).toEqual([[AND, B]]);
     });
 
-    it("puts the pill back on Escape", () => {
+    it("puts the pill back on Escape, even when changed", () => {
       const { editor } = editA();
+      type(editor, "x");
       press(editor, "Escape");
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
