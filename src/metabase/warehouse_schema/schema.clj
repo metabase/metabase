@@ -414,7 +414,8 @@
                :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
                :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target :unique_table_helper :db :fields :transform :collection :can_query :can_write
+               :transform_target :table_type :view_definition :estimated_bytes :table_last_altered_at :partition_by
+               :clustering_columns :unique_table_helper :db :fields :transform :collection :can_query :can_write
                :owner]}))
 
 (mr/def ::table.update

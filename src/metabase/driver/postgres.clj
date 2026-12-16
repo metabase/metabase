@@ -376,7 +376,8 @@
                                                           (-> table
                                                               driver.s/with-normalized-table-type
                                                               (assoc :is_writable (have-privilege-fn table :write))))))
-                                             (get-tables {:engine driver :connection conn} syncable-schemas nil))]
+                                             ;; read the listing in full first: the privilege probes run only after its result set closes
+                                             (into [] (get-tables {:engine driver :connection conn} syncable-schemas nil)))]
                  (enrich-postgres-tables conn syncable-schemas active)))))))))))
 
 (defmethod driver/describe-database* :postgres
