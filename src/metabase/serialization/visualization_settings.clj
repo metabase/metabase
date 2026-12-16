@@ -40,14 +40,12 @@
   (m/update-existing-in
    settings
    [:link :entity]
-   (fn [{:keys [id model] :as entity}]
-     (merge entity
-            {:id (case model
-                   "table"    (resolve/visit-some :model/Table id visit)
-                   "database" (resolve/visit-some :model/Database id visit)
-                   (if-let [model (link-card-model->toucan-model model)]
-                     (resolve/visit-some model id visit)
-                     id))}))))
+   (fn [{:keys [model] :as entity}]
+     (m/update-existing entity :id
+                        (fn [id]
+                          (if-let [model (link-card-model->toucan-model model)]
+                            (resolve/visit-some model id visit)
+                            id))))))
 
 (defn- json-export-mbql
   "Converts IDs to fully qualified names inside a JSON string, with what `visit` returns for their references."
@@ -150,15 +148,22 @@
           (m/update-existing-in [:click_behavior :parameterMapping]
                                 #(walk-import-viz-click-behavior-mappings visit %))))
 
+(defn- walk-columns
+  "`columns`, the names and references of a setting, with each reference replaced by what `walk` returns for it."
+  [walk columns]
+  (mapv #(cond-> % (coll? %) walk) columns))
+
 (defn- walk-export-pivot-table [visit settings]
-  (some-> settings
-          (m/update-existing-in [:pivot_table.column_split :rows] #(mbql/walk-export visit %))
-          (m/update-existing-in [:pivot_table.column_split :columns] #(mbql/walk-export visit %))))
+  (let [walk (partial walk-columns #(mbql/walk-export visit %))]
+    (some-> settings
+            (m/update-existing-in [:pivot_table.column_split :rows] walk)
+            (m/update-existing-in [:pivot_table.column_split :columns] walk))))
 
 (defn- walk-import-pivot-table [visit settings]
-  (some-> settings
-          (m/update-existing-in [:pivot_table.column_split :rows] #(mbql/walk-import visit %))
-          (m/update-existing-in [:pivot_table.column_split :columns] #(mbql/walk-import visit %))))
+  (let [walk (partial walk-columns #(mbql/walk-import visit %))]
+    (some-> settings
+            (m/update-existing-in [:pivot_table.column_split :rows] walk)
+            (m/update-existing-in [:pivot_table.column_split :columns] walk))))
 
 (defn- walk-export-column-settings
   "Column settings use a JSON-encoded string as a map key, and it contains field numbers.
@@ -256,14 +261,12 @@
   (m/update-existing-in
    settings
    [:link :entity]
-   (fn [{:keys [id model] :as entity}]
-     (merge entity
-            {:id (case model
-                   "table"    (resolve/visit-some :model/Table id visit)
-                   "database" (resolve/visit-some :model/Database id visit)
-                   (if-let [model (link-card-model->toucan-model model)]
-                     (resolve/visit-some model id visit)
-                     id))}))))
+   (fn [{:keys [model] :as entity}]
+     (m/update-existing entity :id
+                        (fn [id]
+                          (if-let [model (link-card-model->toucan-model model)]
+                            (resolve/visit-some model id visit)
+                            id))))))
 
 (defn- walk-import-visualizations [visit entity]
   (match/replace entity

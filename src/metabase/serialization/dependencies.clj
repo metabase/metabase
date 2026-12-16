@@ -122,20 +122,21 @@
   "The `[model id]` of what `:parameters` refer to, read as [[export-opts]] or [[import-opts]] say."
   [parameters opts]
   (reduce set/union #{}
-          (for [parameter parameters
-                :when (= (keyword (:values_source_type parameter)) :card)
-                :let  [config (:values_source_config parameter)]]
+          (for [{config :values_source_config} parameters
+                :when (:card_id config)]
             (set/union #{[:model/Card (:card_id config)]}
                        (mbql-deps-vector (:value_field config) opts)))))
 
 (defn- viz-link-card-deps
   [settings {:keys [id-ref? row-ref? name-ref?]}]
-  (when-let [{:keys [model id]} (get-in settings [:link :entity])]
-    (when (case model
-            "table"    (or (id-ref? id) (row-ref? id))
-            "database" (or (id-ref? id) (name-ref? id))
-            true)
-      #{[(viz/link-card-model->toucan-model model) id]})))
+  (let [{:keys [model id]} (get-in settings [:link :entity])
+        linked-model       (viz/link-card-model->toucan-model model)]
+    (when (and linked-model
+               (case model
+                 "table"    (or (id-ref? id) (row-ref? id))
+                 "database" (or (id-ref? id) (name-ref? id))
+                 (some? id)))
+      #{[linked-model id]})))
 
 (defn- viz-click-behavior-deps
   "The `[model id]` of what the click behavior in `settings` links to or acts on, with dashboard tabs and dashcards only
@@ -145,7 +146,7 @@
         model       (when linkType (viz/link-card-model->toucan-model linkType))
         tab-id      (viz/owned-entity-id tabId)
         dashcard-id (viz/owned-entity-id objectDetailDashCardId)
-        link?       (and (= type "link") model)]
+        link?       (and (= type "link") model targetId)]
     (cond-> #{}
       link?                                     (conj [model targetId])
       (and link? (mbql/entity-id? tab-id))      (conj [:model/DashboardTab tab-id])

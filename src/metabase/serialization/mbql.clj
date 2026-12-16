@@ -175,7 +175,7 @@
        (:source-field :field-id)
        (cond-> m (vector? v) (assoc k (visit :model/Field v)))
 
-       (:source-card :card-id)
+       (:card_id :card-id :source_card :source-card)
        (cond-> m (content-ref? visit v) (assoc k (visit :model/Card v)))
 
        :snippet-id

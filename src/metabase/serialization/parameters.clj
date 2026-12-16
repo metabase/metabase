@@ -45,9 +45,9 @@
   stored column, in the order of the `:position`s that older exports give every parameter, without them; nil for none."
   [visit parameters]
   (when parameters
-    (let [params (mapv #(cond-> (-> (mbql/walk-import visit %)
-                                    (m/update-existing-in [:values_source_config :card_id]
-                                                          (fn [eid] (resolve/visit-some :model/Card eid visit))))
+    (let [params (mapv #(cond-> (->> (m/update-existing-in % [:values_source_config :card_id]
+                                                           (fn [eid] (resolve/visit-some :model/Card eid visit)))
+                                     (mbql/walk-import visit))
                           (not (resolve/collecting? visit)) (->> (lib/normalize ::parameters.schema/parameter)))
                        parameters)]
       (mapv #(dissoc % :position)
