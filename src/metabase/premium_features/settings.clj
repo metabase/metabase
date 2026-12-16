@@ -330,14 +330,13 @@
 
 (define-premium-feature security-center-enabled?
   "True if the current instance has Security Center access.
-   Requires the `:admin-security-center` feature flag, a non-trial subscription,
-   a self-hosted instance, and the `security-center-disabled` setting to be unset."
+   Requires the `:admin-security-center` feature flag, a self-hosted instance,
+   and the `security-center-disabled` setting to be unset."
   :admin-security-center
   :getter (fn []
             (and (has-feature? :admin-security-center)
                  (not (is-hosted?))
                  (not (security-center-disabled))
-                 (not ((requiring-resolve 'metabase.premium-features.token-check/is-trial?)))
                  (or config/is-test? config/is-e2e?
                      (not= (mdb/db-type) :h2)))))
 
