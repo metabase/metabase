@@ -158,34 +158,38 @@
                                                        :ops    [{:op "remove_parameter" :parameter_id (:id param)}]}))]
                    (is (not (or (:error response) (get-in response [:result :isError]))))))}]
         (testing trigger
-          (mt/with-temp [:model/Dashboard           {dash-id :id}    {:name       "Removal Dashboard"
-                                                                      :creator_id (mt/user->id :crowberto)
-                                                                      :parameters [param]}
-                         :model/Pulse               {pulse-id :id}   {:name         "Removal Subscription"
-                                                                      :dashboard_id dash-id
-                                                                      :creator_id   (mt/user->id :rasta)
-                                                                      :parameters   [(assoc param :value ["Twitter"])]}
-                         :model/PulseChannel        {channel-id :id} {:channel_type :email
-                                                                      :pulse_id     pulse-id
-                                                                      :details      {:emails ["outside@example.com"]}
-                                                                      :enabled      true}
-                         :model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)}
-                         :model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :lucky)}]
-            (mt/with-fake-inbox
-              (remove-filter! dash-id)
-              (testing "premise: the subscription is archived"
-                (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id))))
-              (doseq [email ["rasta@metabase.com" "crowberto@metabase.com"]
-                      :let  [body (str (removal-email-body email "Removal Dashboard"))]]
-                (testing (str "the email to " email)
-                  (testing "control: names the creators"
-                    (is (str/includes? body "Rasta Toucan"))
-                    (is (str/includes? body "Crowberto Corv")))
-                  (testing "gives the number of subscribers: two users and one raw address"
-                    (is (str/includes? body "3 subscribers")))
-                  (testing "names no subscriber"
-                    (is (not (str/includes? body "Lucky Pigeon")))
-                    (is (not (str/includes? body "outside@example.com")))))))))))))
+          ;; The email goes out on a background thread after the save commits, so send it at once, outside
+          ;; with-temp's transaction, which never commits.
+          (mt/test-helpers-set-global-values!
+            (mt/with-dynamic-fn-redefs [pulse.broken-subscriptions/send-in-background! (fn [f] (f))]
+              (mt/with-temp [:model/Dashboard           {dash-id :id}    {:name       "Removal Dashboard"
+                                                                          :creator_id (mt/user->id :crowberto)
+                                                                          :parameters [param]}
+                             :model/Pulse               {pulse-id :id}   {:name         "Removal Subscription"
+                                                                          :dashboard_id dash-id
+                                                                          :creator_id   (mt/user->id :rasta)
+                                                                          :parameters   [(assoc param :value ["Twitter"])]}
+                             :model/PulseChannel        {channel-id :id} {:channel_type :email
+                                                                          :pulse_id     pulse-id
+                                                                          :details      {:emails ["outside@example.com"]}
+                                                                          :enabled      true}
+                             :model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :rasta)}
+                             :model/PulseChannelRecipient _ {:pulse_channel_id channel-id :user_id (mt/user->id :lucky)}]
+                (mt/with-fake-inbox
+                  (remove-filter! dash-id)
+                  (testing "premise: the subscription is archived"
+                    (is (true? (t2/select-one-fn :archived :model/Pulse :id pulse-id))))
+                  (doseq [email ["rasta@metabase.com" "crowberto@metabase.com"]
+                          :let  [body (str (removal-email-body email "Removal Dashboard"))]]
+                    (testing (str "the email to " email)
+                      (testing "control: names the creators"
+                        (is (str/includes? body "Rasta Toucan"))
+                        (is (str/includes? body "Crowberto Corv")))
+                      (testing "gives the number of subscribers: two users and one raw address"
+                        (is (str/includes? body "3 subscribers")))
+                      (testing "names no subscriber"
+                        (is (not (str/includes? body "Lucky Pigeon")))
+                        (is (not (str/includes? body "outside@example.com")))))))))))))))
 
 (deftest handle-broken-subscriptions-returns-what-it-archived-test
   (testing "returns what it archived, counting active destinations of enabled channels, and less of unreadable ones"
