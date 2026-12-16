@@ -6,29 +6,30 @@ import CreateCollectionModal from "metabase/common/collections/containers/Create
 import { CollapseSection } from "metabase/common/components/CollapseSection";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
+import { getIsDefaultWorktree } from "metabase/common/remote-sync/selectors";
 import {
   getIsTenantUser,
   getUserCanWriteToCollections,
 } from "metabase/current-user";
-import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/components/Sidebar";
-import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import { getIsRemoteSyncEnabled, useUserSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsSyncedContentOfficial,
+  useUserSetting,
+} from "metabase/settings";
 import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection, CollectionItem } from "metabase-types/api";
 
-import {
-  CollectionTree,
-  type CollectionTreeSelection,
-} from "../CollectionTree";
+import { SidebarHeading } from "../../SidebarHeading";
+import { SidebarLink } from "../../SidebarLink";
+import { SidebarSection } from "../../SidebarSection";
+import { CollectionTree } from "../CollectionTree";
+import { getOfficialCollections } from "../OfficialCollectionsSection/utils";
 import { trackNewCollectionFromNavInitiated } from "../analytics";
 import { useIsTenantsActive } from "../hooks";
-import type { NavbarSelection } from "../types";
+import type { CollectionTreeSelection, NavbarSelection } from "../types";
 
 import { getUserTenantCollectionId } from "./selectors";
 import { getNavbarCollections } from "./utils";
@@ -56,12 +57,20 @@ export function CollectionsSection({
   const tenantCollectionId = useSelector(getUserTenantCollectionId);
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
+  const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-collections-in-nav",
   );
   const navigate = useNavigate();
   const [isModalOpened, modal] = useDisclosure(false);
-  const canCreateCollection = canWriteToCollections === true && !isTenantUser;
+  const hasOfficialCollections =
+    isSyncedContentOfficial &&
+    getOfficialCollections({ rootCollections, isRemoteSyncEnabled }).length > 0;
+  const canCreateCollection =
+    canWriteToCollections === true &&
+    !isTenantUser &&
+    (isDefaultWorktree || !hasOfficialCollections);
 
   const collections = useMemo(
     () =>
@@ -72,6 +81,7 @@ export function CollectionsSection({
         tenantCollectionId,
         isTenantUser: isTenantsActive && isTenantUser,
         isRemoteSyncEnabled,
+        isSyncedContentOfficial,
       }),
     [
       rootCollection,
@@ -81,6 +91,7 @@ export function CollectionsSection({
       isTenantsActive,
       isTenantUser,
       isRemoteSyncEnabled,
+      isSyncedContentOfficial,
     ],
   );
 

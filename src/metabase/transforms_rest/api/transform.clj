@@ -70,7 +70,7 @@
    [:message [:maybe :string]]
    [:user_id [:maybe pos-int?]]
    [:transform_name {:optional true} [:maybe :string]]
-   [:transform_entity_id {:optional true} [:maybe :string]]
+   [:transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:job_run_id {:optional true} [:maybe pos-int?]]
    [:dag_run_id {:optional true} [:maybe pos-int?]]
    [:checkpoint_filter_field_id {:optional true} [:maybe pos-int?]]
@@ -89,7 +89,7 @@
    [:source_type :keyword]
    [:source_database_id {:optional true} [:maybe pos-int?]]
    [:source_readable {:optional true} [:maybe :boolean]]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:created_at :any]
    [:updated_at :any]
    [:creator_id pos-int?]
@@ -125,7 +125,7 @@
    [:message [:maybe :string]]
    [:user_id [:maybe pos-int?]]
    [:transform_name {:optional true} [:maybe :string]]
-   [:transform_entity_id {:optional true} [:maybe :string]]
+   [:transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:job_run_id {:optional true} [:maybe pos-int?]]
    [:dag_run_id {:optional true} [:maybe pos-int?]]
    [:checkpoint_filter_field_id {:optional true} [:maybe pos-int?]]
@@ -214,6 +214,7 @@
                                         [:offset :int]
                                         [:total :int]]
   "Get transform runs based on a set of filter params."
+  {:paging [:limit :offset]}
   [_route-params
    query-params :-
    [:map {:closed true}
@@ -264,6 +265,7 @@
 
   `types` selects which kinds to include (all by default); `transform-ids` narrows to runs that ran
   any of the given transforms. The remaining filters work as in `GET /run`."
+  {:paging [:limit :offset]}
   [_route-params
    query-params :-
    [:map {:closed true}

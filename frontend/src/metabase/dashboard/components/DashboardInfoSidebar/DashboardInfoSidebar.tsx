@@ -28,7 +28,7 @@ import {
 } from "metabase/dashboard/context";
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import { getIsSyncedContentOfficial } from "metabase/settings";
 import { Stack, Text } from "metabase/ui";
 import type {
   Dashboard,
@@ -191,16 +191,16 @@ const History = ({
 }) => {
   const dispatch = useDispatch();
 
-  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isSyncedContentOfficial = useSelector(getIsSyncedContentOfficial);
   const events = useMemo(
     () =>
       getActivityTimelineEvents({
         revisions,
         moderationReviews,
         currentUser,
-        isRemoteSyncEnabled,
+        isSyncedContentOfficial,
       }),
-    [moderationReviews, revisions, currentUser, isRemoteSyncEnabled],
+    [moderationReviews, revisions, currentUser, isSyncedContentOfficial],
   );
 
   return (

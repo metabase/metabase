@@ -69,9 +69,9 @@ export function configureGit(
   collections?: Record<string, boolean>,
 ) {
   cy.request("PUT", "/api/ee/remote-sync/settings", {
-    "remote-sync-branch": "main",
-    "remote-sync-type": syncType,
-    "remote-sync-url": syncUrl,
+    "git-sync-branch": "main",
+    "git-sync-type": syncType,
+    "git-sync-url": syncUrl,
     ...(collections && { collections }),
   });
 }
@@ -225,7 +225,7 @@ export const clickPullOption = () => getPullOption().click();
 export const clickPushOption = () => getPushOption().click();
 
 export const visitRemoteSyncSettings = () =>
-  cy.visit("/admin/settings/remote-sync");
+  cy.visit("/admin/settings/git-sync");
 
 export const pushChanges = (message = "Local changes") => {
   clickPushOption();

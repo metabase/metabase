@@ -8,6 +8,7 @@
    [metabase.sync.sync-metadata.fields.sync-metadata :as sync-metadata]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2]))
@@ -437,12 +438,13 @@
                                                   :fingerprint_version 5
                                                   :fingerprint         {:global {:distinct-count 1, :nil% 0.0}}
                                                   :fingerprint_origin  origin}]
-        (is (= origin (t2/select-one-fn :fingerprint_origin :model/Field :id field-id)))
+        (is (= {field-id origin} (field/fingerprint-origins [field-id])))
         (perform-updates!
          (merge default-metadata {:base-type :type/Text, :effective-type :type/Text})
          (merge default-metadata {:id field-id, :base-type :type/Integer, :effective-type :type/Integer}))
-        (is (=? {:base_type :type/Text, :fingerprint nil, :fingerprint_origin nil}
-                (t2/select-one :model/Field :id field-id)))))
+        (is (=? {:base_type :type/Text, :fingerprint nil}
+                (t2/select-one :model/Field :id field-id)))
+        (is (= {} (field/fingerprint-origins [field-id])))))
     (testing "a change of only the database type keeps the origin"
       (mt/with-temp [:model/Field {field-id :id} {:base_type          :type/Integer
                                                   :effective_type     :type/Integer
@@ -450,8 +452,8 @@
         (perform-updates!
          (merge default-metadata {:database-type "BIGINT"})
          (merge default-metadata {:id field-id, :base-type :type/Integer, :effective-type :type/Integer}))
-        (is (=? {:database_type "BIGINT", :fingerprint_origin origin}
-                (t2/select-one :model/Field :id field-id)))))))
+        (is (=? {:database_type "BIGINT"} (t2/select-one :model/Field :id field-id)))
+        (is (= {field-id origin} (field/fingerprint-origins [field-id])))))))
 
 (deftest untyped-field-getting-its-base-type-keeps-user-settings-test
   (testing "A Field that never had a real base type, like one serdes synthesized for a stub database, keeps its user settings"

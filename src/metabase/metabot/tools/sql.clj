@@ -183,7 +183,8 @@
           delivery      (query-delivery buffer-id (and (false? show_chart) readable?))
           instr         (case delivery
                           :editor instructions/query-loaded-in-editor-instructions
-                          :hidden (instructions/query-hidden-instructions-for query-id)
+                          :hidden (instructions/query-hidden-instructions-for query-id
+                                                                              (shared/tool-offered? "create_chart"))
                           :link   (instructions/query-created-instructions-for
                                    query-id readable? (:chart-id chart) (shared/tool-offered? "edit_chart")))
           instr         (instructions/with-sql-reference-warnings
@@ -236,7 +237,7 @@
         readable?     (and hide-asked? (tools.run-query/sql-results-readable?))
         delivery      (query-delivery buffer-id (and readable? (not client-query?)))
         instr         (instructions/with-sql-reference-warnings
-                        (cond-> (instruction-fn query-id delivery)
+                        (cond-> (instruction-fn query-id delivery (shared/tool-offered? "create_chart"))
                           (and hide-asked? client-query?) (str "\n\n" instructions/client-query-shown-instruction)
                           (and readable? client-query?)   (str " " instructions/client-query-variant-instruction))
                         validation-result)]

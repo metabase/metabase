@@ -1,9 +1,9 @@
 (ns metabase.collections.schema
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -43,7 +43,7 @@
    [:id [:or :string ms/PositiveInt]]
    [:name :string]
    [:slug {:optional true} :string]
-   [:entity_id {:optional true} :string]
+   [:entity_id {:optional true} ms/NanoIdString]
    [:description [:maybe :string]]
    [:can_write :boolean]
    [:can_restore :boolean]
@@ -75,7 +75,7 @@
 (mr/def ::CollectionItem
   [:map
    [:id ms/PositiveInt]
-   [:entity_id {:optional true} :string]
+   [:entity_id {:optional true} ms/NanoIdString]
    [:model {:optional true} ::CollectionItemModel]
    [:name :string]
    [:description [:maybe :string]]
@@ -102,16 +102,41 @@
    [:authority_level {:optional true} [:maybe :string]]
    [:dashboard_count {:optional true} [:maybe ms/PositiveInt]]])
 
+(def ^:private properties
+  "The schema of each property of a Collection, with the keys that hydration and serialization add."
+  {:id                   ::lib.schema.id/collection
+   :name                 ::collection.name
+   :description          :string
+   :archived             [:boolean {:default false}]
+   :location             :string
+   :personal_owner_id    ::lib.schema.id/user
+   :slug                 :string
+   :namespace            [:or ::lib.schema.common/keyword :string]
+   :authority_level      [:or ::lib.schema.common/keyword :string]
+   :entity_id            ms/NanoIdString
+   :created_at           ms/TemporalInstant
+   :type                 ::collection.type
+   :is_sample            [:boolean {:default false}]
+   :archive_operation_id :string
+   :archived_directly    :boolean
+   :is_remote_synced     [:boolean {:default false}]
+   :can_write            :boolean
+   :is_personal          :boolean
+   :is_library_root      :boolean
+   :effective_location   :string
+   :effective_ancestors  [:sequential [:ref ::collection-or-root]]
+   :serdes/meta          ::models.schema/external-meta
+   :parent_id            ::lib.schema.id/collection})
+
 (mr/def ::collection
   "A Collection as selected from the app DB: every column of `:collection`."
-  [:merge
-   ::collection.update
-   [:map {:closed true}
-    [:id                   ::lib.schema.id/collection]
-    [:can_write            {:optional true} :boolean]
-    [:is_personal          {:optional true} [:maybe :boolean]]
-    [:effective_location   {:optional true} [:maybe :string]]
-    [:effective_ancestors  {:optional true} [:sequential [:ref ::collection-or-root]]]]])
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional         [:name :description :archived :location :personal_owner_id :slug :namespace :authority_level
+                       :entity_id :created_at :type :is_sample :archive_operation_id :archived_directly
+                       :is_remote_synced :is_personal :effective_location]
+    :optional-not-nil [:can_write :is_library_root :effective_ancestors]}))
 
 (mr/def ::root-collection
   "The placeholder for the Root Collection, which has no row, as `metabase.collections.models.collection.root` builds it."
@@ -137,7 +162,10 @@
    [:name              :string]
    [:type              [:maybe :string]]
    [:personal_owner_id [:maybe ms/PositiveInt]]
-   [:can_write         {:optional true} :boolean]])
+   [:can_write         {:optional true} :boolean]
+   [:authority_level   {:optional true} [:maybe [:or :keyword :string]]]
+   [:is_remote_synced  {:optional true} [:maybe :boolean]]
+   [:is_library_root   {:optional true} :boolean]])
 
 (mr/def ::collection-or-root
   "A Collection row, or the Root Collection placeholder."
@@ -157,38 +185,29 @@
 
 (mr/def ::collection.update
   "A Collection by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                   ::lib.schema.id/collection]
-   [:name                 {:optional true} [:maybe ::collection.name]]
-   [:description          {:optional true} [:maybe :string]]
-   [:archived             {:optional true} [:maybe :boolean]]
-   [:location             {:optional true} [:maybe :string]]
-   [:personal_owner_id    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:slug                 {:optional true} [:maybe :string]]
-   [:namespace            {:optional true} [:maybe [:or ::lib.schema.common/keyword :string]]]
-   [:authority_level      {:optional true} [:maybe [:or ::lib.schema.common/keyword :string]]]
-   [:entity_id            {:optional true} [:maybe :string]]
-   [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
-   [:type                 {:optional true} [:maybe ::collection.type]]
-   [:is_sample            {:optional true} [:maybe :boolean]]
-   [:archive_operation_id {:optional true} [:maybe :string]]
-   [:archived_directly    {:optional true} [:maybe :boolean]]
-   [:is_remote_synced     {:optional true} [:maybe :boolean]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:name :description :archived :location :personal_owner_id :slug :namespace :authority_level
+               :entity_id :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]}))
 
 (mr/def ::collection.create
   "What a caller gives to create a Collection: the columns of an update without the `:id`, and a name."
-  [:merge
-   (mut/dissoc ::collection.update :id)
-   [:map {:closed true}
-    [:name ::collection.name]]])
+  (mu/map-of
+   properties
+   {:required [:name]
+    :optional [:description :archived :location :personal_owner_id :slug :namespace :authority_level :entity_id
+               :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]}))
 
 (mr/def ::external-collection
   "A Collection as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::collection [:archive_operation_id :archived :archived_directly :authority_level :description
-                                :entity_id :is_remote_synced :is_sample :name :namespace :slug :type
-                                :personal_owner_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:parent_id {:optional true} [:maybe ::lib.schema.id/collection]]]]])
+   (mu/map-of
+    properties
+    {:required [:name :archived :entity_id :is_sample :is_remote_synced]
+     :optional [:description :personal_owner_id :slug :namespace :authority_level :type :archive_operation_id
+                :archived_directly :serdes/meta :parent_id]})])
+
+(mr/def ::official-signals
+  "A set of the official signals that count, of `:verified`, `:official_collection` and `:is_remote_synced`."
+  [:set [:enum :verified :official_collection :is_remote_synced]])

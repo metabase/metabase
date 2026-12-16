@@ -1,4 +1,4 @@
-(ns metabase-enterprise.remote-sync.db
+(ns ^{:instrument/args true} metabase-enterprise.remote-sync.db
   "Application database queries for the remote sync module, each a direct Toucan 2 call, so that no other namespace of
   the module runs a query itself."
   (:require
@@ -30,6 +30,12 @@
                {:from     [[(t2/table-name model) :entity]]
                 :where    (remote-sync/synced-filter-clause model :entity nil)
                 :order-by [[(u/qualified-key :entity pk) :asc]]})))
+
+(mu/defn synced-rows-exist? :- :boolean
+  "Whether remote sync syncs any row of `model`."
+  [model :- :keyword]
+  (t2/exists? model {:from  [[(t2/table-name model) :entity]]
+                     :where (remote-sync/synced-filter-clause model :entity nil)}))
 
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."

@@ -1,7 +1,6 @@
 (ns metabase.warehouses.schema
   "Malli schemas for the warehouses module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
@@ -43,7 +42,8 @@
                                         [:sequential :int]
                                         [:map {:closed true} [:major :int] [:minor :int]]]]
    [:cloud            {:optional true} :boolean]
-   [:single-node      {:optional true} :boolean]])
+   [:single-node      {:optional true} :boolean]
+   [:chained-ctes     {:optional true} :boolean]])
 
 (mr/def ::database.write-data-details
   "The `:write_data_details` column of a Database, decoded."
@@ -53,73 +53,96 @@
   "The `:admin_details` column of a Database, decoded."
   [:or ::database.connection-details ::database.undecryptable-column])
 
+(def ^:private properties
+  "The schema of each property of a Database, with the keys that hydration and serialization add."
+  {:id                              ::lib.schema.id/database
+   :created_at                      ms/TemporalInstant
+   :updated_at                      ms/TemporalInstant
+   :name                            :string
+   :description                     :string
+   :details                         ::database.details
+   :engine                          ::lib.schema.common/keyword
+   :is_sample                       :boolean
+   :is_full_sync                    [:boolean {:default true}]
+   :points_of_interest              :string
+   :caveats                         :string
+   :metadata_sync_schedule          :string
+   :cache_field_values_schedule     :string
+   :timezone                        :string
+   :default_schema                  :string
+   :is_on_demand                    [:boolean {:default false}]
+   :auto_run_queries                [:boolean {:default true}]
+   :refingerprint                   :boolean
+   :cache_ttl                       :int
+   :initial_sync_status             [:string {:decode/normalize lib.schema.common/normalize-string-key}]
+   :initial_sync_error              :string
+   :creator_id                      ::lib.schema.id/user
+   :settings                        ::database.settings
+   :dbms_version                    ::database.dbms-version
+   :is_audit                        [:boolean {:default false}]
+   :uploads_enabled                 [:boolean {:default false}]
+   :uploads_schema_name             :string
+   :uploads_table_prefix            :string
+   :is_attached_dwh                 [:boolean {:default false}]
+   :router_database_id              ::lib.schema.id/database
+   :provider_name                   :string
+   :write_data_details              ::database.write-data-details
+   :admin_details                   ::database.admin-details
+   :is_stub                         :boolean
+   :features                        [:set :keyword]
+   :can-manage                      :boolean
+   :can_upload                      :boolean
+   :can_write                       :boolean
+   :can_query                       :boolean
+   :tables                          [:sequential [:ref :metabase.warehouse-schema.schema/table]]
+   :native_permissions              [:enum :write :none]
+   :router_user_attribute           :string
+   :router_anonymous_access_granted :boolean
+   :schedules                       [:map {:closed true}
+                                     [:metadata_sync      :metabase.util.cron/ScheduleMap]
+                                     [:cache_field_values [:maybe :metabase.util.cron/ScheduleMap]]]
+   :transforms_permissions          [:enum :write :none]
+   :serdes/meta                     ::models.schema/external-meta})
+
 (mr/def ::database
   "A Database as selected from the app DB: every column of `:metabase_database`, plus `:features` added by the model's after-select hook."
-  [:merge
-   ::database.update
-   [:map {:closed true}
-    [:id                              ::lib.schema.id/database]
-    [:features                        {:optional true} [:maybe [:set :keyword]]]
-    [:can-manage                      {:optional true} [:maybe :boolean]]
-    [:can_upload                      {:optional true} [:maybe :boolean]]
-    [:can_write                       {:optional true} [:maybe :boolean]]
-    [:can_query                       {:optional true} [:maybe :boolean]]
-    [:tables                          {:optional true} [:maybe [:sequential [:ref :metabase.warehouse-schema.schema/table]]]]
-    [:native_permissions              {:optional true} [:maybe [:enum :write :none]]]
-    [:router_user_attribute           {:optional true} [:maybe :string]]
-    [:router_anonymous_access_granted {:optional true} [:maybe :boolean]]
-    [:schedules                       {:optional true} [:maybe [:map {:closed true}
-                                                                [:metadata_sync      :metabase.util.cron/ScheduleMap]
-                                                                [:cache_field_values [:maybe :metabase.util.cron/ScheduleMap]]]]]
-    [:transforms_permissions          {:optional true} [:maybe [:enum :write :none]]]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :description :details :engine :is_sample :is_full_sync
+               :points_of_interest :caveats :metadata_sync_schedule :cache_field_values_schedule :timezone
+               :default_schema :is_on_demand :auto_run_queries :refingerprint :cache_ttl :initial_sync_status
+               :initial_sync_error :creator_id :settings :dbms_version :is_audit :uploads_enabled
+               :uploads_schema_name :uploads_table_prefix :is_attached_dwh :router_database_id :provider_name
+               :write_data_details :admin_details :is_stub :features :can-manage :can_upload :can_write :can_query
+               :tables :native_permissions :router_user_attribute :router_anonymous_access_granted :schedules
+               :transforms_permissions]}))
 
 (mr/def ::database.update
   "What an update of a Database takes: its `:id` and the columns of `:metabase_database` to change, each optional."
-  [:map {:closed true}
-   [:id                          ::lib.schema.id/database]
-   [:created_at                  {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at                  {:optional true} [:maybe ms/TemporalInstant]]
-   [:name                        {:optional true} [:maybe :string]]
-   [:description                 {:optional true} [:maybe :string]]
-   [:details                     {:optional true} [:maybe ::database.details]]
-   [:engine                      {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:is_sample                   {:optional true} [:maybe :boolean]]
-   [:is_full_sync                {:optional true} [:maybe :boolean]]
-   [:points_of_interest          {:optional true} [:maybe :string]]
-   [:caveats                     {:optional true} [:maybe :string]]
-   [:metadata_sync_schedule      {:optional true} [:maybe :string]]
-   [:cache_field_values_schedule {:optional true} [:maybe :string]]
-   [:timezone                    {:optional true} [:maybe :string]]
-   [:default_schema              {:optional true} [:maybe :string]]
-   [:is_on_demand                {:optional true} [:maybe :boolean]]
-   [:auto_run_queries            {:optional true} [:maybe :boolean]]
-   [:refingerprint               {:optional true} [:maybe :boolean]]
-   [:cache_ttl                   {:optional true} [:maybe :int]]
-   [:initial_sync_status         {:optional true} [:maybe [:string {:decode/normalize lib.schema.common/normalize-string-key}]]]
-   [:initial_sync_error          {:optional true} [:maybe :string]]
-   [:creator_id                  {:optional true} [:maybe ::lib.schema.id/user]]
-   [:settings                    {:optional true} [:maybe ::database.settings]]
-   [:dbms_version                {:optional true} [:maybe ::database.dbms-version]]
-   [:is_audit                    {:optional true} [:maybe :boolean]]
-   [:uploads_enabled             {:optional true} [:maybe :boolean]]
-   [:uploads_schema_name         {:optional true} [:maybe :string]]
-   [:uploads_table_prefix        {:optional true} [:maybe :string]]
-   [:is_attached_dwh             {:optional true} [:maybe :boolean]]
-   [:router_database_id          {:optional true} [:maybe ::lib.schema.id/database]]
-   [:provider_name               {:optional true} [:maybe :string]]
-   [:write_data_details          {:optional true} [:maybe ::database.write-data-details]]
-   [:admin_details               {:optional true} [:maybe ::database.admin-details]]
-   [:is_stub                     {:optional true} [:maybe :boolean]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:created_at :updated_at :name :description :details :engine :is_sample :is_full_sync
+               :points_of_interest :caveats :metadata_sync_schedule :cache_field_values_schedule :timezone
+               :default_schema :is_on_demand :auto_run_queries :refingerprint :cache_ttl :initial_sync_status
+               :initial_sync_error :creator_id :settings :dbms_version :is_audit :uploads_enabled
+               :uploads_schema_name :uploads_table_prefix :is_attached_dwh :router_database_id :provider_name
+               :write_data_details :admin_details :is_stub]}))
 
 (mr/def ::database.create
   "What a caller gives to create a Database: the columns of an update, with an `:id` only for a Database whose id is
   fixed, and its name and engine."
-  [:merge
-   (mut/dissoc ::database.update :id)
-   [:map
-    [:id     {:optional true} ::lib.schema.id/database]
-    [:name   :string]
-    [:engine ::lib.schema.common/keyword]]])
+  (mu/map-of
+   properties
+   {:required         [:name :engine]
+    :optional         [:created_at :updated_at :description :details :is_sample :is_full_sync :points_of_interest
+                       :caveats :metadata_sync_schedule :cache_field_values_schedule :timezone :default_schema
+                       :is_on_demand :auto_run_queries :refingerprint :cache_ttl :initial_sync_status
+                       :initial_sync_error :creator_id :settings :dbms_version :is_audit :uploads_enabled
+                       :uploads_schema_name :uploads_table_prefix :is_attached_dwh :router_database_id :provider_name
+                       :write_data_details :admin_details :is_stub]
+    :optional-not-nil [:id]}))
 
 (mr/def ::database-or-metadata
   "A Database as an app DB row or as Lib metadata."
@@ -131,12 +154,10 @@
   "A Database as serialization writes it, with portable references in place of ids. Connection details and sync
   schedules are never exported, but older files may carry them."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::database [:auto_run_queries :caveats :description :engine :is_audit :is_attached_dwh
-                              :is_full_sync :is_on_demand :default_schema :name :points_of_interest
-                              :refingerprint :settings :timezone :uploads_enabled :uploads_schema_name
-                              :uploads_table_prefix :cache_field_values_schedule :metadata_sync_schedule :details
-                              :write_data_details :admin_details :creator_id :router_database_id :initial_sync_status
-                              :is_sample :is_stub]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:name :is_full_sync :is_on_demand :auto_run_queries :is_audit :uploads_enabled :is_attached_dwh]
+     :optional [:description :details :engine :is_sample :points_of_interest :caveats :metadata_sync_schedule
+                :cache_field_values_schedule :timezone :default_schema :refingerprint :initial_sync_status
+                :creator_id :settings :uploads_schema_name :uploads_table_prefix :router_database_id
+                :write_data_details :admin_details :is_stub :serdes/meta]})])

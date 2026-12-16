@@ -14,6 +14,7 @@
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.util.quick-task :as quick-task]
+   [metabase.warehouse-schema.models.field :as field]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -216,7 +217,8 @@
 (deftest the-first-sync-of-a-database-gives-new-tables-the-better-sample-test
   (mt/test-driver :h2
     (let [venues      #(t2/select-one :model/Table :db_id % :name "VENUES")
-          name-origin #(t2/select-one-fn :fingerprint_origin :model/Field :table_id (:id (venues %)) :name "NAME")]
+          name-origin #(let [field-id (t2/select-one-pk :model/Field :table_id (:id (venues %)) :name "NAME")]
+                         (get (field/fingerprint-origins [field-id]) field-id))]
       (testing "a table that has the driver's row count estimate when the analyze step runs gets the better sample"
         (mt/with-temp [:model/Database {db-id :id} {:engine ::estimating :details (:details (mt/db))}]
           (sync/sync-db-metadata! db-id)
@@ -324,7 +326,8 @@
           (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
         (is (=? {:fingerprint        {:global {:distinct-count pos-int?}}
                  :fingerprint_origin {:method :first-rows :row-count 1000000}}
-                (t2/select-one [:model/Field :fingerprint :fingerprint_origin] :id (mt/id :venues :name))))))))
+                (first (field/with-fingerprint-origins
+                         [(t2/select-one [:model/Field :id :fingerprint] :id (mt/id :venues :name))]))))))))
 
 (deftest fingerprint-records-the-sample-method-test
   (mt/test-driver :h2
@@ -335,7 +338,7 @@
         (binding [sync.fingerprint/*refingerprint?* true]
           (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues))))
         (is (=? {:source :sample :method :block :runs 7 :fraction 0.5 :row-count 1000000}
-                (t2/select-one-fn :fingerprint_origin :model/Field :id (mt/id :venues :name))))))))
+                (get (field/fingerprint-origins [(mt/id :venues :name)]) (mt/id :venues :name))))))))
 
 (deftest a-driver-can-decline-the-better-sample-test
   (mt/test-driver :h2

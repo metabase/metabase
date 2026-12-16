@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.driver.common.table-rows-sample-test
+(ns metabase.driver.common.table-rows-sample-test
   (:require
    [clojure.test :refer :all]
    [metabase.driver :as driver]
@@ -90,7 +90,7 @@
       (is (nil? (table-rows-sample/block-sample-percent {:rows 10000 :row-count nil})))
       (is (nil? (table-rows-sample/block-sample-percent {:rows 10000 :row-count 0}))))))
 
-(deftest ^:parallel table-rows-sample-test
+(deftest ^:parallel ^:mb/driver-tests table-rows-sample-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
     (let [expected [["20th Century Cafe"]
                     ["25°"]
