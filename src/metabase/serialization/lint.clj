@@ -27,15 +27,10 @@
         e
         (throw e)))))
 
-(def ^:private dropped-models
-  "The models whose missing entities an import drops from what refers to them."
-  #{:model/Timeline :model/TimelineEvent})
-
 (defn- missing-entity?
-  "Whether the missing `[model ref]` is an error: an entity id that is not built in, and that an import doesn't drop."
+  "Whether the missing `[model ref]` is an error: an entity id that is not built in."
   [[model ref]]
   (and (mbql/entity-id? ref)
-       (not (contains? dropped-models model))
        (= [:entity_id] (protocol.util/ref-columns model))
        (not (contains? (serialization.spec/built-in-refs model) ref))))
 

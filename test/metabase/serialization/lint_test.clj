@@ -130,9 +130,10 @@
                                :entity_id   (u/generate-nano-id)
                                :name        "action"
                                :type        :http}]))))
-  (testing "a timeline that no entity has is no error, since an import drops it"
-    (is (= [] (lint-entities [(assoc serialized-card :visualization_settings
-                                     {:timeline.selected_timeline_ids [(u/generate-nano-id)]})]))))
+  (testing "a timeline that no entity has is an error, since an import loads the card without it"
+    (is (=? [{:type ::serialization.schema/missing-entity :model :model/Timeline}]
+            (lint-entities [(assoc serialized-card :visualization_settings
+                                   {:timeline.selected_timeline_ids [(u/generate-nano-id)]})]))))
   (testing "a field reference that names no field is a warning"
     (let [card (assoc serialized-card :visualization_settings
                       {:column_settings {"[\"ref\",[\"field\",[\"other\",\"PUBLIC\",\"T\"],null]]" {}}})]
