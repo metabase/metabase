@@ -846,7 +846,15 @@
                   (lib.js/clause-distinct-key (lib/ref (lib/with-temporal-bucket date :year)))))))
     (testing "refs with different join aliases get different keys"
       (is (not= (lib.js/clause-distinct-key (lib/ref (lib/with-join-alias price "V1")))
-                (lib.js/clause-distinct-key (lib/ref (lib/with-join-alias price "V2"))))))))
+                (lib.js/clause-distinct-key (lib/ref (lib/with-join-alias price "V2"))))))
+    (testing "incidental options inside the branches of `case` don't count, and their columns and values do"
+      (let [sum-of-case (fn [column-ref threshold]
+                          (lib/sum (lib/case [[(lib/> column-ref threshold) column-ref]] 0)))
+            saved-ref   (lib.options/update-options (lib/ref price) assoc :lib/transformation-added-base-type true)
+            key-of      (comp lib.js/clause-distinct-key sum-of-case)]
+        (is (= (key-of (lib/ref price) 10) (key-of saved-ref 10)))
+        (is (not= (key-of (lib/ref price) 10) (key-of (lib/ref price) 20)))
+        (is (not= (key-of (lib/ref price) 10) (key-of (lib/ref category) 10)))))))
 
 (deftest ^:parallel same-clause?-test
   (let [query (-> (lib.tu/venues-query)

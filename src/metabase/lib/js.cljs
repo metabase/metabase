@@ -769,17 +769,27 @@
     (and (some? clause-uuid)
          (= clause-uuid (lib.options/uuid other-clause)))))
 
+(defn- nested-clause-distinct-key
+  "[[lib.schema.util/mbql-clause-distinct-key]] applied to every clause in `x`, also to the clauses inside the
+  branches of `case` and `if`, which it doesn't reach on its own."
+  [x]
+  (perf/postwalk (fn [form]
+                   (if (and (vector? form)
+                            (keyword? (first form))
+                            (map? (second form)))
+                     (lib.schema.util/mbql-clause-distinct-key form)
+                     form))
+                 x))
+
 (defn ^:export clause-distinct-key
   "A string that is the same for clauses with the same content: operators, values, refs and the options that tell
-  them apart, such as join aliases, temporal units and names. UUIDs don't count. Namespaced keys and type information
-  don't count in the options of the clause and of its argument clauses, but can count inside the branches of `case`
-  and `if`. Unlike [[same-clause?]], two `Count()` aggregations get the same key.
+  them apart, such as join aliases, temporal units, binning and names. UUIDs, namespaced keys and type information
+  don't count, at any depth. Unlike [[same-clause?]], two `Count()` aggregations get the same key.
 
   > **Code health:** Healthy"
   [a-clause]
   (-> a-clause
-      lib.schema.util/remove-lib-uuids
-      lib.schema.util/mbql-clause-distinct-key
+      nested-clause-distinct-key
       (lib.schema.util/sorted-maps lib.schema.common/unfussy-sorted-map)
       pr-str))
 
