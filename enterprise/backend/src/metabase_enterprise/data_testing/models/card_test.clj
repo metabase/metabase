@@ -56,12 +56,13 @@
   (data-testing.runner/validate-test :card (testable-card card-id) definition))
 
 (defmethod data-testing.test-type/spec :card [_test-type]
-  {:model      :model/CardTest
-   :run-topics {:start   :event/card-test-run-start
-                :timeout :event/card-test-run-timeout}
+  {:model       :model/CardTest
+   :subject-key :card_id
+   :run-topics  {:start   :event/card-test-run-start
+                 :timeout :event/card-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
-   :subject    #(testable-card (:card_id %))
-   :untested   data-testing.db/untested-cards})
+   :subject     #(testable-card (:card_id %))
+   :untested    data-testing.db/untested-cards})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
