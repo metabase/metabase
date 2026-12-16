@@ -101,17 +101,7 @@ export function getFilterPreview(
     outcomeNames,
     Lib.returnedColumns(projectedQuery, stageIndex),
   );
-  const outcomeFilterColumns = getOutcomeColumns(
-    projectedQuery,
-    stageIndex,
-    outcomeNames,
-    Lib.filterableColumns(projectedQuery, stageIndex),
-  );
-
-  const hasEveryOutcome =
-    calculatedColumns.length === filters.length &&
-    outcomeFilterColumns.length === filters.length;
-  if (!hasEveryOutcome) {
+  if (calculatedColumns.length !== filters.length) {
     return null;
   }
 
@@ -125,7 +115,7 @@ export function getFilterPreview(
     stageIndex,
     Lib.expressionClause(
       "or",
-      outcomeFilterColumns.flatMap((column) => [
+      calculatedColumns.flatMap((column) => [
         Lib.expressionClause("=", [column, false]),
         Lib.expressionClause("is-null", [column]),
       ]),

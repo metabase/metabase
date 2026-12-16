@@ -75,10 +75,10 @@ export function getFilterPreviewData(
   const { calculatedStart } = matchesLayout;
   const matchesRows = getPreviewRows(matches.rows, matchesLayout.colIndexes);
   const excludedRows = getPreviewRows(excluded.rows, excludedLayout.colIndexes);
-  const [matchesCount, excludedCount] = getShownRowCounts(
-    matchesRows.length,
-    excludedRows.length,
-  );
+  const rowsPerOutcomeLimit =
+    matchesRows.length > 0 && excludedRows.length > 0
+      ? ROWS_PER_OUTCOME_LIMIT
+      : PREVIEW_ROWS_LIMIT;
   const hasInResult = preview.calculatedColumns.length > 1;
   const toOutcomeRow = (row: RowValues, isMatchingRow: boolean): RowValues => [
     ...row.slice(0, calculatedStart),
@@ -88,10 +88,10 @@ export function getFilterPreviewData(
     ...(hasInResult ? [isMatchingRow] : []),
   ];
   const rows = [
-    ...sampleRowIndexes(matchesRows, calculatedStart, matchesCount).map(
+    ...sampleRowIndexes(matchesRows, calculatedStart, rowsPerOutcomeLimit).map(
       (index) => toOutcomeRow(matchesRows[index], true),
     ),
-    ...sampleRowIndexes(excludedRows, calculatedStart, excludedCount).map(
+    ...sampleRowIndexes(excludedRows, calculatedStart, rowsPerOutcomeLimit).map(
       (index) => toOutcomeRow(excludedRows[index], false),
     ),
   ];
@@ -109,19 +109,6 @@ export function getFilterPreviewData(
     calculatedStart,
     filterOutcomes: { inResultIndex: hasInResult ? cols.length : null },
   };
-}
-
-function getShownRowCounts(matchesCount: number, excludedCount: number) {
-  if (matchesCount === 0 || excludedCount === 0) {
-    return [
-      Math.min(matchesCount, PREVIEW_ROWS_LIMIT),
-      Math.min(excludedCount, PREVIEW_ROWS_LIMIT),
-    ];
-  }
-  return [
-    Math.min(matchesCount, ROWS_PER_OUTCOME_LIMIT),
-    Math.min(excludedCount, ROWS_PER_OUTCOME_LIMIT),
-  ];
 }
 
 /** The remapped values of both results, because each result has its own rows. */
