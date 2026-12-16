@@ -6,6 +6,7 @@
    [buddy.sign.jwt :as jwt]
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.embedding-rest.api.embed-test :as embed-test]
    [metabase.embedding-rest.api.preview-embed :as api.preview-embed]
@@ -898,3 +899,26 @@
                                               card-id)
                   :latField (tiles.api-test/encoded-implicit-join-field-ref :latitude)
                   :lonField (tiles.api-test/encoded-implicit-join-field-ref :longitude)))))))))
+
+(deftest preview-param-remapping-on-a-table-with-a-required-filter-test
+  (testing "GET /api/preview_embed/card/:token/params/:param-key/remapping looks up a value of a Table with a required filter"
+    (embed-test/with-embedding-enabled-and-new-secret-key!
+      (mt/with-temp [:model/Card card
+                     (let [mp (mt/metadata-provider)]
+                       {:dataset_query
+                        (-> (lib/native-query mp "SELECT * FROM ORDERS WHERE {{quantity}}")
+                            (lib/with-template-tags
+                              {"quantity" {:id           "quantity"
+                                           :name         "quantity"
+                                           :display-name "Quantity"
+                                           :type         :dimension
+                                           :widget-type  :number/=
+                                           :field-id     (mt/id :orders :quantity)}}))
+                        :parameters [{:id "quantity", :name "Quantity", :slug "quantity", :type "number/="
+                                      :target ["dimension" ["template-tag" "quantity"]]}]})]
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
+                                                               :required_filter_set_at   (t/offset-date-time)}
+          (is (= [5] (mt/user-http-request :crowberto :get 200
+                                           (format "preview_embed/card/%s/params/quantity/remapping"
+                                                   (embed-test/card-token card {:_embedding_params {:quantity "enabled"}}))
+                                           :value "5"))))))))

@@ -178,6 +178,11 @@
        (testing "GET /api/dashboard/:id/params/:key/values lists the values of a field of orders"
          (is (seq (:values (mt/user-http-request :rasta :get 200
                                                  (format "dashboard/%d/params/total/values" (:id dashboard))))))))
+     (testing "POST /api/dataset/parameter/remapping looks up the value of a field of orders"
+       (is (= [5] (mt/user-http-request :rasta :post 200 "dataset/parameter/remapping"
+                                        {:parameter {:id "quantity", :name "Quantity", :slug "quantity", :type "number/="}
+                                         :field_ids [(mt/id :orders :quantity)]
+                                         :value     5}))))
      (testing "GET /api/field/:id/search/:search-id lists the values of a field of orders"
        (is (seq (mt/user-http-request :rasta :get 200
                                       (format "field/%d/search/%d" (mt/id :orders :quantity) (mt/id :orders :quantity))
