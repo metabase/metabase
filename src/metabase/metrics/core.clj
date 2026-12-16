@@ -137,7 +137,7 @@
    `{:dimensions … :dimension_mappings …}` in the shape [[filter-dimensions-for-user]] consumes, or nil when the
    entity has no dimension list.
 
-   - A measure has a dimension for every column its query can reach.
+   - A measure has a dimension for each column of its own table.
    - A metric has its curated list resolved against the columns of its query, or its default list when it has no
      curated list.
 

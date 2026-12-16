@@ -413,10 +413,10 @@
                                                   :definition (measure-definition (lib/count))}]
     (let [compute                                  #(metrics/compute-dimensions :metadata/measure measure-id)
           {:keys [dimensions dimension_mappings]} (compute)]
-      (testing "a measure has an active dimension for each column of its table and of the tables its foreign keys reach"
-        (is (= #{["main" "ID"] ["main" "NAME"] ["main" "CATEGORY_ID"] ["main" "LATITUDE"] ["main" "LONGITUDE"]
-                 ["main" "PRICE"] ["connection" "ID"] ["connection" "NAME"]}
-               (into #{} (map (juxt (comp :type :group) :name)) dimensions)))
+      (testing "a measure has an active dimension for each column of its table, and none for the tables its foreign keys reach"
+        (is (= [["main" "CATEGORY_ID"] ["main" "ID"] ["main" "LATITUDE"] ["main" "LONGITUDE"] ["main" "NAME"]
+                ["main" "PRICE"]]
+               (sort (map (juxt (comp :type :group) :name) dimensions))))
         (is (every? #(= :status/active (:status %)) dimensions)))
       (testing "each dimension has a mapping"
         (is (= (mapv :id dimensions) (mapv :dimension-id dimension_mappings))))
