@@ -3,6 +3,8 @@ import { match } from "ts-pattern";
 import { Badge, Skeleton } from "metabase/ui";
 import { formatNumber } from "metabase/utils/formatting";
 
+import S from "./PillTabNavigation.module.css";
+
 export type TabCountState =
   | { status: "loading" }
   | { status: "error" }
@@ -27,6 +29,7 @@ export function TabCountBadge({ count, id }: TabCountBadgeProps) {
     .with({ status: "loaded" }, ({ value }) => (
       <Badge
         id={id}
+        className={S.count}
         variant="light"
         size="xs"
         color="neutral"

@@ -25,6 +25,24 @@
   }
 }
 
+/* A taller, near-circular chip than Badge xs, so it stays distinct from the selected tab's tint. */
+.tab .count {
+  height: 1.25rem;
+  min-width: 1.25rem;
+
+  /* the chip is taller than the label; it must not grow the tab */
+  margin-block: -0.125rem;
+
+  /* adds to the tab's gap */
+  margin-inline-start: var(--mantine-spacing-xxs);
+  font-size: 0.625rem;
+}
+
+.selected .count {
+  background: var(--mb-color-core-brand);
+  color: var(--mb-color-text-primary-inverse);
+}
+
 .label {
   font-size: var(--mantine-font-size-md);
   font-weight: bold;
