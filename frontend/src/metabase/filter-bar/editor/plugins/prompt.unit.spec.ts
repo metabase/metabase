@@ -34,7 +34,7 @@ describe("prompt", () => {
     const editor = setup({ tokens: [] });
     expect(getPrompt(editor)).toEqual({
       kind: "long",
-      text: "Start typing to add a filter…",
+      text: "Start typing to add a filter",
     });
   });
 

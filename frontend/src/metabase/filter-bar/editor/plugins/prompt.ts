@@ -6,7 +6,7 @@ import { t } from "ttag";
 type PromptKind = "long" | "short";
 
 const getPromptText = (kind: PromptKind) =>
-  kind === "long" ? t`Start typing to add a filter…` : t`Add a filter…`;
+  kind === "long" ? t`Start typing to add a filter` : t`Add a filter…`;
 
 const isEmptyBar = ({ doc }: EditorState) => doc.childCount === 0;
 
