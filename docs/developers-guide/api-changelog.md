@@ -41,6 +41,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   recipients but the caller for a sandboxed or impersonated caller, and, for a sandboxed, impersonated or tenant
   caller, the group recipients of groups it is not in.
   A `PUT` keeps the recipients hidden from the caller.
+- In `GET /api/notification` and `GET /api/notification/:id`, the `payload` of a dashboard notification has
+  `dashboard`, with the `id`, `name` and `archived` of its dashboard, for every caller who can read the notification.
 
 - Users with Settings access who are not admins can no longer read or write the following settings through the
   settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
