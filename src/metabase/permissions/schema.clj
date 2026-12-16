@@ -187,7 +187,7 @@
    :entity_id        ms/NanoIdString
    :magic_group_type [:or :keyword :string]
    :is_tenant_group  :boolean
-   :members          [:sequential [:map {:closed true} [:email :string] [:entity_id :string]]]})
+   :members          [:sequential [:map {:closed true} [:email :string] [:entity_id ms/NanoIdString]]]})
 
 (mr/def ::permissions-group
   "A PermissionsGroup as selected from the app DB: every column of `:permissions_group`, plus `:members` some

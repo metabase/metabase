@@ -103,7 +103,7 @@
    :id                      ::lib.schema.id/user
    :common_name             :string
    :attributes              UserAttributes
-   :user_group_memberships  [:sequential [:map {:closed true} [:name :string] [:entity_id :string]]]})
+   :user_group_memberships  [:sequential [:map {:closed true} [:name :string] [:entity_id ms/NanoIdString]]]})
 
 (mr/def ::user
   "A User as selected from the app DB: every column of `:core_user` that the model selects by default, plus `:common_name` added by the model's after-select hook."

@@ -368,7 +368,7 @@
                                                             (fn [^File file]
                                                               (cond-> (ingest-file file)
                                                                 (= (.getName file) "frobinate.yaml")
-                                                                (assoc :collection_id "DoesNotExist"))))]
+                                                                (assoc :collection_id "DoesNotExistDoesNotEx"))))]
           (let [res (binding [api.serialization/*additive-logging* false]
                       (mt/user-http-request :crowberto :post 500 "ee/serialization/import"
                                             {:request-options {:headers {"content-type" "multipart/form-data"}}}
@@ -397,7 +397,7 @@
                                                             (fn [^File file]
                                                               (cond-> (ingest-file file)
                                                                 (= (.getName file) "frobinate.yaml")
-                                                                (assoc :collection_id "DoesNotExist"))))]
+                                                                (assoc :collection_id "DoesNotExistDoesNotEx"))))]
           (let [res (mt/user-http-request :crowberto :post 200 "ee/serialization/import"
                                           {:request-options {:headers {"content-type" "multipart/form-data"}}}
                                           {:file ba}
