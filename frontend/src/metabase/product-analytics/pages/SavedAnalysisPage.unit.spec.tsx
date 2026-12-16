@@ -169,7 +169,7 @@ const getColumnKey = (columnName: string) =>
 
 /** The saved analysis, a weekly Habit analysis, with `changes`. */
 const getAnalysis = (changes: LibAnalysis.AnalysisChanges = {}) =>
-  createJsHabitAnalysis(EVENT_TABLE, METADATA_PROVIDER, {
+  createJsHabitAnalysis(EVENT_TABLE.id, METADATA_PROVIDER, {
     granularity: "week",
     ...changes,
   });
@@ -401,7 +401,7 @@ describe("SavedAnalysisPage", () => {
 
   it("shows a drill from the URL over the saved analysis, without unsaved changes", async () => {
     const drill = getHabitDrill(
-      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      getHabitQuery(EVENT_TABLE.id, METADATA_PROVIDER),
       6,
     );
     const { router } = setup({
@@ -425,7 +425,7 @@ describe("SavedAnalysisPage", () => {
     const analysisChanges = { "columns.person": getColumnKey("device_id") };
     const analysis = getAnalysis(analysisChanges);
     const drill = getHabitDrill(
-      getHabitQuery(EVENT_TABLE, METADATA_PROVIDER),
+      getHabitQuery(EVENT_TABLE.id, METADATA_PROVIDER),
       6,
     );
     setup({

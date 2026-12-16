@@ -6,14 +6,14 @@ import type { SegmentId } from "metabase-types/api";
 
 const STAGE_INDEX = -1;
 
-/** The table's query, filtered by the event's conditions. */
-export const getEventQuery = (
-  tableQuery: Lib.Query,
+/** The event table's query, filtered by the event's conditions. */
+export const addEventConditions = (
+  eventQuery: Lib.Query,
   { conditions }: Pick<AnalysisEvent, "conditions">,
 ): Lib.Query =>
   conditions.reduce(
     (query, condition) => Lib.filter(query, STAGE_INDEX, condition),
-    tableQuery,
+    eventQuery,
   );
 
 /**
@@ -21,7 +21,7 @@ export const getEventQuery = (
  * object for its event whenever the table's metadata changes.
  */
 export const areEventsEqual = (
-  tableQuery: Lib.Query,
+  eventQuery: Lib.Query,
   event1: AnalysisEvent | null,
   event2: AnalysisEvent | null,
 ): boolean =>
@@ -29,8 +29,8 @@ export const areEventsEqual = (
     ? event1 === event2
     : event1.name === event2.name &&
       Lib.areQueriesEqual(
-        Lib.toJsQuery(getEventQuery(tableQuery, event1)),
-        Lib.toJsQuery(getEventQuery(tableQuery, event2)),
+        Lib.toJsQuery(addEventConditions(eventQuery, event1)),
+        Lib.toJsQuery(addEventConditions(eventQuery, event2)),
       );
 
 /** The event whose conditions are the query's filters. */
@@ -48,19 +48,19 @@ export const getQueryEventDefinition = (
  * table's metadata doesn't have the segment.
  */
 export const addSegmentToEvent = (
-  tableQuery: Lib.Query,
+  eventQuery: Lib.Query,
   event: AnalysisEvent | null,
   segmentId: SegmentId,
 ): AnalysisEvent | null => {
-  const segment = Lib.segmentMetadata(tableQuery, segmentId);
+  const segment = Lib.segmentMetadata(eventQuery, segmentId);
   if (segment === null) {
     return null;
   }
-  const eventQuery = getEventQuery(tableQuery, {
+  const query = addEventConditions(eventQuery, {
     conditions: event?.conditions ?? [],
   });
   return getQueryEventDefinition(
-    Lib.filter(eventQuery, STAGE_INDEX, segment),
+    Lib.filter(query, STAGE_INDEX, segment),
     event?.name ?? null,
   );
 };

@@ -10,6 +10,7 @@ import {
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import {
+  EVENTS_PROVIDER,
   ORDERS_EVENT_TABLE,
   getBreakoutClause,
   getColumnUniqueKey,
@@ -23,11 +24,11 @@ import { getClickedDrill, getDrillValues } from "./drill";
 registerVisualizations();
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
-const HABIT_QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
+const HABIT_QUERY = getHabitQuery(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER);
 
 const BROKEN_OUT_HABIT_QUERY = getHabitQuery(
-  ORDERS_EVENT_TABLE,
-  SAMPLE_PROVIDER,
+  ORDERS_EVENT_TABLE.id,
+  EVENTS_PROVIDER,
   { breakout: getBreakoutClause(TABLE_QUERY, "Product → Category") },
 );
 

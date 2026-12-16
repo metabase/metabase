@@ -12,7 +12,7 @@ type SetupPanelProps = {
   onClose: () => void;
 };
 
-/** The analysis's settings, as widgets under a heading. Its width can be dragged. */
+/** The widgets that set up the analysis, under a heading. Its width can be dragged. */
 export const SetupPanel = ({ children, onClose }: SetupPanelProps) => (
   <SidePanel
     title={t`Setup`}

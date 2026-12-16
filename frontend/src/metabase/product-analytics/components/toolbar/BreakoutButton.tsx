@@ -5,7 +5,7 @@ import { QueryColumnPicker } from "metabase/querying/common/components/QueryColu
 import { Button, Icon, Popover, Tooltip } from "metabase/ui";
 import * as Lib from "metabase-lib";
 
-import { getBreakout, getBreakoutName } from "../../breakout";
+import { getBreakoutName } from "../../breakout";
 
 import S from "./BreakoutButton.module.css";
 
@@ -30,6 +30,14 @@ type BreakoutButtonProps = {
   onChange: (value: Lib.BreakoutClause | null) => void;
 };
 
+/** The query with only this breakout, if it has the breakout's column. */
+const replaceBreakout = (query: Lib.Query, breakout: Lib.BreakoutClause) => {
+  const column = Lib.breakoutColumn(query, STAGE_INDEX, breakout);
+  return column !== null
+    ? Lib.replaceBreakouts(query, STAGE_INDEX, column)
+    : query;
+};
+
 const getBreakoutClause = (
   query: Lib.Query,
   column: Lib.ColumnMetadata,
@@ -52,14 +60,18 @@ export const BreakoutButton = ({
   onChange,
 }: BreakoutButtonProps) => {
   const [isOpened, setIsOpened] = useState(false);
-  const breakout = useMemo(
+  const pickerQuery = useMemo(
     () =>
-      query !== undefined && value !== null ? getBreakout(query, value) : null,
+      query !== undefined && value !== null
+        ? replaceBreakout(query, value)
+        : query,
     [query, value],
   );
   const isSet = value !== null;
   const label =
-    breakout !== null ? t`By ${getBreakoutName(breakout)}` : t`Break out`;
+    query !== undefined && value !== null
+      ? t`By ${getBreakoutName(query, value)}`
+      : t`Break out`;
 
   return (
     // Siblings in the parent's button group, so the remove button joins the
@@ -85,10 +97,9 @@ export const BreakoutButton = ({
           </Tooltip>
         </Popover.Target>
         <Popover.Dropdown>
-          {query !== undefined && (
+          {query !== undefined && pickerQuery !== undefined && (
             <BreakoutPicker
-              query={breakout?.query ?? query}
-              breakout={breakout?.clause ?? null}
+              query={pickerQuery}
               onSelect={(column) => {
                 const newValue = getBreakoutClause(query, column);
                 if (newValue !== null) {
@@ -120,7 +131,6 @@ export const BreakoutButton = ({
 type BreakoutPickerProps = {
   /** The query, with the current breakout as its only one, if there is one. */
   query: Lib.Query;
-  breakout: Lib.BreakoutClause | null;
   onSelect: (column: Lib.ColumnMetadata) => void;
   onClose: () => void;
 };
@@ -137,17 +147,13 @@ const isBreakoutColumn = ({ breakoutPositions = [] }: Lib.ColumnDisplayInfo) =>
  * and binning. The current breakout's column is checked, and shows its bucket
  * or binning.
  */
-const BreakoutPicker = ({
-  query,
-  breakout,
-  onSelect,
-  onClose,
-}: BreakoutPickerProps) => {
+const BreakoutPicker = ({ query, onSelect, onClose }: BreakoutPickerProps) => {
   const columnGroups = useMemo(() => {
+    const [breakout] = Lib.breakouts(query, STAGE_INDEX);
     // Breakoutable columns don't carry the breakout's bucket or binning. Swap
     // in the breakout's own column, so the picker shows them.
     const breakoutColumn =
-      breakout !== null
+      breakout !== undefined
         ? Lib.breakoutColumn(query, STAGE_INDEX, breakout)
         : null;
     const columns = Lib.breakoutableColumns(query, STAGE_INDEX).map((column) =>
@@ -157,7 +163,7 @@ const BreakoutPicker = ({
         : column,
     );
     return Lib.groupColumns(columns);
-  }, [query, breakout]);
+  }, [query]);
 
   return (
     <QueryColumnPicker

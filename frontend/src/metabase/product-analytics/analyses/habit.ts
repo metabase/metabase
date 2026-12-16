@@ -3,7 +3,7 @@ import { msgid, ngettext, t } from "ttag";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type { ProductAnalysisGranularity } from "metabase-types/api";
 
-import { getBreakout, getBreakoutName } from "../breakout";
+import { getBreakoutName } from "../breakout";
 import { HabitSetupSettings } from "../components/HabitSetupSettings";
 
 import {
@@ -69,27 +69,18 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
   // A breakout's series are its groups, which the palette colors.
   getColorSlots: (info) =>
     info.breakout !== null ? [] : [getSeriesColorSlot(info["display.colors"])],
-  getDrillVizSettings: (
-    { granularity, breakout: breakoutClause },
-    breakoutQuery,
-  ) => {
-    const breakout =
-      breakoutClause !== null
-        ? getBreakout(breakoutQuery, breakoutClause)
-        : null;
-    return {
-      column_settings: {
-        [getColumnKey({ name: PERIODS_COLUMN })]: {
-          column_title: getPeriodsTitle(granularity),
-        },
-        ...(breakout !== null && {
-          [getColumnKey({ name: BREAKOUT_COLUMN })]: {
-            column_title: getBreakoutName(breakout),
-          },
-        }),
+  getDrillVizSettings: ({ granularity, breakout }, breakoutQuery) => ({
+    column_settings: {
+      [getColumnKey({ name: PERIODS_COLUMN })]: {
+        column_title: getPeriodsTitle(granularity),
       },
-    };
-  },
+      ...(breakout !== null && {
+        [getColumnKey({ name: BREAKOUT_COLUMN })]: {
+          column_title: getBreakoutName(breakoutQuery, breakout),
+        },
+      }),
+    },
+  }),
   describeDrill: ({ granularity }, values) => {
     const periods = values.get(PERIODS_COLUMN)?.value;
     if (typeof periods !== "number") {

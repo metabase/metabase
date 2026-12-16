@@ -12,6 +12,7 @@ import { renderHookWithProviders } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
+import * as LibAnalysis from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { Card } from "metabase-types/api";
@@ -27,8 +28,11 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import type { AnalysisCard } from "./analysis-card";
-import { getTableQuery } from "./test-utils";
+import {
+  EVENTS_PROVIDER,
+  createHabitAnalysis,
+  getTableQuery,
+} from "./test-utils";
 import {
   JUST_CREATED_STATE,
   isJustCreated,
@@ -41,13 +45,18 @@ const METADATA = createMockMetadata({ databases: [createSampleDatabase()] });
 
 const DATASET_QUERY = Lib.toJsQuery(getTableQuery(SAMPLE_PROVIDER, ORDERS_ID));
 
-const CARD: AnalysisCard = {
+const ANALYSIS = createHabitAnalysis(ORDERS_ID, EVENTS_PROVIDER, {
+  granularity: "week",
+});
+
+/** What a save sends, apart from where it goes. */
+const CARD = {
   name: "Habit analysis on Orders",
   type: "product-analysis",
   display: "bar",
   visualization_settings: { "graph.dimensions": ["periods"] },
-  product_analysis: createMockProductAnalysis({ granularity: "week" }),
-};
+  product_analysis: LibAnalysis.toJsAnalysis(ANALYSIS),
+} as const;
 
 const SAVED_CARD = createMockCard({
   id: 7,
@@ -75,8 +84,11 @@ const setup = ({
     () =>
       useSaveAnalysis({
         savedCard,
-        card: CARD,
+        name: CARD.name,
+        analysis: ANALYSIS,
         datasetQuery: DATASET_QUERY,
+        display: CARD.display,
+        vizSettings: { "graph.dimensions": ["periods"] },
         hasUnsavedChanges,
         createdState: JUST_CREATED_STATE,
       }),

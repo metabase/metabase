@@ -11,20 +11,14 @@ import type {
 
 import type { DrillValue } from "../drills/drill";
 
-/** An analysis's settings, for a kind of analysis. */
-export type AnalysisInfo<K extends ProductAnalyticsKind> = Extract<
-  LibAnalysis.AnalysisDisplayInfo,
-  { kind: K }
->;
-
 /** What a kind of analysis offers in the toolbar. */
 export type ToolbarOptions = {
   granularity: readonly ProductAnalysisGranularity[];
 };
 
-/** The props of the settings a kind of analysis shows in the setup panel. */
+/** The props of what a kind of analysis shows in the setup panel. */
 export type SetupSettingsProps<K extends ProductAnalyticsKind> = {
-  info: AnalysisInfo<K>;
+  info: LibAnalysis.AnalysisDisplayInfo<K>;
   /** The event table's query, to build events on. */
   eventQuery: Lib.Query;
   onChange: (changes: LibAnalysis.AnalysisChanges) => void;
@@ -42,18 +36,20 @@ export type ColorSlot = {
 export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   options: ToolbarOptions;
   SetupSettings: ComponentType<SetupSettingsProps<K>>;
-  getTitle: (info: AnalysisInfo<K>) => string;
-  getDisplay: (info: AnalysisInfo<K>) => CardDisplayType;
+  getTitle: (info: LibAnalysis.AnalysisDisplayInfo<K>) => string;
+  getDisplay: (info: LibAnalysis.AnalysisDisplayInfo<K>) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */
-  getVizSettings: (info: AnalysisInfo<K>) => VisualizationSettings;
+  getVizSettings: (
+    info: LibAnalysis.AnalysisDisplayInfo<K>,
+  ) => VisualizationSettings;
   /** The colors the user can pick, in the order the display panel lists them. */
-  getColorSlots: (info: AnalysisInfo<K>) => ColorSlot[];
+  getColorSlots: (info: LibAnalysis.AnalysisDisplayInfo<K>) => ColorSlot[];
   /**
    * How a drill's result is shown, like titles for the analysis's own columns
    * in it. `breakoutQuery` is the analysis's.
    */
   getDrillVizSettings: (
-    info: AnalysisInfo<K>,
+    info: LibAnalysis.AnalysisDisplayInfo<K>,
     breakoutQuery: Lib.Query,
   ) => VisualizationSettings;
   /**
@@ -61,7 +57,7 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
    * drill's values by column name. Null when it can't say.
    */
   describeDrill: (
-    info: AnalysisInfo<K>,
+    info: LibAnalysis.AnalysisDisplayInfo<K>,
     values: ReadonlyMap<string, DrillValue>,
   ) => string | null;
 };

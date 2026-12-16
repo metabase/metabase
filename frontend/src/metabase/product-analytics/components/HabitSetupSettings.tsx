@@ -14,7 +14,7 @@ const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
   { label: t`Percent of total`, value: "percent" },
 ];
 
-/** A Habit analysis's settings in the setup panel. */
+/** What the setup panel shows for a Habit analysis. */
 export const HabitSetupSettings = ({
   info,
   eventQuery,
@@ -25,7 +25,7 @@ export const HabitSetupSettings = ({
       <EventDefinitionWidget
         id="habit.active"
         value={info["habit.active"]}
-        tableQuery={eventQuery}
+        eventQuery={eventQuery}
         emptyLabel={t`Any event`}
         onChange={(event) => onChange({ "habit.active": event })}
       />

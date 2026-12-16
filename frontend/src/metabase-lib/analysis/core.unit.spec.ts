@@ -1,15 +1,12 @@
 import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import {
-  SAMPLE_PROVIDER,
-  createMetadataProvider,
-} from "metabase-lib/test-helpers";
+import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
   DatetimeUnit,
-  EventTableSettings,
   JsProductAnalysis,
   RowValue,
+  Segment,
   TableId,
 } from "metabase-types/api";
 import { createMockSegment } from "metabase-types/api/mocks";
@@ -17,6 +14,8 @@ import {
   ORDERS_ID,
   PEOPLE_ID,
   createOrdersTable,
+  createPeopleTable,
+  createProductsTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 import { isJsProductAnalysis, isObject } from "metabase-types/guards";
@@ -31,27 +30,43 @@ import type {
 
 const STAGE_INDEX = -1;
 
-const ORDERS_EVENT_SETTINGS: EventTableSettings = {
-  "columns.person": "USER_ID",
-  "columns.timestamp": "CREATED_AT",
-};
+const createProvider = (segments: Segment[] = []) =>
+  createMetadataProvider({
+    metadata: createMockMetadata({
+      databases: [
+        createSampleDatabase({
+          tables: [
+            createOrdersTable({
+              segments,
+              event_settings: {
+                "columns.person": "USER_ID",
+                "columns.timestamp": "CREATED_AT",
+              },
+            }),
+            createPeopleTable({
+              event_settings: {
+                "columns.person": "ID",
+                "columns.timestamp": "CREATED_AT",
+              },
+            }),
+            createProductsTable(),
+          ],
+        }),
+      ],
+    }),
+  });
 
-const PEOPLE_EVENT_SETTINGS: EventTableSettings = {
-  "columns.person": "ID",
-  "columns.timestamp": "CREATED_AT",
-};
+const PROVIDER = createProvider();
 
 type SetupOpts = {
   metadataProvider?: Lib.MetadataProvider;
   tableId?: TableId;
-  eventSettings?: EventTableSettings;
   changes?: AnalysisChanges;
 };
 
 const setup = ({
-  metadataProvider = SAMPLE_PROVIDER,
+  metadataProvider = PROVIDER,
   tableId = ORDERS_ID,
-  eventSettings = ORDERS_EVENT_SETTINGS,
   changes = {},
 }: SetupOpts = {}): Analysis =>
   LibAnalysis.updateAnalysis(
@@ -59,7 +74,6 @@ const setup = ({
       metadataProvider,
       checkNotNull(Lib.tableMetadata(metadataProvider, tableId)),
       "habit",
-      eventSettings,
     ),
     changes,
   );
@@ -75,9 +89,7 @@ const getColumnKey = (query: Lib.Query, name: string): Lib.ColumnUniqueKey =>
   Lib.columnUniqueKey(findColumn(query, name));
 
 const ORDERS_QUERY = LibAnalysis.eventQuery(setup());
-const PEOPLE_QUERY = LibAnalysis.eventQuery(
-  setup({ tableId: PEOPLE_ID, eventSettings: PEOPLE_EVENT_SETTINGS }),
-);
+const PEOPLE_QUERY = LibAnalysis.eventQuery(setup({ tableId: PEOPLE_ID }));
 
 const getFilter = (minimumTotal: number): Lib.FilterClause => {
   const query = Lib.filter(
@@ -226,7 +238,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
 
     expect(
       LibAnalysis.toJsAnalysis(
-        LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, jsAnalysis),
+        LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis),
       ),
     ).toEqual(jsAnalysis);
   });
@@ -250,7 +262,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
 
     expect(
       LibAnalysis.toJsAnalysis(
-        LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, toJsonText(jsAnalysis)),
+        LibAnalysis.fromJsAnalysis(PROVIDER, toJsonText(jsAnalysis)),
       ),
     ).toEqual(jsAnalysis);
   });
@@ -261,15 +273,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
       table_id: ORDERS_ID,
       name: "Discounted",
     });
-    const metadataProvider = createMetadataProvider({
-      metadata: createMockMetadata({
-        databases: [
-          createSampleDatabase({
-            tables: [createOrdersTable({ segments: [segment] })],
-          }),
-        ],
-      }),
-    });
+    const metadataProvider = createProvider([segment]);
     const eventQuery = LibAnalysis.eventQuery(setup({ metadataProvider }));
     const conditions = Lib.filters(
       Lib.filter(
@@ -319,13 +323,24 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
 
     expect(
       LibAnalysis.toJsAnalysis(
-        LibAnalysis.fromJsAnalysis(SAMPLE_PROVIDER, savedAnalysis),
+        LibAnalysis.fromJsAnalysis(PROVIDER, savedAnalysis),
       ),
     ).toEqual(jsAnalysis);
   });
 
   it("keep the kind readable on the JSON", () => {
     expect(LibAnalysis.toJsAnalysis(setup()).kind).toBe("habit");
+  });
+
+  it("throw on JSON with a value the kind doesn't allow", () => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup()),
+      granularity: "month",
+    };
+
+    expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
+      "Invalid analysis",
+    );
   });
 });
 
@@ -470,6 +485,50 @@ describe("updateAnalysis", () => {
       ),
     ).toEqual(["Total is greater than 100"]);
   });
+
+  it.each<[string, AnalysisChanges]>([
+    ["a granularity the kind doesn't have", { granularity: "month" }],
+    [
+      "an event without conditions",
+      { "habit.active": { name: null, conditions: [] } },
+    ],
+  ])("throws when it's given %s", (_name, changes) => {
+    const analysis = setup();
+
+    expect(() => LibAnalysis.updateAnalysis(analysis, changes)).toThrow(
+      "Invalid analysis",
+    );
+  });
+});
+
+describe("an analysis whose event table lacks a role column", () => {
+  const missingColumn = getColumnKey(PEOPLE_QUERY, "BIRTH_DATE");
+
+  it.each<[string, AnalysisChanges]>([
+    ["Person", { "columns.person": missingColumn }],
+    ["Event time", { "columns.timestamp": missingColumn }],
+  ])(
+    "can be loaded, changed and read without its %s column, but not built",
+    (name, changes) => {
+      const jsAnalysis = LibAnalysis.toJsAnalysis(setup({ changes }));
+
+      const analysis = LibAnalysis.updateAnalysis(
+        LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis),
+        { granularity: "week", filters: [getFilter(100)] },
+      );
+
+      expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
+        ...changes,
+        granularity: "week",
+      });
+      expect(getFilterNames(LibAnalysis.filterQuery(analysis))).toEqual([
+        "Total is greater than 100",
+      ]);
+      expect(() => LibAnalysis.buildQuery(analysis)).toThrow(
+        `Couldn't find the ${name} column`,
+      );
+    },
+  );
 });
 
 describe("displayInfo", () => {
@@ -514,8 +573,8 @@ describe("eventQuery", () => {
     );
 
     const tableQuery = Lib.queryFromTableOrCardMetadata(
-      SAMPLE_PROVIDER,
-      checkNotNull(Lib.tableMetadata(SAMPLE_PROVIDER, ORDERS_ID)),
+      PROVIDER,
+      checkNotNull(Lib.tableMetadata(PROVIDER, ORDERS_ID)),
     );
 
     expect(getFilterNames(query)).toEqual([]);
@@ -578,7 +637,6 @@ describe("buildQuery", () => {
     const setupPeople = (timestampColumnName: string) =>
       setup({
         tableId: PEOPLE_ID,
-        eventSettings: PEOPLE_EVENT_SETTINGS,
         changes: {
           "columns.timestamp": getColumnKey(PEOPLE_QUERY, timestampColumnName),
         },
@@ -652,7 +710,7 @@ describe("buildQuery", () => {
     ).toEqual(["periods", "people"]);
   });
 
-  it("filters events to the date range, after the analysis's filters", () => {
+  it("adds the date range to the analysis's filters", () => {
     const query = LibAnalysis.buildQuery(
       setup({ changes: { filters: [getFilter(100)] } }),
     );
@@ -669,17 +727,5 @@ describe("buildQuery", () => {
         setup({ changes: { date_range: "not a date range" } }),
       ),
     ).toThrow("Invalid date range");
-  });
-
-  it("throws when the event table lacks the timestamp column", () => {
-    expect(() =>
-      LibAnalysis.buildQuery(
-        setup({
-          changes: {
-            "columns.timestamp": getColumnKey(PEOPLE_QUERY, "BIRTH_DATE"),
-          },
-        }),
-      ),
-    ).toThrow("Couldn't find the Event time column");
   });
 });

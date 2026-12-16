@@ -3,8 +3,6 @@ import { Flex, Stack, Text } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { Segment } from "metabase-types/api";
 
-import { readSegmentDefinition } from "../../segments";
-
 const STAGE_INDEX = -1;
 
 type SegmentConditionsProps = {
@@ -16,12 +14,10 @@ const getConditionNames = (
   metadataProvider: Lib.MetadataProvider,
   segment: Segment,
 ): string[] => {
-  const query = readSegmentDefinition(metadataProvider, segment.definition);
-  return query !== null
-    ? Lib.filters(query, STAGE_INDEX).map(
-        (filter) => Lib.displayInfo(query, STAGE_INDEX, filter).displayName,
-      )
-    : [];
+  const query = Lib.fromJsQuery(metadataProvider, segment.definition);
+  return Lib.filters(query, STAGE_INDEX).map(
+    (filter) => Lib.displayInfo(query, STAGE_INDEX, filter).displayName,
+  );
 };
 
 /** A segment's description and its conditions as read-only pills. */

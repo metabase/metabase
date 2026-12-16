@@ -20,13 +20,11 @@ import type {
   JsProductAnalysis,
   ProductAnalyticsKind,
   SegmentId,
-  Table,
   TableId,
   VisualizationSettings,
 } from "metabase-types/api";
 
 import { getAnalysisConfig } from "../analyses/config";
-import { buildAnalysisCard } from "../analysis-card";
 import { getColumnName } from "../columns";
 import { getDrillValues } from "../drills/drill";
 import { getDrillMode } from "../drills/drill-mode";
@@ -76,13 +74,13 @@ type NewAnalysis =
 
 function getNewAnalysis(
   kind: ProductAnalyticsKind,
-  table: Table,
+  tableId: TableId,
   metadataProvider: Lib.MetadataProvider,
 ): NewAnalysis {
   try {
     return {
       jsAnalysis: LibAnalysis.toJsAnalysis(
-        createNewAnalysis(kind, table, metadataProvider),
+        createNewAnalysis(kind, tableId, metadataProvider),
       ),
     };
   } catch (error) {
@@ -103,9 +101,8 @@ type AnalysisWorkspaceProps = {
  * An analysis: the title and toolbar across the top, and below them the
  * segments panel, the setup panel, the result and the display panel side by
  * side. Without a table, the toolbar's table picker opens and nothing shows
- * below. Picking a table runs the analysis, and each change to a setting the
- * query reads reruns it. A saved analysis runs its card until one of those
- * settings changes.
+ * below. Picking a table runs the analysis, and each change to its query
+ * reruns it. A saved analysis runs its card until its query changes.
  */
 export const AnalysisWorkspace = ({
   kind,
@@ -136,7 +133,7 @@ export const AnalysisWorkspace = ({
   const newAnalysis = useMemo(
     () =>
       savedProductAnalysis === undefined && eventTable !== undefined
-        ? getNewAnalysis(kind, eventTable, metadataProvider)
+        ? getNewAnalysis(kind, eventTable.id, metadataProvider)
         : undefined,
     [savedProductAnalysis, kind, eventTable, metadataProvider],
   );
@@ -144,7 +141,7 @@ export const AnalysisWorkspace = ({
     analysis,
     analysisInfo,
     hasUnsavedChanges,
-    hasUnsavedQueryChanges,
+    shouldRunSavedQuery,
     onChangeAnalysis,
     onDiscardChanges,
   } = useStoredAnalysis({
@@ -167,7 +164,6 @@ export const AnalysisWorkspace = ({
     derivedVizSettings,
     vizSettings,
     colorSlots,
-    productAnalysis,
     query,
     datasetQuery,
     drill,
@@ -179,10 +175,7 @@ export const AnalysisWorkspace = ({
     analysis,
     analysisInfo,
     // A display change is drawn over the same result, so the card still runs.
-    cardId:
-      saved !== undefined && !hasUnsavedQueryChanges
-        ? saved.card.id
-        : undefined,
+    cardId: shouldRunSavedQuery ? saved?.card.id : undefined,
   });
   const analysisError =
     newAnalysis?.error !== undefined
@@ -273,19 +266,6 @@ export const AnalysisWorkspace = ({
     [config, analysisInfo, breakoutQuery],
   );
 
-  const analysisCard =
-    display !== undefined &&
-    vizSettings !== undefined &&
-    productAnalysis !== undefined
-      ? buildAnalysisCard({
-          name:
-            saved?.card.name ??
-            getNewAnalysisTitle(kind, eventTable?.display_name),
-          productAnalysis,
-          display,
-          vizSettings,
-        })
-      : undefined;
   const {
     canSave,
     isSaveDisabled,
@@ -299,8 +279,11 @@ export const AnalysisWorkspace = ({
     isLocationAllowed,
   } = useSaveAnalysis({
     savedCard: saved?.card,
-    card: analysisCard,
+    name: getNewAnalysisTitle(kind, eventTable?.display_name),
+    analysis,
     datasetQuery,
+    display,
+    vizSettings,
     hasUnsavedChanges,
     createdState: isDisplayOpen
       ? JUST_CREATED_WITH_DISPLAY_STATE

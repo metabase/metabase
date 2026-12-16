@@ -66,7 +66,7 @@ const setup = ({ value }: SetupOpts) => {
     <EventDefinitionWidget
       id="habit.active"
       value={value}
-      tableQuery={getTableQuery(PROVIDER, ORDERS_ID)}
+      eventQuery={getTableQuery(PROVIDER, ORDERS_ID)}
       emptyLabel="Any event"
       onChange={onChange}
     />

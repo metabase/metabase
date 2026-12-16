@@ -196,7 +196,7 @@ const getUserFilters = (filterValues: string[]) =>
 
 /** The URL hash of a new analysis of `SET_UP_TABLE` with `changes`. */
 const getAnalysisHash = (changes: LibAnalysis.AnalysisChanges) =>
-  `#${encodeAnalysis(createJsHabitAnalysis(SET_UP_TABLE, METADATA_PROVIDER, changes))}`;
+  `#${encodeAnalysis(createJsHabitAnalysis(SET_UP_TABLE.id, METADATA_PROVIDER, changes))}`;
 
 /** The analysis in the URL hash. */
 const getHashAnalysis = (router: ReturnType<typeof setup>["router"]) =>
@@ -744,7 +744,7 @@ describe("NewAnalysisPage", () => {
 
   describe("drill", () => {
     const DRILL = getHabitDrill(
-      getHabitQuery(SET_UP_TABLE, METADATA_PROVIDER),
+      getHabitQuery(SET_UP_TABLE.id, METADATA_PROVIDER),
       6,
     );
     const DRILL_LABEL = "People active on 6 days";
@@ -995,7 +995,7 @@ describe("NewAnalysisPage", () => {
         type: "product-analysis",
         table_id: SET_UP_TABLE.id,
         product_analysis: createJsHabitAnalysis(
-          SET_UP_TABLE,
+          SET_UP_TABLE.id,
           METADATA_PROVIDER,
         ),
       });

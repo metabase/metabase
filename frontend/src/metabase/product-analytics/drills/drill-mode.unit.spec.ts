@@ -4,10 +4,10 @@ import {
   isCustomClickAction,
 } from "metabase/visualizations/types";
 import type { AnalysisDrill } from "metabase-lib/analysis";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockColumn } from "metabase-types/api/mocks";
 
 import {
+  EVENTS_PROVIDER,
   ORDERS_EVENT_TABLE,
   getHabitDrill,
   getHabitQuery,
@@ -15,7 +15,7 @@ import {
 
 import { getDrillMode } from "./drill-mode";
 
-const QUERY = getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER);
+const QUERY = getHabitQuery(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER);
 
 const PEOPLE_COLUMN = createMockColumn({ name: "people" });
 

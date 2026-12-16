@@ -8,7 +8,6 @@ import type {
   CardId,
   Dataset,
   DatasetQuery,
-  JsProductAnalysis,
   RawSeries,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -79,24 +78,38 @@ function buildAnalysis(
   }
 }
 
-// The query's error is the page's, so a query that can't be read leaves the
-// pickers without one.
-function getPickerQueries(analysis: LibAnalysis.Analysis) {
+type PickerQueries =
+  | {
+      filterQuery: Lib.Query;
+      breakoutQuery: Lib.Query;
+      eventQuery: Lib.Query;
+      error?: never;
+    }
+  | {
+      filterQuery?: never;
+      breakoutQuery?: never;
+      eventQuery?: never;
+      error: unknown;
+    };
+
+// Apart from the analysis's own query, so that the pickers can still change an
+// analysis whose query can't be built.
+function getPickerQueries(analysis: LibAnalysis.Analysis): PickerQueries {
   try {
     return {
       filterQuery: LibAnalysis.filterQuery(analysis),
       breakoutQuery: LibAnalysis.breakoutQuery(analysis),
       eventQuery: LibAnalysis.eventQuery(analysis),
     };
-  } catch {
-    return undefined;
+  } catch (error) {
+    return { error };
   }
 }
 
 type UseAnalysisOptions = {
   /** Undefined until it's known. */
   analysis: LibAnalysis.Analysis | undefined;
-  /** The analysis's settings. Undefined along with `analysis`. */
+  /** The analysis's display info. Undefined along with `analysis`. */
   analysisInfo: LibAnalysis.AnalysisDisplayInfo | undefined;
   /**
    * The saved card to run instead of the built query, while the analysis is
@@ -108,7 +121,7 @@ type UseAnalysisOptions = {
 type UseAnalysisResult = {
   /**
    * The query with the analysis's filters, for the filter pickers. The picker
-   * queries are undefined along with the analysis.
+   * queries are undefined without an analysis, and when they can't be read.
    */
   filterQuery: Lib.Query | undefined;
   /** The query the breakout picker picks a column from. */
@@ -123,8 +136,6 @@ type UseAnalysisResult = {
   /** The user's display settings, with the derived chart settings over them. */
   vizSettings: VisualizationSettings | undefined;
   colorSlots: ColorSlot[] | undefined;
-  /** The analysis to save. Undefined along with the query. */
-  productAnalysis: JsProductAnalysis | undefined;
   /**
    * The query that runs. Undefined without an analysis, and when it can't be
    * built. It keeps its identity while it's unchanged.
@@ -137,7 +148,7 @@ type UseAnalysisResult = {
   rawSeries: RawSeries | null;
   dataset: Dataset | undefined;
   isRunning: boolean;
-  /** Why the query couldn't be built, or why its run failed. */
+  /** Why a query couldn't be built, or why its run failed. */
   error: string | undefined;
 };
 
@@ -161,13 +172,6 @@ export const useAnalysis = ({
   const pickerQueries = useMemo(
     () => (analysis !== undefined ? getPickerQueries(analysis) : undefined),
     [analysis],
-  );
-  const productAnalysis = useMemo(
-    () =>
-      analysis !== undefined && build?.query !== undefined
-        ? LibAnalysis.toJsAnalysis(analysis)
-        : undefined,
-    [analysis, build],
   );
   const query = useStableQuery(build?.query);
   const drillQuery = useStableQuery(build?.drill?.query);
@@ -204,7 +208,8 @@ export const useAnalysis = ({
   );
 
   // A query that fails still answers 202, with its error in the body.
-  const error = build?.error ?? requestError ?? dataset?.error;
+  const error =
+    build?.error ?? pickerQueries?.error ?? requestError ?? dataset?.error;
   return {
     filterQuery: pickerQueries?.filterQuery,
     breakoutQuery: pickerQueries?.breakoutQuery,
@@ -214,7 +219,6 @@ export const useAnalysis = ({
     derivedVizSettings: build?.derivedVizSettings,
     vizSettings: build?.vizSettings,
     colorSlots: build?.colorSlots,
-    productAnalysis,
     query,
     datasetQuery,
     drill: drillQuery !== undefined ? { query: drillQuery } : build?.drill,

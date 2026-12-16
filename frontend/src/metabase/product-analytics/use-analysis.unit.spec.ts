@@ -24,25 +24,18 @@ import {
 import {
   ORDERS_ID,
   PEOPLE_ID,
-  createOrdersTable,
+  SAMPLE_DB_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import {
+  EVENTS_PROVIDER,
   createHabitAnalysis,
   getColumnUniqueKey,
   getHabitDrill,
   getTableQuery,
 } from "./test-utils";
 import { useAnalysis } from "./use-analysis";
-
-const EVENT_TABLE = createOrdersTable({
-  entity_type: "entity/EventTable",
-  event_settings: {
-    "columns.timestamp": "CREATED_AT",
-    "columns.person": "USER_ID",
-  },
-});
 
 const HABIT_DATASET: Dataset = createMockDataset({
   data: createMockHabitDatasetData([[1, 10]]),
@@ -88,7 +81,7 @@ const setup = ({
       const analysis = useMemo(
         () =>
           props.changes !== undefined
-            ? createHabitAnalysis(EVENT_TABLE, SAMPLE_PROVIDER, props.changes)
+            ? createHabitAnalysis(ORDERS_ID, EVENTS_PROVIDER, props.changes)
             : undefined,
         [props.changes],
       );
@@ -138,27 +131,8 @@ describe("useAnalysis", () => {
     expect(result.current.error).toBeUndefined();
     expect(getRunRequests()).toHaveLength(1);
     expect(await getRunRequests()[0].request?.json()).toMatchObject({
-      database: EVENT_TABLE.db_id,
+      database: SAMPLE_DB_ID,
       stages: [{ "source-table": ORDERS_ID }, {}],
-    });
-  });
-
-  it("gives the analysis to save, with the table's role columns", () => {
-    const { result } = setup({ changes: { granularity: "week" } });
-    const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
-
-    expect(
-      LibAnalysis.displayInfo(
-        LibAnalysis.fromJsAnalysis(
-          SAMPLE_PROVIDER,
-          checkNotNull(result.current.productAnalysis),
-        ),
-      ),
-    ).toMatchObject({
-      kind: "habit",
-      granularity: "week",
-      "columns.person": getColumnUniqueKey(tableQuery, "USER_ID"),
-      "columns.timestamp": getColumnUniqueKey(tableQuery, "CREATED_AT"),
     });
   });
 
@@ -413,20 +387,6 @@ describe("useAnalysis", () => {
       result.current.rawSeries?.[0].card.visualization_settings,
     ).toMatchObject({ "graph.show_values": true });
     expect(getRunRequests()).toHaveLength(1);
-  });
-
-  it("saves the user's display changes with the analysis", () => {
-    const { result } = setup({
-      changes: {
-        "display.settings": { "graph.show_values": true },
-        "display.colors": { series: "#EF8C8C" },
-      },
-    });
-
-    expect(result.current.productAnalysis).toMatchObject({
-      "display.settings": { "graph.show_values": true },
-      "display.colors": { series: "#EF8C8C" },
-    });
   });
 
   it("keeps the analysis's query for a drill, and gives the drill's own", async () => {

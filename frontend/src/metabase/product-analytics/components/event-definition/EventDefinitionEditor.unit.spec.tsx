@@ -13,7 +13,10 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { getEventQuery, getQueryEventDefinition } from "../../event-definition";
+import {
+  addEventConditions,
+  getQueryEventDefinition,
+} from "../../event-definition";
 import { getTableQuery } from "../../test-utils";
 
 import { EventDefinitionEditor } from "./EventDefinitionEditor";
@@ -70,7 +73,7 @@ const setup = ({ value }: SetupOpts) => {
   renderWithProviders(
     <EventDefinitionEditor
       value={value}
-      tableQuery={TABLE_QUERY}
+      eventQuery={TABLE_QUERY}
       onCancel={onCancel}
       onSubmit={onSubmit}
     />,
@@ -83,7 +86,7 @@ const setup = ({ value }: SetupOpts) => {
 const getName = () => screen.getByTestId("event-definition-name");
 
 const getConditionNames = ({ conditions }: AnalysisEvent) => {
-  const query = getEventQuery(TABLE_QUERY, { conditions });
+  const query = addEventConditions(TABLE_QUERY, { conditions });
   return Lib.filters(query, -1).map(
     (filter) => Lib.displayInfo(query, -1, filter).displayName,
   );

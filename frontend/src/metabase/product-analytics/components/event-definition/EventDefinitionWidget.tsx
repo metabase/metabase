@@ -7,10 +7,10 @@ import type { AnalysisEvent } from "metabase-lib/analysis";
 import type { SegmentId } from "metabase-types/api";
 
 import {
+  addEventConditions,
   addSegmentToEvent,
   areEventsEqual,
   getConditionsName,
-  getEventQuery,
 } from "../../event-definition";
 import { useSegmentDropTarget } from "../../segment-drag";
 import { getSetupSettingLabelId } from "../SetupSetting";
@@ -24,13 +24,13 @@ type EventDefinitionWidgetProps = {
   value: AnalysisEvent | null;
   onChange: (value: AnalysisEvent | null) => void;
   /** The event table's query, which the event's conditions filter. */
-  tableQuery: Lib.Query;
+  eventQuery: Lib.Query;
   /** What having no event means. */
   emptyLabel: string;
 };
 
-const getEventName = (tableQuery: Lib.Query, event: AnalysisEvent) =>
-  event.name ?? getConditionsName(getEventQuery(tableQuery, event));
+const getEventName = (eventQuery: Lib.Query, event: AnalysisEvent) =>
+  event.name ?? getConditionsName(addEventConditions(eventQuery, event));
 
 /**
  * An event definition setting: a summary that expands into an editor. It's a
@@ -41,7 +41,7 @@ export const EventDefinitionWidget = ({
   id,
   value,
   onChange,
-  tableQuery,
+  eventQuery,
   emptyLabel,
 }: EventDefinitionWidgetProps) => {
   // The value the editor opened on. Editing ends when the value changes some
@@ -50,7 +50,7 @@ export const EventDefinitionWidget = ({
     value: AnalysisEvent | null;
   } | null>(null);
   const isEditing =
-    editing !== null && areEventsEqual(tableQuery, editing.value, value);
+    editing !== null && areEventsEqual(eventQuery, editing.value, value);
 
   const handleSubmit = (newEvent: AnalysisEvent) => {
     onChange(newEvent);
@@ -58,7 +58,7 @@ export const EventDefinitionWidget = ({
   };
 
   const handleSegmentDrop = (segmentId: SegmentId) => {
-    const newEvent = addSegmentToEvent(tableQuery, value, segmentId);
+    const newEvent = addSegmentToEvent(eventQuery, value, segmentId);
     if (newEvent !== null) {
       onChange(newEvent);
     }
@@ -73,14 +73,14 @@ export const EventDefinitionWidget = ({
       {isEditing ? (
         <EventDefinitionEditor
           value={value}
-          tableQuery={tableQuery}
+          eventQuery={eventQuery}
           onCancel={() => setEditing(null)}
           onSubmit={handleSubmit}
         />
       ) : (
         <EventDefinitionSummary
           ref={segmentDrop.setNodeRef}
-          name={value !== null ? getEventName(tableQuery, value) : null}
+          name={value !== null ? getEventName(eventQuery, value) : null}
           placeholder={emptyLabel}
           drop={
             segmentDrop.isDragging

@@ -8,8 +8,8 @@ import * as Lib from "metabase-lib";
 import type { AnalysisEvent } from "metabase-lib/analysis";
 
 import {
+  addEventConditions,
   getConditionsName,
-  getEventQuery,
   getQueryEventDefinition,
 } from "../../event-definition";
 import { useClickOutsideFirst } from "../../use-click-outside-first";
@@ -21,7 +21,7 @@ type EventDefinitionEditorProps = {
   /** The event to edit, or `null` to define a new one. */
   value: AnalysisEvent | null;
   /** The event table's query, which the conditions filter. */
-  tableQuery: Lib.Query;
+  eventQuery: Lib.Query;
   onCancel: () => void;
   onSubmit: (value: AnalysisEvent) => void;
 };
@@ -34,12 +34,12 @@ type EventDefinitionEditorProps = {
  */
 export const EventDefinitionEditor = ({
   value,
-  tableQuery,
+  eventQuery,
   onCancel,
   onSubmit,
 }: EventDefinitionEditorProps) => {
   const [query, setQuery] = useState(() =>
-    value !== null ? getEventQuery(tableQuery, value) : tableQuery,
+    value !== null ? addEventConditions(eventQuery, value) : eventQuery,
   );
   const [customName, setCustomName] = useState(value?.name ?? null);
   // The name as typed, which EditableText only commits on blur. Enter is

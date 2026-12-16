@@ -1,8 +1,6 @@
 import { t } from "ttag";
 
 import * as ML from "cljs/metabase.lib.js";
-// The date range is a stopgap that crosses the module tiers: the backend's
-// date parser doesn't run in cljs, so the frontend's parser builds the filter.
 import { getDateFilterClause } from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import type {
@@ -74,7 +72,7 @@ function unwrap(analysis: Analysis): StubAnalysis {
   return stub as StubAnalysis;
 }
 
-/** The settings whose defaults don't depend on the table. */
+/** The defaults that don't depend on the table. */
 const CONTEXT_FREE_DEFAULTS = {
   date_range: "past90days",
   counting: "person" as const,
@@ -119,6 +117,22 @@ function findColumnByName(
   );
 }
 
+/** Lib keeps the table's event settings in its metadata, which is a cljs map. */
+function getEventSettings(
+  tableMetadata: Lib.TableMetadata,
+): EventTableSettings {
+  const metadata: unknown = tableMetadata;
+  let eventSettings: unknown;
+  // A cljs map has a JS map's `forEach`, with keys that print like ":name".
+  (metadata as Map<unknown, unknown>).forEach((value, key) => {
+    if (String(key) === ":event-settings") {
+      eventSettings = value;
+    }
+  });
+  // Lib keeps them as the API gave them.
+  return (eventSettings ?? {}) as EventTableSettings;
+}
+
 function getRoleColumnKey(
   query: Lib.Query,
   eventSettings: EventTableSettings,
@@ -132,18 +146,13 @@ function getRoleColumnKey(
   return Lib.columnUniqueKey(column);
 }
 
-/**
- * A new analysis of an event table, with every setting's default.
- *
- * `eventSettings` is the stub's: Lib will read the table's event settings from
- * its metadata.
- */
+/** A new analysis of an event table, with every default. */
 export function fromTableMetadata(
   metadataProvider: Lib.MetadataProvider,
   tableMetadata: Lib.TableMetadata,
   kind: ProductAnalyticsKind,
-  eventSettings: EventTableSettings,
 ): Analysis {
+  const eventSettings = getEventSettings(tableMetadata);
   const query = Lib.queryFromTableOrCardMetadata(
     metadataProvider,
     tableMetadata,
@@ -189,9 +198,9 @@ function toJsEvent(event: AnalysisEvent | null): JsAnalysisEvent | null {
 
 export function displayInfo(analysis: Analysis): AnalysisDisplayInfo {
   const { json } = unwrap(analysis);
-  const { base_query: _baseQuery, ...settings } = json;
+  const { base_query: _baseQuery, ...info } = json;
   return {
-    ...settings,
+    ...info,
     breakout:
       json.breakout !== null ? Lib.fromJsBreakoutClause(json.breakout) : null,
     "habit.active": fromJsEvent(json["habit.active"]),
@@ -294,6 +303,9 @@ function planQuery(analysis: Analysis): Lib.Query {
 export function buildQuery(analysis: Analysis): Lib.Query {
   const info = displayInfo(analysis);
   const query = filterQuery(analysis);
+  // A stopgap: this belongs in Lib's planner, but the backend's date range
+  // parser doesn't run in cljs. Here the date picker's parser makes the filter,
+  // and when a card is saved, the backend adds its own.
   const dateFilteredQuery = Lib.filter(
     query,
     STAGE_INDEX,

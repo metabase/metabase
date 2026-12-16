@@ -2,6 +2,7 @@ import type {
   HabitAnalysisValues,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
+  ProductAnalyticsKind,
   RowValue,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -13,17 +14,13 @@ import type {
 } from "../query/types";
 
 declare const AnalysisSymbol: unique symbol;
-/**
- * A product analysis. Read it with `displayInfo`, and change it with
- * `updateAnalysis`.
- */
+
 export type Analysis = unknown & { _opaque: typeof AnalysisSymbol };
 
 /** An event: rows of the event table that match all of its conditions. */
 export type AnalysisEvent = {
   /** `null` while the name is generated from the conditions. */
   name: string | null;
-  /** Conditions on the event table's columns. There's at least one. */
   conditions: FilterClause[];
 };
 
@@ -47,11 +44,10 @@ type CommonAnalysisDisplayInfo = {
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
   breakout: BreakoutClause | null;
-  /** Never saved. */
   drill: AnalysisDrill | null;
   /**
-   * The chart settings the user changed. The ones the analysis derives from
-   * its other settings aren't among them.
+   * The chart settings the user changed. The ones the analysis derives
+   * itself aren't among them.
    */
   "display.settings": VisualizationSettings;
   /** The colors the user picked, by the key of the analysis's color slot. */
@@ -65,15 +61,21 @@ export type HabitAnalysisDisplayInfo = CommonAnalysisDisplayInfo & {
   "habit.values": HabitAnalysisValues;
 };
 
-/**
- * Every setting of an analysis. The keys are the settings' keys as an analysis
- * stores them, like `date_range` and `"habit.active"`, not camelCase. MBQL
- * values, like the breakout and an event's conditions, are Lib clauses. The
- * filters aren't among them: `filterQuery` has them.
- */
-export type AnalysisDisplayInfo = HabitAnalysisDisplayInfo;
+type AnalysisDisplayInfoByKind = {
+  habit: HabitAnalysisDisplayInfo;
+};
 
-/** New values for some of an analysis's settings. */
+/**
+ * What an analysis holds. The keys are the ones it's stored with, like
+ * `date_range` and `"habit.active"`, not camelCase. MBQL values, like the
+ * breakout and an event's conditions, are Lib clauses. The filters aren't among
+ * them: `filterQuery` has them.
+ */
+export type AnalysisDisplayInfo<
+  K extends ProductAnalyticsKind = ProductAnalyticsKind,
+> = AnalysisDisplayInfoByKind[K];
+
+/** New values for some of what an analysis holds. */
 export type AnalysisChanges = Partial<Omit<AnalysisDisplayInfo, "kind">> & {
   /** Replaces every filter. */
   filters?: FilterClause[];

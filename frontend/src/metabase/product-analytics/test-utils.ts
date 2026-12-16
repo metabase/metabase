@@ -11,7 +11,6 @@ import type {
   DatetimeUnit,
   JsProductAnalysis,
   RowValue,
-  Table,
   TableId,
 } from "metabase-types/api";
 import {
@@ -39,6 +38,21 @@ export const ORDERS_EVENT_TABLE = createOrdersTable({
     "columns.timestamp": "CREATED_AT",
     "columns.person": "USER_ID",
   },
+});
+
+/** The sample database, with `ORDERS_EVENT_TABLE` as its Orders table. */
+export const EVENTS_PROVIDER = createMetadataProvider({
+  metadata: createMockMetadata({
+    databases: [
+      createSampleDatabase({
+        tables: [
+          ORDERS_EVENT_TABLE,
+          createPeopleTable(),
+          createProductsTable(),
+        ],
+      }),
+    ],
+  }),
 });
 
 /** A segment of the sample database's Orders table. */
@@ -129,37 +143,37 @@ export function getBreakoutClause(
   return checkNotNull(clause);
 }
 
-/** A Habit analysis of an event table, with default settings and `changes`. */
+/** A new Habit analysis of an event table, with `changes`. */
 export function createHabitAnalysis(
-  table: Table,
+  tableId: TableId,
   metadataProvider: Lib.MetadataProvider,
   changes: LibAnalysis.AnalysisChanges = {},
 ): LibAnalysis.Analysis {
   return LibAnalysis.updateAnalysis(
-    createNewAnalysis("habit", table, metadataProvider),
+    createNewAnalysis("habit", tableId, metadataProvider),
     changes,
   );
 }
 
 /** `createHabitAnalysis` as JSON, as a saved card holds it. */
 export function createJsHabitAnalysis(
-  table: Table,
+  tableId: TableId,
   metadataProvider: Lib.MetadataProvider,
   changes: LibAnalysis.AnalysisChanges = {},
 ): JsProductAnalysis {
   return LibAnalysis.toJsAnalysis(
-    createHabitAnalysis(table, metadataProvider, changes),
+    createHabitAnalysis(tableId, metadataProvider, changes),
   );
 }
 
 /** The query of `createHabitAnalysis`. */
 export function getHabitQuery(
-  table: Table,
+  tableId: TableId,
   metadataProvider: Lib.MetadataProvider,
   changes: LibAnalysis.AnalysisChanges = {},
 ): Lib.Query {
   return LibAnalysis.buildQuery(
-    createHabitAnalysis(table, metadataProvider, changes),
+    createHabitAnalysis(tableId, metadataProvider, changes),
   );
 }
 

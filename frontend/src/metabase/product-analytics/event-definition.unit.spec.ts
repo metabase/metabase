@@ -6,9 +6,9 @@ import type { TestFilterSpec } from "metabase-types/api";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import {
+  addEventConditions,
   addSegmentToEvent,
   getConditionsName,
-  getEventQuery,
   getQueryEventDefinition,
 } from "./event-definition";
 import {
@@ -66,18 +66,18 @@ describe("getConditionsName", () => {
 });
 
 describe("addSegmentToEvent", () => {
-  const tableQuery = getTableQuery(SEGMENTS_PROVIDER, ORDERS_ID);
+  const eventQuery = getTableQuery(SEGMENTS_PROVIDER, ORDERS_ID);
   const getEventNames = (event: AnalysisEvent) =>
-    getFilterNames(getEventQuery(tableQuery, event));
+    getFilterNames(addEventConditions(eventQuery, event));
 
   it("makes an event of just the segment, named after it", () => {
     const event = checkNotNull(
-      addSegmentToEvent(tableQuery, null, DISCOUNTED_ORDERS_SEGMENT.id),
+      addSegmentToEvent(eventQuery, null, DISCOUNTED_ORDERS_SEGMENT.id),
     );
 
     expect(event.name).toBeNull();
     expect(getEventNames(event)).toEqual(["Discounted"]);
-    expect(getConditionsName(getEventQuery(tableQuery, event))).toBe(
+    expect(getConditionsName(addEventConditions(eventQuery, event))).toBe(
       "Discounted",
     );
   });
@@ -96,7 +96,7 @@ describe("addSegmentToEvent", () => {
     );
 
     const newEvent = checkNotNull(
-      addSegmentToEvent(tableQuery, event, DISCOUNTED_ORDERS_SEGMENT.id),
+      addSegmentToEvent(eventQuery, event, DISCOUNTED_ORDERS_SEGMENT.id),
     );
 
     expect(newEvent.name).toBe("Big orders");
@@ -107,6 +107,6 @@ describe("addSegmentToEvent", () => {
   });
 
   it("is null for a segment the table's metadata doesn't have", () => {
-    expect(addSegmentToEvent(tableQuery, null, 999)).toBeNull();
+    expect(addSegmentToEvent(eventQuery, null, 999)).toBeNull();
   });
 });

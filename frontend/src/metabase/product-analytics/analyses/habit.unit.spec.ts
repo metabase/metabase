@@ -7,6 +7,7 @@ import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import type { DrillValue } from "../drills/drill";
 import {
+  EVENTS_PROVIDER,
   ORDERS_EVENT_TABLE,
   createHabitAnalysis,
   getBreakoutClause,
@@ -20,7 +21,7 @@ const BY_CATEGORY = getBreakoutClause(TABLE_QUERY, "Product → Category");
 const BY_MONTH = getBreakoutClause(TABLE_QUERY, "Created At", "month");
 
 const INFO = LibAnalysis.displayInfo(
-  createHabitAnalysis(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER),
+  createHabitAnalysis(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER),
 );
 
 const PICKED_COLOR = "#EF8C8C";

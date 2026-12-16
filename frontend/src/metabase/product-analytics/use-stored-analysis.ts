@@ -52,16 +52,16 @@ type UseStoredAnalysisResult = {
    * `savedAnalysis`.
    */
   analysis: LibAnalysis.Analysis | undefined;
-  /** The analysis's settings. Undefined along with `analysis`. */
+  /** The analysis's display info. Undefined along with `analysis`. */
   analysisInfo: LibAnalysis.AnalysisDisplayInfo | undefined;
   /** Whether the analysis differs from the saved one. */
   hasUnsavedChanges: boolean;
   /**
-   * Whether an unsaved change is to more than the chart's display, so the
-   * analysis no longer runs what was saved. Until `analysis` is known, any
-   * hash counts, so that the saved card doesn't run only to be replaced.
+   * Whether the analysis still runs the saved one's query, with no changes or
+   * only ones like the chart's display. While `analysis` isn't known, only
+   * without a hash, so that the saved query doesn't run only to be replaced.
    */
-  hasUnsavedQueryChanges: boolean;
+  shouldRunSavedQuery: boolean;
   onChangeAnalysis: (changes: LibAnalysis.AnalysisChanges) => void;
   onDiscardChanges: () => void;
 };
@@ -113,11 +113,11 @@ export const useStoredAnalysis = ({
       !areAnalysesEqual(withoutDrill(analysis), savedAnalysis),
     [analysis, savedAnalysis],
   );
-  const hasUnsavedQueryChanges = useMemo(
+  const shouldRunSavedQuery = useMemo(
     () =>
       analysis !== undefined && savedAnalysis !== undefined
-        ? hasUnsavedChanges && !areQueriesEqual(analysis, savedAnalysis)
-        : hash !== "",
+        ? !hasUnsavedChanges || areQueriesEqual(analysis, savedAnalysis)
+        : hash === "",
     [hasUnsavedChanges, analysis, savedAnalysis, hash],
   );
   // Whether the hash can be empty for `newAnalysis`: it's the saved one,
@@ -172,7 +172,7 @@ export const useStoredAnalysis = ({
     analysis,
     analysisInfo,
     hasUnsavedChanges,
-    hasUnsavedQueryChanges,
+    shouldRunSavedQuery,
     onChangeAnalysis: handleChangeAnalysis,
     onDiscardChanges: handleDiscardChanges,
   };

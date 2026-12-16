@@ -1,14 +1,17 @@
 import { utf8_to_b64url } from "metabase/utils/encoding";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 
-import { ORDERS_EVENT_TABLE, createJsHabitAnalysis } from "./test-utils";
+import {
+  EVENTS_PROVIDER,
+  ORDERS_EVENT_TABLE,
+  createJsHabitAnalysis,
+} from "./test-utils";
 import { decodeAnalysis, encodeAnalysis } from "./url-state";
 
 describe("url state", () => {
   it("round-trips an analysis", () => {
     const analysis = createJsHabitAnalysis(
-      ORDERS_EVENT_TABLE,
-      SAMPLE_PROVIDER,
+      ORDERS_EVENT_TABLE.id,
+      EVENTS_PROVIDER,
       {
         granularity: "week",
         date_range: "past30days",
@@ -20,8 +23,8 @@ describe("url state", () => {
 
   it("round-trips non-ASCII text", () => {
     const analysis = createJsHabitAnalysis(
-      ORDERS_EVENT_TABLE,
-      SAMPLE_PROVIDER,
+      ORDERS_EVENT_TABLE.id,
+      EVENTS_PROVIDER,
       {
         "display.settings": { "graph.x_axis.title_text": "Événements · 事件" },
       },

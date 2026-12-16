@@ -9,6 +9,7 @@ import type { JsProductAnalysis } from "metabase-types/api";
 
 import { findReturnedColumn } from "./columns";
 import {
+  EVENTS_PROVIDER,
   ORDERS_EVENT_TABLE,
   createJsHabitAnalysis,
   getHabitDrill,
@@ -22,12 +23,12 @@ const PATH = "/product-analysis/new";
 const SEARCH = "?kind=habit&table=1";
 
 const getJsAnalysis = (changes: LibAnalysis.AnalysisChanges = {}) =>
-  createJsHabitAnalysis(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER, changes);
+  createJsHabitAnalysis(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER, changes);
 
 const SAVED = getJsAnalysis({ granularity: "week" });
 
 const DRILL = getHabitDrill(
-  getHabitQuery(ORDERS_EVENT_TABLE, SAMPLE_PROVIDER),
+  getHabitQuery(ORDERS_EVENT_TABLE.id, EVENTS_PROVIDER),
   6,
 );
 
@@ -39,7 +40,7 @@ type SetupOpts = {
 const setup = ({ hash = "", savedAnalysis = SAVED }: SetupOpts = {}) => {
   const { result, router } = renderHookWithProviders(
     () =>
-      useStoredAnalysis({ savedAnalysis, metadataProvider: SAMPLE_PROVIDER }),
+      useStoredAnalysis({ savedAnalysis, metadataProvider: EVENTS_PROVIDER }),
     { withRouter: true, initialRoute: `${PATH}${SEARCH}${hash}` },
   );
   const testRouter = checkNotNull(router);
@@ -55,24 +56,24 @@ describe("useStoredAnalysis", () => {
         () =>
           useStoredAnalysis({
             savedAnalysis: undefined,
-            metadataProvider: SAMPLE_PROVIDER,
+            metadataProvider: EVENTS_PROVIDER,
           }),
         { withRouter: true, initialRoute: `${PATH}${SEARCH}${hash}` },
       );
 
-    it("has no analysis, and counts a hash as a query change", () => {
+    it("has no analysis, and doesn't run the saved query over a hash", () => {
       const { result } = setupUnknown(`#${encodeAnalysis(SAVED)}`);
 
       expect(result.current.analysis).toBeUndefined();
       expect(result.current.analysisInfo).toBeUndefined();
       expect(result.current.hasUnsavedChanges).toBe(false);
-      expect(result.current.hasUnsavedQueryChanges).toBe(true);
+      expect(result.current.shouldRunSavedQuery).toBe(false);
     });
 
-    it("counts no query change without a hash", () => {
+    it("runs the saved query without a hash", () => {
       const { result } = setupUnknown("");
 
-      expect(result.current.hasUnsavedQueryChanges).toBe(false);
+      expect(result.current.shouldRunSavedQuery).toBe(true);
     });
   });
 
@@ -81,7 +82,7 @@ describe("useStoredAnalysis", () => {
 
     expect(result.current.analysisInfo?.granularity).toBe("week");
     expect(result.current.hasUnsavedChanges).toBe(false);
-    expect(result.current.hasUnsavedQueryChanges).toBe(false);
+    expect(result.current.shouldRunSavedQuery).toBe(true);
     expect(getHash()).toBe("");
   });
 
@@ -160,31 +161,31 @@ describe("useStoredAnalysis", () => {
     expect(result.current.analysisInfo?.granularity).toBe("week");
   });
 
-  it("counts a change to the query as an unsaved query change", () => {
+  it("stops running the saved query once the query changes", () => {
     const { result } = setup();
 
     act(() => result.current.onChangeAnalysis({ granularity: "day" }));
 
     expect(result.current.hasUnsavedChanges).toBe(true);
-    expect(result.current.hasUnsavedQueryChanges).toBe(true);
+    expect(result.current.shouldRunSavedQuery).toBe(false);
   });
 
   it.each<[string, LibAnalysis.AnalysisChanges]>([
     ["chart settings", { "display.settings": { "graph.show_values": true } }],
     ["colors", { "display.colors": { series: "#EF8C8C" } }],
   ])(
-    "counts a change to the display's %s as unsaved, but not as a query change",
+    "counts a change to the display's %s as unsaved, but still runs the saved query",
     (_description, changes) => {
       const { result } = setup();
 
       act(() => result.current.onChangeAnalysis(changes));
 
       expect(result.current.hasUnsavedChanges).toBe(true);
-      expect(result.current.hasUnsavedQueryChanges).toBe(false);
+      expect(result.current.shouldRunSavedQuery).toBe(true);
     },
   );
 
-  it("counts an event's new name as unsaved, but not as a query change", () => {
+  it("counts an event's new name as unsaved, but still runs the saved query", () => {
     const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_EVENT_TABLE.id);
     const total = checkNotNull(findReturnedColumn(tableQuery, "TOTAL"));
     const conditions = Lib.filters(
@@ -208,18 +209,18 @@ describe("useStoredAnalysis", () => {
     );
 
     expect(result.current.hasUnsavedChanges).toBe(true);
-    expect(result.current.hasUnsavedQueryChanges).toBe(false);
+    expect(result.current.shouldRunSavedQuery).toBe(true);
   });
 
-  it("counts a change the query can't be built with as a query change", () => {
+  it("stops running the saved query when the changed one can't be built", () => {
     const { result } = setup();
 
     act(() => result.current.onChangeAnalysis({ date_range: "2026-04" }));
 
-    expect(result.current.hasUnsavedQueryChanges).toBe(true);
+    expect(result.current.shouldRunSavedQuery).toBe(false);
   });
 
-  it("counts a query change made alongside a display change", () => {
+  it("stops running the saved query when it changes alongside the display", () => {
     const { result } = setup();
 
     act(() =>
@@ -230,7 +231,7 @@ describe("useStoredAnalysis", () => {
     act(() => result.current.onChangeAnalysis({ granularity: "day" }));
 
     expect(result.current.hasUnsavedChanges).toBe(true);
-    expect(result.current.hasUnsavedQueryChanges).toBe(true);
+    expect(result.current.shouldRunSavedQuery).toBe(false);
   });
 
   it("clears the hash when a change goes back to the saved analysis", () => {
@@ -250,7 +251,7 @@ describe("useStoredAnalysis", () => {
 
     expect(result.current.analysisInfo?.drill).toEqual(DRILL);
     expect(result.current.hasUnsavedChanges).toBe(false);
-    expect(result.current.hasUnsavedQueryChanges).toBe(false);
+    expect(result.current.shouldRunSavedQuery).toBe(true);
     expect(getHashAnalysis()).toEqual(
       getJsAnalysis({ granularity: "week", drill: DRILL }),
     );
