@@ -7,8 +7,6 @@ summary: In Data Studio, admins see what each data app reads and writes, make ap
 
 _Data Studio > Data apps_
 
-> **Beta:** Data apps are in beta.
-
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
 Only admins can manage data apps.

@@ -7,8 +7,6 @@ summary: A step-by-step guide to using an AI coding agent to build a data app wi
 
 ![Store Explorer, an example data app with totals for revenue, orders, and customers, and charts of revenue by month and by product category](./images/store-explorer-sample-data-app.png)
 
-> **Beta:** Data apps are in beta.
-
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
 {% include youtube.html id='pawLc4bT3WE' %}
