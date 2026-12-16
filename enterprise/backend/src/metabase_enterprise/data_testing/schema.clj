@@ -688,7 +688,7 @@
   {:id             ms/PositiveInt
    :suite_id       ms/PositiveInt
    :test_type      ::test-type
-   :test_entity_id :string
+   :test_entity_id ms/NanoIdString
    :position       :int
    :serdes/meta    ::models.schema/external-meta})
 

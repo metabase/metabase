@@ -240,7 +240,7 @@
   "The schema of each property of a TransformDagRun."
   {:source_transform_id        ::lib.schema.id/transform
    :source_transform_name      :string
-   :source_transform_entity_id :string
+   :source_transform_entity_id ms/NanoIdString
    :direction                  [:or :keyword :string]
    :transform_count            :int
    :status                     [:or :keyword :string]
@@ -334,7 +334,7 @@
    :updated_at     ms/TemporalInstant
    :last_heartbeat ms/TemporalInstant
    :job_name       :string
-   :job_entity_id  :string
+   :job_entity_id  ms/NanoIdString
    :id             ms/PositiveInt})
 
 (mr/def ::transform-job-run
@@ -392,7 +392,7 @@
    :message                    :string
    :user_id                    ::lib.schema.id/user
    :transform_name             :string
-   :transform_entity_id        :string
+   :transform_entity_id        ms/NanoIdString
    :checkpoint_filter_field_id ::lib.schema.id/field
    :checkpoint_lo_value        :string
    :checkpoint_hi_value        :string
