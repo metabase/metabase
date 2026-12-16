@@ -52,8 +52,8 @@
    :creator_id))
 
 (defn list-workspaces
-  "Return every Workspace with its `:databases` (each with its `:database`) and
-  `:creator` hydrated."
+  "Return every Workspace that this instance made for another instance, with its `:databases` (each with its
+  `:database`) and `:creator` hydrated. The workspaces of remote sync worktrees are not in it."
   []
   (t2/hydrate (ws.db/workspaces) :creator [:databases :database]))
 

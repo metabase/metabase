@@ -17,6 +17,15 @@
   [_driver _db-id sql]
   sql)
 
+(defenterprise worktree-runs-transforms?
+  "Whether a transform can run in the remote sync worktree of this thread, other than the default one, which needs a
+   workspace of the worktree for that.
+
+   OSS / no-workspace fallback: false."
+  metabase-enterprise.workspaces.transform-hooks
+  []
+  false)
+
 (defenterprise workspace-transform-target
   "The target a transform targeting `target` on `db-id` would write to, without recording
    anything. On a workspaced database that is the workspace's remapped copy; checks such as

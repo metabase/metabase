@@ -617,6 +617,13 @@
     (target-table-exists? (update transform :target #(transforms-base.workspace-hooks/workspace-transform-target db-id %)))
     (target-table-exists? transform)))
 
+(mu/defn worktree-runs-transforms? :- :boolean
+  "Whether a transform can run in the remote sync worktree of this thread, other than the default one, through a
+  workspace of the worktree. A run on a database that the worktree has no workspace for is refused by its write
+  connections."
+  []
+  (boolean (transforms-base.workspace-hooks/worktree-runs-transforms?)))
+
 (mu/defn resolve-workspace-target :- ::transforms-base.schema/transform
   "Rewrite `transform`'s `:target` to the table it writes to. On a workspaced database that is the
   workspace's copy, and the canonical target is kept as `:workspace-canonical-target` so

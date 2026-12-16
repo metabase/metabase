@@ -49,15 +49,21 @@
   []
   (::copies (meta *scope*)))
 
+(defn- facts-cell
+  "The atom of the scope of this thread that holds, by key, the facts that [[scope-fact]] read in it. Nil in the scope
+  of every worktree, and in a thread that bound no scope."
+  []
+  (::facts (meta *scope*)))
+
 (defn- with-copies-cell
-  "`scope` with the atom of [[copies-cell]] in its metadata: the one of the scope of this thread when that is a scope of
-  the same worktree, and else a new one. The scope of every worktree has none."
+  "`scope` with the atoms of [[copies-cell]] and [[facts-cell]] in its metadata: those of the scope of this thread when
+  that is a scope of the same worktree, and else new ones. The scope of every worktree has none."
   [scope]
   (if (= :worktree (:type scope))
-    (with-meta scope {::copies (or (when (and (= :worktree (:type *scope*))
-                                              (= (:worktree-id scope) (:worktree-id *scope*)))
-                                     (copies-cell))
-                                   (atom nil))})
+    (let [same-worktree? (and (= :worktree (:type *scope*))
+                              (= (:worktree-id scope) (:worktree-id *scope*)))]
+      (with-meta scope {::copies (or (when same-worktree? (copies-cell)) (atom nil))
+                        ::facts  (or (when same-worktree? (facts-cell)) (atom {}))}))
     scope))
 
 (defn worktree-scope
@@ -202,6 +208,22 @@
   []
   (some-> (copies-cell) (reset! nil))
   nil)
+
+(mu/defn scope-fact :- :any
+  "What `read` returns for the fact `k` about the worktree this thread works in: `k` is a keyword, or a keyword and the
+  id of what the fact is about. Read from the app DB at its first use in a scope of one worktree, then kept for that
+  scope and the scopes of the same worktree inside it; read at each use in the scope of every worktree, and in a thread
+  that bound no scope."
+  [k    :- [:or :keyword [:tuple :keyword pos-int?]]
+   read :- ifn?]
+  (if-let [cell (facts-cell)]
+    (let [facts @cell]
+      (if (contains? facts k)
+        (get facts k)
+        (let [value (read)]
+          (swap! cell assoc k value)
+          value)))
+    (read)))
 
 (mu/defn copies-worktree-id :- [:maybe pos-int?]
   "The id of the worktree whose copies of tables in workspaces, and whose remappings, this thread follows, or nil when

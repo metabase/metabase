@@ -117,9 +117,19 @@
   (t2/select-one :model/Workspace :name workspace-name {:order-by [[:id :asc]]}))
 
 (mu/defn workspaces
-  "Every Workspace, ordered by id."
+  "Every Workspace that this instance made for another instance, the ones with no remote sync worktree, ordered by id."
   []
-  (t2/select :model/Workspace {:order-by [[:id :asc]]}))
+  (t2/select :model/Workspace :worktree_id nil {:order-by [[:id :asc]]}))
+
+(mu/defn workspace-of-another-instance? :- :boolean
+  "Whether the Workspace with `workspace-id` exists and was made for another instance: it has no remote sync worktree."
+  [workspace-id :- ms/PositiveInt]
+  (t2/exists? :model/Workspace :id workspace-id :worktree_id nil))
+
+(mu/defn worktree-workspace-id :- [:maybe ms/PositiveInt]
+  "The id of the Workspace of the remote sync worktree with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt]
+  (t2/select-one-pk :model/Workspace :worktree_id worktree-id))
 
 (mu/defn workspace-id-by-idempotency-key :- [:maybe ms/PositiveInt]
   "The id of the Workspace that `creator-id` created with `idempotency-key`, or nil."
@@ -172,6 +182,20 @@
   (vec (sort-by :id (app-db/select-batched #(t2/select :model/WorkspaceDatabase :workspace_id [:in %]
                                                        {:order-by [[:id :asc]]})
                                            workspace-ids))))
+
+(mu/defn worktree-workspace-database :- [:maybe [:map {:closed true}
+                                                 [:output_namespace :string]
+                                                 [:database_details :map]]]
+  "The output namespace and the login details of the `:provisioned` WorkspaceDatabase of the Database with
+  `database-id` in the Workspace of the remote sync worktree with `worktree-id`, or nil."
+  [worktree-id :- ms/PositiveInt
+   database-id :- ::lib.schema.id/database]
+  (t2/select-one [:model/WorkspaceDatabase :output_namespace :database_details]
+                 :database_id database-id
+                 :status      :provisioned
+                 :workspace_id [:in ^:allow-subquery {:select [:id]
+                                                      :from   [(t2/table-name :model/Workspace)]
+                                                      :where  [:= :worktree_id worktree-id]}]))
 
 (mu/defn workspace-database-ids-with-status
   "The ids of the WorkspaceDatabases of the Workspace with `workspace-id` whose status is `status`."

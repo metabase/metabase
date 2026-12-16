@@ -1,7 +1,7 @@
 (ns metabase-enterprise.workspaces.core
   "Programmatic API for workspaces.
 
-   Two operational surfaces share this namespace:
+   Three operational surfaces share this namespace:
 
    - **Manager-side state.** Workspaces and their per-database configs live in the
      `:model/Workspace` and `:model/WorkspaceDatabase` rows. Mutations go through
@@ -15,8 +15,15 @@
      write to. It is set through `POST /current`, `PUT /api/database/:id` or `config.yml`,
      whose `:workspace` section (`metabase-enterprise.advanced-config.file.workspace`) sets
      it from the format that came before these settings.
-     Workspace-aware code (transform target rewriting, table-remapping QP middleware)
-     reads them via [[workspace-mode?]] / [[db-workspace-namespace]].
+
+   - **Worktree-side state.** A remote sync worktree other than the default one can have a
+     workspace of its own, a `:model/Workspace` with its `worktree_id`. Its connections to
+     the Databases of that workspace use the workspace login. The delete of the worktree
+     deletes the rows of its workspace. The manager-side API does not show such a workspace.
+
+   Workspace-aware code (transform target rewriting, table-remapping QP middleware, connections) reads the workspace
+   of the worktree of the thread through [[current-workspace-database]], via [[db-workspace-namespace]], and the
+   instance's state via [[workspace-mode?]].
 
    Per-database lifecycle for the manager-side rows. A create inserts every row
    `provisioning`, and so does an add of one database to an existing workspace.
@@ -67,12 +74,14 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.workspaces.db :as ws.db]
+   [metabase-enterprise.workspaces.login :as ws.login]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase-enterprise.workspaces.models.workspace :as workspace]
    [metabase-enterprise.workspaces.models.workspace-database :as workspace-database]
    [metabase-enterprise.workspaces.provisioning :as provisioning]
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.app-db.cluster-lock :as cluster-lock]
+   [metabase.app-db.core :as app-db]
    [metabase.app-db.sql-errors :as sql-errors]
    [metabase.driver :as driver]
    [metabase.driver.sql :as driver.sql]
@@ -247,16 +256,64 @@
   [database-id]
   (ws.db/database-has-workspace-databases? database-id))
 
-(defn db-workspace-namespace
-  "Return the workspace output namespace map `{:db ?, :schema ?}` for `db-id`, or
-   `nil` when this instance is not a workspace or the database has no
-   `database-workspace-schema`. Either key may be absent depending on the driver's
-   `qualified-name-components`."
-  [db-id]
-  (when (ws.settings/workspaces-enabled)
+(defn- check-no-login-in-additional-options
+  "Throw a 400 when the additional JDBC connection options of `database` set a login or carry a credential
+  ([[ws.login/additional-options-login]]): a connection of a remote sync worktree with the login of its workspace would
+  then connect with the Database's own login, which can write outside the workspace."
+  [database]
+  (when-let [option (ws.login/additional-options-login (:details database))]
+    (throw (ex-info (tru "Database {0} sets {1} in its additional JDBC connection options, so a connection of this worktree would use the Database''s own login in place of the login of the worktree''s workspace. Remove it from the Database''s connection settings, or use the Database in the default worktree."
+                         (:id database) option)
+                    {:status-code 400 :database-id (:id database)}))))
+
+(defn- worktree-workspace-database
+  "The workspace that the remote sync worktree with `worktree-id`, other than the default one, has for the Database with
+  `db-id`, as [[current-workspace-database]] gives it. Throws when the Database's additional options set a login
+  ([[check-no-login-in-additional-options]])."
+  [worktree-id db-id]
+  (when-let [wsd (ws.db/worktree-workspace-database worktree-id db-id)]
     (when-let [database (ws.db/database db-id)]
-      (some->> (database-workspace-schema database)
-               (expand-output-namespace database)))))
+      (check-no-login-in-additional-options database)
+      {:namespace (expand-output-namespace database (:output_namespace wsd))
+       :details   (ws.login/login-details (:details database) (:database_details wsd))})))
+
+(defn current-workspace-database
+  "The workspace that the remote sync worktree this thread works in has for the Database with `db-id`, as
+   `{:namespace {:db ?, :schema ?}, :details ?}`, or nil when it has none. `:namespace` is the output namespace of the
+   workspace, see [[expand-output-namespace]]. `:details` are the connection details of the workspace login, or nil
+   when connections use the Database's own details.
+
+   In the default worktree, and in the scope of every worktree, the workspace is this instance's: it has one while
+   `workspaces-enabled` is on and the database has a `database-workspace-schema`, and its connections use the
+   Database's own details. In any other worktree, the workspace is the `:provisioned` WorkspaceDatabase of the
+   worktree's own Workspace, and its connections use the details of the workspace login
+   ([[ws.login/login-details]]). Such a worktree never uses the instance's workspace. It reads that workspace once in
+   a scope ([[app-db/scope-fact]]), and throws when the Database's additional options set a login: its connections
+   would use the Database's own login."
+  [db-id]
+  (if (app-db/non-default-worktree?)
+    (let [worktree-id (app-db/worktree-id)]
+      (app-db/scope-fact [::workspace-database db-id] #(worktree-workspace-database worktree-id db-id)))
+    (when (ws.settings/workspaces-enabled)
+      (when-let [database (ws.db/database db-id)]
+        (when-let [schema (database-workspace-schema database)]
+          {:namespace (expand-output-namespace database schema)})))))
+
+(defn db-workspace-namespace
+  "Return the workspace output namespace map `{:db ?, :schema ?}` for `db-id`, or `nil` when the remote sync worktree
+   this thread works in has no workspace for the database (see [[current-workspace-database]]). Either key may be
+   absent depending on the driver's `qualified-name-components`."
+  [db-id]
+  (:namespace (current-workspace-database db-id)))
+
+(defenterprise worktree-workspace-details
+  "EE impl: the connection details of the workspace login that the remote sync worktree this thread works in, other
+   than the default one, has for `database`, or nil (see [[current-workspace-database]]). Ungated like
+   [[workspace-mode?]]: a worktree with a workspace must never connect with the Database's own login."
+  :feature :none
+  [database]
+  (when (app-db/non-default-worktree?)
+    (:details (current-workspace-database (:id database)))))
 
 (defn list-remappings
   "Return all TableRemapping rows, ordered by id."
@@ -358,7 +415,8 @@
   (workspace/get-workspace id))
 
 (defn list-workspaces
-  "Return all Workspaces, each hydrated with `:databases` and `:creator`."
+  "Return all Workspaces that this instance made for other instances, each hydrated with `:databases` and `:creator`.
+  The workspaces of remote sync worktrees are not in it."
   []
   (workspace/list-workspaces))
 
@@ -1061,3 +1119,18 @@
   (teardown-workspace-databases! id)
   (workspace/delete-workspace! id)
   nil)
+
+;;; ------------------------------------- The workspace of a worktree ----------------------------------------------
+
+(defn workspace-of-another-instance?
+  "Whether the Workspace with `workspace-id` exists and is one that this instance made for another instance, not the
+  workspace of one of its remote sync worktrees."
+  [workspace-id]
+  (ws.db/workspace-of-another-instance? workspace-id))
+
+(defn worktree-runs-transforms?
+  "Whether a transform can run in the remote sync worktree of this thread, other than the default one: when the
+  worktree has a workspace. The hook that calls this needs the workspaces feature as well. A run on a Database that the
+  worktree has no workspace for is refused by its write connections."
+  []
+  (some? (some-> (app-db/worktree-id) ws.db/worktree-workspace-id)))

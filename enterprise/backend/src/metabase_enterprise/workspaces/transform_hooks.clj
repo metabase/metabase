@@ -25,6 +25,13 @@
   ;; so we can `assoc` directly without a per-call shim.
   (assoc target :db to-db :schema to-schema :name to-name))
 
+(defenterprise worktree-runs-transforms?
+  "Enterprise impl: [[ws/worktree-runs-transforms?]]. Without the workspaces feature the OSS fallback says that no
+   transform runs in the worktree."
+  :feature :workspaces
+  []
+  (ws/worktree-runs-transforms?))
+
 (defenterprise workspace-transform-target
   "Enterprise impl of the read-only transform-target hook.
 

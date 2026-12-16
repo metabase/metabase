@@ -42,7 +42,7 @@
            {run-id :id} (transforms.u/try-start-unless-already-running id run-method run-user-id
                                                                        :parent-run parent-run)]
        (when on-start (on-start run-id))
-       (driver.conn/with-write-connection
+       (driver.conn/with-transform-run-connection
          (log/info "Executing transform" id "with target" (pr-str target)
                    "using" (driver.conn/connection-telemetry-info))
          (let [target-type (keyword (:type target))]

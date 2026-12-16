@@ -144,7 +144,10 @@
   "The tables with `worktree_id` whose unique keys may leave it out; add one only when a row is unique across every
   worktree."
   #{;; A user has one checkout, whichever worktree it is in.
-    "remote_sync_worktree_user"})
+    "remote_sync_worktree_user"
+    ;; Its worktree_id names the worktree whose workspace it is, not a scope, and its other unique keys span every
+    ;; worktree.
+    "workspace"})
 
 (defn- primary-key
   "The column set of the primary key of `table`."

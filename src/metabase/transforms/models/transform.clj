@@ -290,7 +290,9 @@
    :can_write   transform-deletable?
    :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_run     (fn [transform models-cache _db-perms]
-                  (and (not (mdb/non-default-worktree?))
+                  (and (or (not (mdb/non-default-worktree?))
+                           ;; through a workspace of the worktree
+                           (transforms-base.u/worktree-runs-transforms?))
                        (transform-readable? transform models-cache)))})
 
 (mr/def ::permission-key
@@ -335,7 +337,7 @@
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
   "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
-  sync worktree, the only one where transforms run."
+  sync worktree, or in another one that runs transforms through a workspace of its own."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_run]))
 

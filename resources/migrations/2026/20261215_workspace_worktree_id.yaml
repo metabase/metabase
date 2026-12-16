@@ -1,0 +1,43 @@
+## Adds workspace.worktree_id: the remote sync worktree that works through the workspace, at most one workspace for
+## each worktree. Null for a workspace that a parent made for another instance. The foreign key deletes the workspace
+## row, and with it its workspace_database rows, with the worktree. The unique key is created before the foreign key,
+## so that MySQL makes no index of its own for the key.
+
+databaseChangeLog:
+  - changeSet:
+      id: y6tgzw
+      author: nvoxland
+      comment: Add workspace.worktree_id
+      changes:
+        - addColumn:
+            tableName: workspace
+            columns:
+              - column:
+                  name: worktree_id
+                  type: int
+                  remarks: The remote sync worktree that works through this workspace, null for one made for another instance
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: q3wtz5
+      author: nvoxland
+      comment: At most one workspace for each remote sync worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: workspace
+            columnNames: worktree_id
+            constraintName: uq_workspace_worktree_id
+
+  - changeSet:
+      id: h8vkr2
+      author: nvoxland
+      comment: Add the foreign key of workspace.worktree_id, which deletes a workspace with its worktree
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: workspace
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_workspace_worktree_id
+            onDelete: CASCADE

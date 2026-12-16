@@ -155,14 +155,15 @@
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue
-    :model/Workspace
     :model/WorkspaceDatabase})
 
 (def ^:private worktree-reference-tables
   "The models of other tables, with `worktree_id` but without the hook, since the column names a worktree rather than
   scoping the row."
   #{;; Its worktree_id is the user's checked-out worktree.
-    :model/RemoteSyncWorktreeUser})
+    :model/RemoteSyncWorktreeUser
+    ;; Its worktree_id is the worktree whose workspace it is, if any.
+    :model/Workspace})
 
 (defn- model-table
   "The lower-cased table of `model`."
@@ -431,6 +432,28 @@
           (is (false? (mdb/worktree-copies?)))
           (mdb/with-copy-rows-scope 7 (mdb/copies-written!))
           (is (true? (mdb/worktree-copies?))))))))
+
+(deftest scope-fact-test
+  (let [reads (atom [])
+        fact  (fn [k] (mdb/scope-fact k #(do (swap! reads conj k) (count @reads))))
+        reads! (fn [thunk] (reset! reads []) (thunk) @reads)]
+    (testing "a scope reads a fact once, also in a scope of the same worktree inside it, and keeps a nil"
+      (is (= [[:a 1] :b] (reads! #(mdb/with-worktree-scope 7
+                                    (is (= 1 (fact [:a 1])))
+                                    (is (= 1 (fact [:a 1])))
+                                    (mdb/with-copy-rows-scope 7 (is (= 1 (fact [:a 1]))))
+                                    (is (nil? (mdb/scope-fact :b (fn [] (swap! reads conj :b) nil))))
+                                    (is (nil? (mdb/scope-fact :b (fn [] (swap! reads conj :b) 0)))))))))
+    (testing "a scope of another worktree inside it reads its own"
+      (is (= [[:a 1] [:a 1] [:a 1]] (reads! #(mdb/with-worktree-scope 7
+                                               (fact [:a 1])
+                                               (mdb/with-worktree-scope 8 (fact [:a 1]))
+                                               (mdb/with-stored-rows-scope (fact [:a 1]))
+                                               (fact [:a 1]))))))
+    (testing "the scope of every worktree, and a thread that bound no scope, read at each use"
+      (is (= [[:a 1] [:a 1] [:a 1] [:a 1]] (reads! #(do (mdb/with-all-worktrees-scope (fact [:a 1]) (fact [:a 1]))
+                                                        (fact [:a 1])
+                                                        (fact [:a 1]))))))))
 
 (deftest with-stored-rows-test
   (testing "with-stored-rows reads the stored rows in the worktree of the thread"
