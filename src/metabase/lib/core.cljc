@@ -1770,6 +1770,7 @@
   normalized-mbql-version
   previous-stage
   previous-stage-number
+  primary-source-stage
   query-stage
   update-query-stage]
  [metabase.lib.util.unique-name-generator

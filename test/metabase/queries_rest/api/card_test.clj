@@ -7045,7 +7045,19 @@
           (is (= (mt/id :orders)
                  (:table_id (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
                                                   {:product_analysis (assoc (orders-cohorts-analysis)
-                                                                            :granularity "week")})))))))))
+                                                                            :granularity "week")})))))
+        (mt/with-temp [:model/Card {model-id :id} {:type :model, :dataset_query (mt/mbql-query orders)}]
+          (let [mp         (mt/metadata-provider)
+                base-query (lib/query mp (lib.metadata/card mp model-id))
+                on-model   (fn [analysis]
+                             (assoc analysis
+                                    :base_query        base-query
+                                    :columns.person    (column-key base-query "USER_ID")
+                                    :columns.timestamp (column-key base-query "CREATED_AT")))]
+            (doseq [analysis [(orders-habit-analysis) (orders-cohorts-analysis)]]
+              (testing (str "a saved " (:kind analysis) " analysis of a model is on the model and its table")
+                (is (=? {:source_card_id model-id, :table_id (mt/id :orders)}
+                        (t2/select-one :model/Card :id (create-analysis-card! (on-model analysis)))))))))))))
 
 (deftest product-analysis-cohorts-unsupported-database-test
   (mt/test-drivers (mt/normal-driver-select {:-features [:row-generators]})
