@@ -1301,6 +1301,38 @@
         (is (=? {:status :failed}
                 (t2/select-one :model/TaskRun :notification_id (:id n))))))))
 
+(deftest send-orphaned-dashboard-notification-deletes-it-test
+  (testing "a stored dashboard notification whose notification_dashboard row is gone is deleted on its next send"
+    (notification.tu/with-notification-testing-setup!
+      (notification.tu/with-dashboard-notification
+        [n {:subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 0 * * ? *"}]
+            :handlers      [(email-handler ["someone@example.com"])]}]
+        (t2/delete! :model/NotificationDashboard :id (:payload_id n))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Dashboard subscription no longer exists"
+                              (send-stored! (:id n))))
+        (is (not (t2/exists? :model/Notification :id (:id n))))
+        (is (not (t2/exists? :model/NotificationSubscription :notification_id (:id n))))
+        (testing "no notification-send row and no run are recorded"
+          (is (nil? (latest-task-history-entry "notification-send" (:id n))))
+          (is (not (t2/exists? :model/TaskRun :notification_id (:id n)))))))))
+
+(deftest send-orphaned-dashboard-notification-leaves-pulse-built-notifications-alone-test
+  (testing "a pulse-built dashboard notification has no :payload_id, so the guard does not apply to it"
+    (notification.tu/with-notification-testing-setup!
+      (notification.tu/with-dashboard-notification
+        [stored {}]
+        (let [transient {:id           (:id stored)
+                         :payload_type :notification/dashboard
+                         :creator_id   (mt/user->id :crowberto)
+                         :payload      (select-keys (:payload stored) [:dashboard_id :dashboard_subscription_dashcards])
+                         :handlers     [(assoc (email-handler ["transient@example.com"]) :details {})]}]
+          (t2/delete! :model/NotificationDashboard :id (:payload_id stored))
+          (is (= #{"transient@example.com"}
+                 (sent-email-recipients
+                  (notification.tu/with-captured-channel-send!
+                    (notification/send-notification! transient :notification/sync? true)))))
+          (is (t2/exists? :model/Notification :id (:id stored))))))))
+
 (deftest send-dashboard-notification-skips-empty-attachment-only-handler-test
   (testing "an attachment-only email is skipped when its attached cards are empty, although other cards are not"
     (notification.tu/with-notification-testing-setup!

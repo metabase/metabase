@@ -236,16 +236,20 @@
       (try
         (log/info "Sending")
         (analytics/inc! :metabase-notification/concurrent-tasks)
-        ;; Guard against orphaned card notifications whose payload record was cascade-deleted.
+        ;; Guard against orphaned card and dashboard notifications whose payload record was cascade-deleted.
         ;; Only applies to persisted notifications (with a non-nil :payload_id); Pulse-converted
         ;; notifications pass through :payload instead and have no :payload_id.
-        (when-let [payload-id (when (= :notification/card payload_type)
-                                (:payload_id notification-info))]
-          (when-not (notification.db/notification-card-exists? payload-id)
+        (when-let [[exists? message] (when (:payload_id notification-info)
+                                       (case payload_type
+                                         :notification/card      [notification.db/notification-card-exists?
+                                                                  "Card no longer exists, notification deleted"]
+                                         :notification/dashboard [notification.db/notification-dashboard-exists?
+                                                                  "Dashboard subscription no longer exists, notification deleted"]
+                                         nil))]
+          (when-not (exists? (:payload_id notification-info))
             (log/warnf "Payload for notification %d no longer exists, deleting" id)
             (models.notification/delete-notifications! [id])
-            (throw (ex-info "Card no longer exists, notification deleted"
-                            {:notification-id id}))))
+            (throw (ex-info message {:notification-id id}))))
         (let [failures       (volatile! [])
               delivered      (volatile! 0)
               history-handlers (volatile! [])
