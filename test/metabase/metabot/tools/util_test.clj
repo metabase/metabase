@@ -1,14 +1,18 @@
 (ns metabase.metabot.tools.util-test
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.collections.models.collection :as collection]
    [metabase.content-verification.models.moderation-review :as moderation-review]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.test-util :as tools.tu]
    [metabase.metabot.tools.util :as metabot.tools.util]
-   [metabase.permissions.models.permissions :as perms]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-processor :as qp]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -511,3 +515,233 @@
         (testing "while synced content isn't official, they are the verified ones and those in Official collections"
           (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
             (is (= #{:official :verified} (curated)))))))))
+
+(deftest table-metric-models-skips-a-model-that-cannot-run-test
+  (testing "A model on the table that the query processor refuses is passed over for one that it runs"
+    (let [mp         (mt/metadata-provider)
+          venues-q   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          model-card (fn [card-name]
+                       {:name card-name :type :model :database_id (mt/id) :table_id (mt/id :venues)
+                        :dataset_query venues-q})]
+      ;; the refused model is created first, so it has the lower ID
+      (mt/with-temp [:model/Card {refused-id :id} (model-card "Refused venues")
+                     :model/Card {plain-id :id}   (model-card "Venues")]
+        ;; a bare model that the user may view is not refused by the query processor, so the refusal is stubbed
+        (with-redefs-fn {#'metabot.tools.util/model-runnable? (fn [_mp model-id] (not= refused-id model-id))}
+          (fn []
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (is (= plain-id
+                       (get-in (metabot.tools.util/table-metric-models [(mt/id :venues)])
+                               [(mt/id :venues) :id])))))))))))
+
+(deftest table-metric-models-offers-only-a-model-of-every-row-test
+  (testing "A model that drops or combines rows of the table is never a table metric's source"
+    (let [mp         (mt/metadata-provider)
+          venues-q   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          price      (lib.metadata/field mp (mt/id :venues :price))
+          model-card (fn [card-name query]
+                       {:name card-name :type :model :database_id (mt/id) :table_id (mt/id :venues)
+                        :dataset_query query})
+          offered    #(get-in (metabot.tools.util/table-metric-models [(mt/id :venues)]) [(mt/id :venues) :id])]
+      (mt/with-no-data-perms-for-all-users!
+        (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        ;; the models that change rows are created first, so they have the lower IDs
+        (mt/with-temp [:model/Card _ (model-card "Cheap venues" (lib/filter venues-q (lib/= price 1)))
+                       :model/Card _ (model-card "Ten venues" (lib/limit venues-q 10))
+                       :model/Card _ (model-card "Venues by price"
+                                                 (-> venues-q (lib/aggregate (lib/count)) (lib/breakout price)))
+                       :model/Card _ (model-card "Venues, then cheap ones"
+                                                 (-> venues-q lib/append-stage (lib/filter (lib/= price 1))))
+                       :model/Card _ (model-card "Venues with categories"
+                                                 (lib/join venues-q
+                                                           (lib/join-clause
+                                                            (lib.metadata/table mp (mt/id :categories))
+                                                            [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                                    (lib.metadata/field mp (mt/id :categories :id)))])))
+                       :model/Card _ (model-card "Venues with double price"
+                                                 (lib/expression venues-q "Double price" (lib/* price 2)))]
+          (mt/with-test-user :rasta
+            (is (nil? (offered)) "no model returns every row of VENUES"))
+          (testing "a model that drops a column of the table is not offered, and one that only orders the rows is"
+            ;; "Venue prices" is created first, so it has the lower ID
+            (mt/with-temp [:model/Card _                (model-card "Venue prices"
+                                                                    (-> venues-q
+                                                                        (lib/with-fields [price])
+                                                                        (lib/order-by price)))
+                           :model/Card {ordered-id :id} (model-card "Venues by price, ascending"
+                                                                    (lib/order-by venues-q price))]
+              (mt/with-test-user :rasta
+                (is (= ordered-id (offered)))))))))))
+
+(defn- venues-model-card
+  "Return the row of a model on VENUES named `card-name` with the query `query`."
+  [card-name query]
+  {:name card-name :type :model :database_id (mt/id) :table_id (mt/id :venues) :dataset_query query})
+
+(defn- venues-metric-card
+  "Return the row of a metric on VENUES named `card-name` with the query `query`."
+  [card-name query]
+  {:name card-name :type :metric :database_id (mt/id) :table_id (mt/id :venues) :dataset_query query})
+
+(defn- offered-venues-model-id
+  "Return the ID of the model that [[metabot.tools.util/table-metric-models]] offers for VENUES, or nil."
+  []
+  (get-in (metabot.tools.util/table-metric-models [(mt/id :venues)]) [(mt/id :venues) :id]))
+
+(defn- run-metric-on-model
+  "Return the status of the metric with `metric-id` run on the model with `model-id`, or `[:failed message]`."
+  [metric-id model-id]
+  (let [mp (lib-be/application-database-metadata-provider (mt/id))]
+    (try
+      (:status (qp/process-query
+                (metabot.tools.util/metric-on-card-query mp model-id (lib.metadata/metric mp metric-id))))
+      (catch Throwable e
+        [:failed (ex-message e)]))))
+
+(defn- with-venues-view-only!
+  "Call `thunk` as rasta, who can view every table of the test database and query none, except the tables that
+  `queryable-tables` names."
+  [queryable-tables thunk]
+  (mt/with-no-data-perms-for-all-users!
+    (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+    (doseq [table queryable-tables]
+      (perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/create-queries :query-builder))
+    (mt/with-test-user :rasta
+      (thunk))))
+
+(defn- metric-offer
+  "Return `{:offered? boolean, :on-model status}`: whether [[metabot.tools.util/metric-models]] offers the model with
+  `model-id` for the metric with `metric-id` on VENUES, and the status of the metric run on that model."
+  [metric-id model-id]
+  {:offered? (= model-id (get-in (metabot.tools.util/metric-models {metric-id (mt/id :venues)}) [metric-id :id]))
+   :on-model (run-metric-on-model metric-id model-id)})
+
+(def ^:private latitude-not-found
+  "The run status of a metric on LATITUDE on a model that does not return LATITUDE."
+  [:failed #"(?s).*LATITUDE.* not found.*"])
+
+(deftest metric-models-offers-no-model-that-leaves-out-a-column-test
+  (testing "A model that leaves out a column of the table is not offered for a metric on that column"
+    (let [mp       (mt/metadata-provider)
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          latitude (lib/sum (lib.metadata/field mp (mt/id :venues :latitude)))]
+      (mt/with-temp [:model/Card {model-id :id}  (venues-model-card "Venue prices"
+                                                                    (lib/with-fields venues-q
+                                                                      [(lib.metadata/field mp (mt/id :venues :price))]))
+                     :model/Card {metric-id :id} (venues-metric-card "Venues latitude sum"
+                                                                     (lib/aggregate venues-q latitude))]
+        (with-venues-view-only! []
+          #(is (=? {:offered? false, :on-model latitude-not-found} (metric-offer metric-id model-id))))))))
+
+(deftest metric-models-offers-no-model-without-a-sensitive-column-test
+  (testing "A bare model leaves out a sensitive column, so it is not offered for a metric on that column"
+    (let [mp       (mt/metadata-provider)
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          latitude (lib/sum (lib.metadata/field mp (mt/id :venues :latitude)))]
+      ;; the cards are saved before the column becomes sensitive
+      (mt/with-temp [:model/Card {model-id :id}  (venues-model-card "Venues" venues-q)
+                     :model/Card {metric-id :id} (venues-metric-card "Venues latitude sum"
+                                                                     (lib/aggregate venues-q latitude))]
+        (mt/with-temp-vals-in-db :model/Field (mt/id :venues :latitude) {:visibility_type :sensitive}
+          (testing "control: an admin runs the metric on the table"
+            (let [fresh-mp (lib-be/application-database-metadata-provider (mt/id))
+                  on-table (lib/aggregate (lib/query fresh-mp (lib.metadata/table fresh-mp (mt/id :venues)))
+                                          (lib.metadata/metric fresh-mp metric-id))]
+              (mt/with-test-user :crowberto
+                (is (= :completed (:status (qp/process-query on-table)))))))
+          (with-venues-view-only! []
+            #(is (=? {:offered? false, :on-model latitude-not-found} (metric-offer metric-id model-id)))))))))
+
+(deftest metric-models-offers-a-model-that-runs-a-joined-metric-test
+  (testing "A bare model is offered for a metric that reads another table, and the metric runs on it"
+    (let [mp         (mt/metadata-provider)
+          venues-q   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          categories (lib.metadata/table mp (mt/id :categories))
+          ;; the category name through the implicit join on VENUES.CATEGORY_ID
+          category   (m/find-first #(and (= (mt/id :venues :category_id) (:fk-field-id %))
+                                         (= (mt/id :categories :name) (:id %)))
+                                   (lib/filterable-columns venues-q))
+          condition  (lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                            (lib.metadata/field mp (mt/id :categories :id)))
+          joined-q   (lib/join venues-q (lib/with-join-fields (lib/join-clause categories [condition]) :none))
+          joined-cat (m/find-first #(and (= (mt/id :categories :name) (:id %))
+                                         (= :source/joins (:lib/source %)))
+                                   (lib/visible-columns joined-q))]
+      (mt/with-temp [:model/Card {model-id :id}    (venues-model-card "Venues" venues-q)
+                     :model/Card {implicit-id :id} (venues-metric-card "Burger venues"
+                                                                       (-> venues-q
+                                                                           (lib/filter (lib/= category "Burger"))
+                                                                           (lib/aggregate (lib/count))))
+                     :model/Card {explicit-id :id} (venues-metric-card
+                                                    "Venue categories"
+                                                    (lib/aggregate joined-q (lib/distinct joined-cat)))]
+        (is (some? category) "precondition: VENUES has an implicitly joined category name")
+        (is (some? joined-cat) "precondition: the join returns the category name")
+        (with-venues-view-only! [:categories]
+          #(doseq [[desc metric-id] {"implicit join" implicit-id, "explicit join" explicit-id}]
+             (testing desc
+               (is (= {:offered? true, :on-model :completed} (metric-offer metric-id model-id))))))))))
+
+(deftest table-metric-models-offers-no-model-with-fields-test
+  (testing "A model that lists its columns is not offered, even when it lists every column of the table"
+    (let [mp         (mt/metadata-provider)
+          checkins-q (lib/query mp (lib.metadata/table mp (mt/id :checkins)))
+          date-id    (mt/id :checkins :date)
+          columns    (lib/returned-columns checkins-q)
+          model-card (fn [card-name query]
+                       {:name card-name :type :model :database_id (mt/id) :table_id (mt/id :checkins)
+                        :dataset_query query})
+          offered    #(get-in (metabot.tools.util/table-metric-models [(mt/id :checkins)]) [(mt/id :checkins) :id])]
+      (doseq [[desc query] {"every column, DATE by month" (lib/with-fields checkins-q
+                                                            (mapv #(cond-> %
+                                                                     (= date-id (:id %)) (lib/with-temporal-bucket :month))
+                                                                  columns))
+                            "every column as it is"       (lib/with-fields checkins-q columns)}]
+        (testing desc
+          (mt/with-temp [:model/Card _ (model-card "Checkins" query)]
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (is (nil? (offered)))))))))))
+
+(deftest table-metric-models-guards-test
+  (testing "Each guard of the model offer refuses the model by itself, when the query processor would run it"
+    (let [mp       (mt/metadata-provider)
+          venues-q (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+      ;; the query processor check is stubbed, so that only the guard under test can refuse the model
+      (with-redefs-fn {#'metabot.tools.util/model-runnable? (constantly true)}
+        (fn []
+          (mt/with-non-admin-groups-no-root-collection-perms
+            (mt/with-temp [:model/Collection {readable-id :id}   {}
+                           :model/Collection {unreadable-id :id} {}
+                           :model/Card       {model-id :id}      (assoc (venues-model-card "Venues" venues-q)
+                                                                        :collection_id readable-id)]
+              (perms/grant-collection-read-permissions! (perms-group/all-users) readable-id)
+              (testing "control: the model is offered"
+                (with-venues-view-only! []
+                  #(is (= model-id (offered-venues-model-id)))))
+              (testing "in curated-only mode"
+                (with-venues-view-only! []
+                  #(mt/with-dynamic-fn-redefs [shared/curated-only? (constantly true)]
+                     (is (nil? (offered-venues-model-id))))))
+              (testing "with view-data :legacy-no-self-service on the database"
+                (mt/with-no-data-perms-for-all-users!
+                  (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data
+                                                  :legacy-no-self-service)
+                  (mt/with-test-user :rasta
+                    (is (nil? (offered-venues-model-id))))))
+              ;; last, since it moves the model
+              (testing "with the model in a collection that the user cannot read"
+                (t2/update! :model/Card :id model-id {:collection_id unreadable-id})
+                (with-venues-view-only! []
+                  #(is (nil? (offered-venues-model-id))))))))))))
+
+(deftest table-metric-models-offers-a-model-stored-as-a-legacy-query-test
+  (testing "A bare model whose query is a legacy MBQL map is offered"
+    (mt/with-temp [:model/Card {model-id :id} (venues-model-card "Venues" {:database (mt/id)
+                                                                           :type     :query
+                                                                           :query    {:source-table (mt/id :venues)}})]
+      (with-venues-view-only! []
+        #(is (= model-id (offered-venues-model-id)))))))

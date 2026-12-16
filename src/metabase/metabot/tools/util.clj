@@ -11,7 +11,10 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.metabot.tools.shared :as shared]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.util :as u]
    [metabase.util.log :as log]))
 
@@ -553,6 +556,39 @@
       (or (lib.util/source-table-id query)
           (recur (lib.util/source-card-id query) (conj seen card-id))))))
 
+(defn- definition-stages
+  "Return the MBQL 5 stages of the stored query `definition`, converting a legacy query, or nil when it is missing,
+  blank or cannot be converted."
+  [definition]
+  (or (not-empty (:stages definition))
+      (when (seq definition)
+        (try
+          (:stages (lib/->mbql5 definition))
+          (catch Exception _ nil)))))
+
+(def ^:private whole-table-stage-keys
+  "The keys that a stage may hold and still return every row and column of its table, each column as stored: the
+  table, and the order of the rows."
+  #{:lib/type :lib/stage-metadata :source-table :order-by})
+
+(defn- whole-table-id
+  "Return the ID of the table whose every row and column the stored query `definition` returns, or nil.
+
+    (whole-table-id {:stages [{:lib/type :mbql.stage/mbql :source-table 5 :order-by [...]}]}) ;=> 5
+    (whole-table-id {:stages [{:lib/type :mbql.stage/mbql :source-table 5 :fields [...]}]})   ;=> nil
+
+  That is a bare query of one stage on a table, with no `:fields`, join, expression, filter, aggregation, breakout,
+  limit or page. It may order the rows. A `:fields` list can leave out a column, or bucket a date column, so that a
+  metric on the table fails or gives another value."
+  [definition]
+  (let [[stage :as stages] (definition-stages definition)]
+    (when (and (= 1 (count stages))
+               (every? (fn [[k v]]
+                         (or (contains? whole-table-stage-keys k)
+                             (and (coll? v) (empty? v))))
+                       stage))
+      (:source-table stage))))
+
 (defn metric-required-source
   "Return the source required to use metric `card`, or nil when its definition cannot be read.
 
@@ -571,11 +607,7 @@
    (metric-required-source nil card))
   ([metadata-providerable card]
    (let [definition (metric-card-shape-get card :dataset-query :dataset_query)
-         stages     (or (not-empty (:stages definition))
-                        (when (seq definition)
-                          (try
-                            (:stages (lib/->mbql5 definition))
-                            (catch Exception _ nil))))]
+         stages     (definition-stages definition)]
      (when (seq stages)
        (if-let [card-id (and (= 1 (count stages)) (:source-card (first stages)))]
          {:kind :card, :card-id card-id}
@@ -661,6 +693,41 @@
                     (nil? stage-card-id)))
     (throw (ex-info "Unrecognized metric source kind" {:required required}))))
 
+(defn- model-returns-every-column?
+  "Return whether the stored query `model-query` of a model returns every column of the table with `table-id`, its
+  sensitive columns too, read through `mp`.
+
+    (model-returns-every-column? mp venues-id venues-query) ;=> true
+    (model-returns-every-column? mp venues-id venues-query) ;=> false, once VENUES.LATITUDE is sensitive
+
+  A metric on the table may read any of its columns, and fails on a model that leaves one out."
+  [mp table-id model-query]
+  (try
+    (let [returned-ids (into #{}
+                             ;; a column of the table itself, not one through an FK, which may be the same table
+                             (comp (filter #(and (= table-id (:table-id %)) (nil? (:fk-field-id %))))
+                                   (map :id))
+                             (lib/returned-columns (lib/query mp model-query)))]
+      (every? (comp returned-ids :id)
+              ;; a bare model leaves out the sensitive columns, and a metric may read one
+              (lib.metadata/active-fields mp table-id {:include-sensitive? true})))
+    (catch Exception e
+      (log/debugf "Skipping a model on table %d as a table metric source, since its columns could not be read: %s"
+                  table-id (ex-message e))
+      false)))
+
+(defn- model-runnable?
+  "Return whether the query processor lets the current user run the model with `model-id`, read through `mp`.
+
+  A failure that is not a permission refusal, like a broken model, also returns false."
+  [mp model-id]
+  (try
+    (shared.content-store/card-sources-accessible? (lib/query mp (lib.metadata/card mp model-id)))
+    (catch Exception e
+      (log/debugf "Skipping model %d as a table metric source, since it could not be checked: %s"
+                  model-id (ex-message e))
+      false)))
+
 (defn metric-on-card-query
   "Return the query that aggregates `metric`, lib metric metadata, in a stage on the card with `card-id`.
 
@@ -670,12 +737,92 @@
   [mp card-id metric]
   (lib/aggregate (lib/query mp {:lib/type :mbql.stage/mbql :source-card card-id}) metric))
 
+(defn metric-runnable-on-model?
+  "Return whether the query processor lets the current user run the metric with `metric-id` in a stage on the model
+  with `model-id`, both read through `mp`.
+
+  A failure that is not a permission refusal, like a metric that does not fit the model, also returns false."
+  [mp metric-id model-id]
+  (try
+    (boolean (when-let [metric (lib.metadata/metric mp metric-id)]
+               (shared.content-store/card-sources-accessible? (metric-on-card-query mp model-id metric))))
+    (catch Exception e
+      (log/debugf "Skipping model %d as the source of metric %d, since it could not be checked: %s"
+                  model-id metric-id (ex-message e))
+      false)))
+
+(defn table-metric-models
+  "Return `{table-id -> model}` for the tables among `table-ids` that the current user can view with unrestricted
+  data access and no sandbox: the first readable model, by ID, whose query is a bare stage on that table, per
+  [[whole-table-id]], that returns every column, per [[model-returns-every-column?]], and that the query processor
+  lets the user run.
+
+    (table-metric-models [venues-id]) ;=> {venues-id {:id 12 :name \"Venues model\" :entity_id \"...\" :database_id 1}}
+
+  A metric on a table can run on such a model for a user who cannot query the table, since the model authorizes it.
+  Check the metric itself with [[metric-runnable-on-model?]], or use [[metric-models]]: a metric whose own query
+  reads a table that the user cannot query does not run on the model. Return nil when `table-ids` is empty, and under
+  [[shared/curated-only?]], where the model is not checked for curation."
+  [table-ids]
+  (when (and (seq table-ids) (not (shared/curated-only?)))
+    (let [models    (mi/readable (metabot.db/models-on-tables (vec (distinct table-ids))))
+          queries   (when (seq models)
+                      (metabot.db/card-source-info (mapv :id models)))
+          ;; one permission read for all the tables, rather than one per model
+          view-data (when (seq models)
+                      (perms/table-permissions-for-user (perms/user-info api/*current-user-id*) :perms/view-data
+                                                        (into {} (map (juxt :table_id :database_id)) models)))
+          ;; A sandbox is stored as view-data `:unrestricted`, so it is checked by itself. The query processor
+          ;; applies it to the model, which can then return other columns and rows than the table.
+          sandboxed (when (seq models)
+                      (into #{} (map :table_id) (perms/sandboxes-for-user)))
+          ;; one metadata provider per database, shared by its models
+          db->mp    (into {}
+                          (map (juxt identity lib-be/application-database-metadata-provider))
+                          (distinct (map :database_id models)))]
+      (reduce (fn [acc {:keys [id table_id database_id] :as model}]
+                (cond-> acc
+                  (and (not (contains? acc table_id))
+                       ;; `table_id` is written when the model is saved; the query is what the QP reads. A model
+                       ;; that drops rows, like one with a filter, would give the metric the value of a subset.
+                       (= table_id (whole-table-id (get-in queries [id :dataset_query])))
+                       (= :unrestricted (get view-data table_id))
+                       (not (contains? sandboxed table_id))
+                       (model-returns-every-column? (db->mp database_id) table_id (get-in queries [id :dataset_query]))
+                       ;; last, since it preprocesses the model
+                       (model-runnable? (db->mp database_id) id))
+                  (assoc table_id (select-keys model [:id :name :entity_id :database_id]))))
+              {}
+              models))))
+
+(defn metric-models
+  "Return `{metric-id -> model}` for the metrics of `metric-id->table-id` that the current user can run on the model
+  of [[table-metric-models]] on their table.
+
+    (metric-models {venues-count-id venues-id}) ;=> {venues-count-id {:id 12 :name \"Venues model\" ...}}
+
+  A metric that the query processor refuses on that model, like one whose own join reads a table that the user cannot
+  query, gets no model."
+  [metric-id->table-id]
+  (let [table-id->model (table-metric-models (vals metric-id->table-id))
+        ;; one metadata provider per database; a metric and the model on its table share one
+        db->mp          (into {}
+                              (map (juxt identity lib-be/application-database-metadata-provider))
+                              (distinct (map :database_id (vals table-id->model))))]
+    (into {}
+          (keep (fn [[metric-id table-id]]
+                  (when-let [{model-id :id db-id :database_id :as model} (get table-id->model table-id)]
+                    (when (metric-runnable-on-model? (db->mp db-id) metric-id model-id)
+                      [metric-id model]))))
+          metric-id->table-id)))
+
 (defn metric-source-fields
   "Return the LLM fields identifying a metric's usable source.
 
   A `source-card` with `:id`, `:name`, and `:entity_id` produces `:source_card_*` fields. A `source-table` with
   `:id`, `:schema`, and `:name` produces `:base_table_*` fields; `database-name` is needed for the portable FK.
-  The caller must check access and supply the source selected by [[metric-required-source]].
+  The caller must check access and supply the source selected by [[metric-required-source]], or a model of
+  [[metric-models]] when the user cannot query that table.
   When neither is usable, return `{:source_unavailable true}` so the LLM knows to skip the metric."
   [{:keys [source-card source-table database-name]}]
   (cond
