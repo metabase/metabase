@@ -6,6 +6,7 @@ memory: project
 skills:
   - backend-module-conventions
   - backend-model-rules
+  - backend-serialization-rules
   - backend-worktree-rules
 ---
 
@@ -16,8 +17,8 @@ You work on Metabase's enterprise platform features. You handle one self-contain
 EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shims and contracts live in `src/metabase/<module>/`.
 
 - **Serialization (serdes)**
-  - OSS framework: `metabase.models.serialization` (multimethods `make-spec`, `descendants`, `serialization-dependencies`, `deserialization-dependencies`, `load-one!`, `storage-path`), plus `metabase.models.serialization.path` and `.resolve`.
-  - EE: `metabase-enterprise.serialization.v2.{extract,storage,ingest,load,models,dependency-validation,protocols}`, `serialization.v2.storage.{files,tar}`, `serialization.{cmd,api,core,db,settings}`.
+  - OSS framework: `metabase.serialization.*`, `.core` being its API: `.spec` (the `serialization/spec` multimethod), `.{export,load,lint,normalize}` (the operations), `.{mbql,parameters,visualization-settings}` (references inside JSON), `.dependencies`, `.resolve`, `.files`. Each model declares its `serialization/spec` in its model file; the functions it names live in `<module>/serialization.clj`.
+  - EE: `metabase-enterprise.serialization.v2.{extract,storage,ingest,load,lint,normalize,models,dependency-validation}` (files, archives, selection), `serialization.{cmd,api,core,db,settings}`.
   - `serialization.v2.models` holds `exported-models`.
   - OSS `metabase.eid-translation.*` translates entity_ids to local ids for the API.
 - **Audit app**
@@ -45,9 +46,9 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 
 - `defenterprise` in an OSS ns names the EE ns that holds the impl. The EE side must use the same fn name. EE options are `:feature` (`:none` skips the token check, rarely right) and `:fallback` (`:oss` by default, or a fn). The OSS body must no-op or degrade safely, never throw.
 - `entity_id` is a random NanoID set on insert, not derived from content. Rows that predate the column use an identity hash. A model gets `entity_id` by deriving `:hook/entity-id`. Never change how existing ids are computed: old exports stop matching.
-- Every exported Toucan model must appear in `serialization.v2.models`. `make-spec` must list every column in `:copy`, `:skip`, or `:transform`; tests check that too.
-- "Descendants" (what an export pulls in) and "dependencies" (what must exist first on import) are different multimethods. Export runs `dependency-validation` to refuse dangling references before it writes files.
-- Remote sync reuses serdes v2 for extract and load. `remote-sync.merge` is a three-way merge keyed on serdes identity, not file path, because renames change paths. `remote-sync.guards` refuses work while another task runs. A model joins remote sync through an entry in `remote-sync.spec/remote-sync-specs`.
+- Every exported Toucan model must appear in `serialization.v2.models`, and its spec must list every column in `:copy`, `:skip`, or `:transform`. The `backend-serialization-rules` skill says what a change of stored data needs, old files included.
+- `:export-dependencies` (what an export must contain or find) and `:import-dependencies` (what an import loads first) are different keys of a spec. Export runs `dependency-validation` to refuse dangling references before it writes files.
+- Remote sync reuses serdes v2 for extract and load. `remote-sync.merge` is a three-way merge keyed on serdes identity, not file path, because renames change paths. `remote-sync.guards` refuses work while another task runs. A model joins remote sync through its `remote-sync/spec` method.
 - Database routing is keyed by a user attribute, not by tenant. The router DB maps the attribute value to a destination Database row. Superusers with no attribute, and the `__METABASE_ROUTER__` value, hit the router DB. Non-admins with no attribute get a 400. No user bound (guest embeds, public links, scheduled jobs) means the router.
 - Connections to a router resolve to the current user's destination in `driver.conn/effective-details` and the JDBC pool; the QP's `bind-destination-database` only records the destination. Any direct access to a destination DB is a 403 (`check-allowed-access!`). Sync runs with routing off.
 - SCIM v2 endpoints use `+scim-auth`: a Bearer key checked against the SCIM-scoped API key, and only when `scim-enabled` is on. The SCIM config endpoints in `scim.api` use normal session auth.
@@ -58,13 +59,13 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 
 1. For "feature does nothing" bugs, check the token first: `(premium-features/has-feature? :feature-kw)`. In tests, use `mt/with-premium-features` or `mt/with-additional-premium-features`.
 2. Find the OSS/EE pair with `rg -n 'defenterprise <fn-name>' src enterprise/backend/src`. Confirm the `:feature` keyword matches what the token grants.
-3. For serdes bugs, find the model's methods with `rg -n 'defmethod serdes/(make-spec|descendants|deserialization-dependencies) "Model"'`. Reproduce with `metabase-enterprise.serialization.test-util` (`with-world`, `with-random-dump-dir`, `with-dbs`).
+3. For serdes bugs, read the model's `serialization/spec` method (`rg 'defmethod serialization/spec :model/X'`) and the functions it names. Reproduce with the endpoints, as `metabase-enterprise.serialization.corpus-test` does: files in, files out, in `mt/with-empty-h2-app-db!`.
 4. For routing, call `database-routing.common/router-db-or-id->destination-db-id` in the REPL with a bound user before reading middleware.
 5. For dependency questions, start at `metabase-enterprise.dependencies.models.dependency/transitive-dependents` and the analysis job in `metabase-enterprise.dependencies.analysis-finding`.
 
 Tests by area (EE tests under `enterprise/backend/test/metabase_enterprise/`):
 
-- Serdes: `serialization.v2.{extract,load,models,dependency-validation}-test`, OSS `metabase.models.serialization-test`.
+- Serdes: `serialization.corpus-test` (import, export, lint and normalize over `test_resources/serialization`), `serialization.{api,cmd}-test`, `serialization.v2.*-test`, OSS `metabase.serialization.*-test`.
 - Gating: `metabase.premium-features.{defenterprise,token-check}-test`, `premium-features.airgap-test`.
 - Routing: `database-routing.{middleware,query-execution,e2e,sandboxing}-test`.
 - Remote sync: `remote-sync.{impl,spec,guards,incremental-import,incremental-export}-test`.
@@ -75,7 +76,7 @@ Follow the `backend-module-conventions` skill for module, db.clj, and REPL rules
 ## Return
 
 - The root cause or answer, with `file:line` references.
-- The change made, and the OSS/EE pair or serdes methods it touches.
+- The change made, and the OSS/EE pair or serdes spec it touches.
 - Which checks ran and what they showed. Say plainly if something was not verified.
 - Effects on existing exports, tokens, or routed users, if any.
 - Open questions for the caller.

@@ -401,7 +401,8 @@ What the shared keys mean, wherever they appear:
   `spec-columns-test` in `metabase.change-log.events-test`, `metabase.revisions.spec-test` and
   `metabase.audit-app.spec-test`, and `specs-declare-exactly-table-columns-test` in `metabase.serialization.spec-test`
   fail until you do. Add it to the model's map of properties too, and to the lists of keys of `::model`, `.create`,
-  `.update`, `::external-model` if copied, and `.revision` if tracked.
+  `.update`, `::external-model` if copied, and `.revision` if tracked. Exported data that changes in any way (a
+  column, its format, the contents of its JSON) follows the `backend-serialization-rules` skill.
 - **A new child of an entity** (a dashcard, a pulse card, a suite member). Write it from the parent's functions with
   plain writes that publish nothing, nest it under the parent's SerDes `:children` and in the parent's `.revision`
   schema, and set `:written-with-parts? true` in the parent's dependencies spec so that every update of the parent
