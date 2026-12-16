@@ -525,56 +525,55 @@
               (is (nil? (:handlers row))
                   "and gets none of its delivery configuration"))))))))
 
-(deftest get-content-subscription-pulse-test
-  (testing "GHY-4140: a live Pulse row reads as a subscription, with its channels and cards"
-    (mt/with-temp [:model/Card         {card-id :id}  {:name "Sub Card"}
-                   :model/Dashboard    {dash-id :id}  {}
-                   :model/Pulse        {pulse-id :id} {:name "Weekly" :dashboard_id dash-id}
-                   :model/PulseCard    _              {:pulse_id pulse-id :card_id card-id}
-                   :model/PulseChannel {pc-id :id}    {:pulse_id pulse-id}
-                   :model/PulseChannelRecipient _     {:pulse_channel_id pc-id
-                                                       :user_id          (mt/user->id :rasta)}]
-      (mt/with-test-user :crowberto
-        (let [row (content-one {:items [{:type "subscription" :id pulse-id}]})]
-          (is (nil? (:error row)))
-          (is (= "Weekly" (:name row)))
-          (is (= dash-id (:dashboard_id row)))
-          (is (= [(mt/user->id :rasta)]
-                 (keep :id (-> row :channels first :recipients)))))))))
+(def ^:private subscription-parameter
+  {:id "p1" :name "Category" :slug "category" :type :category :value ["Widget"]})
 
-(deftest get-content-subscription-strips-sensitive-metadata-test
-  (testing "GHY-4219: a caller who can read a Pulse only as its creator, without collection read
-            perms, loses its cards and its channel recipient lists. The strip runs in the tool now,
-            so this pins that get_content still applies it."
-    (mt/with-temp [:model/Collection   {locked-id :id} {}
-                   :model/Card         {card-id :id}   {:name "Sub Card"}
-                   :model/Dashboard    {dash-id :id}   {:collection_id locked-id}
-                   :model/Pulse        {pulse-id :id}  {:name          "Private Weekly"
-                                                        :dashboard_id  dash-id
-                                                        :collection_id locked-id
-                                                        :creator_id    (mt/user->id :rasta)}
-                   :model/PulseCard    _               {:pulse_id pulse-id :card_id card-id}
-                   :model/PulseChannel {pc-id :id}     {:pulse_id pulse-id}
-                   :model/PulseChannelRecipient _      {:pulse_channel_id pc-id
-                                                        :user_id          (mt/user->id :crowberto)}]
-      (mt/with-non-admin-groups-no-collection-perms locked-id
-        (testing "an admin, who has collection read perms, sees the cards and the recipients"
+(deftest get-content-subscription-test
+  (testing "a subscription reads as its dashboard notification: the dashboard payload, the schedule, and the
+            handlers with their details and recipients"
+    (notification.tu/with-dashboard-notification
+      [notification {:notification-dashboard {:skip_if_empty true :parameters [subscription-parameter]}
+                     :subscriptions          [{:type            :notification-subscription/cron
+                                               :cron_schedule   "0 0 8 * * ?"
+                                               :ui_display_type :cron/builder}]
+                     :handlers               [{:channel_type :channel/email
+                                               :details      {:subject "Weekly" :include_pdf true}
+                                               :recipients   [{:type    :notification-recipient/user
+                                                               :user_id (mt/user->id :rasta)}]}]}]
+      (mt/with-test-user :crowberto
+        (let [row (content-one {:items [{:type "subscription" :id (:id notification)}]})]
+          (is (nil? (:error row)))
+          (is (= {:dashboard_id  (-> notification :payload :dashboard_id)
+                  :skip_if_empty true
+                  :parameters    [(update subscription-parameter :type name)]}
+                 (:payload row)))
+          (is (= "0 0 8 * * ?" (-> row :subscriptions first :cron_schedule)))
+          (is (=? {:channel_type "channel/email"
+                   :active       true
+                   :details      {:subject "Weekly" :include_pdf true}
+                   :recipients   [{:user_id (mt/user->id :rasta)}]}
+                  (-> row :handlers first))))))))
+
+(deftest get-content-subscription-strips-recipients-without-dashboard-read-test
+  (testing "a creator who cannot read the subscription's dashboard reads the subscription without its recipients"
+    (let [coll-id (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :crowberto))]
+      (notification.tu/with-dashboard-notification
+        [notification {:dashboard    {:collection_id coll-id}
+                       :card         {:collection_id coll-id}
+                       :notification {:creator_id (mt/user->id :rasta)}
+                       :handlers     [{:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/user
+                                                       :user_id (mt/user->id :crowberto)}]}]}]
+        (testing "an admin sees the recipients"
           (mt/with-test-user :crowberto
-            (let [row (content-one {:items [{:type "subscription" :id pulse-id}]})]
-              (is (= [card-id] (mapv :id (:cards row))))
-              (is (= [(mt/user->id :crowberto)]
-                     (mapv :id (-> row :channels first :recipients)))))))
+            (is (= [(mt/user->id :crowberto)]
+                   (->> (content-one {:items [{:type "subscription" :id (:id notification)}]})
+                        :handlers first :recipients (mapv :user_id))))))
         (mt/with-test-user :rasta
-          (let [row (content-one {:items [{:type "subscription" :id pulse-id}]})]
-            (is (nil? (:error row))
-                "the creator can still read the subscription itself")
-            (is (= "Private Weekly" (:name row)))
-            (is (nil? (:cards row))
-                "its cards are stripped")
-            (is (seq (:channels row))
-                "the channel is still projected — only its recipients are withheld")
-            (is (not (contains? (-> row :channels first) :recipients))
-                "and the channel recipient list is gone")))))))
+          (let [row (content-one {:items [{:type "subscription" :id (:id notification)}]})]
+            (is (nil? (:error row)) "the creator can still read the subscription")
+            (is (= "channel/email" (-> row :handlers first :channel_type)))
+            (is (not (contains? (-> row :handlers first) :recipients)))))))))
 
 (deftest get-content-has-no-transform-type-test
   (testing "GHY-4746: MCP v2 has no transforms, so get_content refuses the type, even for an admin on an instance
@@ -1018,52 +1017,21 @@
             (is (= good-id (:id good)))
             (is (= "Still readable" (str/trim (:content_markdown good))))))))))
 
-(defn- migrate-notification-to-dashboard!
-  "Repoint a payload-less notification row to :notification/dashboard via raw SQL, bypassing the
-   model lifecycle — which validates a schema (and a create fn) that has no branch for dashboard
-   payloads. Those rows only ever arrive by migration, so this stands in for that history. The
-   row must carry no payload_id, so the before-delete dispatch is never exercised at teardown."
-  [notif-id]
-  (t2/query-one {:update (t2/table-name :model/Notification)
-                 :set    {:payload_type "notification/dashboard"}
-                 :where  [:= :id notif-id]}))
-
-(deftest get-content-subscription-migrated-notification-test
-  (testing "GHY-4140: a subscription migrated to the notification API reads by numeric id"
-    (mt/with-temp [:model/Notification {notif-id :id} {:payload_type :notification/card
-                                                       :creator_id   (mt/user->id :crowberto)
-                                                       :active       true}]
-      (migrate-notification-to-dashboard! notif-id)
-      (mt/with-test-user :crowberto
-        (let [row (content-one {:items           [{:type "subscription" :id notif-id}]
-                                :response_format "detailed"})]
-          (is (nil? (:error row)))
-          (is (= "notification/dashboard" (:payload_type row))))))))
-
-(deftest get-content-subscription-denied-pulse-does-not-fall-through-test
-  (testing "GHY-4140: an unreadable Pulse must not fall through to a Notification that happens to
-            share its numeric id — that would hand back a different entity than was requested,
-            across the permission boundary"
-    ;; The Pulse takes the notification's id explicitly, so both temps keep their real ids for
-    ;; teardown while sharing one integer across the two id spaces.
-    (mt/with-temp [:model/Collection   {coll-id :id}  {}
-                   :model/Dashboard    {dash-id :id}  {}
-                   :model/Notification {notif-id :id} {:payload_type :notification/card
-                                                       :creator_id   (mt/user->id :rasta)
-                                                       :active       true}
-                   :model/Pulse        {pulse-id :id} {:id            notif-id
-                                                       :name          "Private"
-                                                       :dashboard_id  dash-id
-                                                       :collection_id coll-id
-                                                       :creator_id    (mt/user->id :crowberto)}]
-      (migrate-notification-to-dashboard! notif-id)
-      (mt/with-non-admin-groups-no-collection-perms coll-id
-        (mt/with-test-user :rasta
-          (let [row (content-one {:items           [{:type "subscription" :id pulse-id}]
+(deftest get-content-subscription-ignores-pulses-test
+  (testing "a subscription id is a notification id: a pulse that shares it is not read, and an entity_id is refused"
+    (notification.tu/with-dashboard-notification
+      [notification {}]
+      (mt/with-temp [:model/Dashboard {pulse-dash-id :id} {}
+                     :model/Pulse     {pulse-eid :entity_id} {:id           (:id notification)
+                                                              :name         "Pulse sharing the id"
+                                                              :dashboard_id pulse-dash-id}]
+        (mt/with-test-user :crowberto
+          (let [row (content-one {:items           [{:type "subscription" :id (:id notification)}]
                                   :response_format "detailed"})]
-            (is (some? (:error row))
-                "an unreadable pulse must produce not-found, never another entity's content")
-            (is (not= "notification/dashboard" (:payload_type row)))))))))
+            (is (= "notification/dashboard" (:payload_type row)))
+            (is (= (-> notification :payload :dashboard_id) (-> row :payload :dashboard_id))))
+          (is (str/includes? (:error (content-one {:items [{:type "subscription" :id pulse-eid}]}))
+                             "numeric id")))))))
 
 (deftest get-content-include-mixed-batch-test
   (testing "GHY-4140: include sections apply to the items whose type supports them and are
@@ -1359,19 +1327,21 @@
                                                     "parameters.values_source_config.value_field"]}]})))))))))
 
 (deftest get-content-subscription-fields-covers-notification-shape-test
-  (testing "GHY-4140: the subscription fields catalog covers the notification-backed shape, not
-            just the pulse shape — both are reachable under type subscription, so handlers.* must
-            validate as a fields path"
-    (mt/with-temp [:model/Notification {notif-id :id} {:payload_type :notification/card
-                                                       :creator_id   (mt/user->id :crowberto)
-                                                       :active       true}]
-      (migrate-notification-to-dashboard! notif-id)
+  (testing "the subscription fields catalog covers the dashboard payload and the handler details"
+    (notification.tu/with-dashboard-notification
+      [notification {:notification-dashboard {:skip_if_empty true}
+                     :handlers               [{:channel_type :channel/email
+                                               :details      {:subject "Weekly"}}]}]
       (mt/with-test-user :crowberto
         (let [row (content-one {:items [{:type   "subscription"
-                                         :id     notif-id
-                                         :fields ["handlers.channel_type"]}]})]
-          (is (nil? (:error row))
-              "handlers.* is a valid fields path for a notification-backed subscription"))))))
+                                         :id     (:id notification)
+                                         :fields ["payload.dashboard_id" "payload.skip_if_empty"
+                                                  "handlers.channel_type" "handlers.details.subject"]}]})]
+          (is (nil? (:error row)))
+          (is (= {:dashboard_id (-> notification :payload :dashboard_id) :skip_if_empty true}
+                 (:payload row)))
+          (is (= [{:channel_type "channel/email" :details {:subject "Weekly"}}]
+                 (:handlers row))))))))
 
 (deftest question-template-tags-read-from-either-stored-shape-test
   (testing "template_tags surface for both stored query shapes, keyed by name, so the read round-trips

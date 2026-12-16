@@ -258,9 +258,8 @@
 (mu/defn hydrate-notification
   "`notification` with its payload, subscriptions, and handler channels and recipients hydrated.
 
-  Spelled out here rather than delegated to `metabase.notification.models/hydrate-notification`, whose
-  output schema rejects `payload_type: notification/dashboard` rows — readable on the MCP read path by
-  design."
+  Not `metabase.notification.models/hydrate-notification`, whose output schema rejects a dashboard notification
+  without its notification_dashboard row, which a read must still answer."
   [notification :- [:map [:id ms/PositiveInt]]]
   (t2/hydrate notification
               :payload

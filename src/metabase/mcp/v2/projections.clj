@@ -342,20 +342,24 @@
 
 (defn- notification-handler-rows
   "Projected handler rows. Recipients are projected as given: redaction happens before the
-   projection, and a handler whose `:recipients` were removed projects without the key."
-  [handlers]
+   projection, and a handler whose `:recipients` were removed projects without the key.
+   `dashboard?` adds the handler's `active` and `details` (subject, attachment_only, include_pdf),
+   which only dashboard notifications use."
+  [handlers dashboard?]
   (mapv (fn [handler]
           (m/remove-vals
            nil?
-           {:id           (:id handler)
-            :channel_type (some-> (:channel_type handler) u/qualified-name)
-            :channel_id   (:channel_id handler)
-            :recipients   (some->> (:recipients handler) (mapv notification-recipient-row))}))
+           (cond-> {:id           (:id handler)
+                    :channel_type (some-> (:channel_type handler) u/qualified-name)
+                    :channel_id   (:channel_id handler)
+                    :recipients   (some->> (:recipients handler) (mapv notification-recipient-row))}
+             dashboard? (assoc :active  (:active handler)
+                               :details (not-empty (:details handler))))))
         handlers))
 
 (defn notification-row
-  "The projection row for `notification`, already hydrated and recipient-redacted. Both the
-   `:concise` and `:detailed` `:alert` projections select from this shape."
+  "The projection row for `notification`, already hydrated and recipient-redacted. The `:alert`
+   and `:subscription` projections select from this shape."
   [notification]
   (m/remove-vals
    nil?
@@ -366,13 +370,15 @@
     :created_at    (:created_at notification)
     :updated_at    (:updated_at notification)
     :payload       (not-empty
-                    (u/select-non-nil-keys (:payload notification) [:card_id :send_condition :send_once]))
+                    (u/select-non-nil-keys (:payload notification) [:card_id :send_condition :send_once
+                                                                    :dashboard_id :parameters :skip_if_empty]))
     :subscriptions (mapv #(u/remove-nils
                            {:type            (some-> (:type %) u/qualified-name)
                             :cron_schedule   (:cron_schedule %)
                             :ui_display_type (some-> (:ui_display_type %) u/qualified-name)})
                          (:subscriptions notification))
-    :handlers      (notification-handler-rows (:handlers notification))}))
+    :handlers      (notification-handler-rows (:handlers notification)
+                                              (= :notification/dashboard (:payload_type notification)))}))
 
 (def alert-concise-keys
   "Keys of the `:alert` concise projection. Also selected by the notification-backed half of the
@@ -439,6 +445,15 @@
              :cards [{:id 1 :name "x" :include_csv true :include_xls true :format_rows true}]
              :parameters [{:id "x" :name "x" :type "x"}])))
 
+(def ^:private subscription-notification-sample
+  "A representative detailed notification-backed `:subscription` row."
+  (assoc alert-sample
+         :payload {:dashboard_id 1 :skip_if_empty true
+                   :parameters [{:id "x" :name "x" :slug "x" :type "x" :value "x"}]}
+         :handlers [{:id 1 :channel_type "x" :channel_id 1 :active true
+                     :details {:subject "x" :attachment_only true :include_pdf true}
+                     :recipients [{:type "x" :user_id 1 :email "x" :permissions_group_id 1}]}]))
+
 (register-projection!
  :subscription
  {:concise  (fn [row]
@@ -453,4 +468,4 @@
   ;; The projection dispatches on row shape (pulse-backed vs. notification-backed), so no single
   ;; sample captures it — the `fields` catalog is the union of both shapes' detailed paths.
   :catalog  (vec (sort (distinct (concat (paths-from-sample subscription-sample)
-                                         (paths-from-sample alert-sample)))))})
+                                         (paths-from-sample subscription-notification-sample)))))})
