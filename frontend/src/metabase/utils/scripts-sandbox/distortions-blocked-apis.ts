@@ -6,10 +6,13 @@ const method = (proto: object, key: string): object | undefined =>
   // Unjustified type cast. FIXME
   Object.getOwnPropertyDescriptor(proto, key)?.value as object | undefined;
 
-const getter = (proto: object, key: string): object | undefined =>
+export type NativeGetter = (this: unknown) => unknown;
+export type NativeSetter = (this: unknown, value: unknown) => void;
+
+export const getter = (proto: object, key: string): NativeGetter | undefined =>
   Object.getOwnPropertyDescriptor(proto, key)?.get;
 
-const setter = (proto: object, key: string): object | undefined =>
+export const setter = (proto: object, key: string): NativeSetter | undefined =>
   Object.getOwnPropertyDescriptor(proto, key)?.set;
 
 const block = (ref: object | undefined, label: string) => {
