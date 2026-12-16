@@ -9,6 +9,7 @@ import type {
   JsonQuery,
   NativeDatasetResponse,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 import { Api, type RtkCacheKeyed } from "./api";
 import {
@@ -52,6 +53,21 @@ const getMetabotChartRunHeaders = ({
   ...(message_id ? { [METABOT_MESSAGE_ID_HEADER]: message_id } : {}),
   [METABOT_RERUN_HEADER]: String(rerun),
 });
+
+/** The request error, or the error of a query that ran and failed. */
+function getAdhocQueryError({
+  data,
+  error,
+}: {
+  data?: unknown;
+  error?: unknown;
+}) {
+  if (error !== undefined) {
+    return error;
+  }
+  const queryError = isObject(data) ? data.error : undefined;
+  return queryError === null ? undefined : queryError;
+}
 
 export type DownloadDatasetArgs = {
   method: "GET" | "POST";
@@ -113,25 +129,37 @@ export const datasetApi = Api.injectEndpoints({
     }),
     /**
      * Runs the queries in parallel as one cache entry, so their results always come from
-     * the same run. Fails with the first request that fails.
+     * the same run. The first request that fails, or whose query fails, fails the run
+     * at once.
      */
     getAdhocQueries: builder.query<Dataset[], DatasetQuery[]>({
-      queryFn: async (queries, _api, _extraOptions, baseQuery) => {
-        const responses = await Promise.all(
-          queries.map((body) =>
-            baseQuery({ method: "POST", url: "/api/dataset", body }),
+      queryFn: (queries, _api, _extraOptions, baseQuery) => {
+        const requests = queries.map(async (body) =>
+          baseQuery({ method: "POST", url: "/api/dataset", body }),
+        );
+        const firstFailure = new Promise<{ error: unknown }>((resolve) =>
+          requests.forEach((request) =>
+            request.then((response) => {
+              const error = getAdhocQueryError(response);
+              if (error !== undefined) {
+                resolve({ error });
+              }
+            }),
           ),
         );
-        const failedResponse = responses.find(
-          (response) => response.error !== undefined,
-        );
-        if (failedResponse !== undefined) {
-          return { error: failedResponse.error };
-        }
-        return {
-          // POST /api/dataset responds with a dataset, which `getAdhocQuery` types the same way
-          data: responses.map((response) => response.data as Dataset),
-        };
+        const allResults = Promise.all(requests).then((responses) => {
+          const error = responses
+            .map(getAdhocQueryError)
+            .find((error) => error !== undefined);
+          if (error !== undefined) {
+            return { error };
+          }
+          return {
+            // POST /api/dataset responds with a dataset, which `getAdhocQuery` types the same way
+            data: responses.map((response) => response.data as Dataset),
+          };
+        });
+        return Promise.race([firstFailure, allResults]);
       },
       serializeQueryArgs: ({ queryArgs }) => ({
         queries: queryArgs.map((query) => Lib.canonicalizeLibUuids(query)),

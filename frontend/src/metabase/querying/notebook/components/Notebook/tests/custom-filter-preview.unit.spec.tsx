@@ -391,7 +391,7 @@ describe("Notebook > custom filter preview", () => {
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
-  it("should show only complete runs: a failed half shows the error, and Retry runs both requests again", async () => {
+  it("should show a failed half's error without waiting for the other half, and the rows of a Retry only when both halves load", async () => {
     const responses = createPreviewResponses(SAMPLE_METADATA);
     setup({
       query: createOrdersQuery([DISCOUNT_IS_POSITIVE]),
@@ -403,8 +403,6 @@ describe("Notebook > custom filter preview", () => {
       );
 
     await openStepPreview();
-    await respondWithRows(0);
-    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
     await responses.respond(1, () =>
       createMockDataset({ error: "The query took too long." }),
     );
@@ -412,11 +410,13 @@ describe("Notebook > custom filter preview", () => {
     expect(await within(getPreview()).findByRole("alert")).toHaveTextContent(
       "The query took too long.",
     );
+    await respondWithRows(0);
 
     await userEvent.click(
       within(getPreview()).getByRole("button", { name: "Refresh" }),
     );
     await respondWithRows(2);
+    expect(screen.queryByRole("grid")).not.toBeInTheDocument();
     await respondWithRows(3);
 
     await waitFor(() =>

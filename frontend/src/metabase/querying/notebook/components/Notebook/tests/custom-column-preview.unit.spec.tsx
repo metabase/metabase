@@ -18,6 +18,7 @@ import {
 } from "__support__/ui";
 import { Api } from "metabase/api";
 import { type Deferred, defer } from "metabase/utils/promise";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import {
@@ -1125,10 +1126,19 @@ describe("Notebook > step preview > recovery", () => {
   });
 
   it("should offer Refresh on a filter preview after an earlier step changes, and load the changed query", async () => {
+    const ordersQuery = createOrdersQuery();
+    const taxPlusOne = checkNotNull(
+      Lib.filterableColumns(ordersQuery, 0).find(
+        (column) =>
+          Lib.displayInfo(ordersQuery, 0, column).displayName ===
+          "Tax plus one",
+      ),
+    );
+    // the filter reads the renamed column, so the rename changes the filter preview
     const query = Lib.filter(
-      createOrdersQuery(),
+      ordersQuery,
       0,
-      Lib.expressionClause(">", [Lib.expressionClause("+", [1, 1]), 1]),
+      Lib.expressionClause(">", [taxPlusOne, 1]),
     );
     setup({ query, getDataset: () => createMockDataset() });
 

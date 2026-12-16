@@ -1,17 +1,28 @@
 import * as Lib from "metabase-lib";
 
 import { getPrimaryKeyColumns, withInputFields } from "./custom-column-preview";
+import { getUniqueTitles } from "./summary-preview";
 import type { FilterPreviewSpec } from "./types";
 
 export const FILTER_PREVIEW_CANDIDATE_ROW_LIMIT = 100;
+
+// Oracle and MongoDB can't select a true/false expression, and SQL Server can't compare
+// one with a value, which the excluded rows need
+const ENGINES_WITHOUT_OUTCOME_COLUMNS = new Set([
+  "mongo",
+  "oracle",
+  "sqlserver",
+]);
 
 /**
  * The queries that preview the filters of a stage. Each filter becomes a true/false column
  * after the primary key and the columns that the filters read. The matches query keeps the
  * stage's filters, and the excluded query keeps the rows where a filter is false or empty.
  *
- * Null without filters, with a segment, when the database has no custom columns, or when
- * an outcome column can't be found.
+ * Custom columns that neither the filters nor the joins read are left out of both queries.
+ *
+ * Null without filters, with a segment, when the database can't select an outcome column,
+ * or when an outcome column can't be found.
  * `query` must end at the stage's filters, as the step preview query does.
  */
 export function getFilterPreview(
@@ -21,17 +32,31 @@ export function getFilterPreview(
   const filters = Lib.filters(query, stageIndex);
   const canPreview =
     filters.length > 0 &&
-    supportsCustomColumns(query) &&
+    supportsOutcomeColumns(query) &&
     !filters.some((filter) =>
       usesSegment(Lib.expressionParts(query, stageIndex, filter)),
     );
-  const unfilteredQuery = canPreview
+  const stageQuery = canPreview
     ? Lib.previewQuery(query, stageIndex, "expressions", null)
     : null;
-  if (unfilteredQuery === null) {
+  if (stageQuery === null) {
     return null;
   }
 
+  const joinConditions = Lib.joins(query, stageIndex).flatMap((join) =>
+    Lib.joinConditions(join),
+  );
+  const readExpressionNames = new Set(
+    getColumnsRead(query, stageIndex, [...filters, ...joinConditions])
+      .map((column) => Lib.displayInfo(query, stageIndex, column))
+      .filter(({ isCalculated }) => isCalculated)
+      .map(({ displayName }) => displayName),
+  );
+  const unfilteredQuery = withoutUnreadExpressions(
+    stageQuery,
+    stageIndex,
+    readExpressionNames,
+  );
   const usedNames = new Set(
     Lib.expressions(unfilteredQuery, stageIndex).map(
       (expression) =>
@@ -56,16 +81,19 @@ export function getFilterPreview(
   const primaryKeyColumns = getPrimaryKeyColumns(query, stageIndex);
   const inputColumns = [
     ...primaryKeyColumns,
-    ...getColumnsReadByFilters(query, stageIndex, filters).filter(
+    ...getColumnsRead(query, stageIndex, filters).filter(
       (column) =>
         Lib.findMatchingColumn(query, stageIndex, column, primaryKeyColumns) ===
         null,
     ),
   ];
+  // the projection adds every custom column of the stage on its own
   const projectedQuery = withInputFields(
     queryWithOutcomes,
     stageIndex,
-    inputColumns,
+    inputColumns.filter(
+      (column) => !Lib.displayInfo(query, stageIndex, column).isCalculated,
+    ),
   );
   const calculatedColumns = getOutcomeColumns(
     projectedQuery,
@@ -111,18 +139,58 @@ export function getFilterPreview(
     stageIndex,
     inputColumns,
     calculatedColumns,
-    columnTitles: new Map(
-      calculatedColumns.map((column, index) => [
-        column,
-        Lib.displayInfo(query, stageIndex, filters[index]).displayName,
-      ]),
+    columnTitles: getOutcomeTitles(
+      query,
+      stageIndex,
+      filters,
+      calculatedColumns,
     ),
   };
 }
 
-function supportsCustomColumns(query: Lib.Query) {
+function supportsOutcomeColumns(query: Lib.Query) {
+  const database = Lib.databaseDisplayInfo(query);
   return (
-    Lib.databaseDisplayInfo(query)?.features.includes("expressions") ?? false
+    database !== null &&
+    database.features.includes("expressions") &&
+    !ENGINES_WITHOUT_OUTCOME_COLUMNS.has(database.engine ?? "")
+  );
+}
+
+function withoutUnreadExpressions(
+  query: Lib.Query,
+  stageIndex: number,
+  readExpressionNames: Set<string>,
+): Lib.Query {
+  const unreadExpression = Lib.expressions(query, stageIndex).find(
+    (expression) =>
+      !readExpressionNames.has(
+        Lib.displayInfo(query, stageIndex, expression).displayName,
+      ),
+  );
+  return unreadExpression === undefined
+    ? query
+    : withoutUnreadExpressions(
+        Lib.removeClause(query, stageIndex, unreadExpression),
+        stageIndex,
+        readExpressionNames,
+      );
+}
+
+/** The filter names, numbered when several filters have the same one. */
+function getOutcomeTitles(
+  query: Lib.Query,
+  stageIndex: number,
+  filters: Lib.FilterClause[],
+  outcomeColumns: Lib.ColumnMetadata[],
+) {
+  const titles = getUniqueTitles(
+    filters.map(
+      (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
+    ),
+  );
+  return new Map(
+    outcomeColumns.map((column, index) => [column, titles[index]]),
   );
 }
 
@@ -161,13 +229,13 @@ function getOutcomeColumns(
 }
 
 /**
- * The columns that the filters read, in the order they first appear. A custom column comes
+ * The columns that the clauses read, in the order they first appear. A custom column comes
  * after the columns that it reads, so that the rows show how its value is calculated.
  */
-function getColumnsReadByFilters(
+function getColumnsRead(
   query: Lib.Query,
   stageIndex: number,
-  filters: Lib.FilterClause[],
+  clauses: (Lib.FilterClause | Lib.JoinCondition)[],
 ) {
   const expressionsByName = new Map(
     Lib.expressions(query, stageIndex).map((expression) => [
@@ -203,8 +271,8 @@ function getColumnsReadByFilters(
       columns.push(part);
     }
   };
-  filters.forEach((filter) =>
-    visit(Lib.expressionParts(query, stageIndex, filter)),
+  clauses.forEach((clause) =>
+    visit(Lib.expressionParts(query, stageIndex, clause)),
   );
   return columns;
 }

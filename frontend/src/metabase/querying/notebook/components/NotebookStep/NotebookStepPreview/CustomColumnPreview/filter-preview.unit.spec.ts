@@ -61,6 +61,15 @@ const NET: TestNamedExpressionSpec = {
   },
 };
 
+const TAX_TIMES_ONE: TestNamedExpressionSpec["value"] = {
+  type: "operator",
+  operator: "*",
+  args: [
+    { type: "column", name: "TAX" },
+    { type: "literal", value: 1 },
+  ],
+};
+
 function createOrdersQuery(
   filters: TestFilterSpec[],
   expressions: TestNamedExpressionSpec[] = [],
@@ -84,6 +93,24 @@ function getNames(
   return columns.map(
     (column) => Lib.displayInfo(query, stageIndex, column).longDisplayName,
   );
+}
+
+/** Joins Products where its ID equals a column of the query, which can be a custom column. */
+function joinProductsOn(query: Lib.Query, columnName: string) {
+  const products = checkNotNull(Lib.tableOrCardMetadata(query, PRODUCTS_ID));
+  const findColumn = (columns: Lib.ColumnMetadata[], name: string) =>
+    checkNotNull(
+      columns.find(
+        (column) => Lib.displayInfo(query, 0, column).displayName === name,
+      ),
+    );
+  const condition = Lib.joinConditionClause(
+    "=",
+    findColumn(Lib.joinConditionLHSColumns(query, 0, products), columnName),
+    findColumn(Lib.joinConditionRHSColumns(query, 0, products), "ID"),
+  );
+  const [strategy] = Lib.availableJoinStrategies(query, 0);
+  return Lib.join(query, 0, Lib.joinClause(products, [condition], strategy));
 }
 
 function getOutcomeTitles(preview: FilterPreviewSpec) {
@@ -327,18 +354,15 @@ describe("getFilterPreview", () => {
     expect(getFilterPreview(query, 0)).toBeNull();
   });
 
-  it("should return null when the database has no custom columns", () => {
-    const database = createSampleDatabase();
+  it.each([
+    ["without custom columns", { features: [] }],
+    ["on MongoDB", { engine: "mongo" }],
+    ["on Oracle", { engine: "oracle" }],
+    ["on SQL Server", { engine: "sqlserver" }],
+  ])("should return null for a database %s", (_, database) => {
     const provider = createMetadataProvider({
       metadata: createMockMetadata({
-        databases: [
-          {
-            ...database,
-            features: database.features?.filter(
-              (feature) => feature !== "expressions",
-            ),
-          },
-        ],
+        databases: [createSampleDatabase(database)],
       }),
     });
     const query = Lib.createTestQuery(provider, {
@@ -351,6 +375,133 @@ describe("getFilterPreview", () => {
     });
 
     expect(getFilterPreview(query, 0)).toBeNull();
+    const postgresQuery = Lib.createTestQuery(
+      createMetadataProvider({
+        metadata: createMockMetadata({
+          databases: [createSampleDatabase({ engine: "postgres" })],
+        }),
+      }),
+      {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            filters: [TOTAL_ABOVE_100],
+          },
+        ],
+      },
+    );
+    expect(getFilterPreview(postgresQuery, 0)).not.toBeNull();
+  });
+
+  it("should leave out of both queries the custom columns that no filter or join reads", () => {
+    const queryWithoutJoin = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          expressions: [
+            {
+              name: "Product key",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "PRODUCT_ID" },
+                  { type: "literal", value: 1 },
+                ],
+              },
+            },
+            NET,
+            {
+              name: "Double net",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "Net" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+            {
+              name: "Unused",
+              value: {
+                type: "operator",
+                operator: "*",
+                args: [
+                  { type: "column", name: "SUBTOTAL" },
+                  { type: "literal", value: 2 },
+                ],
+              },
+            },
+          ],
+          filters: [
+            {
+              type: "operator",
+              operator: ">",
+              args: [
+                { type: "column", name: "Double net" },
+                { type: "literal", value: 100 },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const query = joinProductsOn(queryWithoutJoin, "Product key");
+
+    const preview = getPreview(query);
+
+    for (const previewQuery of [preview.query, preview.excludedQuery]) {
+      expect(
+        Lib.expressions(previewQuery, 0).map(
+          (expression) =>
+            Lib.displayInfo(previewQuery, 0, expression).displayName,
+        ),
+      ).toEqual(["Product key", "Net", "Double net", "filter_outcome_1"]);
+      expect(Lib.joins(previewQuery, 0)).toHaveLength(1);
+      expect(
+        getNames(previewQuery, 0, Lib.returnedColumns(previewQuery, 0)),
+      ).toEqual([
+        "ID",
+        "Total",
+        "Tax",
+        "Product key",
+        "Net",
+        "Double net",
+        "filter_outcome_1",
+      ]);
+    }
+  });
+
+  it("should number filters with the same name", () => {
+    const joinProducts = (alias: string) => ({
+      source: { type: "table" as const, id: PRODUCTS_ID },
+      strategy: "left-join" as const,
+      alias,
+    });
+    const isWidget = (joinAlias: string): TestFilterSpec => ({
+      type: "operator",
+      operator: "=",
+      args: [
+        { type: "column", name: "CATEGORY", joinAlias },
+        { type: "literal", value: "Widget" },
+      ],
+    });
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          joins: [joinProducts("First"), joinProducts("Second")],
+          filters: [isWidget("First"), isWidget("Second")],
+        },
+      ],
+    });
+
+    expect(getOutcomeTitles(getPreview(query))).toEqual([
+      "Category is Widget",
+      "Category is Widget (2)",
+    ]);
   });
 });
 
@@ -370,6 +521,15 @@ const DISCOUNT_COLUMN = createMockColumn({
   display_name: "Discount",
   base_type: "type/Float",
   field_ref: ["field", ORDERS.DISCOUNT, null],
+  source: "fields",
+});
+
+const TAX_COLUMN = createMockColumn({
+  id: ORDERS.TAX,
+  name: "TAX",
+  display_name: "Tax",
+  base_type: "type/Float",
+  field_ref: ["field", ORDERS.TAX, null],
   source: "fields",
 });
 
@@ -568,19 +728,78 @@ describe("getFilterPreviewData", () => {
     ]);
   });
 
-  it("should not show results without an outcome column or with an incomplete row", () => {
+  it("should not show results that miss an outcome, show other columns, or have rows without one value per column", () => {
     const { preview, toData } = setupDiscountPreview();
+    const outcome = createOutcomeColumn("filter_outcome_1", "type/Integer");
+    const matches = toData([[1, 5, 1]]);
     const withoutOutcome = createMockDatasetData({
       cols: [ID_COLUMN, DISCOUNT_COLUMN],
       rows: [[1, 5]],
     });
+    const withIdOnly = createMockDatasetData({
+      cols: [ID_COLUMN, outcome],
+      rows: [[1, 1]],
+    });
+    const withDiscountOnly = createMockDatasetData({
+      cols: [DISCOUNT_COLUMN, outcome],
+      rows: [[0, 0]],
+    });
 
+    expect(getFilterPreviewData(preview, matches, withoutOutcome)).toBeNull();
     expect(
-      getFilterPreviewData(preview, toData([[1, 5, 1]]), withoutOutcome),
+      getFilterPreviewData(preview, withIdOnly, withDiscountOnly),
     ).toBeNull();
+    expect(getFilterPreviewData(preview, matches, toData([[2, 0]]))).toBeNull();
     expect(
-      getFilterPreviewData(preview, toData([[1, 5, 1]]), toData([[2, 0]])),
+      getFilterPreviewData(preview, matches, toData([[2, 0, 0, 9]])),
     ).toBeNull();
+  });
+
+  it("should name In result apart from the result columns", () => {
+    const preview = getPreview(
+      createOrdersQuery(
+        [
+          {
+            type: "operator",
+            operator: ">",
+            args: [
+              { type: "column", name: "in_result" },
+              { type: "literal", value: 10 },
+            ],
+          },
+          TOTAL_ABOVE_100,
+        ],
+        [{ name: "in_result", value: TAX_TIMES_ONE }],
+      ),
+    );
+    const cols: DatasetColumn[] = [
+      ID_COLUMN,
+      TAX_COLUMN,
+      createOutcomeColumn("in_result", "type/Float"),
+      TOTAL_COLUMN,
+      createOutcomeColumn("filter_outcome_1", "type/Integer"),
+      createOutcomeColumn("filter_outcome_2", "type/Integer"),
+    ];
+
+    const data = checkNotNull(
+      getFilterPreviewData(
+        preview,
+        createMockDatasetData({ cols, rows: [[1, 5, 16, 120, 1, 1]] }),
+        createMockDatasetData({ cols, rows: [] }),
+      ),
+    );
+
+    expect(data.cols.map((col) => col.name)).toEqual([
+      "ID",
+      "TAX",
+      "in_result",
+      "TOTAL",
+      "filter_outcome_1",
+      "filter_outcome_2",
+      "in_result_2",
+    ]);
+    expect(data.cols.at(-1)?.display_name).toBe("In result");
+    expect(data.rows).toEqual([[1, 5, 16, 120, true, true, true]]);
   });
 
   it("should show the remapped values of both results", () => {

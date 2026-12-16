@@ -15,13 +15,14 @@ import {
   getPreviewCols,
   getPreviewColumnLayout,
   getPreviewRows,
+  hasOneValuePerColumn,
 } from "./column-preview-data";
 import { sampleRowIndexes } from "./sample-rows";
 import type { FilterOutcomes, FilterPreviewSpec } from "./types";
 
 const ROWS_PER_OUTCOME_LIMIT = PREVIEW_ROWS_LIMIT / 2;
 
-const IN_RESULT_COLUMN_NAME = "__in_result";
+const IN_RESULT_COLUMN_NAME = "in_result";
 
 export type FilterPreviewData = ColumnPreviewData & {
   filterOutcomes: FilterOutcomes;
@@ -36,13 +37,21 @@ export type FilterPreviewData = ColumnPreviewData & {
  * don't match. With several filters, an In result column tells which request the row
  * came from.
  *
- * Null when an outcome column is missing from a result, or a row is incomplete.
+ * Null when an outcome column is missing from a result, when the results don't show the
+ * same columns, or when a row doesn't have one value per column.
  */
 export function getFilterPreviewData(
   preview: FilterPreviewSpec,
   matchesData: DatasetData,
   excludedData: DatasetData,
 ): FilterPreviewData | null {
+  // the extraction drops the remapped values, which can hide a row that misses one
+  const hasRawValuePerColumn = [matchesData, excludedData].every(
+    ({ cols, rows }) => hasOneValuePerColumn(cols, rows),
+  );
+  if (!hasRawValuePerColumn) {
+    return null;
+  }
   const matches = extractRemappedColumns(matchesData);
   const excluded = extractRemappedColumns(excludedData);
   const matchesLayout = getPreviewColumnLayout(preview, matches.cols);
@@ -51,11 +60,14 @@ export function getFilterPreviewData(
     matchesLayout !== null &&
     excludedLayout !== null &&
     matchesLayout.calculatedStart === excludedLayout.calculatedStart &&
-    matchesLayout.colIndexes.length === excludedLayout.colIndexes.length;
-  const hasCompleteRows = [matches, excluded].every(({ cols, rows }) =>
-    rows.every((row) => row.length === cols.length),
+    matchesLayout.shownColumns.length === excludedLayout.shownColumns.length &&
+    matchesLayout.shownColumns.every(
+      (column, position) => column === excludedLayout.shownColumns[position],
+    );
+  const hasValuePerColumn = [matches, excluded].every(({ cols, rows }) =>
+    hasOneValuePerColumn(cols, rows),
   );
-  if (!hasSameLayout || !hasCompleteRows) {
+  if (!hasSameLayout || !hasValuePerColumn) {
     return null;
   }
 
@@ -91,7 +103,7 @@ export function getFilterPreviewData(
       ),
   );
   return {
-    cols: hasInResult ? [...cols, getInResultColumn()] : cols,
+    cols: hasInResult ? [...cols, getInResultColumn(matches.cols)] : cols,
     rows,
     calculatedStart,
     filterOutcomes: { inResultIndex: hasInResult ? cols.length : null },
@@ -134,9 +146,15 @@ function isTrueOutcome(value: RowValue) {
   return value === true || value === 1;
 }
 
-function getInResultColumn(): DatasetColumn {
+/** Named apart from the result columns, because the grid tells columns apart by name. */
+function getInResultColumn(resultCols: DatasetColumn[]): DatasetColumn {
+  const names = new Set(resultCols.map((col) => col.name));
+  let name = IN_RESULT_COLUMN_NAME;
+  for (let suffix = 2; names.has(name); suffix++) {
+    name = `${IN_RESULT_COLUMN_NAME}_${suffix}`;
+  }
   return {
-    name: IN_RESULT_COLUMN_NAME,
+    name,
     display_name: t`In result`,
     source: "fields",
     base_type: "type/Boolean",

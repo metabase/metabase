@@ -175,7 +175,7 @@ function isAggregationParts(node: Lib.ExpressionParts | Lib.ExpressionArg) {
 }
 
 /** Numbers the second and later uses of a title, such as `Sum([Amount]) (2)`. */
-function getUniqueTitles(titles: string[]) {
+export function getUniqueTitles(titles: string[]) {
   const counts = new Map<string, number>();
   return titles.map((title) => {
     const count = (counts.get(title) ?? 0) + 1;
