@@ -28,7 +28,7 @@
    [:creator_id          ms/PositiveInt]
    [:created_at          :any]
    [:updated_at          :any]
-   [:entity_id           {:optional true} [:maybe :string]]
+   [:entity_id           {:optional true} [:maybe ms/NanoIdString]]
    [:creator             {:optional true} [:maybe :map]]
    [:table               {:optional true} [:maybe [:map
                                                    [:id     ms/PositiveInt]

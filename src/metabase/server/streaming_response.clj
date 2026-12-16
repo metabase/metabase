@@ -17,6 +17,7 @@
    [ring.util.jakarta.servlet :as servlet]
    [ring.util.response :as response])
   (:import
+   (com.fasterxml.jackson.core JsonGenerator)
    (jakarta.servlet AsyncContext AsyncEvent AsyncListener)
    (jakarta.servlet.http HttpServletResponse)
    (java.io BufferedWriter OutputStream OutputStreamWriter)
@@ -545,6 +546,48 @@
   {:pre [(= (count bindings) 2)]}
   `(-streaming-response (bound-fn [~(vary-meta os-binding assoc :tag 'java.io.OutputStream) ~canceled-chan-binding] ~@body)
                         ~options))
+
+(defn- write-json-array!
+  "Stream `reducible-rows` to `os` as a JSON array, stopping early if `canceled-chan` yields a value."
+  [^OutputStream os canceled-chan reducible-rows]
+  (let [writer            (BufferedWriter. (OutputStreamWriter. os StandardCharsets/UTF_8))
+        ^JsonGenerator jg (json/create-generator writer)]
+    (.writeStartArray jg)
+    ;; Skip closing `jg` on error or cancel so Jackson does not write a closing `]`.
+    (let [result (reduce (fn [_ row]
+                           (if (and canceled-chan (a/poll! canceled-chan))
+                             (reduced ::canceled)
+                             (do
+                               (json/generate jg row json/default-date-format nil nil)
+                               nil)))
+                         nil
+                         reducible-rows)]
+      (if (= result ::canceled)
+        (when (and *response* (committed?))
+          (abort-connection!))
+        (doto jg
+          (.writeEndArray)
+          (.flush)
+          (.close))))))
+
+(defn json-array-response
+  "Create a [[StreamingResponse]] that streams `reducible-rows` as a JSON array (`application/json; charset=utf-8`,
+  default status 200). Optional `options` are merged into the [[streaming-response]] options (including `:status`,
+  which defaults to 200). An `ex-info` thrown with an integer `:status-code` in its data is written with that status."
+  ([reducible-rows]
+   (json-array-response {} reducible-rows))
+  ([options reducible-rows]
+   (streaming-response (merge {:content-type "application/json; charset=utf-8"
+                               :status       200}
+                              options)
+                       [os canceled-chan]
+     (try
+       (write-json-array! os canceled-chan reducible-rows)
+       (catch clojure.lang.ExceptionInfo e
+         (let [status-code (:status-code (ex-data e))]
+           (if (int? status-code)
+             (write-error! os e nil status-code)
+             (throw e))))))))
 
 (defn with-error-response-fn
   "Make a streaming `response` pass any error its body writes -- a formatted error map, or the `Throwable->map` of an

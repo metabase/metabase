@@ -19,6 +19,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.performance :as perf])
   (:import (java.util UUID)))
 
@@ -315,11 +316,9 @@
   functions below read. A metric that is not in the app DB yet, as during an import, has no more than these."
   [:map
    [:lib/type           [:= :metadata/metric]]
-   [:entity-id          {:optional true} [:maybe :string]]
+   [:entity-id          {:optional true} [:maybe ms/NanoIdString]]
    [:dataset-query      {:optional true} [:maybe [:ref ::lib.schema.metadata/card.query]]]
-   [:curated-dimensions {:optional true} [:maybe ::lib-metric.schema/curated-dimensions]]
-   [:dimensions         {:optional true} [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]]
-   [:dimension-mappings {:optional true} [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]])
+   [:curated-dimensions {:optional true} [:maybe ::lib-metric.schema/curated-dimensions]]])
 
 (mu/defn- metric-pairs :- [:sequential ::lib-metric.dimension.curated/keyed-pair]
   "[[compute-dimension-pairs]] for the query of `metric` with `options`, or no pairs when it has no query."
@@ -376,17 +375,16 @@
                                      (map lib-metric.dimension.curated/curated-dimension-key)
                                      curated-dimensions)})))
 
-(mu/defn- stored-dimensions-as-curated
-  :- [:map
-      [:curated-dimensions ::lib-metric.schema/curated-dimensions]
-      [:pairs              [:sequential ::lib-metric.dimension.curated/keyed-pair]]]
-  "The list that `metric` stores in the earlier format, under `:dimensions` and `:dimension-mappings`, converted to a
-   curated list, with the computed pairs the conversion used. The pairs hold every column the curated list names."
+(mu/defn earlier-format-curated-dimensions :- ::lib-metric.schema/curated-dimensions
+  "The curated dimension list for `dimensions` and `mappings`, a dimension list of `metric` in the earlier format, as
+   an export made before curated dimensions holds it: the same dimensions, in the same order and with the same ids,
+   each keyed by the column of `metric`'s query that its mapping targets (see
+   [[metabase.lib-metric.dimension.curated/stored-dimensions->curated-dimensions]])."
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   metric                :- ::metric]
-  (let [dimensions    (lib-metric.dimension/get-persisted-dimensions metric)
-        mappings      (lib-metric.dimension/get-persisted-dimension-mappings metric)
-        fk-target?    (fn [{[_tag {:keys [source-field]}] :target}]
+   metric                :- ::metric
+   dimensions            :- [:sequential ::lib-metric.schema/persisted-dimension]
+   mappings              :- [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]
+  (let [fk-target?    (fn [{[_tag {:keys [source-field]}] :target}]
                         (some? source-field))
         pairs         (metric-pairs metadata-providerable metric
                                     {:include-implicitly-joinable? (boolean (perf/some fk-target? mappings))})
@@ -400,23 +398,7 @@
         field-name    (if (seq field-ids)
                         (lib-metric.db/field-names field-ids)
                         {})]
-    {:curated-dimensions (lib-metric.dimension.curated/stored-dimensions->curated-dimensions
-                          dimensions mappings pairs field-name)
-     :pairs              pairs}))
-
-(mu/defn stored-curated-dimensions :- [:maybe ::lib-metric.schema/curated-dimensions]
-  "The curated dimension list of `metric`: its `:curated-dimensions`, or else the list it stores in the earlier format
-   under `:dimensions` and `:dimension-mappings`, converted with `metadata-providerable` (see
-   [[metabase.lib-metric.dimension.curated/stored-dimensions->curated-dimensions]]). Returns nil when the metric
-   stores neither, and so has its default list."
-  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   metric                :- ::metric]
-  (cond
-    (some? (:curated-dimensions metric))
-    (:curated-dimensions metric)
-
-    (some? (:dimensions metric))
-    (:curated-dimensions (stored-dimensions-as-curated metadata-providerable metric))))
+    (lib-metric.dimension.curated/stored-dimensions->curated-dimensions dimensions mappings pairs field-name)))
 
 (mu/defn metric-dimensions :- [:maybe [:merge
                                        ::lib-metric.dimension.curated/dimension-list
@@ -427,8 +409,6 @@
 
    - a metric with a curated list has that list resolved against the columns of its query (see
      [[curated-dimension-list]]);
-   - a metric that stores a list in the earlier format has it converted to a curated list first (see
-     [[stored-curated-dimensions]]), which is returned as `:curated-dimensions`;
    - any other metric has its default list (see [[default-dimensions]]), and nil `:curated-dimensions`.
 
    Returns nil for a metric with no curated list and no query."
@@ -438,11 +418,6 @@
     (some? (:curated-dimensions metric))
     (assoc (curated-dimension-list metadata-providerable metric (:curated-dimensions metric))
            :curated-dimensions (:curated-dimensions metric))
-
-    (some? (:dimensions metric))
-    (let [{:keys [curated-dimensions pairs]} (stored-dimensions-as-curated metadata-providerable metric)]
-      (assoc (lib-metric.dimension.curated/resolve-curated-dimensions curated-dimensions pairs)
-             :curated-dimensions curated-dimensions))
 
     :else
     (some-> (default-dimensions metadata-providerable metric)
@@ -457,7 +432,7 @@
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    metric-id             :- ::lib.schema.id/card]
   (when-let [metric (first (lib-metric.db/metrics {:lib/type :metadata/metric, :id #{metric-id}}))]
-    (when (perf/some :default (or (:curated-dimensions metric) (:dimensions metric)))
+    (when (perf/some :default (:curated-dimensions metric))
       (let [{:keys [dimensions dimension-mappings]} (metric-dimensions metadata-providerable metric)]
         (when-let [dimension (m/find-first #(and (:default %) (= :status/active (:status %))) dimensions)]
           (when-let [mapping (m/find-first #(= (:id dimension) (:dimension-id %)) dimension-mappings)]

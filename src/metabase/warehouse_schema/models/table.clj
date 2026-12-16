@@ -33,6 +33,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.recent-views :as warehouse-schema.recent-views]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.warehouse-schema.serialization :as warehouse-schema.serialization]
    [metabase.warehouse-schema.xrays :as warehouse-schema.xrays]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
@@ -694,6 +695,7 @@
                          :show_in_getting_started false}
    :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
+   :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)
