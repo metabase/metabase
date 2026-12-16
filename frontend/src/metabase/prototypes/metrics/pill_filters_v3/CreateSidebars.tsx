@@ -1,0 +1,408 @@
+import {
+  type ReactNode,
+  createContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import {
+  skipToken,
+  useCreateMeasureMutation,
+  useGetTableQueryMetadataQuery,
+  useListDatabasesQuery,
+  useListTablesQuery,
+} from "metabase/api";
+import { useMetadataProvider } from "metabase/metadata-store";
+import { MeasureAggregationPicker } from "metabase/querying/measures";
+import { ClauseStep } from "metabase/querying/notebook/components/ClauseStep";
+import { SegmentFilterEditor } from "metabase/segments";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Group,
+  Icon,
+  Modal,
+  Select,
+  Stack,
+  Text,
+  TextInput,
+} from "metabase/ui";
+import * as Lib from "metabase-lib";
+import type { IconName } from "metabase-types/api/icon";
+
+import { MEASURE_TABLES } from "../explorer_v3/catalog";
+import { newKey } from "../explorer_v3/formula";
+import type { Segment } from "../explorer_v3/segments";
+
+import { SIDEBAR_WIDTH, SidebarSection } from "./EntitySidebar";
+
+/** V8: New measure or New segment, as asked for from the bar. */
+export type CreatePanel =
+  | {
+      kind: "measure";
+      table: string;
+      name: string;
+      insert: (measureId: string) => void;
+    }
+  | { kind: "segment"; termKey: string; table: string; name: string };
+
+/** V7: the one side panel: an opened measure or metric (`measure:1`), or V8's New measure / segment. */
+export type SidePanel = { kind: "entity"; id: string } | CreatePanel;
+
+/** V8: asks the page to open New measure / New segment in its side panel. */
+export const CreatePanelContext = createContext<
+  ((panel: SidePanel) => void) | null
+>(null);
+
+/**
+ * One side panel at a time. Opening another replaces it, after a
+ * confirmation if what's open has something filled in.
+ */
+export function useSidePanel() {
+  const [panel, setPanel] = useState<SidePanel | null>(null);
+  const [key, setKey] = useState(0);
+  const [isDirty, setDirty] = useState(false);
+  const [pending, setPending] = useState<SidePanel | null>(null);
+  const show = (next: SidePanel | null) => {
+    setPanel(next);
+    setKey((current) => current + 1);
+    setDirty(false);
+    setPending(null);
+  };
+  const request = (next: SidePanel) =>
+    isDirty ? setPending(next) : show(next);
+  return {
+    panel,
+    key,
+    pending,
+    show,
+    request,
+    setDirty,
+    openEntity: (id: string) => request({ kind: "entity", id }),
+    cancelPending: () => setPending(null),
+    confirmPending: () => show(pending),
+  };
+}
+
+/** Asked before a filled-in New measure / segment is replaced. */
+export function ReplacePanelModal({
+  onCancel,
+  onConfirm,
+}: {
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Modal opened title="Discard your changes?" onClose={onCancel} size="md">
+      <Text>What you started in the side panel won’t be saved.</Text>
+      <Modal.Footer>
+        <Button onClick={onCancel}>Keep editing</Button>
+        <Button variant="filled" color="negative" onClick={onConfirm}>
+          Discard
+        </Button>
+      </Modal.Footer>
+    </Modal>
+  );
+}
+
+const STAGE_INDEX = -1;
+
+/** The Sample Database's tables, and a query on the picked one. */
+function useTableQuery(initialTable: string) {
+  const { data: databases } = useListDatabasesQuery();
+  const sample = databases?.data.find((database) => database.is_sample);
+  const { data: allTables = [] } = useListTablesQuery(
+    sample ? { dbId: sample.id } : skipToken,
+  );
+  const tables = allTables.filter((table) => table.db_id === sample?.id);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const table =
+    tables.find((candidate) => String(candidate.id) === pickedId) ??
+    (pickedId == null
+      ? tables.find((candidate) => candidate.display_name === initialTable)
+      : undefined);
+  useGetTableQueryMetadataQuery(table ? { id: table.id } : skipToken);
+  const provider = useMetadataProvider(sample?.id ?? null);
+  const baseQuery = useMemo(() => {
+    const metadata = table ? Lib.tableOrCardMetadata(provider, table.id) : null;
+    return metadata
+      ? Lib.queryFromTableOrCardMetadata(provider, metadata)
+      : null;
+  }, [provider, table]);
+  const [edited, setEdited] = useState<{
+    tableId: number;
+    query: Lib.Query;
+  } | null>(null);
+  const query =
+    table && edited?.tableId === table.id ? edited.query : baseQuery;
+  const setQuery = (next: Lib.Query) =>
+    table && setEdited({ tableId: table.id, query: next });
+
+  const tableSelect = (
+    <Select
+      leftSection={<Icon name="table" />}
+      placeholder="Pick a table"
+      searchable
+      data={tables.map((candidate) => ({
+        value: String(candidate.id),
+        label: candidate.display_name,
+      }))}
+      value={table ? String(table.id) : null}
+      onChange={setPickedId}
+    />
+  );
+  return { table, query, setQuery, tableSelect };
+}
+
+/** The side panel's frame for making something: title, close, body, footer. */
+function CreateSidebar({
+  icon,
+  title,
+  name,
+  onNameChange,
+  onClose,
+  children,
+  footer,
+}: {
+  icon: IconName;
+  /** The placeholder until a name is typed or suggested. */
+  title: string;
+  name: string;
+  onNameChange: (name: string) => void;
+  onClose: () => void;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  return (
+    <Stack
+      flex={`0 0 ${SIDEBAR_WIDTH}px`}
+      w={SIDEBAR_WIDTH}
+      h="100%"
+      gap={0}
+      bg="background_page-primary"
+      style={{ borderLeft: "1px solid var(--mb-color-border-neutral)" }}
+    >
+      <Group
+        px="lg"
+        py="md"
+        gap="sm"
+        wrap="nowrap"
+        style={{ borderBottom: "1px solid var(--mb-color-border-neutral)" }}
+      >
+        <Icon
+          name={icon}
+          c={icon === "ruler" ? "core-summarize" : "core-filter"}
+        />
+        <TextInput
+          flex={1}
+          miw={0}
+          variant="unstyled"
+          placeholder={title}
+          value={name}
+          onChange={(event) => onNameChange(event.currentTarget.value)}
+          styles={{
+            input: {
+              fontSize: "var(--mantine-font-size-lg)",
+              fontWeight: "bold",
+            },
+          }}
+          aria-label="Name"
+        />
+        <ActionIcon
+          variant="subtle"
+          c="text-secondary"
+          onClick={onClose}
+          aria-label="Close"
+        >
+          <Icon name="close" />
+        </ActionIcon>
+      </Group>
+      <Box flex={1} miw={0} mih={0} style={{ overflow: "auto" }}>
+        <Stack gap="xl" p="lg">
+          {children}
+        </Stack>
+      </Box>
+      <Group
+        px="lg"
+        py="md"
+        gap="sm"
+        justify="flex-end"
+        style={{ borderTop: "1px solid var(--mb-color-border-neutral)" }}
+      >
+        {footer}
+      </Group>
+    </Stack>
+  );
+}
+
+/** V8: New measure in the side panel, with the notebook's Summarize block. */
+export function NewMeasureSidebar({
+  table: initialTable,
+  initialName,
+  onDirtyChange,
+  onClose,
+  onCreated,
+}: {
+  table: string;
+  initialName: string;
+  onDirtyChange: (isDirty: boolean) => void;
+  onClose: () => void;
+  onCreated: (measureId: string) => void;
+}) {
+  const { table, query, setQuery, tableSelect } = useTableQuery(initialTable);
+  const [typedName, setTypedName] = useState<string | null>(
+    initialName === "" ? null : initialName,
+  );
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [createMeasure] = useCreateMeasureMutation();
+
+  const aggregation = query ? Lib.aggregations(query, STAGE_INDEX)[0] : null;
+  const autoName =
+    query && aggregation
+      ? Lib.displayInfo(query, STAGE_INDEX, aggregation).displayName
+      : "";
+  const name = typedName ?? autoName;
+  const canSave = aggregation != null && name.trim() !== "";
+  const isDirty = aggregation != null || (typedName ?? "") !== initialName;
+  useEffect(() => onDirtyChange(isDirty), [isDirty, onDirtyChange]);
+
+  const handleSave = async () => {
+    if (!query || !canSave) {
+      return;
+    }
+    setIsSaving(true);
+    const result = await createMeasure({
+      name: name.trim(),
+      definition: Lib.toJsQuery(query),
+    });
+    setIsSaving(false);
+    if (result.error || !result.data) {
+      setError("Couldn’t save this measure.");
+      return;
+    }
+    MEASURE_TABLES[name.trim()] = table?.display_name ?? initialTable;
+    onCreated(`measure:${result.data.id}`);
+  };
+
+  return (
+    <CreateSidebar
+      icon="ruler"
+      title="New measure"
+      name={name}
+      onNameChange={setTypedName}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="filled"
+            disabled={!canSave}
+            loading={isSaving}
+            onClick={handleSave}
+          >
+            Save and add
+          </Button>
+        </>
+      }
+    >
+      <SidebarSection label="Table">{tableSelect}</SidebarSection>
+      <SidebarSection label="Definition">
+        {query ? (
+          <MeasureAggregationPicker query={query} onChange={setQuery} />
+        ) : (
+          <ClauseStep
+            items={[]}
+            color="core-summarize"
+            initialAddText="Pick an aggregation function"
+            hasAddButton
+            isAddButtonDisabled
+            renderName={() => ""}
+            renderPopover={() => null}
+            onRemove={() => undefined}
+            onReorder={() => undefined}
+          />
+        )}
+      </SidebarSection>
+      {error && (
+        <Text size="sm" c="feedback-negative">
+          {error}
+        </Text>
+      )}
+    </CreateSidebar>
+  );
+}
+
+/** V8: New segment in the side panel, with the notebook's Filter block. */
+export function NewSegmentSidebar({
+  table: initialTable,
+  initialName,
+  onDirtyChange,
+  onClose,
+  onSave,
+}: {
+  table: string;
+  initialName: string;
+  onDirtyChange: (isDirty: boolean) => void;
+  onClose: () => void;
+  onSave: (segment: Segment) => void;
+}) {
+  const { table, query, setQuery } = useTableQuery(initialTable);
+  const [typedName, setTypedName] = useState<string | null>(
+    initialName === "" ? null : initialName,
+  );
+  const conditions = query
+    ? Lib.filters(query, STAGE_INDEX).map(
+        (filter) => Lib.displayInfo(query, STAGE_INDEX, filter).displayName,
+      )
+    : [];
+  const name = typedName ?? conditions.join(" and ");
+  const canSave = conditions.length > 0 && name.trim() !== "";
+  const isDirty = conditions.length > 0 || (typedName ?? "") !== initialName;
+  useEffect(() => onDirtyChange(isDirty), [isDirty, onDirtyChange]);
+
+  return (
+    <CreateSidebar
+      icon="segment"
+      title="New segment"
+      name={name}
+      onNameChange={setTypedName}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="filled"
+            disabled={!canSave}
+            onClick={() =>
+              onSave({
+                id: `segment:new-${newKey()}`,
+                name: name.trim(),
+                table: table?.display_name ?? initialTable,
+                conditions,
+              })
+            }
+          >
+            Save and apply
+          </Button>
+        </>
+      }
+    >
+      <SidebarSection label="Table">
+        <TextInput
+          leftSection={<Icon name="table" />}
+          value={table?.display_name ?? initialTable}
+          disabled
+          readOnly
+        />
+      </SidebarSection>
+      {query && (
+        <SidebarSection label="Filtered by">
+          <SegmentFilterEditor query={query} onChange={setQuery} />
+        </SidebarSection>
+      )}
+    </CreateSidebar>
+  );
+}

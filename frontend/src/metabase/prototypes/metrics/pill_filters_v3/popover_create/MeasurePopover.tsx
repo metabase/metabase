@@ -24,6 +24,7 @@ export type PopoverStyle = Exclude<
   | "pill-expression"
   | "expression-popover"
   | "formula"
+  | "sidebar"
 >;
 
 /** The popover New measure opens in; Bar below has none. */
@@ -34,6 +35,7 @@ export function popoverStyleOf(style: MeasureCreateStyle): PopoverStyle | null {
     case "pill-expression":
     case "expression-popover":
     case "formula":
+    case "sidebar":
       return null;
     default:
       return style;

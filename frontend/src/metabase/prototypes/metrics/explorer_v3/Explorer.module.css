@@ -648,3 +648,15 @@
     0 0 0 1px var(--mb-color-background_surface-primary),
     0 0 0 2px var(--mb-color-core-filter);
 }
+
+/* V8 non-admin: the read-only bar as tall as the Explore button beside it. */
+.compactBar .bar {
+  min-height: 2.5rem;
+  padding-block: 0.25rem;
+}
+
+/* V8: the bar's grey box with 8px corners, admin and non-admin. */
+.compactBar .explorerBox,
+.v8Bar .explorerBox {
+  border-radius: 8px;
+}

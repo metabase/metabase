@@ -172,6 +172,8 @@ export function DefinitionEditor({
   const openEntity = isV7 ? openEntityInPanel : null;
   const measureCreateStyle = useMeasureCreateStyle();
   const popoverStyle = popoverStyleOf(measureCreateStyle);
+  /** V8: New measure and New segment open the side panel, not drafts in the bar. */
+  const isDraftCreate = isV7 && measureCreateStyle !== "sidebar";
   /** Bar below: New measure is a formula, typed in a bar under this one. */
   const isFormula = isV7 && measureCreateStyle === "formula";
   /** V7 custom expression: `=` at the draft's function opens the formula bar below. */
@@ -265,7 +267,7 @@ export function DefinitionEditor({
 
   /** A segment picked for a pill: add it, or open New segment. */
   const addSegment = (termKey: string, item: BarItem) => {
-    if (isV7 && item.id.startsWith(NEW_SEGMENT_PREFIX)) {
+    if (isDraftCreate && item.id.startsWith(NEW_SEGMENT_PREFIX)) {
       updateTerm(termKey, (filters) => [...filters, DRAFT_SEGMENT_ID]);
       return;
     }
@@ -376,7 +378,7 @@ export function DefinitionEditor({
       setFilterHost(null);
       return caret;
     }
-    if (isV7 && item.id.startsWith(NEW_MEASURE_PREFIX)) {
+    if (isDraftCreate && item.id.startsWith(NEW_MEASURE_PREFIX)) {
       keepDraftMeasureName(item);
       const result = insertOperand(formula, caret, {
         key: newKey(),
@@ -612,7 +614,7 @@ export function DefinitionEditor({
               placeholder={name}
               getItems={(query) => withNewMeasures(measureItems, query, isV5)}
               onPick={(item) => {
-                if (isV7 && item.id.startsWith(NEW_MEASURE_PREFIX)) {
+                if (isDraftCreate && item.id.startsWith(NEW_MEASURE_PREFIX)) {
                   keepDraftMeasureName(item);
                   replaceToken(token.key, {
                     ...token,
@@ -721,7 +723,7 @@ export function DefinitionEditor({
                   )
                 }
                 onPick={(item) => {
-                  if (isV7 && item.id.startsWith(NEW_SEGMENT_PREFIX)) {
+                  if (isDraftCreate && item.id.startsWith(NEW_SEGMENT_PREFIX)) {
                     updateTerm(token.key, (filters) =>
                       filters.map((f) => (f === id ? DRAFT_SEGMENT_ID : f)),
                     );

@@ -6,6 +6,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  * pages can both read it.
  */
 export const DEFINITION_VARIANTS = [
+  { value: "v8", label: "V8", iteration: 8 },
   { value: "v7", label: "V7", iteration: 7 },
   { value: "v7-tab-rework", label: "V7 tab rework", iteration: 7 },
   {
@@ -28,7 +29,7 @@ export const DEFINITION_VARIANTS = [
 ] as const;
 
 /** The iterations the floating bar groups its prototypes by. */
-export const ITERATIONS = [4, 5, 6, 7] as const;
+export const ITERATIONS = [4, 5, 6, 7, 8] as const;
 
 /** On in the V5 prototype: its tweaks to V4's measure and segment flows. */
 export const V5Context = createContext(false);
@@ -50,6 +51,7 @@ export const useIsV7 = () => useContext(V7Context);
 
 const POPOVER_STYLES = {
   v7: "pill-expression",
+  v8: "sidebar",
   "v7-one-page": "pill-expression",
   "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
@@ -83,9 +85,12 @@ export const MeasureCreateStyleContext =
 export const useMeasureCreateStyle = () =>
   useContext(MeasureCreateStyleContext);
 
-/** V7 and V7 tab rework: Definition first, no About or Overview tab. */
+/** V7, V7 tab rework and V8: Definition first, no About tab. */
 export const isTabReworkVariant = (variant: string) =>
-  variant === "v7" || variant === "v7-tab-rework";
+  variant === "v7" || variant === "v7-tab-rework" || variant === "v8";
+
+/** V8: V7, plus Overview back, and New measure / segment in a side panel. */
+export const isV8Variant = (variant: string) => variant === "v8";
 
 /** The variants that build on V5, V6 and V7. */
 export const isV7OrLater = (variant: string) =>
@@ -97,8 +102,8 @@ export const isV5OrLater = (variant: string) =>
 
 export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
 
-const STORAGE_KEY = "metabase.prototypes.metric-definition-variant-v7";
-const DEFAULT_VARIANT: DefinitionVariant = "v7";
+const STORAGE_KEY = "metabase.prototypes.metric-definition-variant-v8";
+const DEFAULT_VARIANT: DefinitionVariant = "v8";
 
 const listeners = new Set<() => void>();
 
@@ -205,17 +210,27 @@ export const MAIN_APP_VARIANTS = [
   { value: "current", label: "Current" },
   { value: "v6-non-admin", label: "Iteration 6 as non-admin" },
   { value: "v7-non-admin", label: "Iteration 7 as non-admin" },
+  { value: "v8-non-admin", label: "Iteration 8 as non-admin" },
 ] as const;
+
+/**
+ * Iteration 8 as a non-admin: the Definition keeps the read-only bar and the
+ * chart, where V7's Overview had only the number.
+ */
+export const V8NonAdminContext = createContext<number | null>(null);
+
+/** The metric's card id in Iteration 8 as a non-admin, for its Explore button. */
+export const useV8NonAdminCardId = () => useContext(V8NonAdminContext);
 
 export type MainAppVariant = (typeof MAIN_APP_VARIANTS)[number]["value"];
 
-const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant-v7";
+const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant-v8";
 
 function readMainAppVariant(): MainAppVariant {
   const stored = window.localStorage.getItem(MAIN_APP_STORAGE_KEY);
   return (
     MAIN_APP_VARIANTS.find(({ value }) => value === stored)?.value ??
-    "v7-non-admin"
+    "v8-non-admin"
   );
 }
 

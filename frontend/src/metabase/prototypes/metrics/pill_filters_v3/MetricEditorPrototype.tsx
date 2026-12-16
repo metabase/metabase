@@ -17,6 +17,7 @@ import {
   useListMeasuresQuery,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
+import { ForwardRefLink } from "metabase/common/components/Link";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { MetadataCard } from "metabase/common/data-studio/components/AboutSidebar/MetadataCard";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -30,6 +31,8 @@ import {
   ReadOnlyContext,
   useIsReadOnly,
   useIsV7,
+  useMeasureCreateStyle,
+  useV8NonAdminCardId,
 } from "metabase/common/metrics/definition-prototype";
 import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
 import { DimensionPickerSidebar } from "metabase/metrics-viewer/components/DimensionPickerSidebar";
@@ -73,6 +76,7 @@ import {
   Textarea,
   rem,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type * as LibMetric from "metabase-lib/metric";
 import type {
   CardId,
@@ -167,6 +171,13 @@ import {
   EMPTY_MATCH_STATE,
   type MatchState,
 } from "./ComponentDimensionsTab";
+import {
+  CreatePanelContext,
+  NewMeasureSidebar,
+  NewSegmentSidebar,
+  ReplacePanelModal,
+  useSidePanel,
+} from "./CreateSidebars";
 import { DefinitionEditor, ReadOnlyFormula } from "./DefinitionEditor";
 import { EntitySidebar, MeasureSidebar, SidebarSection } from "./EntitySidebar";
 import { HeadlineValue } from "./HeadlineValue";
@@ -924,7 +935,11 @@ function MetricEditorPage({
   const [localKey] = useState(newKey);
   const key = sessionKey ?? localKey;
   const isV7 = useIsV7();
-  const [openedId, setOpenedId] = useState<string | null>(null);
+  /** V7: the one side panel: an opened measure or metric, or V8's New measure / segment. */
+  const sidePanel = useSidePanel();
+  const { panel } = sidePanel;
+  /** V8: any side panel hides About's panel beside the Definition. */
+  const shownSidebar = panel == null ? sidebar : undefined;
   const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
   const [draft, setDraft] = useSessionState(DRAFTS, `${key}:draft`, initial);
   // Remounts the name field and the bar on Cancel, so they show `base` again.
@@ -1198,9 +1213,9 @@ function MetricEditorPage({
               autoFocus={isNew}
             />
           </Card>
-          {sidebar && (
+          {shownSidebar && (
             <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
-              {sidebar(
+              {shownSidebar(
                 sourceTablesOf(draft, resolver, nameOf),
                 <FormulaDefinition
                   key="definition"
@@ -1219,7 +1234,7 @@ function MetricEditorPage({
           <Box flex={1} miw={0}>
             {footer}
           </Box>
-          {sidebar && <Box flex="0 0 360px" />}
+          {shownSidebar && <Box flex="0 0 360px" />}
         </Flex>
       )}
       {isMappingBelow && (
@@ -1251,30 +1266,109 @@ function MetricEditorPage({
   if (!isV7) {
     return page;
   }
-  const [openedType, openedRawId] = openedId?.split(":") ?? [];
   return (
-    <OpenEntityContext.Provider value={setOpenedId}>
-      <Flex h="100%" w="100%" miw={0}>
-        <Box flex={1} miw={0} h="100%" style={{ overflow: "auto" }}>
-          {page}
-        </Box>
-        {openedType === "measure" && (
-          <MeasureSidebar
-            key={openedId}
-            measureId={Number(openedRawId)}
-            onClose={() => setOpenedId(null)}
+    <SidePanelLayout
+      page={page}
+      sidePanel={sidePanel}
+      draft={draft}
+      onChange={setDraft}
+      segments={segments}
+      onCreateSegment={onCreateSegment}
+    />
+  );
+}
+
+/** V7: the page, and its one side panel on the right. */
+function SidePanelLayout({
+  page,
+  sidePanel,
+  draft,
+  onChange: setDraft,
+  segments,
+  onCreateSegment,
+}: {
+  page: ReactNode;
+  sidePanel: ReturnType<typeof useSidePanel>;
+  draft: MetricDraft;
+  onChange: (draft: MetricDraft) => void;
+  segments: Segment[];
+  onCreateSegment: (segment: Segment) => void;
+}) {
+  const { panel } = sidePanel;
+  const openedId = panel?.kind === "entity" ? panel.id : null;
+  const [openedType, openedRawId] = openedId?.split(":") ?? [];
+  const closePanel = () => sidePanel.show(null);
+  const segmentTerm =
+    panel?.kind === "segment"
+      ? draft.formula.find(
+          (token) => token.kind === "term" && token.key === panel.termKey,
+        )
+      : undefined;
+  return (
+    <OpenEntityContext.Provider value={sidePanel.openEntity}>
+      <CreatePanelContext.Provider value={sidePanel.request}>
+        <Flex h="100%" w="100%" miw={0}>
+          <Box flex={1} miw={0} h="100%" style={{ overflow: "auto" }}>
+            {page}
+          </Box>
+          {panel?.kind === "measure" && (
+            <NewMeasureSidebar
+              key={sidePanel.key}
+              table={panel.table}
+              initialName={panel.name}
+              onDirtyChange={sidePanel.setDirty}
+              onClose={closePanel}
+              onCreated={(measureId) => {
+                panel.insert(measureId);
+                closePanel();
+              }}
+            />
+          )}
+          {panel?.kind === "segment" && segmentTerm?.kind === "term" && (
+            <NewSegmentSidebar
+              key={sidePanel.key}
+              initialName={panel.name}
+              table={panel.table}
+              onDirtyChange={sidePanel.setDirty}
+              onClose={closePanel}
+              onSave={(segment) => {
+                onCreateSegment(segment);
+                setDraft({
+                  ...draft,
+                  formula: draft.formula.map((token) =>
+                    token.key === segmentTerm.key && token.kind === "term"
+                      ? { ...token, filters: [...token.filters, segment.id] }
+                      : token,
+                  ),
+                });
+                closePanel();
+              }}
+            />
+          )}
+          {openedType === "measure" && (
+            <MeasureSidebar
+              key={openedId}
+              measureId={Number(openedRawId)}
+              onClose={closePanel}
+            />
+          )}
+          {openedType === "metric" && (
+            <MetricSidebar
+              key={openedId}
+              cardId={Number(openedRawId)}
+              segments={segments}
+              onCreateSegment={onCreateSegment}
+              onClose={closePanel}
+            />
+          )}
+        </Flex>
+        {sidePanel.pending != null && (
+          <ReplacePanelModal
+            onCancel={sidePanel.cancelPending}
+            onConfirm={sidePanel.confirmPending}
           />
         )}
-        {openedType === "metric" && (
-          <MetricSidebar
-            key={openedId}
-            cardId={Number(openedRawId)}
-            segments={segments}
-            onCreateSegment={onCreateSegment}
-            onClose={() => setOpenedId(null)}
-          />
-        )}
-      </Flex>
+      </CreatePanelContext.Provider>
     </OpenEntityContext.Provider>
   );
 }
@@ -1588,6 +1682,13 @@ function EmbeddedExplorer({
 }) {
   const isV7 = useIsV7();
   const isReadOnly = useIsReadOnly();
+  /** V7 non-admin Overview: the number, no bar. V8 non-admin keeps the bar. */
+  const v8CardId = useV8NonAdminCardId();
+  const isHeadlineOnly = isV7 && isReadOnly && v8CardId == null;
+  const requestPanel = useContext(CreatePanelContext);
+  const measureCreateStyle = useMeasureCreateStyle();
+  const openCreatePanel =
+    isV7 && measureCreateStyle === "sidebar" ? requestPanel : null;
   // In the side panel, the section around it has the padding.
   const isDetached = useContext(DetachedViewerContext);
   const viewerState = useViewerState();
@@ -1739,6 +1840,46 @@ function EmbeddedExplorer({
 
   useTermDates(viewerState, flat);
 
+  const definitionEditor = (
+    <DefinitionEditor
+      draft={draft}
+      onChange={onChange}
+      measureItems={items}
+      measureName={nameOf}
+      segmentsForTerm={segmentsForTerm}
+      segmentName={segmentName}
+      onNewSegment={(termKey, payload) => {
+        const [table, name = ""] = payload.split(NEW_SEGMENT_SEP);
+        if (openCreatePanel) {
+          openCreatePanel({ kind: "segment", termKey, table, name });
+          return;
+        }
+        setNewSegment({ termKey, table, name });
+      }}
+      onNewMeasure={(table, name, insert) =>
+        openCreatePanel
+          ? openCreatePanel({ kind: "measure", table, name, insert })
+          : setNewMeasure({ table, name, insert })
+      }
+      extraProblem={filterProblem}
+      autoFocus={autoFocus}
+      inlineSegments={{
+        conditionsForTerm: filtersForTerm,
+        tableOf: (measureId) => tableOfTerm(measureId) ?? nameOf(measureId),
+        create: (measureId, condition, name) => {
+          const segment: Segment = {
+            id: `${INLINE_SEGMENT_PREFIX}${newKey()}`,
+            name,
+            table: tableOfTerm(measureId) ?? nameOf(measureId),
+            conditions: [condition],
+          };
+          onCreateSegment(segment);
+          return segment.id;
+        },
+      }}
+    />
+  );
+
   if (!initialLoadComplete) {
     return (
       <Center h="100%">
@@ -1757,41 +1898,28 @@ function EmbeddedExplorer({
       >
         <Box pt={isDetached ? 0 : "xxl"} flex="0 0 auto">
           {/* V7 non-admin Overview: no expression bar, only the number. */}
-          {!(isV7 && isReadOnly) && (
-            <DefinitionEditor
-              draft={draft}
-              onChange={onChange}
-              measureItems={items}
-              measureName={nameOf}
-              segmentsForTerm={segmentsForTerm}
-              segmentName={segmentName}
-              onNewSegment={(termKey, payload) => {
-                const [table, name = ""] = payload.split(NEW_SEGMENT_SEP);
-                setNewSegment({ termKey, table, name });
-              }}
-              onNewMeasure={(table, name, insert) =>
-                setNewMeasure({ table, name, insert })
-              }
-              extraProblem={filterProblem}
-              autoFocus={autoFocus}
-              inlineSegments={{
-                conditionsForTerm: filtersForTerm,
-                tableOf: (measureId) =>
-                  tableOfTerm(measureId) ?? nameOf(measureId),
-                create: (measureId, condition, name) => {
-                  const segment: Segment = {
-                    id: `${INLINE_SEGMENT_PREFIX}${newKey()}`,
-                    name,
-                    table: tableOfTerm(measureId) ?? nameOf(measureId),
-                    conditions: [condition],
-                  };
-                  onCreateSegment(segment);
-                  return segment.id;
-                },
-              }}
-            />
+          {!isHeadlineOnly && v8CardId == null && (
+            <Box className={cx({ [S.v8Bar]: openCreatePanel != null })}>
+              {definitionEditor}
+            </Box>
           )}
-          {isV7 && isReadOnly && <HeadlineValue />}
+          {v8CardId != null && (
+            <Group gap="sm" wrap="nowrap" align="center">
+              <Box flex={1} miw={0} className={S.compactBar}>
+                {definitionEditor}
+              </Box>
+              <Button
+                component={ForwardRefLink}
+                to={Urls.exploreMetric(v8CardId)}
+                leftSection={<Icon name="click" />}
+                h={40}
+                radius={8}
+              >
+                Explore
+              </Button>
+            </Group>
+          )}
+          {(isHeadlineOnly || v8CardId != null) && <HeadlineValue />}
         </Box>
         {newSegment && newSegmentTerm?.kind === "term" && (
           <NewSegmentModal

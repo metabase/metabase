@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type ReactNode,
   type UIEvent,
   type WheelEvent,
@@ -603,7 +604,7 @@ function DimensionRow({
         </Text>
         {isDefault && (
           <Tooltip label="Default dimension">
-            <Icon name="star_filled" c="brand" ml="auto" flex="none" />
+            <Icon name="pin" c="text-secondary" ml="auto" flex="none" />
           </Tooltip>
         )}
       </Box>
@@ -709,19 +710,7 @@ function DimensionRow({
           </Tooltip>
         )}
         {onToggleDefault && (
-          <Tooltip label={isDefault ? "Remove default" : "Set as default"}>
-            <ActionIcon
-              className={isDefault ? undefined : S.remove}
-              ml="auto"
-              variant="subtle"
-              c={isDefault ? "brand" : "text-secondary"}
-              size="sm"
-              aria-label={isDefault ? "Remove default" : "Set as default"}
-              onClick={onToggleDefault}
-            >
-              <Icon name={isDefault ? "star_filled" : "star"} size={14} />
-            </ActionIcon>
-          </Tooltip>
+          <DefaultPinToggle isDefault={isDefault} onToggle={onToggleDefault} />
         )}
         <ActionIcon
           className={S.remove}
@@ -729,10 +718,11 @@ function DimensionRow({
           variant="subtle"
           c="text-secondary"
           size="sm"
+          style={ICON_16}
           aria-label={`Remove ${dimension.name || "dimension"}`}
           onClick={onRemove}
         >
-          <Icon name="close" size={14} />
+          <Icon name="close" size={16} />
         </ActionIcon>
       </Box>
     );
@@ -1046,5 +1036,37 @@ function ColumnPicker({
         )}
       </Menu.Dropdown>
     </Menu>
+  );
+}
+
+// The sm ActionIcon shrinks its svg to 12px; keep these at 16px.
+const ICON_16 = { "--mb-ai-icon-size": "16px" } as CSSProperties;
+
+function DefaultPinToggle({
+  isDefault,
+  onToggle,
+}: {
+  isDefault: boolean;
+  onToggle: () => void;
+}) {
+  const [isHovered, setIsHovered] = useState(false);
+  const label = isDefault ? "Remove default" : "Set as default";
+  return (
+    <Tooltip label={label}>
+      <ActionIcon
+        className={isDefault ? undefined : S.remove}
+        ml="auto"
+        variant="subtle"
+        c="text-secondary"
+        size="sm"
+        style={ICON_16}
+        aria-label={label}
+        onClick={onToggle}
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+      >
+        <Icon name={isDefault && isHovered ? "unpin" : "pin"} size={16} />
+      </ActionIcon>
+    </Tooltip>
   );
 }

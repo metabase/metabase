@@ -9,6 +9,7 @@ import {
   V5Context,
   V6Context,
   V7Context,
+  V8NonAdminContext,
   setMainAppVariant,
   useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -143,12 +144,16 @@ function OverviewCharts({ cardId }: { cardId: CardId }) {
 
 /**
  * V6's Definition as a non-admin sees it: the pills, nothing to edit. V7's is
- * the Overview: no bar, About's panel on the right, the charts under it.
+ * the Overview: no bar, About's panel on the right, the charts under it. V8's
+ * is the read-only bar and chart, About's panel on the right.
  */
 function NonAdminDefinition() {
   const { cardId } = useParams<MetricPageParams>();
-  const isV7 = useMainAppVariant() === "v7-non-admin";
-  const [exampleId] = useChosenExample(isV7 ? "v7" : "v6", cardId ?? "");
+  const variant = useMainAppVariant();
+  const isV8 = variant === "v8-non-admin";
+  const isV7 = variant === "v7-non-admin" || isV8;
+  const version = isV8 ? "v8" : isV7 ? "v7" : "v6";
+  const [exampleId] = useChosenExample(version, cardId ?? "");
 
   return (
     <MetricPageCard cardId={cardId}>
@@ -157,33 +162,38 @@ function NonAdminDefinition() {
           <V5Context.Provider value>
             <V6Context.Provider value>
               <V7Context.Provider value={isV7}>
-                <FiltersInPillDefinition
-                  key={isV7 ? "v7" : "v6"}
-                  card={card}
-                  exampleId={exampleId}
-                  sessionKey={`non-admin${isV7 ? "-v7" : ""}:${card.id}:${exampleId ?? ""}`}
-                  tab="Definition"
-                  renderHeader={() => (
-                    <MetricPageShell card={card} urls={metricUrls} />
-                  )}
-                  sidebar={
-                    isV7
-                      ? (sourceTables, definition) => (
-                          <DescriptionSection
-                            card={card}
-                            urls={metricUrls}
-                            sourceTables={sourceTables}
-                            definition={definition}
-                            isNonAdmin
-                            isCompact
-                          />
-                        )
-                      : undefined
-                  }
-                  footer={
-                    isV7 ? <OverviewCharts cardId={card.id} /> : undefined
-                  }
-                />
+                <V8NonAdminContext.Provider value={isV8 ? card.id : null}>
+                  <FiltersInPillDefinition
+                    key={version}
+                    card={card}
+                    exampleId={exampleId}
+                    sessionKey={`non-admin-${version}:${card.id}:${exampleId ?? ""}`}
+                    tab="Definition"
+                    renderHeader={() => (
+                      <MetricPageShell card={card} urls={metricUrls} />
+                    )}
+                    sidebar={
+                      isV7
+                        ? (sourceTables, definition) => (
+                            <DescriptionSection
+                              card={card}
+                              urls={metricUrls}
+                              sourceTables={sourceTables}
+                              definition={isV8 ? undefined : definition}
+                              withAboutTitle={isV8}
+                              isNonAdmin
+                              isCompact
+                            />
+                          )
+                        : undefined
+                    }
+                    footer={
+                      isV7 && !isV8 ? (
+                        <OverviewCharts cardId={card.id} />
+                      ) : undefined
+                    }
+                  />
+                </V8NonAdminContext.Provider>
               </V7Context.Provider>
             </V6Context.Provider>
           </V5Context.Provider>
@@ -244,7 +254,8 @@ function NonAdminMetricTree() {
 }
 
 export const MainMetricAboutPage = withMainAppBar(function MetricAbout() {
-  return useMainAppVariant() === "v7-non-admin" ? (
+  const variant = useMainAppVariant();
+  return variant === "v7-non-admin" || variant === "v8-non-admin" ? (
     <NonAdminDefinition />
   ) : (
     <MetricAboutPage />
@@ -254,7 +265,7 @@ export const MainMetricAboutPage = withMainAppBar(function MetricAbout() {
 export const MainMetricQueryPage = withMainAppBar(function MetricQuery() {
   const { cardId } = useParams<MetricPageParams>();
   const variant = useMainAppVariant();
-  if (variant === "v7-non-admin") {
+  if (variant === "v7-non-admin" || variant === "v8-non-admin") {
     // V7 folds the Definition into the Overview (the About URL).
     return <Navigate to={`/metric/${cardId}`} replace />;
   }

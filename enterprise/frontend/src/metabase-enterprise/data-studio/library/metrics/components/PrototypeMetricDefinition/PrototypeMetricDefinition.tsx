@@ -87,6 +87,7 @@ export function PrototypeMetricDefinition({
                               urls={dataStudioMetricUrls}
                               sourceTables={sourceTables}
                               isCompact
+                              withAboutTitle={variant === "v8"}
                             />
                           )
                         : undefined

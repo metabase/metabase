@@ -29,6 +29,8 @@ interface DescriptionSectionProps {
   urls: MetricUrls;
   /** Prototype (V7 tab rework): no About title, last updated at the bottom. */
   isCompact?: boolean;
+  /** Prototype (V8): compact, but with the About title on top. */
+  withAboutTitle?: boolean;
   /** Prototype: the tables of the formula's measures, when it has several. */
   sourceTables?: string[];
   /** Prototype (V7 non-admin): no Relationships, no Last updated, no empty description. */
@@ -41,6 +43,7 @@ export function DescriptionSection({
   card,
   urls,
   isCompact = false,
+  withAboutTitle = false,
   sourceTables,
   isNonAdmin = false,
   definition,
@@ -67,6 +70,9 @@ export function DescriptionSection({
       pt={isCompact ? 0 : undefined}
     >
       {!isCompact && <AboutHeader updatedAt={card.updated_at} />}
+      {isCompact && withAboutTitle && (
+        <Text fz="lg" fw={700} mb="lg">{t`About`}</Text>
+      )}
       {showDescription && <CardDescription card={card} />}
       {definition && (
         <AboutSubSection title={t`Definition`} mt={showDescription ? "xxl" : 0}>

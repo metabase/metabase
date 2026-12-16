@@ -8,6 +8,7 @@ import {
 } from "metabase/common/components/PillTabNavigation";
 import {
   isTabReworkVariant,
+  isV8Variant,
   useDefinitionVariant,
   useDimensionVariant,
   useMainAppVariant,
@@ -56,6 +57,9 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   // Definition) and the Metric tree, nothing else.
   const isV7NonAdmin =
     !urls.hasDefinitionPrototypes && mainAppVariant === "v7-non-admin";
+  // Prototype: Iteration 8 in the main app: Definition, Overview, Metric tree.
+  const isV8NonAdmin =
+    !urls.hasDefinitionPrototypes && mainAppVariant === "v8-non-admin";
   const tabUrls = useMemo(
     () =>
       isNonAdminPrototype
@@ -72,19 +76,26 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   );
   const tabs = useMemo(
     () =>
-      isV7NonAdmin
-        ? getV7NonAdminTabs(card, tabUrls)
-        : isTabRework
-          ? getTabReworkTabs(card, tabUrls, canSeeDependencies)
-          : getTabs(
-              card,
-              query,
-              tabUrls,
-              hasDimensions,
-              canSeeDependencies,
-              showDimensions,
-              !isNonAdminPrototype,
-            ),
+      isV8NonAdmin
+        ? getV8NonAdminTabs(card, tabUrls)
+        : isV7NonAdmin
+          ? getV7NonAdminTabs(card, tabUrls)
+          : isTabRework
+            ? getTabReworkTabs(
+                card,
+                tabUrls,
+                canSeeDependencies,
+                isV8Variant(definitionVariant),
+              )
+            : getTabs(
+                card,
+                query,
+                tabUrls,
+                hasDimensions,
+                canSeeDependencies,
+                showDimensions,
+                !isNonAdminPrototype,
+              ),
     [
       card,
       query,
@@ -95,6 +106,8 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
       isNonAdminPrototype,
       isTabRework,
       isV7NonAdmin,
+      isV8NonAdmin,
+      definitionVariant,
     ],
   );
   return <PillTabNavigation tabs={tabs} />;
@@ -174,6 +187,20 @@ function getTabs(
   }));
 }
 
+/** V8 non-admin: Definition (the About URL), Overview and Metric tree. */
+function getV8NonAdminTabs(card: Card, urls: MetricUrls): PillTab[] {
+  const aboutUrl = urls.about(card.id);
+  const tabs: PillTab[] = [
+    { label: t`Definition`, to: aboutUrl },
+    { label: t`Overview`, to: urls.overview(card.id) },
+    { label: t`Metric tree`, to: `/metric/${card.id}/metric-tree` },
+  ];
+  return tabs.map((tab) => ({
+    ...tab,
+    isSelected: (pathname) => stripMetricSlug(pathname, aboutUrl) === tab.to,
+  }));
+}
+
 /** V7 non-admin: Overview (the About URL) and Metric tree. */
 function getV7NonAdminTabs(card: Card, urls: MetricUrls): PillTab[] {
   const aboutUrl = urls.about(card.id);
@@ -187,15 +214,22 @@ function getV7NonAdminTabs(card: Card, urls: MetricUrls): PillTab[] {
   }));
 }
 
-/** V7 tab rework: Definition, Dimensions, Dependencies, Metric tree, History. */
+/**
+ * V7 tab rework: Definition, Dimensions, Dependencies, Metric tree, History.
+ * V8 adds Overview back, between Definition and Dimensions.
+ */
 function getTabReworkTabs(
   card: Card,
   urls: MetricUrls,
   canSeeDependencies: boolean,
+  withOverview: boolean,
 ): PillTab[] {
   const aboutUrl = urls.about(card.id);
   const tabs: PillTab[] = [
     { label: t`Definition`, to: urls.query(card.id) },
+    ...(withOverview
+      ? [{ label: t`Overview`, to: urls.overview(card.id) }]
+      : []),
     { label: t`Dimensions`, to: urls.dimensions(card.id) },
   ];
   if (PLUGIN_DEPENDENCIES.isEnabled && canSeeDependencies) {
