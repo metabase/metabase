@@ -18,8 +18,8 @@ export type ColumnPreviewData = {
  * preview doesn't list are dropped.
  *
  * Null when a calculated column is missing from the result, because the rows can't
- * explain the calculated columns then. A summary also needs all its groupings and full
- * rows, because the groupings identify its rows.
+ * explain the calculated columns then. A summary also needs all its groupings and rows
+ * with one value per column, because the groupings identify its rows.
  */
 export function getColumnPreviewData(
   preview: ColumnPreviewSpec,
@@ -47,7 +47,7 @@ export function getColumnPreviewData(
   const isIncompleteSummary =
     preview.type === "summary" &&
     (colIndexes.length < previewColumns.length ||
-      rows.some((row) => row.length < cols.length));
+      !hasOneValuePerColumn(cols, rows));
   if (isIncompleteSummary) {
     return null;
   }
@@ -69,6 +69,10 @@ export function getColumnPreviewData(
     rows: shownIndexes.map((index) => previewRows[index]),
     calculatedStart,
   };
+}
+
+export function hasOneValuePerColumn(cols: DatasetColumn[], rows: RowValues[]) {
+  return rows.every((row) => row.length === cols.length);
 }
 
 function findPreviewColumnIndex(

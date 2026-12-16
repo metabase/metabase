@@ -825,6 +825,26 @@
   (testing "returns nil without filter"
     (is (nil? (lib.js/xray-cell-query (lib/query meta/metadata-provider (meta/table-metadata :venues)))))))
 
+(deftest ^:parallel clause-distinct-key-test
+  (let [price    (meta/field-metadata :venues :price)
+        category (meta/field-metadata :venues :category-id)
+        query    (-> (lib.tu/venues-query)
+                     (lib/aggregate (lib/count))
+                     (lib/aggregate (lib/count))
+                     (lib/aggregate (lib/sum price))
+                     (lib/aggregate (lib/sum category)))
+        [first-count second-count price-sum category-sum] (lib/aggregations query)]
+    (testing "clauses with the same content get the same key"
+      (is (= (lib.js/clause-distinct-key first-count)
+             (lib.js/clause-distinct-key second-count))))
+    (testing "clauses of different columns get different keys"
+      (is (not= (lib.js/clause-distinct-key price-sum)
+                (lib.js/clause-distinct-key category-sum))))
+    (testing "refs with different temporal units get different keys"
+      (let [date (meta/field-metadata :checkins :date)]
+        (is (not= (lib.js/clause-distinct-key (lib/ref (lib/with-temporal-bucket date :month)))
+                  (lib.js/clause-distinct-key (lib/ref (lib/with-temporal-bucket date :year)))))))))
+
 (deftest ^:parallel same-clause?-test
   (let [query (-> (lib.tu/venues-query)
                   (lib/aggregate (lib/count))

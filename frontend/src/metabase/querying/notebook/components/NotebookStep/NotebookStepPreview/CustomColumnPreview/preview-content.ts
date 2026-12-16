@@ -6,7 +6,10 @@ import type { Dataset } from "metabase-types/api";
 
 import { getPreviewErrorMessage } from "../utils";
 
-import { getColumnPreviewData } from "./column-preview-data";
+import {
+  getColumnPreviewData,
+  hasOneValuePerColumn,
+} from "./column-preview-data";
 import type {
   ColumnPreviewSpec,
   LoadedContent,
@@ -50,11 +53,16 @@ export function getLoadedContent(
   if (result === null) {
     return null;
   }
-  const resultData =
-    preview.type === "summary"
-      ? extractRemappedColumns(result.data)
-      : result.data;
-  const data = getColumnPreviewData(preview, resultData.cols, resultData.rows);
+  const isSummary = preview.type === "summary";
+  // the extraction drops the remapped values, which can hide a row that misses one
+  const isMalformedSummary =
+    isSummary && !hasOneValuePerColumn(result.data.cols, result.data.rows);
+  const resultData = isSummary
+    ? extractRemappedColumns(result.data)
+    : result.data;
+  const data = isMalformedSummary
+    ? null
+    : getColumnPreviewData(preview, resultData.cols, resultData.rows);
   if (data === null) {
     return {
       type: "error",

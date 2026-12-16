@@ -111,6 +111,11 @@ export function isSameClause(clause: Clause, otherClause: Clause): boolean {
   return ML.same_clause_QMARK_(clause, otherClause);
 }
 
+/** Equal for clauses with the same content, such as two `Count()` aggregations. */
+export function clauseDistinctKey(clause: Clause): string {
+  return ML.clause_distinct_key(clause);
+}
+
 export function swapClauses(
   query: Query,
   stageIndex: number,

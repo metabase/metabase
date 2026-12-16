@@ -35,8 +35,7 @@ export function getSummaryPreview(
   const parts = getAggregationParts(query, stageIndex, summaries);
   const previewQuery = Lib.limit(
     parts.reduce(
-      (query, part) =>
-        Lib.aggregate(query, stageIndex, Lib.expressionClause(part)),
+      (query, { clause }) => Lib.aggregate(query, stageIndex, clause),
       query,
     ),
     stageIndex,
@@ -53,8 +52,8 @@ export function getSummaryPreview(
       !Lib.displayInfo(previewQuery, stageIndex, column).isAggregation,
   );
   const partTitles = getUniqueTitles(
-    parts.map((part) =>
-      printExpressionParts(part, {
+    parts.map(({ expressionParts }) =>
+      printExpressionParts(expressionParts, {
         query,
         stageIndex,
         printWidth: Infinity,
@@ -84,37 +83,24 @@ function getAggregationParts(
   stageIndex: number,
   summaries: Lib.AggregationClause[],
 ) {
-  const partsByKey = new Map<string, Lib.ExpressionParts>();
+  const partsByKey = new Map<
+    string,
+    { expressionParts: Lib.ExpressionParts; clause: Lib.ExpressionClause }
+  >();
   summaries.forEach((summary) => {
     const root = Lib.expressionParts(query, stageIndex, summary);
     if (isAggregationParts(root)) {
       return;
     }
-    findAggregationParts(root).forEach((parts) => {
-      const key = getAggregationKey(query, stageIndex, parts);
+    findAggregationParts(root).forEach((expressionParts) => {
+      const clause = Lib.expressionClause(expressionParts);
+      const key = Lib.clauseDistinctKey(clause);
       if (!partsByKey.has(key)) {
-        partsByKey.set(key, parts);
+        partsByKey.set(key, { expressionParts, clause });
       }
     });
   });
   return [...partsByKey.values()];
-}
-
-/**
- * The same for aggregations with the same operators, values and column refs, including
- * their joins and options. Different columns with the same name differ.
- */
-function getAggregationKey(
-  query: Lib.Query,
-  stageIndex: number,
-  parts: Lib.ExpressionParts,
-) {
-  const queryWithPart = Lib.aggregate(
-    query,
-    stageIndex,
-    Lib.expressionClause(parts),
-  );
-  return JSON.stringify(Lib.canonicalizeLibUuids(Lib.toJsQuery(queryWithPart)));
 }
 
 function findAggregationParts(

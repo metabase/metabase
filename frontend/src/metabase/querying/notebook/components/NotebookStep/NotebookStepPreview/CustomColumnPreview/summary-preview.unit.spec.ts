@@ -6,15 +6,23 @@ import {
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import {
+  SAMPLE_METADATA,
   SAMPLE_PROVIDER,
   createMetadataProvider,
 } from "metabase-lib/test-helpers";
+import Question from "metabase-lib/v1/Question";
 import type {
+  DatasetColumn,
+  RowValues,
   TestAggregationSpec,
   TestBreakoutSpec,
   TestExpressionSpec,
 } from "metabase-types/api";
-import { createMockColumn } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockColumn,
+  createMockDataset,
+} from "metabase-types/api/mocks";
 import {
   ORDERS,
   ORDERS_ID,
@@ -27,6 +35,7 @@ import {
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
 import { getColumnPreviewData } from "./column-preview-data";
+import { getLoadedContent } from "./preview-content";
 import { getSummaryPreview } from "./summary-preview";
 
 const SUM_OF_TOTAL: TestExpressionSpec = {
@@ -495,5 +504,57 @@ describe("getColumnPreviewData with a summary preview", () => {
         [[12, null, "x"]],
       )?.rows,
     ).toEqual([[12, null]]);
+  });
+});
+
+describe("getLoadedContent with a summary preview", () => {
+  const productId = createMockColumn({
+    id: ORDERS.PRODUCT_ID,
+    name: "PRODUCT_ID",
+    display_name: "Product ID",
+    field_ref: ["field", ORDERS.PRODUCT_ID, null],
+    source: "breakout",
+    remapped_to: "TITLE",
+  });
+  const count = createMockColumn({
+    name: "count",
+    display_name: "Count",
+    field_ref: ["aggregation", 0],
+    source: "aggregation",
+  });
+  const title = createMockColumn({
+    name: "TITLE",
+    display_name: "Product → Title",
+    field_ref: ["field", "TITLE", { "base-type": "type/Text" }],
+    remapped_from: "PRODUCT_ID",
+  });
+
+  function getContent(cols: DatasetColumn[], rows: RowValues[]) {
+    const preview = getPreview(
+      createOrdersQuery([COUNT], [{ type: "column", name: "PRODUCT_ID" }]),
+    );
+    return getLoadedContent(
+      preview,
+      new Question(createMockCard(), SAMPLE_METADATA),
+      createMockDataset({ data: { cols, rows } }),
+      undefined,
+    );
+  }
+
+  it("should not shift the values of a summary when a remapped value is orphaned or missing", () => {
+    // the remapping helper warns about the orphaned value
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const orphan = { ...title, remapped_from: "ABSENT" };
+
+    expect(
+      getContent([orphan, productId, count], [["Blue widget", 12, 31]]),
+    ).toMatchObject({ type: "error", isRetryable: false });
+    expect(getContent([productId, count, title], [[12, 31]])).toMatchObject({
+      type: "error",
+      isRetryable: false,
+    });
+    expect(
+      getContent([title, count, productId], [["Blue widget", 31, 12]]),
+    ).toMatchObject({ type: "table" });
   });
 });
