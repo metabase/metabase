@@ -151,19 +151,10 @@ export function DataStudioLayout() {
         />
         {PLUGIN_DATA_TESTING.isEnabled && (
           <AreaLayoutTab
-            label={t`Test suites`}
+            label={t`Tests`}
             icon="test_tube"
             to={Urls.dataStudioTestSuites()}
-            isSelected={currentTab === "test-suites"}
-            showLabel={isNavbarOpened}
-          />
-        )}
-        {PLUGIN_DATA_TESTING.isEnabled && (
-          <AreaLayoutTab
-            label={t`Test fixtures`}
-            icon="table2"
-            to={Urls.dataStudioTestFixtures()}
-            isSelected={currentTab === "test-fixtures"}
+            isSelected={currentTab === "tests"}
             showLabel={isNavbarOpened}
           />
         )}

@@ -1,8 +1,22 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { screen, waitFor, within } from "__support__/ui";
-import { reinitialize } from "metabase/plugins";
+import {
+  setupListTestFixturesEndpoint,
+  setupListTestSuitesEndpoint,
+} from "__support__/server-mocks";
+import {
+  mockGetBoundingClientRect,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { PLUGIN_DATA_TESTING, reinitialize } from "metabase/plugins";
+import { Route } from "metabase/router";
+import {
+  createMockTestFixture,
+  createMockTestSuite,
+} from "metabase-types/api/mocks";
 
 import { DEFAULT_EE_SETTINGS, setup } from "./setup";
 
@@ -68,57 +82,14 @@ describe("DataStudioLayout", () => {
     });
   });
 
-  describe("test fixtures tab visibility", () => {
-    afterEach(() => {
-      reinitialize();
-    });
-
-    it("shows the Test fixtures tab under Tools with the transforms-testing feature", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        enterprisePlugins: [
-          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
-          "data-testing",
-        ],
-        tokenFeatures: {
-          ...DEFAULT_EE_SETTINGS.tokenFeatures,
-          "transforms-testing": true,
-        },
-      });
-
-      const nav = await screen.findByTestId("data-studio-nav");
-      const tools = within(nav).getByRole("region", { name: "Tools" });
-      expect(
-        within(tools).getByRole("link", { name: /Test fixtures/ }),
-      ).toHaveAttribute("href", "/data-studio/test-fixtures");
-    });
-
-    it("hides the Test fixtures tab without the transforms-testing feature", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        enterprisePlugins: [
-          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
-          "data-testing",
-        ],
-      });
-
-      const nav = await screen.findByTestId("data-studio-nav");
-      expect(
-        within(nav).getByRole("link", { name: /SQL snippets/ }),
-      ).toBeInTheDocument();
-      expect(
-        within(nav).queryByRole("link", { name: /Test fixtures/ }),
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  describe("test fixtures tab selection", () => {
-    const TEST_FIXTURES_SETTINGS = {
+  describe("tests tab", () => {
+    const enterprisePlugins = [
+      ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+      "data-testing" as const,
+    ];
+    const TESTS_SETTINGS = {
       ...DEFAULT_EE_SETTINGS,
-      enterprisePlugins: [
-        ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
-        "data-testing" as const,
-      ],
+      enterprisePlugins,
       tokenFeatures: {
         ...DEFAULT_EE_SETTINGS.tokenFeatures,
         "transforms-testing": true,
@@ -129,30 +100,103 @@ describe("DataStudioLayout", () => {
       reinitialize();
     });
 
-    it.each([
-      "/data-studio/test-fixtures",
-      "/data-studio/test-fixtures/1/tests",
-    ])(
-      "marks the Test fixtures tab as the current page on %s",
-      async (initialRoute) => {
-        setup({ ...TEST_FIXTURES_SETTINGS, initialRoute });
+    it("shows one Tests tab under Tools that opens the suites, with the transforms-testing feature", async () => {
+      setup(TESTS_SETTINGS);
 
-        const nav = await screen.findByTestId("data-studio-nav");
-        expect(
-          within(nav).getByRole("link", { name: /Test fixtures/ }),
-        ).toHaveAttribute("aria-current", "page");
-      },
-    );
+      const nav = await screen.findByTestId("data-studio-nav");
+      const tools = within(nav).getByRole("region", { name: "Tools" });
+      expect(
+        within(tools).getByRole("link", { name: "Tests" }),
+      ).toHaveAttribute("href", "/data-studio/test-suites");
+      expect(
+        within(nav).queryByRole("link", { name: /Test suites|Test fixtures/ }),
+      ).not.toBeInTheDocument();
+    });
 
-    it("does not mark the Test fixtures tab as the current page on another tab's page", async () => {
-      setup({
-        ...TEST_FIXTURES_SETTINGS,
-        initialRoute: "/data-studio/snippets",
-      });
+    it("hides the Tests tab without the transforms-testing feature", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
 
       const nav = await screen.findByTestId("data-studio-nav");
       expect(
-        within(nav).getByRole("link", { name: /Test fixtures/ }),
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(nav).queryByRole("link", { name: "Tests" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it.each([
+      "/data-studio/test-suites",
+      "/data-studio/test-suites/3",
+      "/data-studio/test-suites/3/runs/9",
+      "/data-studio/test-fixtures",
+      "/data-studio/test-fixtures/1/tests",
+    ])(
+      "marks the Tests tab as the current page on %s",
+      async (initialRoute) => {
+        setup({ ...TESTS_SETTINGS, initialRoute });
+
+        const nav = await screen.findByTestId("data-studio-nav");
+        expect(
+          within(nav).getByRole("link", { name: "Tests" }),
+        ).toHaveAttribute("aria-current", "page");
+        expect(
+          within(nav).getByRole("link", { name: "Guide" }),
+        ).not.toHaveAttribute("aria-current");
+      },
+    );
+
+    it("shows each list under its tab, with Tests as the current page", async () => {
+      mockGetBoundingClientRect({ width: 1000, height: 600 });
+      setupListTestSuitesEndpoint([
+        createMockTestSuite({ id: 3, name: "Nightly smoke" }),
+      ]);
+      setupListTestFixturesEndpoint([
+        createMockTestFixture({ id: 1, name: "Paid orders" }),
+      ]);
+      setup({
+        ...TESTS_SETTINGS,
+        initialRoute: "/data-studio/test-suites",
+        renderRoutes: () => (
+          <Route path="data-studio">
+            {PLUGIN_DATA_TESTING.getTestSuiteRoutes()}
+            {PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes()}
+          </Route>
+        ),
+      });
+      const nav = await screen.findByTestId("data-studio-nav");
+      const testsTab = within(nav).getByRole("link", { name: "Tests" });
+
+      expect(
+        await screen.findByRole("row", { name: /Nightly smoke/ }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Suites" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(testsTab).toHaveAttribute("aria-current", "page");
+
+      await userEvent.click(screen.getByRole("tab", { name: "Fixtures" }));
+
+      expect(
+        await screen.findByRole("row", { name: /Paid orders/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("row", { name: /Nightly smoke/ }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Fixtures" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(testsTab).toHaveAttribute("aria-current", "page");
+    });
+
+    it("does not mark the Tests tab as the current page on another tab's page", async () => {
+      setup({ ...TESTS_SETTINGS, initialRoute: "/data-studio/snippets" });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      expect(
+        within(nav).getByRole("link", { name: "Tests" }),
       ).not.toHaveAttribute("aria-current");
       expect(
         within(nav).getByRole("link", { name: /SQL snippets/ }),
@@ -277,51 +321,6 @@ describe("DataStudioLayout", () => {
       expect(
         within(dataAppsTab).queryByTestId("upsell-gem"),
       ).not.toBeInTheDocument();
-    });
-  });
-
-  describe("test suites tab", () => {
-    const enterprisePlugins = [
-      ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
-      "data-testing" as const,
-    ];
-
-    afterEach(() => {
-      reinitialize();
-    });
-
-    it("hides Test suites without the transforms-testing feature", async () => {
-      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
-
-      const tools = await screen.findByRole("region", { name: "Tools" });
-      expect(
-        within(tools).getByRole("link", { name: "Dependency graph" }),
-      ).toBeInTheDocument();
-      expect(
-        within(tools).queryByRole("link", { name: "Test suites" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("shows Test suites in Tools, selected on a suite page, with the transforms-testing feature", async () => {
-      setup({
-        ...DEFAULT_EE_SETTINGS,
-        enterprisePlugins,
-        tokenFeatures: {
-          ...DEFAULT_EE_SETTINGS.tokenFeatures,
-          "transforms-testing": true,
-        },
-        initialRoute: "/data-studio/test-suites/3/runs/9",
-      });
-
-      const tools = await screen.findByRole("region", { name: "Tools" });
-      const suitesTab = within(tools).getByRole("link", {
-        name: "Test suites",
-      });
-      expect(suitesTab).toHaveAttribute("href", "/data-studio/test-suites");
-      expect(suitesTab).toHaveAttribute("aria-current", "page");
-      expect(screen.getByRole("link", { name: "Guide" })).not.toHaveAttribute(
-        "aria-current",
-      );
     });
   });
 });

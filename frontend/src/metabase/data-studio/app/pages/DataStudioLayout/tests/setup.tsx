@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
@@ -35,6 +37,7 @@ interface SetupOpts {
   transformsEnabled?: boolean;
   transformsSetupComplete?: boolean;
   initialRoute?: string;
+  renderRoutes?: () => ReactNode;
 }
 
 export const setup = ({
@@ -47,6 +50,7 @@ export const setup = ({
   transformsEnabled = false,
   transformsSetupComplete = false,
   initialRoute = "/",
+  renderRoutes,
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
     "git-sync-enabled": remoteSyncBranch != null,
@@ -97,6 +101,7 @@ export const setup = ({
 
   renderWithProviders(
     <Route path="/" element={<DataStudioLayout />}>
+      {renderRoutes?.()}
       <Route index element={<div data-testid="content">{"Content"}</div>} />
       <Route path="*" element={<div data-testid="content">{"Content"}</div>} />
     </Route>,
