@@ -559,6 +559,18 @@
        (catch clojure.lang.ExceptionInfo e
          (ex-data e))))
 
+(deftest test-send-takes-no-saved-subscription-test
+  (testing "A test send of a subscription that carries the id of a saved one does not seal"
+    (with-dashboard [dash-id card-id pulse-id]
+      (let [actor (mt/with-current-user (mt/user->id :crowberto) (models.notification/current-viewer))
+            body  (assoc (subscription-body dash-id card-id [(daily-email-channel [{:id (mt/user->id :crowberto)}])])
+                         :creator_id (mt/user->id :crowberto))]
+        (testing "control: a subscription with no id seals"
+          (is (= :sealed (seal-as! :crowberto (pulse.write/test-draft actor body)))))
+        (is (=? {:status-code 400
+                 :failures    {::pulse.write/unsaved some?}}
+                (seal-as! :crowberto (pulse.write/test-draft actor (assoc body :id pulse-id)))))))))
+
 (deftest subscription-writes-check-that-the-actor-is-the-current-user-test
   (testing "A draft built for Crowberto seals only with Crowberto bound as the current user"
     (with-dashboard [dash-id card-id _]

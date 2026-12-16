@@ -345,6 +345,11 @@
   (actor [] (and (map? actor) (pos-int? (:id actor))))
   (pulse [] (map? pulse))
 
+  ;; a sent subscription with an id signs its unsubscribe link for the saved subscription of that id
+  (unsaved [pulse]
+    "the subscription has no id: it is not a saved one"
+    (nil? (:id pulse)))
+
   ^::u.rec/permission
   (may-subscribe []
                  "the actor holds the permission to subscribe"
