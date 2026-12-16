@@ -151,6 +151,20 @@ jobs:
     uses: ./.github/workflows/static-viz.yml
     with:
       runner: ${{ fromJSON(needs.runners.outputs.map)['static-viz - build'] }}
+      # Activation requires separate approval. Keep the triggering event's labels and base.
+      backend-selection-base: &backend-selection-base >-
+        ${{ false && github.event_name == 'pull_request' && github.run_attempt == '1'
+        && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests
+        && contains(github.event.pull_request.labels.*.name, 'ci:backend-test-selection')
+        && !contains(github.event.pull_request.labels.*.name, 'ci:app-db-weighted')
+        && ((github.event.pull_request.stack != null
+        && github.event.pull_request.stack.base.ref != github.event.pull_request.base.ref
+        && github.event.pull_request.stack.base.ref == 'master'
+        && github.event.pull_request.stack.position == github.event.pull_request.stack.size
+        && needs.gate.outputs.diff-base)
+        || ((github.event.pull_request.stack == null
+        || github.event.pull_request.stack.base.ref == github.event.pull_request.base.ref)
+        && github.event.pull_request.base.ref == 'master' && github.event.pull_request.base.sha)) || '' }}
 
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
   # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
@@ -165,6 +179,9 @@ jobs:
     uses: ./.github/workflows/backend.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      backend-selection-base: *backend-selection-base
+      backend-selection-id: ${{ needs.static-viz.outputs.backend-selection-id }}
+      backend-selection-digest: ${{ needs.static-viz.outputs.backend-selection-digest }}
     secrets: inherit
 
   # These suites gate themselves; the only thing decided here is whether to call them at all.
@@ -188,6 +205,9 @@ jobs:
     uses: ./.github/workflows/app-db.yml
     with:
       runner-map: ${{ needs.runners.outputs.map }}
+      backend-selection-base: *backend-selection-base
+      backend-selection-id: ${{ needs.static-viz.outputs.backend-selection-id }}
+      backend-selection-digest: ${{ needs.static-viz.outputs.backend-selection-digest }}
     secrets: inherit
 
   driver-tests:

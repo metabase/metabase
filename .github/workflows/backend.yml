@@ -8,6 +8,15 @@ on:
         required: false
         type: string
         default: ""
+      backend-selection-base:
+        type: string
+        default: ""
+      backend-selection-id:
+        type: string
+        default: ""
+      backend-selection-digest:
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-backend
@@ -317,6 +326,24 @@ jobs:
           pattern: failed-tests-be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}-attempt-${{ env.RERUN_PREV_ATTEMPT }}
           path: target
 
+      - name: Prepare backend selection download
+        id: prepare-selection
+        if: ${{ github.run_attempt == '1' && needs.gate.outputs.verdict == 'defer' && !github.event.inputs.tests && inputs.backend-selection-base != '' }}
+        continue-on-error: true
+        run: bash .github/scripts/backend-test-selection.sh prepare
+        env:
+          BACKEND_SELECTION_ID: ${{ inputs.backend-selection-id }}
+          BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
+      - name: Download backend selection
+        id: download-selection
+        if: ${{ steps.prepare-selection.outcome == 'success' && steps.prepare-selection.outputs.directory != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.backend-selection-id }}
+          path: ${{ steps.prepare-selection.outputs.directory }}
+
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
         # The stored failures already reflect this job's tags and partition.
@@ -343,6 +370,8 @@ jobs:
             failed_tests=$(cat target/failed-tests)
             echo "Granular rerun of previously-failed tests: $failed_tests"
             test_args=(:only "$failed_tests")
+          elif [ "${{ github.run_attempt }}" = "1" ] && [ "$SELECTION_DOWNLOADED" = "true" ]; then
+            test_args+=(:backend-test-selection true)
           fi
           clojure "-X:$aliases" "${test_args[@]}" || rc=$?
           if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
@@ -360,8 +389,18 @@ jobs:
           # nothing.
           PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
           ONLY_TESTS: ${{ github.event.inputs.tests }}
+          SELECTION_DOWNLOADED: ${{ steps.download-selection.outcome == 'success' }}
+          BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
+          BACKEND_SELECTION_BASE: ${{ inputs.backend-selection-base }}
+          BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
         # Keep this step continue-on-error because the quarantine logic controls whether it ultimately fails.
         continue-on-error: true
+
+      - name: Verify backend selection completion
+        if: ${{ steps.download-selection.outcome == 'success' && steps.run-java-tests.outcome == 'success' }}
+        run: bash .github/scripts/backend-test-selection.sh check
+        env:
+          BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
 
       - name: Collect profile
         if: ${{ !cancelled() }}

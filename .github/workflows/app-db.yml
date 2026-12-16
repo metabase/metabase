@@ -8,6 +8,15 @@ on:
         required: false
         type: string
         default: ""
+      backend-selection-base:
+        type: string
+        default: ""
+      backend-selection-id:
+        type: string
+        default: ""
+      backend-selection-digest:
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-app-db
@@ -216,14 +225,40 @@ jobs:
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Prepare backend selection download
+        id: prepare-selection
+        if: ${{ github.run_attempt == '1' && !github.event.inputs.tests && inputs.backend-selection-base != '' && matrix.job.snapshot-drift != 'true' }}
+        continue-on-error: true
+        run: bash .github/scripts/backend-test-selection.sh prepare
+        env:
+          BACKEND_SELECTION_ID: ${{ inputs.backend-selection-id }}
+          BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
+      - name: Download backend selection
+        id: download-selection
+        if: ${{ steps.prepare-selection.outcome == 'success' && steps.prepare-selection.outputs.directory != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.backend-selection-id }}
+          path: ${{ steps.prepare-selection.outputs.directory }}
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
+        env:
+          BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
+          BACKEND_SELECTION_BASE: ${{ inputs.backend-selection-base }}
+          BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
         with:
           build-static-viz: ${{ matrix.job.build-static-viz }}
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
-          test-args: ${{ matrix.job.test-args }}
+          test-args: ${{ format('{0}{1}', matrix.job.test-args, steps.download-selection.outcome == 'success' && ' :backend-test-selection true' || '') }}
+      - name: Verify backend selection completion
+        if: ${{ steps.download-selection.outcome == 'success' && steps.test-driver.outputs.test-outcome == 'success' }}
+        run: bash .github/scripts/backend-test-selection.sh check
+        env:
+          BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]

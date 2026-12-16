@@ -14,6 +14,7 @@
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
    [mb.hawk.hooks]
+   [mb.hawk.partition :as hawk.partition]
    [metabase.analytics.core :as analytics.core]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
@@ -26,6 +27,7 @@
    [metabase.util :as u]
    [metabase.util.date-2]
    [metabase.util.i18n.impl]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [methodical.core :as methodical]
    [pjstadig.humane-test-output :as humane-test-output]))
@@ -157,25 +159,74 @@
         (comp (map str/trim) (remove str/blank?))
         (str/split-lines (slurp file))))
 
+(defrecord ^:private BackendTestSelection [roots partition request])
+
+(defmethod hawk/find-tests BackendTestSelection
+  [{:keys [roots partition request]} options]
+  (let [plan (try
+               ((requiring-resolve 'dev.backend-test-selection/verified-plan) request)
+               (catch Exception e
+                 {:fallback (ex-message e)}))
+        root-list (if (string? roots) [roots] roots)
+        _ (when-not (and (sequential? root-list) (seq root-list)
+                         (every? #(and (string? %) (.exists (io/file %))) root-list))
+            (throw (ex-info "Missing original backend test roots" {:roots roots})))
+        original-opts (merge options partition {:only roots})
+        original (vec (hawk.partition/partition-tests (hawk/find-tests roots original-opts) original-opts))
+        _ (when-not (seq original)
+            (throw (ex-info "Original backend test shard is empty" {:roots roots, :partition partition})))
+        {:keys [affected fallback]} plan
+        fallback (or fallback (when-not (map? affected) "Missing verified affected namespaces"))
+        chosen (if fallback
+                 original
+                 (filterv #(contains? affected (ns-name (:ns (meta %)))) original))
+        decision {:configuration (select-keys original-opts [:only :only-tags :exclude-tags :partition/total :partition/index])
+                  :original (count original), :selected (count chosen)
+                  :reason (or fallback (if (seq chosen) :affected-namespaces :verified-empty))}]
+    (when-not fallback
+      (log/infof "Backend test selection evidence: %s" (pr-str (select-keys plan [:identity :changes :reasons]))))
+    (log/infof "Backend test selection decision: %s" (pr-str decision))
+    (when-let [file (:decision request)]
+      (spit file (json/encode decision)))
+    chosen))
+
+(defn- selection-request [request]
+  (if (true? request)
+    (let [directory (System/getenv "BACKEND_SELECTION_DIR")]
+      {:file (when directory (str (io/file directory "plan.edn")))
+       :decision (when directory (str (io/file directory "decision.json")))
+       :repository (System/getenv "GITHUB_REPOSITORY")
+       :run-id (System/getenv "GITHUB_RUN_ID")
+       :attempt (some-> (System/getenv "GITHUB_RUN_ATTEMPT") parse-long)
+       :base (System/getenv "BACKEND_SELECTION_BASE")
+       :tested (System/getenv "GITHUB_SHA")
+       :digest (System/getenv "BACKEND_SELECTION_DIGEST")})
+    request))
+
 (defn parse-options
   "Merge `options` into the defaults and expand the Metabase-only options.
 
   The `:module` or `:modules` option selects the test directories of those modules.
   The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
   [options]
-  (let [base (merge (default-options) options)]
-    (cond-> base
-      (or (:modules options) (:module options))
-      (-> (assoc :only (let [modules (cond-> #{}
-                                       (:module options) (conj (:module options))
-                                       (:modules options) (into (:modules options)))]
-                         (module-folders modules)))
-          (dissoc :modules))
+  (let [base (cond-> (merge (default-options) (dissoc options :backend-test-selection))
+               (or (:modules options) (:module options))
+               (-> (assoc :only (let [modules (cond-> #{}
+                                                (:module options) (conj (:module options))
+                                                (:modules options) (into (:modules options)))]
+                                  (module-folders modules)))
+                   (dissoc :modules))
 
-      ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
-      (:skip-tests-file options)
-      (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
-          (dissoc :skip-tests-file)))))
+               ;; CI resumes a run that stopped before the end without repeating tests that already passed.
+               (:skip-tests-file options)
+               (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
+                   (dissoc :skip-tests-file)))]
+    (if-let [request (and (not-any? options [:module :modules :skip-tests-file]) (:backend-test-selection options))]
+      (let [partition (select-keys base [:partition/total :partition/index])]
+        (-> base
+            (dissoc :partition/total :partition/index)
+            (assoc :only (->BackendTestSelection (:only base) partition (selection-request request)))))
+      base)))
 
 (comment
   (parse-options {:modules '[sql-parsing]})
@@ -232,4 +283,8 @@
   "Entrypoint for `clojure -X:test`."
   [options]
   (initialize-all-fixtures)
-  (hawk/find-and-run-tests-cli (parse-options options)))
+  (let [options (parse-options options)]
+    (when (instance? BackendTestSelection (:only options))
+      (when-let [decision (get-in options [:only :request :decision])]
+        (io/delete-file decision true)))
+    (hawk/find-and-run-tests-cli options)))
