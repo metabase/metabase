@@ -22,9 +22,6 @@
 ;; `defdataset` always makes a static dataset, which drivers like Snowflake, BigQuery and MotherDuck share between test
 ;; runs; then one run's rows turn up in the next run's first build. A dataset with `:static false` gets its own copy in
 ;; each run.
-;;
-;; All tests share this one dataset, so a test run loads and syncs it only once. Each test uses a table of its own,
-;; except that two tests use `order_status`, and the rows that one of them adds do not change what the other checks.
 (def merge-test
   "Tiny event-log tables for testing the merge strategy. `order_id` is the merge key and repeats across rows.
 
