@@ -24,10 +24,8 @@ import {
 } from "__support__/server-mocks";
 import type { DashboardStoreOpts } from "__support__/server-mocks/dashboard";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
@@ -422,7 +420,7 @@ describe("DashboardApp", () => {
       slug: "source",
       type: "category",
     });
-    setupSubscriptionsEndpoint([]);
+    setupListDashboardNotificationsEndpoint({ dashboard_id: 1 }, []);
     await setup({
       dashboard: { parameters: [targetParameter, sourceParameter] },
     });
@@ -1301,7 +1299,7 @@ describe("DashboardApp", () => {
 
     async function setupSqlDashboard() {
       setupSqlDashcardQueryEndpoint();
-      setupSubscriptionsEndpoint([]);
+      setupListDashboardNotificationsEndpoint({ dashboard_id: 1 }, []);
       const dashboard = createMockDashboard({
         id: 1,
         parameters: [RATING_PARAMETER, NUMBER_PARAMETER],
@@ -1583,7 +1581,7 @@ describe("DashboardApp", () => {
       // the table virtualizes its rows, so it needs a size to render them
       mockGetBoundingClientRect({ width: 800, height: 400 });
       const dashboardStore = setupRevertedDashboardEndpoints();
-      setupSubscriptionsEndpoint([]);
+      setupListDashboardNotificationsEndpoint({ dashboard_id: 1 }, []);
       // The filter value comes from the URL, as after the drill back from the question
       const { router } = await setup({
         slug: "1?number=3",
@@ -1783,7 +1781,7 @@ describe("DashboardApp", () => {
       dashcards.forEach((dashcard) =>
         setupDashcardQueryEndpoints(1, dashcard, createMockDataset()),
       );
-      setupSubscriptionsEndpoint([]);
+      setupListDashboardNotificationsEndpoint({ dashboard_id: 1 }, []);
       await setup({
         dashboard,
         queryMetadata: createMockDashboardQueryMetadata({
