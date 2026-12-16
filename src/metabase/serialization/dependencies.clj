@@ -284,12 +284,88 @@
                {:seen ks
                 :deps (map vector ks (export-dependencies model rows))}))))
 
+(def ^:private database-ref-keys
+  "The keys nested in the columns of an entity that hold the ref of a Database."
+  #{:database :database_id :source-database})
+
+(def ^:private row-ref-keys
+  "The keys nested in the columns of an entity that hold the ref of a Table or Field."
+  #{:checkpoint-filter-field-id :field-id :fk_target_field_id :id :source-field :source-table :source_table :table-id
+    :table_id})
+
+(defn- data-model-path
+  "The keys of the Database, the Table and the Fields that lead to the Table or Field with the ref `row-ref`, itself
+  last, or nil when `row-ref` is no such ref."
+  [row-ref]
+  (when (and (vector? row-ref) (<= 3 (count row-ref)))
+    (into [[:model/Database (first row-ref)]
+           [:model/Table (subvec row-ref 0 3)]]
+          (map #(vector :model/Field (subvec row-ref 0 %)))
+          (range 4 (inc (count row-ref))))))
+
+(defn- nested-data-model-keys
+  "The `[model ref]` keys of the Databases, Tables and Fields that `x`, the value of a column of an entity or a part of
+  it, refers to."
+  [x]
+  (cond
+    (map? x)
+    (mapcat (fn [[k v]]
+              (cond
+                (and (database-ref-keys k) (string? v)) [[:model/Database v]]
+                (and (row-ref-keys k) (vector? v))      (data-model-path v)
+                (= :column_settings k)                  (concat (mapcat (comp nested-data-model-keys json/decode name) (keys v))
+                                                                (nested-data-model-keys (vals v)))
+                :else                                   (nested-data-model-keys v)))
+            x)
+
+    (and (vector? x) (#{:field "field" :field-id "field-id"} (first x)))
+    (mapcat #(or (data-model-path %) (nested-data-model-keys %)) (rest x))
+
+    (sequential? x)
+    (mapcat nested-data-model-keys x)))
+
+(defn- data-model-keys
+  "The `[model ref]` keys of the Databases, Tables and Fields that the exported columns of `entity`, an entity of
+  `model`, refer to."
+  [model entity]
+  (into #{}
+        (comp (mapcat (fn [[column {:keys [as fk export]}]]
+                        (let [x (get entity (or as column))]
+                          (cond
+                            (nil? x)                          nil
+                            (= :model/Database fk)            [[fk x]]
+                            (#{:model/Table :model/Field} fk) (data-model-path x)
+                            (and export (nil? fk))            (nested-data-model-keys x)))))
+              (remove #{[:model/Database "database/__virtual"]}))
+        (serialization.spec/transforms model)))
+
+(defn- outermost-data-model-keys
+  "`escapes` without the Tables and Fields whose Database, Table or parent Field is among them too."
+  [escapes]
+  (into {}
+        (remove (fn [[[model row-ref]]]
+                  (when (#{:model/Table :model/Field} model)
+                    (contains? escapes (peek (pop (data-model-path row-ref)))))))
+        escapes))
+
 (defn import-escapes
   "The map from each `[model ref]` dependency of the entities of `entities-by-model`, a map of model to a reducible of
-  them, and of their child entities, that is not among them to the set of the keys of the entities depending on it."
-  [entities-by-model]
-  (escapes entities-by-model
-           (fn [model entities]
-             (let [ks (mapv #(vector model (serialization.entity/entity-ref model %)) entities)]
-               {:seen (into ks (mapcat #(child-keys model %)) entities)
-                :deps (map vector ks (import-dependencies-with-children model entities))}))))
+  them, and of their child entities, that is not among them to the set of the keys of the entities depending on it.
+  With `:data-model?`, the dependencies include the Databases, Tables and Fields that the entities refer to, which an
+  import creates when they are missing. A Table or Field whose Database or Table is missing too is left out."
+  ([entities-by-model]
+   (import-escapes entities-by-model nil))
+  ([entities-by-model {:keys [data-model?]}]
+   (cond-> (escapes entities-by-model
+                    (fn [model entities]
+                      (let [ks   (mapv #(vector model (serialization.entity/entity-ref model %)) entities)
+                            deps (import-dependencies-with-children model entities)]
+                        {:seen (into ks (mapcat #(child-keys model %)) entities)
+                         :deps (map vector ks (cond->> deps
+                                                data-model?
+                                                (mapv (fn [entity deps]
+                                                        (into deps
+                                                              (mapcat (fn [[model x]] (data-model-keys model x)))
+                                                              (cons [model entity] (child-entities model entity))))
+                                                      entities)))})))
+     data-model? outermost-data-model-keys)))
