@@ -947,19 +947,13 @@ describe("QueryFilterBar", () => {
           "rus",
           [[1, "Rustic Paper Wallet"]],
         );
-        setupRemappedFieldValueEndpoint(
-          ORDERS.PRODUCT_ID,
-          PRODUCTS.TITLE,
-          "1",
-          [1, "Rustic Paper Wallet"],
-        );
         const { getNewQuery } = await setup(setupRemapped("search"));
         await goToValues("product id", "Is");
 
         await typeText("rus");
         await userEvent.click(await getValueOption("Rustic Paper Wallet"));
 
-        // picking a value clears the search, so the label comes from the remapping
+        // picking a value clears the search, but keeps its label without a request
         expect(await getValueOption("Rustic Paper Wallet")).toBeChecked();
 
         await userEvent.keyboard("{Enter}");

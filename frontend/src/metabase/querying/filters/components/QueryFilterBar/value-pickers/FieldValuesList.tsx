@@ -1,4 +1,5 @@
 import { skipToken } from "@reduxjs/toolkit/query/react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import {
@@ -22,7 +23,10 @@ import type { FieldId, FieldValue } from "metabase-types/api";
 
 import { useValueCounts } from "../stats/use-value-counts";
 
-import { CheckboxValueList } from "./CheckboxValueList";
+import {
+  CheckboxValueList,
+  type CheckboxValueOption,
+} from "./CheckboxValueList";
 
 const PICKER_MESSAGE_HEIGHT = "3.5rem";
 
@@ -150,6 +154,25 @@ const RemappedLabel = ({
   return data ? getFieldOption(data).label : value;
 };
 
+/**
+ * Caches labels to avoid unnecessarily going through remapping endpoint, in particular to
+ * avoid a brief flash of raw value after selecting a remapped value from search results
+ */
+const useValueLabels = (options: readonly CheckboxValueOption[]) => {
+  const [pickedLabels, setPickedLabels] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+  const labels: ReadonlyMap<string, string> = new Map([
+    ...pickedLabels,
+    ...options.map(({ value, label }) => [value, label] as const),
+  ]);
+  const keepPickedLabels = (pickedValues: readonly string[]) =>
+    setPickedLabels(
+      new Map([...labels].filter(([value]) => pickedValues.includes(value))),
+    );
+  return { labels, keepPickedLabels };
+};
+
 export const FieldValuesList = (props: FieldValuesListProps) => {
   const {
     parts,
@@ -169,6 +192,8 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     canSelectAll,
     shouldShowSearchPrompt,
   } = useFieldValues(props);
+  const options = getFieldOptions(values);
+  const { labels, keepPickedLabels } = useValueLabels(options);
   const column = parts.column.value;
   const counts = useValueCounts({
     query: baseQuery,
@@ -186,8 +211,10 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     return <PickerMessage>{t`Search by ${parts.column.label}`}</PickerMessage>;
   }
 
-  const options = getFieldOptions(values);
-  const loadedValues = new Set(options.map(({ value }) => value));
+  const handleChange = (newValues: string[]) => {
+    keepPickedLabels(newValues);
+    onChange({ values: newValues, shouldCommit: false });
+  };
 
   return (
     <CheckboxValueList
@@ -199,8 +226,8 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
       counts={counts}
       emptyMessage={<FreeTextMessage query={query} />}
       renderLabel={({ value, label }) =>
-        // the selected values we have no label for, e.g. of an edited filter
-        remappedFieldId != null && !loadedValues.has(value) ? (
+        labels.get(value) ??
+        (remappedFieldId != null ? (
           <RemappedLabel
             fieldId={fieldId}
             remappedFieldId={remappedFieldId}
@@ -208,11 +235,9 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
           />
         ) : (
           label
-        )
+        ))
       }
-      onChange={(newValues) =>
-        onChange({ values: newValues, shouldCommit: false })
-      }
+      onChange={handleChange}
     />
   );
 };
