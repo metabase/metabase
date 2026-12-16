@@ -175,18 +175,26 @@ describe("StrategyEditorForQuestionsAndDashboards", () => {
       "Search by name or collection…",
     );
 
+    // Query inside the table: when the row count changes, the table measures
+    // its columns in a hidden copy of the cells outside the table
+    const table = screen.getByTestId("cache-config-table");
+
     await userEvent.type(searchInput, "Item 3");
     await waitFor(() => {
-      expect(screen.queryByText("Item 1")).not.toBeInTheDocument();
+      expect(within(table).queryByText("Item 1")).not.toBeInTheDocument();
     });
-    expect(screen.getByText("Item 3")).toBeInTheDocument();
+    expect(within(table).getByText("Item 3")).toBeInTheDocument();
 
     await userEvent.clear(searchInput);
     await userEvent.type(searchInput, "Bananas");
-    // Even-numbered items live in "Collection Bananas"
-    expect(await screen.findByText("Item 2")).toBeInTheDocument();
-    expect(screen.getByText("Item 4")).toBeInTheDocument();
-    expect(screen.queryByText("Item 1")).not.toBeInTheDocument();
+    // Even-numbered items live in "Collection Bananas". Wait for both conditions
+    // together: "Item 2" alone also shows while the cleared (empty) query is
+    // briefly committed, and "Item 1" alone is also absent before it commits.
+    await waitFor(() => {
+      expect(within(table).getByText("Item 2")).toBeInTheDocument();
+      expect(within(table).queryByText("Item 1")).not.toBeInTheDocument();
+    });
+    expect(within(table).getByText("Item 4")).toBeInTheDocument();
   });
 
   it("filters by caching policy and type", async () => {
