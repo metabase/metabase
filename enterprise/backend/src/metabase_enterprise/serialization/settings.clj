@@ -15,9 +15,10 @@
                    "any it cannot read. Set this to true to skip that validation. "
                    "Skipping it will not necessarily make the import succeed. Import may still fail on a later step."))
 
-(defsetting serialization-entity-folders
-  "Where serialization reads entity files: the top-level folders of an export, and those of them that also hold other
-  files, each to the name of its entity files. A client reads it to pick the entity files of a repository."
+(defsetting serialization-entity-files
+  "The files serialization reads, as glob patterns relative to the root of an export: the YAML files of each top-level
+  folder, or only the entity file of a folder that also holds other files, such as a data app's source. A client reads
+  it to pick the entity files of a repository."
   :type       :json
   :encryption :no
   :visibility :admin
@@ -26,5 +27,5 @@
   :export?    false
   :doc        false
   :getter     (fn []
-                {:folders        (sort serialization/legal-top-level-paths)
-                 :shared_folders serialization/shared-top-level-paths}))
+                (sort (for [folder serialization/legal-top-level-paths]
+                        (str folder "/**/" (get serialization/shared-top-level-paths folder "*.yaml"))))))
