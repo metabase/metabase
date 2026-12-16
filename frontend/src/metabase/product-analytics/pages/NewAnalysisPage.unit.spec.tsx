@@ -10,6 +10,7 @@ import {
   setupCardQueryEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
+  setupDatabasesEndpoints,
   setupNativeDatasetEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
   setupTableEndpoints,
@@ -117,10 +118,15 @@ const SIGNED_UP_SEGMENT = createMockSegment({
   name: "Signed up",
 });
 
+const DATABASE = createMockDatabase({
+  id: 1,
+  features: COHORTS_DATABASE_FEATURES,
+});
+
 const SET_UP_TABLE = createMockTable({
   id: 1,
-  db_id: 1,
-  db: createMockDatabase({ id: 1, features: COHORTS_DATABASE_FEATURES }),
+  db_id: DATABASE.id,
+  db: DATABASE,
   schema: "public",
   name: "events",
   display_name: "Events",
@@ -217,6 +223,7 @@ const setup = ({
   tables = [SET_UP_TABLE, UNFINISHED_TABLE],
   dataset = createMockDataset(),
 }: SetupOpts) => {
+  setupDatabasesEndpoints([DATABASE]);
   setupTablesEndpoints(tables);
   setupTableEndpoints(PEOPLE_TABLE);
   setupAdhocQueryEndpoint(dataset);

@@ -433,6 +433,13 @@
               (try (analysis/->mbql analysis) nil
                    (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))
 
+(deftest ^:parallel required-features-test
+  (testing "Cohorts needs the features its plan is built on"
+    (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}
+           (set (analysis/required-features :cohorts)))))
+  (testing "Habit runs on every database"
+    (is (empty? (analysis/required-features :habit)))))
+
 (deftest ^:parallel cohorts-events-test
   (let [base      (cohorts-orders-query)
         is-widget (lib/= (filterable-column base "CATEGORY") "Widget")

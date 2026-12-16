@@ -6,8 +6,14 @@ import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import { checkNotNull } from "metabase/utils/types";
-import type { EventTableSettings, Table } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import type {
+  DatabaseFeature,
+  EventTableSettings,
+  Table,
+} from "metabase-types/api";
 import {
+  createMockDatabase,
   createMockField,
   createMockTable,
   createMockUser,
@@ -68,15 +74,18 @@ type SetupOpts = {
   eventSettings?: Table["event_settings"];
   entityType?: Table["entity_type"];
   canWrite?: boolean;
+  databaseFeatures?: DatabaseFeature[];
 };
 
 function setup({
   eventSettings = null,
   entityType = TABLE.entity_type,
   canWrite = true,
+  databaseFeatures = [],
 }: SetupOpts = {}) {
   const table = {
     ...TABLE,
+    db: createMockDatabase({ id: TABLE.db_id, features: databaseFeatures }),
     event_settings: eventSettings,
     entity_type: entityType,
     can_write: canWrite,
@@ -309,6 +318,40 @@ describe("EventSettings", () => {
     ).toHaveAttribute(
       "href",
       `/product-analysis/new?kind=habit&table=${TABLE.id}`,
+    );
+  });
+
+  it("disables a kind of analysis that the table's database can't run, and says why", async () => {
+    setup({ eventSettings: SET_UP_SETTINGS });
+
+    await userEvent.click(screen.getByRole("button", { name: /New analysis/ }));
+    const cohorts = await screen.findByRole("menuitem", {
+      name: /Cohort retention/,
+    });
+
+    expect(cohorts).toHaveAttribute("aria-disabled", "true");
+    expect(cohorts).not.toHaveAttribute("href");
+    await userEvent.hover(cohorts);
+    expect(
+      await screen.findByText(
+        "This table's database doesn't support this kind of analysis.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a kind of analysis that the table's database can run", async () => {
+    setup({
+      eventSettings: SET_UP_SETTINGS,
+      databaseFeatures: Lib.productAnalyticsRequiredFeatures("cohorts"),
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: /New analysis/ }));
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Cohort retention/ }),
+    ).toHaveAttribute(
+      "href",
+      `/product-analysis/new?kind=cohorts&table=${TABLE.id}`,
     );
   });
 

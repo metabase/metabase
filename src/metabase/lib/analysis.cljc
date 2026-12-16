@@ -541,14 +541,18 @@
         ;; It is 1 in every row that is left.
         (lib/remove-field -1 returned))))
 
-(def ^:private cohorts-features
-  "The database features a Cohorts analysis needs."
-  [:stage-ctes :row-generators :window-functions :expressions/datetime :now])
+(def ^:private features-by-kind
+  {:cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
+
+(defn required-features
+  "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
+  [kind]
+  (get features-by-kind kind []))
 
 (defn- check-cohorts-features
-  "Throws a 400 when the database of `base-query` lacks one of [[cohorts-features]]."
+  "Throws a 400 when the database of `base-query` lacks one of the [[required-features]] of Cohorts."
   [base-query]
-  (when-let [missing (seq (remove #(lib.metadata/database-supports? base-query %) cohorts-features))]
+  (when-let [missing (seq (remove #(lib.metadata/database-supports? base-query %) (required-features :cohorts)))]
     (throw (ex-info (i18n/tru "This database doesn''t support cohorts.")
                     {:status-code 400, :missing-features (vec missing)}))))
 

@@ -24,7 +24,6 @@ import {
   getCellValue,
   getCohortColumns,
   getScaleMaxes,
-  hasUnreachedPeriods,
   pivotCohorts,
 } from "./utils";
 
@@ -186,27 +185,6 @@ describe("pivotCohorts", () => {
 
       expect(january.cells.get(0)?.details).toEqual([]);
     });
-  });
-});
-
-describe("hasUnreachedPeriods", () => {
-  it("is true when a cohort has no cell for a period another cohort has", () => {
-    expect(hasUnreachedPeriods(pivotCohorts(TRIANGLE, []))).toBe(true);
-  });
-
-  it("is false when every cohort has a cell for every period", () => {
-    const data = createData([
-      [JANUARY, 0, 10, 10, null],
-      [JANUARY, 1, 10, 5, null],
-      [FEBRUARY, 0, 20, 20, null],
-      [FEBRUARY, 1, 20, 4, null],
-    ]);
-
-    expect(hasUnreachedPeriods(pivotCohorts(data, []))).toBe(false);
-  });
-
-  it("is false for an empty result", () => {
-    expect(hasUnreachedPeriods(pivotCohorts(createData([]), []))).toBe(false);
   });
 });
 

@@ -388,6 +388,7 @@ export const AnalysisWorkspace = ({
               onRename={canRename ? handleRename : undefined}
             />
             <AnalysisToolbar
+              kind={kind}
               table={table}
               isTableLoading={isLoading}
               isTablePickerInitiallyOpened={tableId === undefined}
