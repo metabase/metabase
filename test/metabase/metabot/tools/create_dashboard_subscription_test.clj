@@ -7,6 +7,7 @@
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.create-dashboard-subscription :as tools.create-dashboard-subscription]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.subscriptions-test :as subscriptions-test]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -30,22 +31,36 @@
                         args))
 
 (deftest subscribes-the-current-conversation-test
-  (mt/with-model-cleanup [:model/Pulse]
+  (mt/with-model-cleanup [:model/Notification :model/Pulse]
     (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
                                 channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
       (mt/with-current-user (mt/user->id :crowberto)
-        (mt/with-temp [:model/Dashboard     {dash-id :id} {:name "Sales"}
-                       :model/Card          {card-id :id} {}
-                       :model/DashboardCard _             {:dashboard_id dash-id :card_id card-id}]
+        (mt/with-temp [:model/Dashboard     {dash-id :id}     {:name "Sales"}
+                       :model/Card          {card-id :id}     {}
+                       :model/DashboardCard {dashcard-id :id} {:dashboard_id dash-id :card_id card-id}]
           (let [{:keys [output error]} (subscribe {:dashboard_id dash-id :schedule daily-schedule}
                                                   "C123")
-                pulse                  (t2/select-one :model/Pulse :dashboard_id dash-id)]
+                [notification :as notifications] (subscriptions-test/dashboard-notifications dash-id)]
             (is (nil? error))
-            (is (= (str "Created subscription " (:id pulse) " to dashboard \"Sales\" (ID " dash-id
+            (is (= 1 (count notifications)))
+            (is (= (str "Created subscription " (:id notification) " to dashboard \"Sales\" (ID " dash-id
                         "), posting to #data-team.")
                    output))
-            (is (=? [{:channel_type :slack :details {:channel "#data-team"}}]
-                    (t2/select :model/PulseChannel :pulse_id (:id pulse))))))))))
+            (is (=? {:payload_type  :notification/dashboard
+                     :creator_id    (mt/user->id :crowberto)
+                     :payload       {:dashboard_id                     dash-id
+                                     :skip_if_empty                    false
+                                     :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                         :dashboard_card_id dashcard-id
+                                                                         :include_csv       false
+                                                                         :include_xls       false}]}
+                     :subscriptions [{:type          :notification-subscription/cron
+                                      :cron_schedule "0 0 9 * * ? *"}]
+                     :handlers      [{:channel_type :channel/slack
+                                      :recipients   [{:type    :notification-recipient/raw-value
+                                                      :details {:value "#data-team"}}]}]}
+                    notification))
+            (is (not (t2/exists? :model/Pulse :dashboard_id dash-id)))))))))
 
 (deftest ^:parallel outside-slack-test
   (testing "a subscription requires a Slack conversation as its destination"

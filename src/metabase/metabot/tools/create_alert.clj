@@ -18,7 +18,7 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- schedule->cron
+(defn schedule->cron
   "Convert the tool schedule format to a Quartz cron string.
   The schedule comes in as e.g. {:frequency :daily :hour 9} and needs to be
   converted to a Quartz cron string like \"0 0 9 * * ? *\"."
