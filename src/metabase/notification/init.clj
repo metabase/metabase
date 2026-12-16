@@ -1,7 +1,6 @@
 (ns metabase.notification.init
   "Load notification implementation namespaces for side effects on system launch."
   (:require
-   [metabase.notification.db.write]
    [metabase.notification.events.notification]
    [metabase.notification.events.report-timezone-updated]
    [metabase.notification.models]

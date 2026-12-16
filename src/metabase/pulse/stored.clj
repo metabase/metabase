@@ -3,8 +3,7 @@
   maps in the shape of its tables: the Pulse columns, `:cards` (card rows), and `:channels` (channel rows, each with
   `:recipients`, recipient rows, when its type owns them). Its checks read only the subscription and reference data,
   so a subscription that a writer stored before cannot fail them. [[DashboardSync]] and [[SyncedCards]] are what the
-  dashboard-update event writes. Production code inserts and updates these tables only through
-  [[metabase.util.recognitum/write!]] of a sealed value, except the status-only updates of `archived` and `enabled`."
+  dashboard-update event writes."
   (:require
    [clojure.string :as str]
    [metabase.lib.schema.id :as lib.schema.id]

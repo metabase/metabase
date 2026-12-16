@@ -4,11 +4,10 @@
    [clojure.test :refer :all]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.notification.models :as models.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]
    [toucan2.tools.with-temp :as t2.with-temp]))
 
@@ -280,14 +279,12 @@
   (let [card-ids      (t2/insert-returning-pks! :model/Card (card-rows n collection-id {}))
         dashboard-ids (t2/insert-returning-pks! :model/Dashboard (rows-in-collection :model/Dashboard n collection-id))
         document-ids  (t2/insert-returning-pks! :model/Document (rows-in-collection :model/Document n collection-id))]
-    (u.rec/with-unproven-write [:model/Notification :model/NotificationCard]
-      "test setup: an alert on each Card"
-      (models.notification/create-notifications!
-       (for [card-id card-ids]
-         {:payload_type :notification/card
-          :creator_id   (mt/user->id :crowberto)
-          :active       true
-          :payload      {:card_id card-id :send_condition :has_result}})))
+    (notification.tu/create-notifications!
+     (for [card-id card-ids]
+       {:payload_type :notification/card
+        :creator_id   (mt/user->id :crowberto)
+        :active       true
+        :payload      {:card_id card-id :send_condition :has_result}}))
     (t2/insert! :model/Card (concat (mapcat #(card-rows 1 collection-id {:dashboard_id %}) dashboard-ids)
                                     (mapcat #(card-rows 1 collection-id {:document_id %}) document-ids)))
     (t2/insert! :model/Exploration (rows-in-collection :model/Exploration n collection-id))))

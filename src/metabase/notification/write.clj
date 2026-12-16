@@ -3,7 +3,7 @@
   notification (nil on create). Its checks are the actor's rights, and rules on what the write adds that later events
   can make false (a Slack channel exists, a handler has a recipient, the card has a goal line). [[CreatorChange]] is
   a change of a notification's creator, which only an admin may make. [[SystemNotification]] is a notification that
-  Metabase seeds."
+  Metabase seeds. [[NotificationStatusChanges]] is a change of whether notifications are active, and nothing else."
   (:require
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
@@ -311,6 +311,15 @@
   [write]
   (::existing write))
 
+(defn check-existing!
+  "Throws a 500 unless `write`, a [[NotificationWrite]], has an existing notification iff `existing?`."
+  [write existing?]
+  (when-not (= existing? (some? (existing write)))
+    (throw (ex-info (if existing?
+                      "Expected a write of an existing notification, not of a new one"
+                      "Expected a write of a new notification, not of an existing one")
+                    {:status-code 500}))))
+
 ;;; ---------------------------------------------- Recipient restore ----------------------------------------------
 
 (mrec/defproven RecipientRestore [email :- :string handler-id :- ms/PositiveInt]
@@ -349,3 +358,15 @@
   (u.rec/seal! (assoc (rec/draft SystemNotification) ::stored (stored/seal-stored-notification notification))
                messages))
 
+;;; ---------------------------------------------- Status changes ----------------------------------------------
+
+(mrec/defproven NotificationStatusChanges [updates :- [:sequential [:map {:closed true}
+                                                                    [:id     ms/PositiveInt]
+                                                                    [:active :boolean]]]])
+
+(defn status-changes
+  "The sealed [[NotificationStatusChanges]] of `updates`, each the `:id` of a Notification with its new `:active` and
+  nothing else. Throws when an update holds another column."
+  [updates]
+  (u.rec/seal! (assoc (rec/draft NotificationStatusChanges) ::updates (vec updates))
+               (u.rec/shape-messages [NotificationStatusChanges])))

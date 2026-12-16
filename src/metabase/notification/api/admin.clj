@@ -29,14 +29,12 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.recipients :as notification.recipients]
-   [metabase.notification.status :as notification.status]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.realize :as t2.realize]))
 
 (set! *warn-on-reflection* true)
@@ -437,9 +435,10 @@
     (let [before (-> (notification.db/card-notifications ids)
                      models.notification/hydrate-notification
                      vec)]
-      (u.rec/write! (if-let [creator-id (:creator_id update-map)]
-                      (notification.write/creator-changes (models.notification/current-viewer) before creator-id)
-                      (notification.status/status-changes (mapv #(assoc update-map :id (:id %)) before))))
+      (models.notification/update-notifications!
+       (if-let [creator-id (:creator_id update-map)]
+         (notification.write/creator-changes (models.notification/current-viewer) before creator-id)
+         (notification.write/status-changes (mapv #(assoc update-map :id (:id %)) before))))
       before)))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response

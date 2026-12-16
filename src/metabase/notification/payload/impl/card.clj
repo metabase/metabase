@@ -10,11 +10,10 @@
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.payload.impl.dashboard :as notification.dashboard]
    [metabase.notification.send :as notification.send]
-   [metabase.notification.status :as notification.status]
+   [metabase.notification.write :as notification.write]
    [metabase.task-history.core :as task-history]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.recognitum :as u.rec]
    [metabase.visualization-settings.ui-logic :as ui-logic]))
 
 (set! *warn-on-reflection* true)
@@ -85,7 +84,8 @@
   (when (and (-> notification-info :payload :send_once)
              (not skipped?))
     (log/info "Archiving due to send_once")
-    (u.rec/write! (notification.status/status-changes [{:id (:id notification-info) :active false}])))
+    (models.notification/update-notifications!
+     (notification.write/status-changes [{:id (:id notification-info) :active false}])))
   (try
     (when-let [rows (-> notification-payload :payload :card_part :result :data :rows)]
       (notification.payload/cleanup! rows))

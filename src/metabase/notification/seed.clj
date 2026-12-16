@@ -11,7 +11,6 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (def ^:private model->compare-keys
@@ -200,7 +199,7 @@
 
 (defn- create-notification!
   [notification]
-  (u.rec/write! (notification.write/system-notification notification)))
+  (first (models.notification/create-notifications! [(notification.write/system-notification notification)])))
 
 (defn- replace-notification!
   "Replace an existing notification with a new one"

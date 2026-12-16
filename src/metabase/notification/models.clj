@@ -18,8 +18,9 @@
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
    [metabase.notification.schema :as notification.schema]
-   [metabase.notification.status :as notification.status]
+   [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
+   [metabase.notification.write :as notification.write]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.users.schema :as users.schema]
@@ -30,8 +31,12 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
+   [metabase.util.recognitum.toucan :as u.rec.toucan]
    [methodical.core :as methodical]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (metabase.notification.write CreatorChanges NotificationStatusChanges NotificationWrite RecipientRestore
+                                SystemNotification)))
 
 (set! *warn-on-reflection* true)
 
@@ -51,7 +56,8 @@
     (derive :hook/worktree-id)
     (derive (if (= model :model/NotificationSubscription)
               :hook/created-at-timestamped?
-              :hook/timestamped?))))
+              :hook/timestamped?))
+    u.rec.toucan/proven-model!))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                       :model/Notification                                       ;;
@@ -68,13 +74,6 @@
   [:merge
    (into [:map {:closed true}] (notification.schema/notification-entries {:with-id? true}))
    notification.schema/notification-by-payload-type])
-
-;;; ---------------------------------------------- Hooks ----------------------------------------------
-
-(t2/define-before-insert :model/Notification
-  [instance]
-  (mdb/check-default-worktree (tru "Notifications can only be created in the default worktree."))
-  instance)
 
 ;;; ---------------------------------------------- Permissions ----------------------------------------------
 
@@ -315,6 +314,11 @@
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                              Hooks                                              ;;
 ;; ------------------------------------------------------------------------------------------------;;
+
+(t2/define-before-insert :model/Notification
+  [instance]
+  (mdb/check-default-worktree (tru "Notifications can only be created in the default worktree."))
+  instance)
 
 (t2/define-before-update :model/Notification
   [instance]
@@ -713,13 +717,23 @@
     (notification.db/insert-handlers! rows)
     []))
 
-(mu/defn create-notification-recipients! :- :nil
+(mu/defn- create-notification-recipients! :- :nil
   "Insert the NotificationRecipient `rows`, publishing no event as a recipient joining is upkeep, not a change of its
   Notification."
   [rows :- [:sequential ::notification.schema/notification-recipient.create]]
   (when (seq rows)
     (notification.db/insert-recipients! rows))
   nil)
+
+(mu/defn restore-notification-recipient! :- :nil
+  "Insert the NotificationRecipient of `restore`, a sealed [[metabase.notification.write/RecipientRestore]]: its email
+  address, as a raw value, on its NotificationHandler, publishing no event as a recipient joining is upkeep, not a
+  change of its Notification."
+  [{::notification.write/keys [email handler-id] :as restore} :- (ms/InstanceOfClass RecipientRestore)]
+  (u.rec/with-proven-write [:model/NotificationRecipient] RecipientRestore [restore]
+    (create-notification-recipients! [{:type                    :notification-recipient/raw-value
+                                       :details                 {:value email}
+                                       :notification_handler_id handler-id}])))
 
 (defn- check-new-notifications
   "Throw unless every inline ChannelTemplate of the handlers of `rows` fits the ChannelTemplate schema, for the first
@@ -771,17 +785,43 @@
                   handlers created)))
     instances))
 
+(def ^:private notification-models
+  "The models that a write of a whole Notification inserts into or updates."
+  [:model/Notification :model/NotificationCard :model/NotificationSubscription :model/NotificationHandler
+   :model/NotificationRecipient])
+
+(mu/defn- new-notification-row :- ::notification-with-parts.create
+  "The Notification that `write`, a NotificationWrite of a new notification or a SystemNotification, creates, with the
+  `:subscriptions` and `:handlers` it has: without the ids of its rows, and without the inline `:channel` of a handler,
+  which only the checks of `write` read. Throws a 500 for a write of an existing notification."
+  [write :- [:or (ms/InstanceOfClass NotificationWrite) (ms/InstanceOfClass SystemNotification)]]
+  (notification.write/check-existing! write false)
+  (let [notification (notification.stored/stored-notification->map (notification.write/stored write))
+        without-id   #(dissoc % :id)]
+    (cond-> (-> (dissoc notification :id :payload_id)
+                (update :subscriptions #(mapv without-id %))
+                (update :handlers (fn [handlers]
+                                    (mapv (fn [handler]
+                                            (-> (dissoc handler :id :channel)
+                                                (update :recipients #(mapv without-id %))))
+                                          handlers))))
+      (:payload notification) (update :payload without-id))))
+
 (mu/defn create-notifications! :- [:sequential (ms/InstanceOf :model/Notification)]
-  "Insert the Notifications of `rows`, each with the `:subscriptions` and `:handlers` (with their recipients and
-  templates) it has, in batches with one insert for each kind of row across a batch, in one transaction, publishing one
-  create event for all, and return them in order."
-  [rows :- [:sequential ::notification-with-parts.create]]
-  (t2/with-transaction [_conn]
-    (check-new-notifications rows)
-    (let [instances (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
-      (when (seq instances)
-        (events/publish-event! :event/notification-row-create (events/create-event instances)))
-      instances)))
+  "Insert the Notifications of `writes`, each a sealed [[metabase.notification.write/NotificationWrite]] of a new
+  notification or a sealed [[metabase.notification.write/SystemNotification]], with the `:subscriptions` and
+  `:handlers` (with their recipients and templates) it has, in batches with one insert for each kind of row across a
+  batch, in one transaction, publishing one create event for all, and return them in order. Throws a 500 for a write of
+  an existing notification."
+  [writes :- [:sequential [:or (ms/InstanceOfClass NotificationWrite) (ms/InstanceOfClass SystemNotification)]]]
+  (u.rec/with-proven-write notification-models #{NotificationWrite SystemNotification} writes
+    (let [rows (mapv new-notification-row writes)]
+      (t2/with-transaction [_conn]
+        (check-new-notifications rows)
+        (let [instances (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
+          (when (seq instances)
+            (events/publish-event! :event/notification-row-create (events/create-event instances)))
+          instances)))))
 
 (def ^:private part-models
   "The models of the parts of a Notification, which its update writes by its spec."
@@ -928,50 +968,52 @@
     (update-handlers! (:handlers existing)
                       (map #(assoc % :notification_id notification-id) (:handlers new)))))
 
-(mr/def ::update-opts
-  [:maybe [:map {:closed true}
-           [:notifications {:optional true} [:maybe [:sequential ::FullyHydratedNotification]]]]])
+(defn- updated-notification
+  "The Notification that `write`, a NotificationWrite of an existing notification, makes of it: each subscription with
+  nil for the one of `:cron_schedule` and `:event_name` that its type has no value for, which a stored notification
+  leaves out, so that an update that changes the type of a subscription clears the other column. Throws a 500 for a
+  write of a new notification."
+  [write]
+  (notification.write/check-existing! write true)
+  (update (notification.stored/stored-notification->map (notification.write/stored write)) :subscriptions
+          (fn [subscriptions] (mapv #(merge {:cron_schedule nil :event_name nil} %) subscriptions))))
 
 (mu/defn update-notification! :- :nil
-  "Make the Notification with `notification-id` the one `changes` describes, columns and all its parts, as a whole rather
-  than a patch: the subscriptions and handlers it omits are deleted. Publishes its update event last, or its touch when
-  only its parts changed. `:notifications` in `opts` holds the Notification as the caller already read and hydrated it."
-  ([notification-id :- ms/PositiveInt
-    changes         :- [:map {:closed false}]]
-   (update-notification! notification-id changes nil))
-  ([notification-id :- ms/PositiveInt
-    changes         :- [:map {:closed false}]
-    opts            :- ::update-opts]
-   (let [existing-notification (or (first (filter #(= notification-id (:id %)) (:notifications opts)))
-                                   (some-> (notification.db/notification notification-id) hydrate-notification))
-         new-notification      changes]
-     (when existing-notification
-       (t2/with-transaction [_conn]
-         (let [notification-before (notification.db/notification notification-id)
-               active-before?      (:active notification-before)
-               parts-before        (parts notification-before)
-               subscriptions-old   (get parts-before :model/NotificationSubscription)]
-           (update-parts! existing-notification new-notification)
-           (let [notification-after (notification.db/notification notification-id)
-                 parts-after        (parts notification-after)
-                 active-after?      (:active notification-after)
-                 subscriptions-new  (get parts-after :model/NotificationSubscription)]
-             (log-part-changes! parts-before parts-after)
-             (when (not= (boolean active-before?) (boolean active-after?))
-               (update-subscription-triggers! active-after? (vals subscriptions-old)))
-             (doseq [id (remove subscriptions-new (keys subscriptions-old))]
-               (notification.task.send-trigger/delete-trigger-for-subscription! id))
-             (doseq [[id subscription] subscriptions-new
-                     :when             (not= subscription (get subscriptions-old id))]
-               (notification.task.send-trigger/update-subscription-trigger! subscription))
-             (let [event (events/update-event {notification-id notification-before}
-                                              [{:id notification-id}]
-                                              {:objects {notification-id notification-after}})]
-               (cond
-                 (seq (:changes event))              (events/publish-event! :event/notification-row-update event)
-                 (not= parts-before parts-after)     (events/publish-event! :event/notification-row-update
-                                                                            (events/touch-event [notification-after])))))))))
-   nil))
+  "Make the existing Notification of `write`, a sealed [[metabase.notification.write/NotificationWrite]], the one it
+  stores, columns and all its parts, as a whole rather than a patch: the subscriptions and handlers it omits are
+  deleted. Publishes its update event last, or its touch when only its parts changed. Throws a 500 for a write of a new
+  notification."
+  [write :- (ms/InstanceOfClass NotificationWrite)]
+  (u.rec/with-proven-write notification-models NotificationWrite [write]
+    (let [new-notification      (updated-notification write)
+          existing-notification (notification.write/existing write)
+          notification-id       (:id existing-notification)]
+      (t2/with-transaction [_conn]
+        (let [notification-before (notification.db/notification notification-id)
+              active-before?      (:active notification-before)
+              parts-before        (parts notification-before)
+              subscriptions-old   (get parts-before :model/NotificationSubscription)]
+          (update-parts! existing-notification new-notification)
+          (let [notification-after (notification.db/notification notification-id)
+                parts-after        (parts notification-after)
+                active-after?      (:active notification-after)
+                subscriptions-new  (get parts-after :model/NotificationSubscription)]
+            (log-part-changes! parts-before parts-after)
+            (when (not= (boolean active-before?) (boolean active-after?))
+              (update-subscription-triggers! active-after? (vals subscriptions-old)))
+            (doseq [id (remove subscriptions-new (keys subscriptions-old))]
+              (notification.task.send-trigger/delete-trigger-for-subscription! id))
+            (doseq [[id subscription] subscriptions-new
+                    :when             (not= subscription (get subscriptions-old id))]
+              (notification.task.send-trigger/update-subscription-trigger! subscription))
+            (let [event (events/update-event {notification-id notification-before}
+                                             [{:id notification-id}]
+                                             {:objects {notification-id notification-after}})]
+              (cond
+                (seq (:changes event))              (events/publish-event! :event/notification-row-update event)
+                (not= parts-before parts-after)     (events/publish-event! :event/notification-row-update
+                                                                           (events/touch-event [notification-after])))))))))
+  nil)
 
 (defn- flipped-ids
   "The ids of the Notifications of `stored` whose `:active` the changes in `requested`, a map from id, flip."
@@ -996,14 +1038,27 @@
   (update-triggers-of-flipped! id->stored (into {} (map (juxt :id #(dissoc % :id))) updates))
   (events/publish-event! :event/notification-row-update (events/update-event id->stored updates)))
 
+(mu/defn- column-updates :- [:sequential ::notification.schema/notification.update]
+  "The id of each Notification of `changes`, a CreatorChanges or a NotificationStatusChanges, with the column it
+  changes."
+  [changes :- [:or (ms/InstanceOfClass CreatorChanges) (ms/InstanceOfClass NotificationStatusChanges)]]
+  (if (instance? CreatorChanges changes)
+    (mapv (fn [change]
+            {:id         (::notification.write/id change)
+             :creator_id (::notification.write/creator_id change)})
+          (::notification.write/changes changes))
+    (::notification.write/updates changes)))
+
 (mu/defn update-notifications! :- :nil
-  "Apply the changes in each of `rows`, the id of a Notification and the columns to change, in one transaction,
-  publishing their update event, a change of `:active` adding or removing the Quartz triggers of their cron
-  subscriptions."
-  [rows :- [:sequential ::notification.schema/notification.update]]
-  (mdb/update-batched! :model/Notification rows
-                       {:before-update (fn [rows id->stored] (filterv (comp id->stored :id) rows))
-                        :after-update  publish-notification-updates!}))
+  "Apply `changes`, a sealed [[metabase.notification.write/CreatorChanges]] or a sealed
+  [[metabase.notification.write/NotificationStatusChanges]], the id of each Notification with its new creator or its new
+  `:active`, in one transaction, publishing their update event, a change of `:active` adding or removing the Quartz
+  triggers of their cron subscriptions."
+  [changes :- [:or (ms/InstanceOfClass CreatorChanges) (ms/InstanceOfClass NotificationStatusChanges)]]
+  (u.rec/with-proven-write [:model/Notification] #{CreatorChanges NotificationStatusChanges} [changes]
+    (mdb/update-batched! :model/Notification (column-updates changes)
+                         {:before-update (fn [rows id->stored] (filterv (comp id->stored :id) rows))
+                          :after-update  publish-notification-updates!})))
 
 (defn- delete-cascades-and-publish!
   "Delete the Quartz triggers of the cron subscriptions of `notifications` and their NotificationCards, then publish
@@ -1049,7 +1104,8 @@
         (notification.db/delete-handlers! (mapv :id handlers)))
       ;; deactivating a Notification removes its trigger, so it no longer runs its query
       (when (seq stopping-ids)
-        (u.rec/write! (notification.status/status-changes (mapv #(hash-map :id % :active false) stopping-ids))))))
+        (update-notifications!
+         (notification.write/status-changes (mapv #(hash-map :id % :active false) stopping-ids))))))
   nil)
 
 (defmethod models.channel/delete-for-channels! :model/NotificationHandler

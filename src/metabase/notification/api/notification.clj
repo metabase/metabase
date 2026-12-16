@@ -214,18 +214,15 @@
   "Throws a 500 unless `write` is a sealed [[NotificationWrite]] that has an existing notification iff `existing?`."
   [write existing?]
   (u.rec/check-instance! NotificationWrite write)
-  (when-not (= existing? (some? (notification.write/existing write)))
-    (throw (ex-info (if existing?
-                      "Expected a write of an existing notification, not of a new one"
-                      "Expected a write of a new notification, not of an existing one")
-                    {:status-code 500}))))
+  (notification.write/check-existing! write existing?))
 
 (defn create-notification!
   "Create the notification of `write`, a sealed [[NotificationWrite]] with no existing notification. Email its added
   recipients, and return the notification hydrated. Throws a 500 for any other `write`."
   [write]
   (check-write! write false)
-  (let [notification (models.notification/hydrate-notification (u.rec/write! write))]
+  (let [notification (models.notification/hydrate-notification
+                      (first (models.notification/create-notifications! [write])))]
     (when (card-notification? notification)
       (send-you-were-added-card-notification-email! notification))
     notification))
@@ -338,7 +335,7 @@
   [write]
   (check-write! write true)
   (let [existing-notification (notification.write/existing write)]
-    (u.rec/write! write)
+    (models.notification/update-notification! write)
     (u/prog1 (get-notification (:id existing-notification))
       (publish-notification-updates! [[<> existing-notification]]))))
 

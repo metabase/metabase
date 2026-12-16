@@ -15,7 +15,6 @@
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.send :as notification.send]
-   [metabase.notification.status :as notification.status]
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
    [metabase.permissions.core :as perms]
@@ -156,17 +155,18 @@
             (testing "a status write deactivates the notification while an update gives it another creator"
               (let [id     (create!)
                     update (api.notification/update-draft (assoc body :creator_id (mt/user->id :rasta)) id actor)]
-                (u.rec/write! (notification.status/status-changes [{:id id :active false}]))
+                (models.notification/update-notifications! (notification.write/status-changes [{:id id :active false}]))
                 (is (= [false (mt/user->id :crowberto)] (columns id)))
                 (api.notification/update-notification! (notification.write/seal! update))
                 (is (= [false (mt/user->id :rasta)] (columns id)))))
             (testing "a creator change gives the notification another creator while an update deactivates it"
               (let [id     (create!)
                     update (api.notification/update-draft (assoc body :active false) id actor)]
-                (u.rec/write! (notification.write/creator-changes actor
-                                                                  [(models.notification/hydrate-notification
-                                                                    (t2/select-one :model/Notification :id id))]
-                                                                  (mt/user->id :rasta)))
+                (models.notification/update-notifications!
+                 (notification.write/creator-changes actor
+                                                     [(models.notification/hydrate-notification
+                                                       (t2/select-one :model/Notification :id id))]
+                                                     (mt/user->id :rasta)))
                 (is (= [true (mt/user->id :rasta)] (columns id)))
                 (api.notification/update-notification! (notification.write/seal! update))
                 (is (= [false (mt/user->id :rasta)] (columns id)))))))))))

@@ -7,9 +7,7 @@
    [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
-   [metabase.notification.db.write]
    [metabase.notification.models :as models.notification]
-   [metabase.notification.status :as notification.status]
    [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -19,7 +17,7 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.recognitum :as u.rec]
+   [metabase.util.malli :as mu]
    [recognitum.core :as rec]
    [toucan2.core :as t2])
   (:import
@@ -65,18 +63,76 @@
 ;;                                      Life cycle test                                            ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(deftest writes-take-sealed-write-values-test
+(defn- own-refusal
+  "The status code and message of the `ExceptionInfo` that `thunk` throws with no schema enforced on an argument, as in
+  production, or `:no-throw`: what the function itself refuses."
+  [thunk]
+  (mu/disable-enforcement
+    (try (thunk) :no-throw
+         (catch clojure.lang.ExceptionInfo e
+           [(:status-code (ex-data e)) (ex-message e)]))))
+
+(deftest write-functions-take-sealed-values-test
   (mt/with-model-cleanup [:model/Notification]
-    (testing "control: a notification written with no actor is stored"
-      (is (some? (notification.tu/create-notification! {:payload_type :notification/system-event} [] []))))
-    (let [notification {:payload_type :notification/system-event :subscriptions [] :handlers []}
-          insert       (notification.tu/notification-without-actor! notification)]
-      (testing "a plain map with a write's entries is refused"
-        (is (thrown-with-msg? Exception #"write! takes a sealed value, not an unsealed"
-                              (u.rec/write! (into {} insert)))))
-      (testing "a stored notification alone is not a write"
-        (is (thrown-with-msg? IllegalArgumentException #"No implementation of method: :-write!"
-                              (u.rec/write! (notification.stored/seal-stored-notification notification)))))))
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [actor        (models.notification/current-viewer)
+              body         {:payload_type  :notification/card
+                            :active        true
+                            :creator_id    (mt/user->id :crowberto)
+                            :payload       {:card_id card-id :send_condition :has_result}
+                            :subscriptions []
+                            :handlers      [{:channel_type :channel/email
+                                             :recipients   [{:type    :notification-recipient/user
+                                                             :user_id (mt/user->id :crowberto)}]}]}
+              create-draft (notification.write/write-draft actor body nil)
+              create       (notification.write/seal! create-draft)
+              existing     (models.notification/hydrate-notification (first (notification.tu/create-notifications! [body])))
+              update       (notification.write/seal! (notification.write/write-draft actor (assoc existing :active false) existing))
+              status       (notification.write/status-changes [{:id (:id existing) :active true}])
+              creator      (notification.write/creator-changes actor [existing] (mt/user->id :rasta))
+              handler-id   (:id (first (:handlers existing)))
+              restore      (notification.write/recipient-restore "a@example.com" handler-id)
+              a-write      "metabase.notification.write.NotificationWrite"
+              system       "metabase.notification.write.SystemNotification"
+              changes      "metabase.notification.write.CreatorChanges or metabase.notification.write.NotificationStatusChanges"
+              rows         #(mapv t2/count [:model/Notification :model/NotificationHandler :model/NotificationRecipient])
+              before       (rows)]
+          (testing "The write functions refuse with a 500 a plain map, a draft, and a sealed value of another type"
+            (doseq [[function type-names other]
+                    [[#(models.notification/create-notifications! [%]) (str a-write " or " system) status]
+                     [models.notification/update-notification! a-write status]
+                     [models.notification/update-notifications! changes update]
+                     [models.notification/restore-notification-recipient! "metabase.notification.write.RecipientRestore" status]]]
+              (testing type-names
+                (is (= [500 (str "Expected a sealed " type-names ", not a clojure.lang.PersistentArrayMap")]
+                       (own-refusal #(function {}))))
+                (is (= [500 (str "Expected a sealed " type-names ", not a draft: seal it with rec/seal")]
+                       (own-refusal #(function create-draft))))
+                (is (= [500 (str "Expected a sealed " type-names ", not a " (.getName (class other)))]
+                       (own-refusal #(function other))))))
+            (testing "a stored notification alone is not a write"
+              (is (= [500 (str "Expected a sealed " a-write " or " system ", not a metabase.notification.stored.StoredNotification")]
+                     (own-refusal #(models.notification/create-notifications! [(notification.write/stored create)])))))
+            (testing "a write of an existing notification does not create, and a write of a new one does not update"
+              (is (= [500 "Expected a write of a new notification, not of an existing one"]
+                     (own-refusal #(models.notification/create-notifications! [update]))))
+              (is (= [500 "Expected a write of an existing notification, not of a new one"]
+                     (own-refusal #(models.notification/update-notification! create)))))
+            (is (= before (rows))))
+          (testing "control: each function writes the sealed value of its type"
+            (is (=? [{:id pos-int?}] (models.notification/create-notifications! [create])))
+            (is (nil? (models.notification/update-notification! update)))
+            (is (false? (t2/select-one-fn :active :model/Notification :id (:id existing))))
+            (is (nil? (models.notification/update-notifications! status)))
+            (is (true? (t2/select-one-fn :active :model/Notification :id (:id existing))))
+            (is (nil? (models.notification/update-notifications! creator)))
+            (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id (:id existing))))
+            (is (nil? (models.notification/restore-notification-recipient! restore)))
+            (is (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id
+                            :type :notification-recipient/raw-value))))))))
+
+(deftest creator-changes-hold-sealed-changes-test
   (mt/with-temp [:model/Notification {noti-id :id} {:payload_type :notification/card
                                                     :payload_id   1337
                                                     :creator_id   (mt/user->id :crowberto)}]
@@ -89,7 +145,8 @@
                               (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [(into {} change)]))))
         (is (= (mt/user->id :crowberto) (t2/select-one-fn :creator_id :model/Notification :id noti-id))))
       (testing "control: the creator of a creator change is written"
-        (u.rec/write! (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [change])))
+        (models.notification/update-notifications!
+         (rec/seal (assoc (rec/draft CreatorChanges) ::notification.write/changes [change])))
         (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id noti-id)))))))
 
 (deftest notification-type-test
@@ -357,7 +414,7 @@
 (defn- set-active!
   "Set `:active` of the Notifications of `updates`, each an `:id` and its new `:active`."
   [updates]
-  (u.rec/write! (notification.status/status-changes updates)))
+  (models.notification/update-notifications! (notification.write/status-changes updates)))
 
 (defn- set-subscriptions!
   "Replace the subscriptions of the notification `noti-id` with `subscriptions` through its update."
@@ -521,14 +578,18 @@
   (do-with-notification-rows!
    (fn [rows _card-id _channel-id]
      (testing "creating Notifications with parts of every kind"
-       (let [counted (fn [n] (events.tu/statement-count! #(notification.tu/create-notifications! (rows n))))]
+       (let [counted (fn [n]
+                       (let [writes (mapv notification.tu/new-notification! (rows n))]
+                         (events.tu/statement-count!
+                          #(notification.tu/without-proof (models.notification/create-notifications! writes)))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "updating Notifications, some of them already inactive"
        (let [counted (fn [n]
                        (let [ids (mapv :id (notification.tu/create-notifications! (rows n)))]
                          (set-active! (mapv (fn [row-id] (assoc {:active false} :id row-id)) (vec (take-nth 2 ids))))
-                         (events.tu/statement-count! #(set-active! (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids)))))]
+                         (let [changes (notification.write/status-changes (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids))]
+                           (events.tu/statement-count! #(models.notification/update-notifications! changes)))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "reactivating Notifications, some of them already active"
@@ -536,7 +597,8 @@
                        (let [ids (mapv :id (notification.tu/create-notifications! (rows n)))]
                          (set-active! (mapv (fn [row-id] (assoc {:active false} :id row-id)) ids))
                          (set-active! (mapv (fn [row-id] (assoc {:active true} :id row-id)) (vec (take-nth 2 ids))))
-                         (events.tu/statement-count! #(set-active! (mapv (fn [row-id] (assoc {:active true} :id row-id)) ids)))))]
+                         (let [changes (notification.write/status-changes (mapv (fn [row-id] (assoc {:active true} :id row-id)) ids))]
+                           (events.tu/statement-count! #(models.notification/update-notifications! changes)))))]
          (counted 2)
          (is (= (counted 2) (counted 6)))))
      (testing "deleting Notifications"
@@ -585,8 +647,10 @@
                                               :payload       {:card_id card-id :send_condition :has_result :send_once false}
                                               :subscriptions (vec (repeat n (cron "0 0 8 * * ? *")))
                                               :handlers      (mapv handler (range n))}])
-                                 existing  (models.notification/hydrate-notification created)]
-                             (events.tu/statement-count! #(notification.tu/update-notification! (:id existing) (change existing n)))))]
+                                 existing  (models.notification/hydrate-notification created)
+                                 write     (notification.tu/notification-update! (:id existing) (change existing n))]
+                             (events.tu/statement-count!
+                              #(notification.tu/without-proof (models.notification/update-notification! write)))))]
        (doseq [[part-kind handler change]
                [["removing subscriptions" slack-handler
                  (fn [existing _n] (assoc existing :subscriptions []))]
@@ -636,7 +700,4 @@
           (testing (:payload_type notification)
             (is (thrown-with-msg? clojure.lang.ExceptionInfo
                                   #"Notifications can only be created in the default worktree"
-                                  (u.rec/with-unproven-write [:model/Notification :model/NotificationSubscription
-                                                              :model/NotificationHandler :model/NotificationRecipient]
-                                    "test of create-notifications!, beneath the sealed types: the default-worktree rule of its insert hook"
-                                    (models.notification/create-notifications! [notification]))))))))))
+                                  (notification.tu/create-notifications! [notification])))))))))

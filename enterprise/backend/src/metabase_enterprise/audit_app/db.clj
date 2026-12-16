@@ -5,11 +5,10 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.notification.models :as models.notification]
-   [metabase.notification.status :as notification.status]
+   [metabase.notification.write :as notification.write]
    [metabase.pulse.models.pulse :as pulse]
    [metabase.pulse.write :as pulse.write]
    [metabase.util.malli :as mu]
-   [metabase.util.recognitum :as u.rec]
    [toucan2.core :as t2]))
 
 (mu/defn audit-database
@@ -163,5 +162,6 @@
 (mu/defn deactivate-notifications-of-creator!
   "Deactivate the active Notifications created by the User with `user-id`."
   [user-id :- ::lib.schema.id/user]
-  (u.rec/write! (notification.status/status-changes (mapv #(hash-map :id % :active false)
-                                                         (t2/select-pks-vec :model/Notification :creator_id user-id :active true)))))
+  (models.notification/update-notifications!
+   (notification.write/status-changes (mapv #(hash-map :id % :active false)
+                                            (t2/select-pks-vec :model/Notification :creator_id user-id :active true)))))

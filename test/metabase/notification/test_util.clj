@@ -16,7 +16,6 @@
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
    [metabase.notification.core :as notification]
-   [metabase.notification.db.write :as notification.db.write]
    [metabase.notification.events.notification :as events.notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
@@ -27,11 +26,12 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
+   [metabase.util.malli :as mu]
    [metabase.util.recognitum :as u.rec]
    [recognitum.core :as rec]
    [toucan2.core :as t2])
   (:import
-   (metabase.notification.stored StoredNotification)))
+   (metabase.notification.write NotificationWrite)))
 
 (set! *warn-on-reflection* true)
 
@@ -158,48 +158,46 @@
                                                             ~channel-names)})]
      ~@body))
 
-(rec/defproven NotificationWithoutActor [notifications]
-  rec/checks
-  (notifications [] (every? #(instance? StoredNotification %) notifications)))
+(defmacro without-proof
+  "Run `body` with the notification models open to writes that no sealed value proves, and with no schema enforced on
+  an argument: for a fixture, whose write has no actor and so does not seal, and for a test of a write function beneath
+  the sealed types."
+  [& body]
+  `(mu/disable-enforcement
+     (u.rec/with-unproven-write [:model/Notification :model/NotificationCard :model/NotificationSubscription
+                                 :model/NotificationHandler :model/NotificationRecipient]
+       "a test fixture, or a test of a write function beneath the sealed types"
+       ~@body)))
 
-(rec/defproven NotificationUpdateWithoutActor [notification existing]
-  rec/checks
-  (notification [] (instance? StoredNotification notification))
-  (existing [] (map? existing)))
+(defn- write-without-actor!
+  "A draft of the [[NotificationWrite]] that stores `notification`, a notification map in the API's shape, over
+  `existing`, the hydrated existing notification (nil on create). The checks of the stored notification run, and throw
+  when one fails; the draft has no actor, so it does not seal, and a write function takes it only inside
+  [[without-proof]]."
+  [notification existing]
+  (assoc (rec/draft NotificationWrite)
+         ::notification.write/stored   (notification.stored/seal-stored-notification notification)
+         ::notification.write/existing existing))
 
-(extend-protocol u.rec/Write
-  NotificationWithoutActor
-  (-write! [{::keys [notifications]}]
-    (models.notification/create-notifications! (mapv #'notification.db.write/create-row notifications)))
-
-  NotificationUpdateWithoutActor
-  (-write! [{::keys [notification existing]}]
-    (models.notification/update-notification! (:id existing)
-                                              (#'notification.db.write/update-row notification)
-                                              {:notifications [existing]})))
-
-(doseq [model [:model/Notification :model/NotificationCard :model/NotificationSubscription
-               :model/NotificationHandler :model/NotificationRecipient]]
-  (u.rec/proven-model! model NotificationWithoutActor NotificationUpdateWithoutActor))
-
-(defn notifications-without-actor!
-  "The sealed [[NotificationWithoutActor]] that creates `notifications`, notification maps in the API's shape, for a
-  test: the checks of each stored notification run, and no check of an actor's rights."
-  [notifications]
-  (u.rec/seal! (assoc (rec/draft NotificationWithoutActor)
-                      ::notifications (mapv notification.stored/seal-stored-notification notifications))
-               notification.write/messages))
-
-(defn notification-without-actor!
-  "[[notifications-without-actor!]] of the one notification `notification`."
+(defn new-notification!
+  "The write, with no actor, of the new notification `notification`, as [[write-without-actor!]] makes it."
   [notification]
-  (notifications-without-actor! [notification]))
+  (write-without-actor! notification nil))
+
+(defn notification-update!
+  "The write, with no actor, that makes the Notification with `id` the notification `notification`, in the API's shape,
+  as [[write-without-actor!]] makes it."
+  [id notification]
+  (let [existing (models.notification/hydrate-notification (t2/select-one :model/Notification :id id))]
+    (write-without-actor! (assoc notification :id id :payload_id (:payload_id existing)) existing)))
 
 (defn create-notifications!
   "Create `notifications`, notification maps in the API's shape, each with its `:subscriptions` and `:handlers`, in one
-  write with no actor, and return the new Notifications in order."
+  write with no actor, and return the new Notifications in order. The checks of each stored notification run; the
+  checks of a user's write do not."
   [notifications]
-  (u.rec/write! (notifications-without-actor! notifications)))
+  (let [writes (mapv new-notification! notifications)]
+    (without-proof (models.notification/create-notifications! writes))))
 
 (defn create-notification!
   "Create a notification from `notification`, `subscriptions` and `handlers` in the API's shape, through a write with
@@ -208,15 +206,11 @@
   (first (create-notifications! [(assoc notification :subscriptions subscriptions :handlers handlers)])))
 
 (defn update-notification!
-  "Make the Notification with `id` the notification `notification`, in the API's shape, through a write with no actor:
-  the checks of the stored notification run, and no check of an actor's rights."
+  "Make the Notification with `id` the notification `notification`, as [[notification-update!]] reads it, with no
+  actor."
   [id notification]
-  (let [existing (models.notification/hydrate-notification (t2/select-one :model/Notification :id id))]
-    (u.rec/write! (u.rec/seal! (assoc (rec/draft NotificationUpdateWithoutActor)
-                                      ::notification (notification.stored/seal-stored-notification
-                                                      (assoc notification :id id :payload_id (:payload_id existing)))
-                                      ::existing existing)
-                               notification.write/messages))))
+  (let [write (notification-update! id notification)]
+    (without-proof (models.notification/update-notification! write))))
 
 (defn- plain-maps
   "`recipients`, of one handler, as a vector of plain maps."
