@@ -132,18 +132,6 @@ export const NEW_METRIC_VARIANTS = [
   { value: "v7", label: "V7", iteration: 7 },
   { value: "v7-one-page", label: "V7 one page", iteration: 7 },
   { value: "v7-tabs", label: "V7 tabs", iteration: 7 },
-  {
-    value: "v7-custom-expression",
-    label: "CE formula bar",
-    iteration: 7,
-  },
-  {
-    value: "v7-custom-expression-2",
-    label: "CE popover",
-    iteration: 7,
-  },
-  { value: "popover-c", label: "Popover steps", iteration: 7 },
-  { value: "bar-below", label: "Bar below", iteration: 7 },
   { value: "v6", label: "V6", iteration: 6 },
   { value: "v5", label: "V5", iteration: 5 },
   { value: "filters-in-pill", label: "V4", iteration: 4 },
