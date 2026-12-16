@@ -114,21 +114,25 @@
    request]
   (check-throttle! request)
   (let [{:keys [email handler_ids] notification-handler-id :id} (messages/unsubscribe-undo-claims undo-token-audience undo-token)
-        handler-ids (or handler_ids [notification-handler-id])]
-    (t2/with-transaction [_conn]
-      (let [has-email   (into #{} (comp (filter #(and (= :notification-recipient/raw-value (:type %))
-                                                      (= email (-> % :details :value))))
-                                        (map :notification_handler_id))
-                              (notification.db/recipients-for-handlers handler-ids))
-            lost-handlers (remove has-email handler-ids)]
-        (when (empty? lost-handlers)
-          (throw (ex-info (tru "Email already exist.") {:status-code 400})))
-        (models.notification/create-notification-recipients!
-         (mapv (fn [handler-id] {:type                    :notification-recipient/raw-value
-                                 :details                 {:value email}
-                                 :notification_handler_id handler-id})
-               lost-handlers))))
-    (doseq [handler-id handler-ids]
+        handler-ids (vec (or handler_ids [notification-handler-id]))
+        restored    (t2/with-transaction [_conn]
+                      (let [existing  (filterv (partial contains? (notification.db/existing-handler-ids handler-ids)) handler-ids)
+                            _         (when (empty? existing)
+                                        (throw (ex-info (tru "Not found.") {:status-code 404})))
+                            has-email (into #{} (comp (filter #(and (= :notification-recipient/raw-value (:type %))
+                                                                    (= email (-> % :details :value))))
+                                                      (map :notification_handler_id))
+                                            (notification.db/recipients-for-handlers existing))
+                            restored  (into [] (remove has-email) existing)]
+                        (when (empty? restored)
+                          (throw (ex-info (tru "Email already exist.") {:status-code 400})))
+                        (models.notification/create-notification-recipients!
+                         (mapv (fn [handler-id] {:type                    :notification-recipient/raw-value
+                                                 :details                 {:value email}
+                                                 :notification_handler_id handler-id})
+                               restored))
+                        restored))]
+    (doseq [handler-id restored]
       (events/publish-event! :event/notification-unsubscribe-undo-ex {:details {:email email}
                                                                       :object  {:id handler-id}}))
-    {:status :success :title (notification-name-by-handler-id notification-handler-id)}))
+    {:status :success :title (notification-name-by-handler-id (first restored))}))
