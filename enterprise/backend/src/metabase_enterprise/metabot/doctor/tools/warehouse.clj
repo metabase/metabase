@@ -218,7 +218,7 @@
   [logs]
   (reduce (fn [counts {:keys [level trunc]}]
             (if trunc
-              (merge-with + counts (update-keys (:levels trunc) keyword))
+              (merge-with + counts (:levels trunc))
               (update counts (keyword level) (fnil inc 0))))
           {}
           logs))
@@ -235,29 +235,25 @@
 
 (defn- task-line
   "One task history row as text: the task, its status, its start and end, its id and the counts of its ERROR and WARN
-  log lines from `level-counts`, and the error of a failed row."
-  [{:keys [id task status started_at ended_at task_details]} level-counts]
+  log lines, and the error of a failed row."
+  [{:keys [id task status started_at ended_at task_details logs]}]
   (str "- " task ": " (name status)
        ", started " (doctor.common/format-time started_at)
        ", ended " (doctor.common/format-time ended_at)
        ", task " id
-       (when-let [counts (log-count-text level-counts)]
+       (when-let [counts (log-count-text (log-level-counts logs))]
          (str ", log lines: " counts))
        (when (= :failed status)
          (str ": " (doctor.common/error-text (task-error task_details))))))
 
-(defn- task-lines
-  "`title`, then one line for each of `rows`, with the log level counts of each row from `counts-by-id`."
-  [title rows counts-by-id]
-  (cons title (or (seq (map #(task-line % (counts-by-id (:id %))) rows)) ["- none"])))
+(defn- task-lines [title rows]
+  (cons title (or (seq (map task-line rows)) ["- none"])))
 
 (defn- database-status
   "The non-secret connection details, the sync state and the newest task history of `db`, as text for the model."
   [{:keys [id engine initial_sync_status is_sample] :as db}]
-  (let [recent       (task-history/database-task-histories id sync-operation-tasks recent-task-count)
-        failed       (task-history/database-failed-task-histories id failed-task-count (failed-since))
-        counts-by-id (update-vals (task-history/task-history-logs (distinct (map :id (concat recent failed))))
-                                  log-level-counts)]
+  (let [recent (task-history/database-task-histories id sync-operation-tasks recent-task-count)
+        failed (task-history/database-failed-task-histories id failed-task-count (failed-since))]
     (str/join
      "\n"
      (concat
@@ -272,12 +268,10 @@
       [(str "Initial sync: " (or initial_sync_status "unknown"))]
       (task-lines (str "Newest sync and scan operations of this database, newest first (up to " recent-task-count
                        "):")
-                  recent
-                  counts-by-id)
+                  recent)
       (task-lines (str "Failed tasks of this database in the last " failure-days " days, of every job and sync step, "
                        "newest first (up to " failed-task-count " of each task):")
-                  failed
-                  counts-by-id)
+                  failed)
       (auto-sync-lines)
       ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
        (str "A task keeps the log lines that it logged while it ran, and a sync operation also keeps those of its "
