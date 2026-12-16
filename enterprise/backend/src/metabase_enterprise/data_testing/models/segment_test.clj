@@ -2,6 +2,7 @@
   "`:model/SegmentTest`: a saved test of one segment."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -11,11 +12,13 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
+   [metabase.segments.core :as segments]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -71,8 +74,11 @@
 (mu/defn create-segment-tests! :- [:sequential ::data-testing.schema/segment-test]
   "Insert the SegmentTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/segment-test.create]]
-  (data-testing.models/create-saved-tests! :model/SegmentTest rows))
+  ([rows :- [:sequential ::data-testing.schema/segment-test.create]]
+   (create-segment-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/segment-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/SegmentTest rows opts)))
 
 (mu/defn update-segment-tests! :- :nil
   "Apply the changes in each of `rows`, the id of a SegmentTest and the columns to change, which the column transforms of
@@ -111,21 +117,23 @@
   (data-testing.models/query-database-id (:definition segment)))
 
 (defmethod data-testing.models/saved-test-spec :model/SegmentTest [_model]
-  {:test-type         :segment
-   :subject-key       :segment_id
-   :subject           data-testing.db/segment
-   :subjects          data-testing.db/segments-by-ids
-   :database-id       segment-database-id
-   :validate-test     validate-test
-   :check-testable    data-testing.subject.segment/check-testable
-   :refuses-archived? true})
+  {:test-type                :segment
+   :subject-key              :segment_id
+   :subject                  data-testing.db/segment
+   :subjects                 data-testing.db/segments-by-ids
+   :database-id              segment-database-id
+   :database-columns         #{:definition}
+   :subject-ids-of-databases segments/segment-ids-of-databases
+   :validate-test            validate-test
+   :check-testable           data-testing.subject.segment/check-testable
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/SegmentTest [_model]
   {:skip? false})
 
 (defmethod serialization/spec :model/SegmentTest [_]
   {:schema              ::data-testing.schema/external-segment-test
-   :insert!             create-segment-tests!
+   :insert!             #(create-segment-tests! % {:writer :import})
    :update!             #(do (update-segment-tests! % {:writer :import}) %)
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
@@ -156,3 +164,6 @@
   {:track          [:segment_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/SegmentTest [model]
+  (data-testing.dependencies/saved-test-spec model (data-testing.models/saved-test-spec model)))

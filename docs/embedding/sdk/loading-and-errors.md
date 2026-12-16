@@ -5,7 +5,7 @@ summary: "Replace the modular embedding SDK's default loading screen, error scre
 
 # Customize loading, error, and empty states
 
-![A custom error component rendering its own image and message in place of a chart](../images/custom-error.png)
+![A custom error component rendering its own image and message in place of a chart](https://cdn.metabase.com/docs/6d08e4979f4cca6b0c76b3cb6ef2969b0332d0db94d044264c5d5009e2344b72/custom-error.png)
 
 {% include plans-blockquote.html feature="Modular embedding SDK" sdk=true convert_pro_link_to_embedding=true %}
 

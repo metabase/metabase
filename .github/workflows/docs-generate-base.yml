@@ -8,6 +8,11 @@ on:
         description: "The branch to check out and create a PR against"
         required: true
         type: string
+      skip_suite:
+        description: "A `mage docs-generate` suite to leave out. Leave empty to run every suite."
+        required: false
+        default: ""
+        type: string
     secrets:
       automation_token:
         description: "A token with permissions to create branches and PRs"
@@ -50,7 +55,9 @@ jobs:
         uses: ./.github/actions/prepare-frontend
 
       - name: Generate documentation
-        run: docs-generator/bin/mage docs-generate --dir "$GITHUB_WORKSPACE"
+        env:
+          SKIP_SUITE: ${{ inputs.skip_suite }}
+        run: docs-generator/bin/mage docs-generate --dir "$GITHUB_WORKSPACE" ${SKIP_SUITE:+--skip "$SKIP_SUITE"}
 
       - name: Check for changes
         id: check_changes

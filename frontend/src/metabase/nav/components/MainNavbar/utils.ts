@@ -6,24 +6,54 @@ import {
   isLibraryRootOrSubCollection,
   isRootCollection,
 } from "metabase/common/collections/utils";
-import type { NavbarCollection } from "metabase/nav/types";
-import {
-  isCollectionPath,
-  isDashboardPath,
-  isMetricPath,
-  isModelPath,
-  isQuestionPath,
-} from "metabase/nav/utils";
 import { PLUGIN_LIBRARY } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type {
   Collection,
+  CollectionId,
   CollectionItem,
   CollectionItemModel,
   ListCollectionItemsRequest,
 } from "metabase-types/api";
 
-import type { DataLinks, NavbarSelection, SelectedEntity } from "./types";
+import { isQuestionPath } from "../../utils";
+
+import type {
+  DataLinks,
+  NavbarCollection,
+  NavbarSelection,
+  SelectedEntity,
+} from "./types";
+
+function isCollectionPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/collection") &&
+    // `/${resource}/entity/${entity_id}` paths should only do a redirect, without triggering any other logic
+    !pathname.startsWith("/collection/entity/")
+  );
+}
+
+function isDashboardPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/dashboard") &&
+    // `/${resource}/entity/${entity_id}` paths should only do a redirect, without triggering any other logic
+    !pathname.startsWith("/dashboard/entity/")
+  );
+}
+
+function isModelPath(pathname: string): boolean {
+  return pathname.startsWith("/model");
+}
+
+function isMetricPath(pathname: string): boolean {
+  return pathname.startsWith("/metric");
+}
+
+function isCardPath(pathname: string): boolean {
+  return (
+    isQuestionPath(pathname) || isModelPath(pathname) || isMetricPath(pathname)
+  );
+}
 
 type NavbarParams = {
   slug?: string;
@@ -34,20 +64,6 @@ type SelectedEntityIds = {
   cardId: number | undefined;
   collectionId: number | undefined;
 };
-
-type GetNavbarSelectionOpts = {
-  pathname: string;
-  params: NavbarParams;
-  card: SelectedEntity | undefined;
-  dashboard: SelectedEntity | undefined;
-  isCollectionArchived: boolean;
-};
-
-function isCardPath(pathname: string): boolean {
-  return (
-    isQuestionPath(pathname) || isModelPath(pathname) || isMetricPath(pathname)
-  );
-}
 
 export function getSelectedEntityIds(
   pathname: string,
@@ -62,6 +78,14 @@ export function getSelectedEntityIds(
       : undefined,
   };
 }
+
+type GetNavbarSelectionOpts = {
+  pathname: string;
+  params: NavbarParams;
+  card: SelectedEntity | undefined;
+  dashboard: SelectedEntity | undefined;
+  isCollectionArchived: boolean;
+};
 
 export function getNavbarSelection({
   pathname,
@@ -128,6 +152,12 @@ export function getAncestorChildCollectionsRequests(
   return (collection?.effective_ancestors ?? [])
     .filter((ancestor) => !isRootCollection(ancestor))
     .map((ancestor) => getChildCollectionsRequest(ancestor));
+}
+
+export function getAncestorIds(
+  effectiveLocation: string | undefined,
+): CollectionId[] {
+  return (effectiveLocation ?? "").split("/").filter(Boolean).map(Number);
 }
 
 export function getLibraryCollection(

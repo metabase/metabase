@@ -2,12 +2,15 @@
   "The SerDes of Cards."
   (:require
    [medley.core :as m]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.metrics.core :as metrics]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.serialization.core :as serialization]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -134,10 +137,25 @@
   {:export export-result-metadata
    :import import-result-metadata})
 
-(defn- export-dimensions
-  "Exports the `dimensions` values `xs` of metrics with references in place of ids."
-  [store _cards xs _opts]
-  (serialization/export-in-bulk store xs metrics/walk-export-dimensions))
+(mr/def ::transform-options
+  "The options that the serialization framework passes to a transform; the transforms here use none of them."
+  [:maybe :map])
+
+(mu/defn- import-curated-dimensions :- [:sequential [:maybe ::lib-metric.schema/curated-dimensions]]
+  "Imports the exported `curated_dimensions` values `xs` of metrics, with the keyword values a file reads back as
+  strings."
+  [_store    :- ::serialization/store
+   _entities :- [:sequential :map]
+   xs        :- [:sequential [:maybe [:sequential :map]]]
+   _opts     :- ::transform-options]
+  (mapv (fn [curated-dimensions]
+          (some->> curated-dimensions (mapv metrics/normalize-curated-dimension)))
+        xs))
+
+(def curated-dimensions-transform
+  "The transform of the `curated_dimensions` of Cards, which are exported as they are."
+  {:export serialization/export-unchanged
+   :import import-curated-dimensions})
 
 (defn- import-dimensions
   "Imports the exported `dimensions` values `xs` of metrics with ids in place of references."
@@ -145,14 +163,10 @@
   (serialization/import-in-bulk store xs opts metrics/walk-import-dimensions))
 
 (def dimensions-transform
-  "The transform of the `dimensions` of Cards."
-  {:export export-dimensions
+  "The transform of the `dimensions` of Cards in an export made before `curated_dimensions` existed. That key holds a
+  metric's dimension list, which [[before-load]] converts to `curated_dimensions`. Nothing is exported for it."
+  {:as     :dimensions
    :import import-dimensions})
-
-(defn- export-dimension-mappings
-  "Exports the `dimension_mappings` values `xs` of metrics with references in place of ids."
-  [store _cards xs _opts]
-  (serialization/export-in-bulk store xs metrics/walk-export-dimension-mappings))
 
 (defn- import-dimension-mappings
   "Imports the exported `dimension_mappings` values `xs` of metrics with ids in place of references."
@@ -160,12 +174,14 @@
   (serialization/import-in-bulk store xs opts metrics/walk-import-dimension-mappings))
 
 (def dimension-mappings-transform
-  "The transform of the `dimension_mappings` of Cards."
-  {:export export-dimension-mappings
+  "The transform of the `dimension_mappings` of Cards, the other half of the dimension list that
+  [[dimensions-transform]] imports. Nothing is exported for it."
+  {:as     :dimension_mappings
    :import import-dimension-mappings})
 
 (defn- dimension-mappings-dependencies
-  "The dependencies of a Card's `:dimension_mappings`: what their targets refer to, found with `mbql`."
+  "The dependencies of the `:dimension_mappings` a Card entity of an older export holds: what their targets refer to,
+  found with `mbql`."
   [mappings {:keys [mbql]}]
   (into #{} (comp (keep :target) (mapcat mbql)) mappings))
 
@@ -195,8 +211,14 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [card]
-  (card-dependencies card import-walkers))
+  [{:keys [database_id result_metadata] :as card}]
+  (cond-> (into (card-dependencies card import-walkers)
+                (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
+                          (concat (when (vector? table_id) [[:model/Table table_id]])
+                                  (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]
+                                    [:model/Field field-ref]))))
+                result_metadata)
+    database_id (conj [:model/Database database_id])))
 
 (defn import-dependencies
   "The `[model ref]` dependencies of each of the Card `entities`."
@@ -243,19 +265,16 @@
                    metadata))))))
 
 (defn- keep-local-metadata
-  "The imported `row` of an existing Card without a `:result_metadata`, `:database_id` or `:type` to import keeping the
-  local ones, which export leaves out of the cards whose query derives them or the YAML does not set."
+  "The imported `row` of an existing Card, keeping the local `:result_metadata` and `:database_id` when it has none."
   [row]
   (cond-> row
     (nil? (:result_metadata row)) (dissoc :result_metadata)
-    (nil? (:database_id row))     (dissoc :database_id)
-    (nil? (:type row))            (dissoc :type)))
+    (nil? (:database_id row))     (dissoc :database_id)))
 
 (defn new-card-row
-  "The imported `row` of a new Card, its model metadata applied and without a `:type` the YAML does not set."
+  "The imported `row` of a new Card, its model metadata applied."
   [row]
-  (cond-> (with-model-metadata row nil)
-    (nil? (:type row)) (dissoc :type)))
+  (with-model-metadata row nil))
 
 (defn updated-card-row
   "The imported `row` of the Card `local`, holding its primary key and the columns that change, keeping the local
@@ -268,3 +287,28 @@
           (assoc row :result_metadata (:result_metadata merged))
           (dissoc row :result_metadata)))
       row)))
+
+(mr/def ::load-item
+  "A load item of a Card: `:row` is the row its entity deserializes to."
+  [:map [:row :map]])
+
+(mu/defn before-load :- [:sequential ::load-item]
+  "The load `items` of Cards (see [[metabase.serialization.core/before-load]]) with the dimension list of each metric
+  as curated dimensions. An item from an export made before `curated_dimensions` holds its list under
+  `:dimensions_for_downgrade` and `:dimension_mappings_for_downgrade`. That list becomes a curated list with the same
+  dimensions, in the same order and with the same ids, and the two keys are removed from every item, so that an import
+  never writes those columns. An item that holds a curated list keeps it."
+  [items :- [:sequential ::load-item]]
+  ;; An item's own curated list wins, so its list in the earlier format is not converted.
+  (let [converted (metrics/stored-lists->curated-dimensions
+                   (mapv (fn [{:keys [row]}]
+                           (if (some? (:curated_dimensions row))
+                             (assoc row :dimensions nil, :dimension_mappings nil)
+                             (assoc row
+                                    :dimensions         (:dimensions_for_downgrade row)
+                                    :dimension_mappings (:dimension_mappings_for_downgrade row))))
+                         items))]
+    (mapv (fn [item curated-dimensions]
+            (update item :row #(cond-> (dissoc % :dimensions_for_downgrade :dimension_mappings_for_downgrade)
+                                 (some? curated-dimensions) (assoc :curated_dimensions curated-dimensions))))
+          items converted)))

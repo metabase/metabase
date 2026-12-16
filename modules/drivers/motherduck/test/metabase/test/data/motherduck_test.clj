@@ -15,7 +15,7 @@
     :table-definitions [{:table-name "bird", :field-definitions [], :rows [[1]]}]
     :options           {:static true}}))
 
-(deftest qualified-db-name-test
+(deftest ^:parallel qualified-db-name-test
   (let [qualified-db-name #'tx.motherduck/qualified-db-name]
     (testing "a static dataset gets one shared name, stamped with the date and keyed by its definition"
       (let [shared (qualified-db-name static-dbdef)]
@@ -63,7 +63,7 @@
       (finally
         (swap! @#'tx.motherduck/shared-dataset-tables dissoc shared)))))
 
-(deftest old-shared-database?-test
+(deftest ^:parallel old-shared-database?-test
   (let [old?  #'tx.motherduck/old-shared-database?
         today (t/local-date (t/instant) (t/zone-id "UTC"))
         stamp (fn [date] (str "sha_" (str/replace (str date) "-" "_") "_abc_test_data"))]

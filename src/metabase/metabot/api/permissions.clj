@@ -1,7 +1,6 @@
 (ns metabase.metabot.api.permissions
   "`/api/metabot/permissions` routes"
   (:require
-   [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.metabot.scope :as scope]))
@@ -25,10 +24,7 @@
   "Return the current user's resolved metabot permissions, taking the most
   permissive value across all their groups."
   []
-  {:permissions (simplify-permissions
-                 (if api/*is-superuser?*
-                   scope/all-yes-permissions
-                   (scope/resolve-user-permissions api/*current-user-id*)))})
+  {:permissions (simplify-permissions (scope/current-user-metabot-permissions))})
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/metabot/permissions` routes."

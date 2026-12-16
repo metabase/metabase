@@ -283,6 +283,7 @@
           :model/MetabotSourceFeedback
           :model/MetabotToolCall
           :model/MetabotUsedTable
+          :model/MetadataSyncMergedHash
           :model/ModelIndex
           :model/ModelIndexValue
           :model/ModerationReview
@@ -361,18 +362,19 @@
                  :archived_directly
                  :cache_invalidated_at
                  :cache_ttl
-                 :card_schema
+                 :card_schema_for_downgrade
                  :collection_id
                  :collection_position
                  :created_at
                  :creator_id
+                 :curated_dimensions
                  :dashboard_id
                  :database_id
                  :dataset_query
                  :dataset_query_metrics_v2_migration_backup
                  :description
-                 :dimension_mappings
-                 :dimensions
+                 :dimension_mappings_for_downgrade
+                 :dimensions_for_downgrade
                  :display
                  :document_id
                  :embedding_params

@@ -22,14 +22,17 @@
    [metabase.queries.models.card :as card]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
-   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent BrokenBarrierException CyclicBarrier TimeUnit TimeoutException)))
+
+(set! *warn-on-reflection* true)
 
 (use-fixtures :once (fixtures/initialize :db :test-users :test-users-personal-collections))
 
@@ -680,6 +683,28 @@
           (mt/with-test-user :rasta
             (is (= [["A" false] ["C" true]]
                    (map (juxt :name :can_write) (:effective_ancestors (t2/hydrate d :effective_ancestors)))))))))))
+
+(deftest effective-ancestors-badge-metadata-test
+  (mt/with-temp [:model/Collection parent {:name "Warblers" :authority_level :official :is_remote_synced true}
+                 :model/Collection child  {:name "Finches" :location (collection/location-path parent)
+                                           :is_remote_synced true}]
+    (mt/with-test-user :crowberto
+      (is (=? {:id               (:id parent)
+               :name             "Warblers"
+               :authority_level  :official
+               :is_remote_synced true}
+              (some #(when (= (:id parent) (:id %)) %)
+                    (:effective_ancestors (t2/hydrate child :effective_ancestors))))))))
+
+(deftest effective-ancestors-personal-collection-name-test
+  (testing "a personal collection among the ancestors has its name in the locale of the user"
+    (mt/with-mock-i18n-bundles! {"fr" {:messages {"{0} {1}''s Personal Collection" "Collection personnelle de {0} {1}"}}}
+      (let [personal-id (:id (collection/user->personal-collection (mt/user->id :rasta)))]
+        (mt/with-temp [:model/Collection child {:name "Finches" :location (format "/%d/" personal-id)}]
+          (mt/with-test-user :rasta
+            (mt/with-user-locale "fr"
+              (is (= "Collection personnelle de Rasta Toucan"
+                     (last (effective-ancestors child)))))))))))
 
 (deftest effective-ancestors-statement-count-test
   (testing "hydrating ancestors costs as many statements for 10 collections as for 40, each in its own parent"
@@ -2042,58 +2067,6 @@
           (collection/update-collections! [{:id (:id regular-collection) :location (format "/%d/" (:id remote-synced-parent))}] nil)
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id regular-collection)))))))))
 
-(deftest synced-collections-lose-authority-level-test
-  (mt/with-model-cleanup [:model/Collection]
-    (mt/with-temp [:model/Collection synced-parent  {:name "Synced" :location "/" :is_remote_synced true}
-                   :model/Collection regular-parent {:name "Regular" :location "/"}
-                   :model/Collection official       {:name "Official" :location "/" :authority_level "official"}
-                   :model/Collection official-child {:name     "Official child"
-                                                     :location (format "/%d/" (:id official))
-                                                     :authority_level "official"}
-                   :model/Collection kept           {:name "Kept" :location "/" :authority_level "official"}]
-      (let [columns (fn [id] (t2/select-one [:model/Collection :is_remote_synced :authority_level] :id id))]
-        (testing "a collection created in a synced collection is not official"
-          (let [[created] (collection/create-collections! [{:name            "Created"
-                                                            :location        (format "/%d/" (:id synced-parent))
-                                                            :authority_level "official"}])]
-            (is (=? {:is_remote_synced true :authority_level nil} (columns (:id created))))))
-        (testing "a collection moved into a synced collection, and what is in it, are not official"
-          (collection/update-collections! [{:id (:id official) :location (format "/%d/" (:id synced-parent))}] nil)
-          (is (=? {:is_remote_synced true :authority_level nil} (columns (:id official))))
-          (is (=? {:is_remote_synced true :authority_level nil} (columns (:id official-child)))))
-        (testing "a collection moved into a collection that is not synced stays official"
-          (collection/update-collections! [{:id (:id kept) :location (format "/%d/" (:id regular-parent))}] nil)
-          (is (=? {:is_remote_synced false :authority_level :official} (columns (:id kept)))))))))
-
-(deftest synced-collection-refuses-authority-level-test
-  (mt/with-model-cleanup [:model/Collection]
-    (mt/with-temp [:model/Collection synced   {:name "Synced" :location "/" :is_remote_synced true}
-                   :model/Collection official {:name "Official" :location "/" :authority_level "official"}]
-      (testing "a synced collection can't be created with an authority level"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A synced collection can't have an authority level"
-                              (t2/insert! :model/Collection {:name             "Created"
-                                                             :location         "/"
-                                                             :is_remote_synced true
-                                                             :authority_level  "official"}))))
-      (testing "a synced collection can't get an authority level"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A synced collection can't have an authority level"
-                              (t2/update! :model/Collection :id (:id synced) {:authority_level "official"}))))
-      (testing "an official collection can't be synced without losing its authority level"
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A synced collection can't have an authority level"
-                              (t2/update! :model/Collection :id (:id official) {:is_remote_synced true})))))))
-
-(deftest import-drops-authority-level-of-synced-collection-test
-  (mt/with-temp [:model/Collection synced   {:name "Synced" :location "/" :authority_level "official"}
-                 :model/Collection official {:name "Official" :location "/" :authority_level "official"}]
-    (let [[synced-entity official-entity] (into [] (serialization/export :model/Collection [synced official]))
-          columns                         (fn [id]
-                                            (t2/select-one [:model/Collection :is_remote_synced :authority_level] :id id))]
-      (serialization/load :model/Collection [(assoc synced-entity :is_remote_synced true) official-entity])
-      (testing "a synced collection is imported without its authority level"
-        (is (=? {:is_remote_synced true :authority_level nil} (columns (:id synced)))))
-      (testing "a collection that doesn't sync keeps its authority level"
-        (is (=? {:is_remote_synced false :authority_level :official} (columns (:id official))))))))
-
 (deftest non-internal-filter-clause-test
   (testing "The non-internal-filter-clause multimethod returns correct HoneySQL expressions"
     (testing "filters exclude internal collections in practice"
@@ -2238,6 +2211,39 @@
       (is (contains? first-ids collection/library-entity-id))
       (is (= first-ids (create!)))
       (t2/delete! :model/Collection :type [:in library-types]))))
+
+(deftest concurrent-library-creations-create-library-once-test
+  (when config/ee-available?
+    (mt/with-model-cleanup [:model/RemoteSyncWorktree]
+      (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "concurrent-library-creations"})
+            calls       3
+            barrier     (CyclicBarrier. calls)
+            read-ids    (mt/original-fn #'collections.db/collection-ids-with-type)
+            create!     #(mdb/with-worktree-scope worktree-id
+                           (try
+                             (:entity_id (collection/create-library-collection!))
+                             (catch Exception e
+                               [(:status-code (ex-data e)) (ex-message e)])))]
+        (mdb/with-worktree-scope worktree-id
+          (remote-sync/ensure-built-ins!))
+        (testing "the calls run outside a transaction, so that each has a connection of its own"
+          (is (not (mdb/in-transaction?))))
+        (mt/with-dynamic-fn-redefs [collections.db/collection-ids-with-type
+                                    (fn [type]
+                                      (u/prog1 (read-ids type)
+                                        (try
+                                          (.await barrier 1 TimeUnit/SECONDS)
+                                          (catch BrokenBarrierException _)
+                                          (catch TimeoutException _))))]
+          (testing "concurrent calls: one creates the Library, the others get a 400"
+            (is (= {collection/library-entity-id          1
+                    [400 "Semantic layer already exists"] (dec calls)}
+                   (frequencies (mapv #(deref % 60000 :timeout) (mapv (fn [_] (future (create!))) (range calls))))))))
+        (testing "the worktree holds one Library, with its Data and Metrics"
+          (mdb/with-worktree-scope worktree-id
+            (let [libraries (t2/select :model/Collection :type collection/library-collection-type)]
+              (is (= 1 (count libraries)))
+              (is (= ["Data" "Metrics"] (sort (map :name (collection/descendants (first libraries)))))))))))))
 
 (deftest is-library-collection?
   (mt/with-temp [:model/Collection {library-id :id} {:name "Test Library" :type collection/library-collection-type}

@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+
 import { Route } from "metabase/router";
 
 const testListPage = () =>
@@ -113,54 +115,47 @@ const segmentTestRunPage = () =>
     Component: SegmentTestRunPage,
   }));
 
-const PUBLISHED_TABLE_SEGMENT_TESTS_PATH = ":tableId/segments/:segmentId/tests";
+type LazyPage = ComponentProps<typeof Route>["lazy"];
 
-export function getPublishedTableSegmentTestRoutes() {
+type TableItemTestPages = {
+  readonly listPage: LazyPage;
+  readonly overviewPage: LazyPage;
+  readonly runsPage: LazyPage;
+  readonly runPage: LazyPage;
+};
+
+function getTableItemTestRoutes(
+  testsPath: string,
+  { listPage, overviewPage, runsPage, runPage }: TableItemTestPages,
+) {
   return (
     <>
-      <Route
-        path={PUBLISHED_TABLE_SEGMENT_TESTS_PATH}
-        lazy={publishedTableSegmentTestListPage}
-      />
-      <Route
-        path={`${PUBLISHED_TABLE_SEGMENT_TESTS_PATH}/:testId`}
-        lazy={segmentTestOverviewPage}
-      />
-      <Route
-        path={`${PUBLISHED_TABLE_SEGMENT_TESTS_PATH}/:testId/runs`}
-        lazy={segmentTestRunsPage}
-      />
-      <Route
-        path={`${PUBLISHED_TABLE_SEGMENT_TESTS_PATH}/:testId/runs/:runId`}
-        lazy={segmentTestRunPage}
-      />
+      <Route path={testsPath} lazy={listPage} />
+      <Route path={`${testsPath}/:testId`} lazy={overviewPage} />
+      <Route path={`${testsPath}/:testId/runs`} lazy={runsPage} />
+      <Route path={`${testsPath}/:testId/runs/:runId`} lazy={runPage} />
     </>
   );
 }
 
-const DATA_MODEL_SEGMENT_TESTS_PATH =
-  "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests";
+export function getPublishedTableSegmentTestRoutes() {
+  return getTableItemTestRoutes(":tableId/segments/:segmentId/tests", {
+    listPage: publishedTableSegmentTestListPage,
+    overviewPage: segmentTestOverviewPage,
+    runsPage: segmentTestRunsPage,
+    runPage: segmentTestRunPage,
+  });
+}
 
 export function getDataModelSegmentTestRoutes() {
-  return (
-    <>
-      <Route
-        path={DATA_MODEL_SEGMENT_TESTS_PATH}
-        lazy={dataModelSegmentTestListPage}
-      />
-      <Route
-        path={`${DATA_MODEL_SEGMENT_TESTS_PATH}/:testId`}
-        lazy={segmentTestOverviewPage}
-      />
-      <Route
-        path={`${DATA_MODEL_SEGMENT_TESTS_PATH}/:testId/runs`}
-        lazy={segmentTestRunsPage}
-      />
-      <Route
-        path={`${DATA_MODEL_SEGMENT_TESTS_PATH}/:testId/runs/:runId`}
-        lazy={segmentTestRunPage}
-      />
-    </>
+  return getTableItemTestRoutes(
+    "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests",
+    {
+      listPage: dataModelSegmentTestListPage,
+      overviewPage: segmentTestOverviewPage,
+      runsPage: segmentTestRunsPage,
+      runPage: segmentTestRunPage,
+    },
   );
 }
 
@@ -203,5 +198,61 @@ export function getActionTestRoutes() {
         lazy={actionTestRunPage}
       />
     </>
+  );
+}
+
+const publishedTableMeasureTestListPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/MeasureTestListPage"
+  ).then(({ PublishedTableMeasureTestListPage }) => ({
+    Component: PublishedTableMeasureTestListPage,
+  }));
+
+const dataModelMeasureTestListPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/MeasureTestListPage"
+  ).then(({ DataModelMeasureTestListPage }) => ({
+    Component: DataModelMeasureTestListPage,
+  }));
+
+const measureTestOverviewPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/MeasureTestOverviewPage"
+  ).then(({ MeasureTestOverviewPage }) => ({
+    Component: MeasureTestOverviewPage,
+  }));
+
+const measureTestRunsPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/MeasureTestRunsPage"
+  ).then(({ MeasureTestRunsPage }) => ({
+    Component: MeasureTestRunsPage,
+  }));
+
+const measureTestRunPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/MeasureTestRunPage"
+  ).then(({ MeasureTestRunPage }) => ({
+    Component: MeasureTestRunPage,
+  }));
+
+export function getPublishedTableMeasureTestRoutes() {
+  return getTableItemTestRoutes(":tableId/measures/:measureId/tests", {
+    listPage: publishedTableMeasureTestListPage,
+    overviewPage: measureTestOverviewPage,
+    runsPage: measureTestRunsPage,
+    runPage: measureTestRunPage,
+  });
+}
+
+export function getDataModelMeasureTestRoutes() {
+  return getTableItemTestRoutes(
+    "database/:databaseId/schema/:schemaId/table/:tableId/measures/:measureId/tests",
+    {
+      listPage: dataModelMeasureTestListPage,
+      overviewPage: measureTestOverviewPage,
+      runsPage: measureTestRunsPage,
+      runPage: measureTestRunPage,
+    },
   );
 }
