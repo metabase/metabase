@@ -127,7 +127,7 @@ const toSpecificOperator = (
 
 // These are not listed on the operator stage (mirroring standard date picker), but pills can show them
 const getUnlistedOperators = (): FilterOperator[] => [
-  { operator: "is-null", displayName: t`is empty`, valueKind: "none" },
+  { operator: "is-null", displayName: t`empty`, valueKind: "none" },
   { operator: "not-null", displayName: t`not empty`, valueKind: "none" },
 ];
 

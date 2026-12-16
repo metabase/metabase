@@ -133,7 +133,7 @@ describe("QueryFilterBar date operators", () => {
   );
 
   it.each([
-    ["is-null", "is empty"],
+    ["is-null", "empty"],
     ["not-null", "not empty"],
   ] as const)(
     "shows an %s date filter with the unlisted %j operator and writes it back",

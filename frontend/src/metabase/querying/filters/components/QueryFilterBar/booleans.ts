@@ -25,7 +25,7 @@ export const getBooleanOperatorGroups = (): FilterOperator[][] => [
     },
   ],
   [
-    { operator: "is-null", displayName: t`is empty`, valueKind: "none" },
+    { operator: "is-null", displayName: t`empty`, valueKind: "none" },
     { operator: "not-null", displayName: t`not empty`, valueKind: "none" },
   ],
 ];

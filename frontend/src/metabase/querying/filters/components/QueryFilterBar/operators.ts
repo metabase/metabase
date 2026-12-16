@@ -1,4 +1,5 @@
 import { match } from "ts-pattern";
+import { t } from "ttag";
 
 import type { FilterOperator, ValueKind } from "metabase/filter-bar";
 import { parseNumber } from "metabase/utils/number";
@@ -15,7 +16,6 @@ import { getDateOperatorGroups } from "./dates";
 
 type OperatorOption = { operator: Lib.ExpressionOperator; displayName: string };
 type ColumnOperator = OperatorOption & {
-  menuLabel: string;
   symbol?: string;
   valueKind: ValueKind;
 };
@@ -52,14 +52,16 @@ const getValueKind = (operator: string) =>
     .with("is-empty", "not-empty", "is-null", "not-null", () => "none")
     .otherwise(() => "single");
 
-const toColumnOperator = ({
-  operator,
-  displayName,
-}: OperatorOption): ColumnOperator => ({
-  operator,
-  displayName: displayName.toLocaleLowerCase(),
-  menuLabel: displayName,
-  valueKind: getValueKind(operator),
+const getDisplayName = ({ operator, displayName }: OperatorOption) =>
+  match(operator)
+    .with("is-empty", "is-null", () => t`empty`)
+    .with("not-empty", "not-null", () => t`not empty`)
+    .otherwise(() => displayName.toLocaleLowerCase());
+
+const toColumnOperator = (option: OperatorOption): ColumnOperator => ({
+  operator: option.operator,
+  displayName: getDisplayName(option),
+  valueKind: getValueKind(option.operator),
 });
 
 const toNumberOperator = (option: OperatorOption): ColumnOperator => ({
