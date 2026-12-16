@@ -31,9 +31,9 @@
 
 (deftest with-proven-write-test
   (testing "control: with sealed values of the type, the body runs with the models open"
-    (is (= #{::note-model}
+    (is (= [true false]
            (u.rec/with-proven-write [::note-model] Note [(sealed Note) (sealed Note)]
-             @#'u.rec/*open-models*))))
+             (mapv u.rec/open? [::note-model ::other-model])))))
   (testing "a set of types takes a value of any of them"
     (is (= :ran (u.rec/with-proven-write [::note-model] #{Note Memo} [(sealed Note) (sealed Memo)] :ran))))
   (testing "a draft, a plain map, nil and a sealed value of another type are each refused with a 500 before the body runs"
@@ -58,11 +58,11 @@
                            (u.rec/with-proven-write [::note-model] Note [{::id 1}]
                              :ran))))))
   (testing "an opening opens its models for its body only"
-    (is (= #{::note-model ::other-model}
+    (is (= [true true]
            (u.rec/with-unproven-write [::other-model] "a test of the opening"
              (u.rec/with-proven-write [::note-model] Note [(sealed Note)]
-               @#'u.rec/*open-models*))))
-    (is (= #{} @#'u.rec/*open-models*))))
+               (mapv u.rec/open? [::note-model ::other-model])))))
+    (is (= [false false] (mapv u.rec/open? [::note-model ::other-model])))))
 
 (deftest check-instance!-test
   (testing "control: a value of the class is returned"
