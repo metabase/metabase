@@ -32,27 +32,36 @@ To see the goal's label and value, hover over the target icon on the goal line. 
 
 ## Use a value from another question as the goal
 
-Instead of typing a number, you can take the goal from a metric, a measure, or a saved question. When the result of that source changes, the goal changes with it. For example, keep your monthly sales target in one question, and point the goal lines of several charts at it. When the target changes, you update only that question.
 
-The same option works for [progress bar goals](../progress-bar.md#set-goal-for-a-progress-bar), [gauge ranges](../gauge.md#gauge-chart-settings), and the [conditional colors of a number chart](../numbers.md#conditional-colors).
+You can use a value from another question as the goal. This is useful when you want to reuse the same goal across multiple charts (like if you have "Target revenue" metric), or when you have pre-computed thresholds (like you want to be alerted when your signups are less than 80% of "Average daily sign-ups").
 
-To use a value from another question:
+You can also use another question as a source for [progress bar goals](../progress-bar.md#set-goal-for-a-progress-bar).
 
-1. In the **Goal value** field, click the **Pick a dynamic value** icon.
+[Custom visualizations](../custom.md) can't use a value from another question as the goal.
+
+If you're using a question as a source for your goal, the question must return exactly one row, and have at least one numeric column (where your goal will be). There are more restictions on the goal's source, see [Sources that can be used for a goal](#sources-that-can-be-used-for-a-goal).
+
+To use a value from another question as the goal:
+
+1. In the question's visualization settings, go to the **Display** tab.
+2.Hover over the **Goal value** field, and click the **hexagon** icon (**Pick a dynamic value**).
 2. Select **Value from another question**.
-3. Pick a metric, a measure, or a saved question. If your Metabase has metrics or measures, the list shows only metrics and measures until you search. To find a saved question, type its name in the search box.
-4. Pick the column that holds the goal. Metabase lists the numeric columns of the source, with their current values.
+3. Pick a source that has your goal (for example, a question or metric). If your Metabase has any metrics or measures, the list shows only metrics and measures until you search. To find a saved question, type its name in the search box, or click "Browse all".
+4. If the source has more than one numeric column, pick the column with the goal value. Metabase lists the numeric columns of the source, with their current values. For a measure, or a source with a single numeric column, Metabase picks the column for you.
 
-The field now shows the source of the goal. To go back to a fixed number, click the **Remove value source** icon. To open the source in a new tab, Cmd/Ctrl + click the value.
+![The Goal value menu for a saved question called Sales targets, which lists its columns Monthly orders target at 550 and Monthly revenue target at 48,000](./images/goal-value-pick-column.png)
 
-### Sources that can be a goal
+Once you have a goal configured, you can see the source by hovering over the goal's value. To open the source in a new tab, Cmd/Ctrl + click the value. To go back to a fixed number, click the **Remove value source** icon.
 
-These rules apply to goals, and to the range bounds of gauges and number charts.
+![The Goal value field showing 550, with a tooltip that names the source, Sales targets → Monthly orders target](./images/goal-value-from-another-question.png)
 
-- The source must return a single row. If it returns more rows, Metabase can't tell which value is the goal, and the goal doesn't show.
+### Sources that can be used for a goal
+
+You can use questions (including SQL question), metrics, or measures for goals.
+- The source must return a single row. That's because if there are multiple rows,  Metabase can't tell which value is the goal.
 - For a metric, Metabase leaves out the metric's breakouts, so the metric returns a single value. Its filters still apply.
 - Models can't be goal sources.
-- Questions that use variables can't be goal sources, and neither can questions built on a question that uses variables. Metabase runs the source without values for its variables.
+- Questions that use variables can't be goal sources.
 - A chart can take its goals from at most 20 sources.
 
 To save a goal, you need permission to view the source. For a measure, you also need permission to query the measure's table.
@@ -61,15 +70,21 @@ To save a goal, you need permission to view the source. For a measure, you also 
 
 Metabase gets the goal from its source each time it loads the chart, including in dashboards, alerts, and dashboard subscriptions. Metabase runs the source without dashboard filters, so a filter changes the chart, but not its goal.
 
-If Metabase can't get the value, for example because someone deleted the source, the chart shows without the goal line. In the chart settings, Metabase shows what went wrong under the **Goal value** field.
+Metabase formats the goal like the chart's own values, not like the source. For example, if the source shows 25% but the chart shows counts, the goal shows as 0.25.
 
-People who view the chart need permission to view the source to see the goal. On public links, and in static embeds and guest embeds, everyone who views the chart sees the goal.
+If Metabase can't get the value, for example because someone permanently deleted the source, the chart shows without the goal line. In the chart settings, Metabase shows what went wrong under the **Goal value** field.
 
-In static embeds and guest embeds, if the embed's token sets a value for any parameter, the chart shows without its goals. A locked parameter often keeps each customer to their own data, but Metabase runs the goal source without it, so the goal could show values from other customers' data.
+People who view the chart need permission to view the source to see the goal. On public links, and in guest embeds, everyone who views the chart sees the goal.
+
+In guest embeds, if the embed's token sets a value for any parameter, the chart shows without its goals. A locked parameter often keeps each customer to their own data, but Metabase runs the goal source without it, so the goal could show values from other customers' data.
+
+When you [duplicate a dashboard](../../../dashboards/introduction.md#duplicating-a-dashboard) with **Only duplicate the dashboard** turned off, Metabase also duplicates the questions and metrics that its goals come from, and points the goals at the duplicates. Otherwise, when you duplicate a dashboard or a document, a goal points at a duplicate only if its source is a question saved in that dashboard or document.
 
 ## Get an alert when a chart crosses its goal line
 
 On a line, bar, or area chart with a single metric, you can set up an [alert](../../alerts.md#goal-line-alerts) to send an email or a Slack message when the metric goes above or below the goal line.
+
+If the goal comes from another question and Metabase can't get its value when it checks the alert, Metabase doesn't send the alert. Admins can find these failed alerts in [Alerts management](../../../monitor/alerts-management.md).
 
 You can't set goal line alerts on combo, row, scatter, waterfall, or box plot charts, or on charts with more than one metric.
 

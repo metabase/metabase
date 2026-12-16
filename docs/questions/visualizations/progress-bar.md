@@ -79,17 +79,19 @@ Once you have a column that you want to use, set it as a goal:
 
 1. While viewing the progress bar visualization, click on the **Gear** icon in bottom left to open settings.
 2. On the **Display** tab, select the column you want to serve as the value.
-3. In the **Goal** field, click the **Pick a dynamic value** icon, then select **Value from this question** and the column you want to serve as the goal.
+3. Hover over the **Goal** field, and click the **hexagon** icon (**Pick a dynamic value**). Then select **Value from this question** and the column you want to serve as the goal.
 
-![Set custom goal for progress bar](https://cdn.metabase.com/docs/ffc173e387d1fc5f8c867acfe96bcadf34bde46442daeba24c4e267de900986a/progress-set-custom-goal.png)
+![The Display tab of a progress bar's chart settings. The Goal field holds 250000, and a menu under it offers Value from this question and Value from another question](./images/progress-goal-dynamic-menu.png)
 
 ### Use another query's result as the goal
 
-To take the goal from a metric, a measure, or a saved question:
+You can use the result of another question, metric, or a measure as a goal. Your question needs to return exactly one row of data, and have at least one numeric column (you'll be able to select which column to use as the goal).
 
+
+To take the goal from a metric, a measure, or a saved question:
 1. While viewing the progress bar, click the **Gear** icon in bottom left to open settings.
-2. On the **Display** tab, in the **Goal** field, click the **Pick a dynamic value** icon.
-3. Select **Value from another question**, then pick the source and the column that holds the goal.
+2. On the **Display** tab, hover over the **Goal** field, and click the **hexagon** icon (**Pick a dynamic value**).
+3. Select **Value from another question**, then pick the source. If the source has more than one numeric column, pick the column that holds the goal.
 
 When the result of the source changes, the goal changes with it. The source must return a single row. If Metabase can't get the value, the progress bar shows **Goal: Not set**. For which sources you can use, and how the goal updates, see [Use a value from another question as the goal](./visualization-settings/goal-lines.md#use-a-value-from-another-question-as-the-goal).
 
