@@ -219,6 +219,31 @@
         (is (=? [:field {:binning binning} "breakout"]
                 (-> stage2 :breakout first)))))))
 
+(deftest ^:parallel percent-of-group-test
+  (let [analysis (assoc (make-analysis) :habit.values :percent)
+        columns  (m/index-by :name (lib/returned-columns (:base-query analysis)))]
+    (doseq [[description breakout options]
+            [["a plain column"
+              (lib/ref (columns "DISCOUNT"))
+              {:temporal-unit (symbol "nil #_\"key is not present.\"")
+               :binning       (symbol "nil #_\"key is not present.\"")}]
+             ["a bucketed column"
+              (lib/with-temporal-bucket (lib/ref (columns "CREATED_AT")) :month)
+              {:temporal-unit :month}]
+             ["a binned column"
+              (lib/with-binning (lib/ref (columns "DISCOUNT")) {:strategy :num-bins, :num-bins 10})
+              {:binning {:strategy :num-bins, :num-bins 10}}]]]
+      (testing (str "broken out by " description ", a percent is of the group, partitioned by what the stage groups by")
+        (let [[_stage0 _stage1 stage2] (:stages (analysis/->mbql (assoc analysis :breakout breakout)))]
+          (is (=? {:aggregation [[:/ {:name "people"}
+                                  [:count {}]
+                                  [:window {}
+                                   [:sum {} [:count {}]]
+                                   {:partition-by [[:field options "breakout"]]}]]]
+                   :breakout    [[:field options "breakout"]
+                                 [:field {} "periods"]]}
+                  stage2)))))))
+
 (deftest ^:parallel breakout-column-inherits-fingerprint-test
   (testing "the breakout column carries the underlying field's fingerprint — it's drawn from first-value, whose result
             values are drawn from the field, so min/max still hold and the QP's binner can resolve bin bounds"

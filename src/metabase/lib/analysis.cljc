@@ -66,12 +66,14 @@
   [{:keys [kind]}]
   (throw (ex-info "unsupported analysis kind" {:kind kind})))
 
-(defn- habit-period-aggregation [habit-values]
+(defn- habit-period-aggregation
+  "`percent-group` are the columns a percent is a share within: none for a share of everyone."
+  [habit-values percent-group]
   (case habit-values
     :count   (lib/count)
     :percent (lib// (lib/count)
                     (lib/window (lib/sum (lib/count))
-                                {:partition-by []}))))
+                                {:partition-by percent-group}))))
 
 (defn- filter-to-cell
   "Filters the last stage of `actors-query`, which has a row per actor, to the actors in the clicked cell. Throws when
@@ -107,14 +109,19 @@
         (lib/expression "breakout" window)
         (lib/append-stage))))
 
-(defn- add-breakout [query column-name source-ref]
+(defn- breakout-column
+  "The column of `query` named `column-name`, with any temporal bucket and binning of `source-ref`."
+  [query column-name source-ref]
   (let [[col]   (filter #(= column-name (:lib/original-name %))
                         (lib/breakoutable-columns query))
         bucket  (some-> source-ref lib/temporal-bucket)
         binning (some-> source-ref lib/binning)]
-    (lib/breakout query (cond-> col
-                          bucket  (lib/with-temporal-bucket bucket)
-                          binning (lib/with-binning binning)))))
+    (cond-> col
+      bucket  (lib/with-temporal-bucket bucket)
+      binning (lib/with-binning binning))))
+
+(defn- add-breakout [query column-name source-ref]
+  (lib/breakout query (breakout-column query column-name source-ref)))
 
 (defn- drill->mbql
   "The query `drill` asks for, from `actors-query`, whose last stage has a row per actor and the columns the drill's
@@ -147,7 +154,10 @@
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
-      (-> actors-query
-          (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
-          (cond-> breakout (add-breakout "breakout" breakout))
-          (add-breakout "periods" nil)))))
+      (let [percent-group (if breakout
+                            [(lib/ref (breakout-column actors-query "breakout" breakout))]
+                            [])]
+        (-> actors-query
+            (lib/aggregate (named (habit-period-aggregation habit-values percent-group) "people"))
+            (cond-> breakout (add-breakout "breakout" breakout))
+            (add-breakout "periods" nil))))))

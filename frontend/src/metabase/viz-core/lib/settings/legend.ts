@@ -13,6 +13,8 @@ import type {
   VisualizationSettingsDefinitions,
 } from "../../types";
 
+import { hasOneSeriesPerSmallMultiple } from "./small-multiples";
+
 const LEGEND_POSITION_LABELS: Record<LegendPosition, () => string> = {
   auto: () => t`Auto`,
   top: () => t`Top`,
@@ -56,7 +58,10 @@ const hasSingleSeries = (
 
 export const LEGEND_POSITION_SETTINGS: VisualizationSettingsDefinitions = {
   "legend.position": getLegendPositionSetting({
-    getHidden: hasSingleSeries,
+    // The label of each small multiples chart names its series, in place of a legend.
+    getHidden: (series, settings) =>
+      hasSingleSeries(series, settings) ||
+      hasOneSeriesPerSmallMultiple(settings),
     readDependencies: ["graph.dimensions", "graph.metrics"],
   }),
 };

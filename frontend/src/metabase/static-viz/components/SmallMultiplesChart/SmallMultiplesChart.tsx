@@ -28,7 +28,7 @@ type SmallMultiplesChartProps = Omit<
 };
 
 export const SmallMultiplesChart = ({
-  smallMultiples: { charts, groupCount, column },
+  smallMultiples: { charts, groupCount },
   rawSeries,
   settings,
   renderingContext,
@@ -43,7 +43,6 @@ export const SmallMultiplesChart = ({
     items: getSharedLegendItems({
       rawSeries,
       settings,
-      column,
       renderingContext,
     }),
     chartWidth: width,

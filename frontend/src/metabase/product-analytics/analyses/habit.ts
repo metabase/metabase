@@ -21,7 +21,11 @@ import {
   getSeriesColorSlot,
   getSeriesSettings,
 } from "./series-settings";
-import type { AnalysisConfig, CommonSettingsOptions } from "./types";
+import type {
+  AnalysisConfig,
+  CommonSettingsOptions,
+  HabitSettings,
+} from "./types";
 import { withWidgetProps } from "./with-widget-props";
 
 /** The planner's result columns. */
@@ -31,9 +35,14 @@ const BREAKOUT_COLUMN = "breakout";
 
 const HABIT_VALUES: readonly HabitAnalysisValues[] = ["count", "percent"];
 
-const getHabitValuesItems = (): SegmentedControlItem<HabitAnalysisValues>[] => [
+const getPercentLabel = ({ breakout }: Pick<HabitSettings, "breakout">) =>
+  breakout !== null ? t`Percent of the group` : t`Percent of total`;
+
+const getHabitValuesItems = (
+  settings: Pick<HabitSettings, "breakout">,
+): SegmentedControlItem<HabitAnalysisValues>[] => [
   { label: t`People`, value: "count" },
-  { label: t`Percent of total`, value: "percent" },
+  { label: getPercentLabel(settings), value: "percent" },
 ];
 
 const HABIT_OPTIONS: CommonSettingsOptions = {
@@ -82,7 +91,9 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       getDefault: (): HabitAnalysisValues => "count",
       isValid: (_context, settings) =>
         isOneOf(HABIT_VALUES, settings["habit.values"]),
-      getProps: () => ({ data: getHabitValuesItems() }),
+      getProps: (_context, settings) => ({
+        data: getHabitValuesItems(settings),
+      }),
     }),
   },
   getTitle: ({ granularity }) =>
@@ -98,18 +109,22 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
           ? [PERIODS_COLUMN, BREAKOUT_COLUMN]
           : [PERIODS_COLUMN],
       "graph.metrics": [PEOPLE_COLUMN],
-      ...getSeriesSettings(
-        PEOPLE_COLUMN,
-        t`People`,
-        settings["display.colors"],
-      ),
+      ...(settings.breakout === null
+        ? getSeriesSettings(
+            PEOPLE_COLUMN,
+            t`People`,
+            settings["display.colors"],
+          )
+        : {}),
       ...(isPercent ? getPercentColumnSettings(PEOPLE_COLUMN) : {}),
       ...getAxisTitleSettings({
         x: getPeriodsTitle(settings.granularity),
-        y: isPercent ? t`Percent of total` : t`People`,
+        y: isPercent ? getPercentLabel(settings) : t`People`,
       }),
     };
   },
+  getDefaultDisplaySettings: ({ breakout }) =>
+    breakout !== null ? { "small_multiples.column": BREAKOUT_COLUMN } : {},
   // A breakout's series are its groups, which the palette colors.
   getColorSlots: (settings) =>
     settings.breakout !== null

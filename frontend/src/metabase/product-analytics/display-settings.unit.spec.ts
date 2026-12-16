@@ -1,6 +1,7 @@
 import type { VisualizationSettings } from "metabase-types/api";
 
 import {
+  type AnalysisChartSettings,
   applyDisplaySettings,
   getDisplaySettings,
   isDisplayColors,
@@ -50,34 +51,57 @@ const DERIVED: VisualizationSettings = {
   "graph.y_axis.title_text": "People",
 };
 
+const DEFAULTS: VisualizationSettings = {
+  "small_multiples.column": "breakout",
+};
+
+const ANALYSIS_SETTINGS: AnalysisChartSettings = {
+  defaultSettings: DEFAULTS,
+  derivedSettings: DERIVED,
+};
+
+const CHART_SETTINGS: VisualizationSettings = { ...DEFAULTS, ...DERIVED };
+
 describe("applyDisplaySettings", () => {
-  it("adds the user's display settings to the derived ones", () => {
+  it("adds the user's display settings to the analysis's", () => {
     expect(
-      applyDisplaySettings(DERIVED, { "graph.show_values": true }),
-    ).toEqual({ ...DERIVED, "graph.show_values": true });
+      applyDisplaySettings(ANALYSIS_SETTINGS, { "graph.show_values": true }),
+    ).toEqual({ ...CHART_SETTINGS, "graph.show_values": true });
   });
 
   it("keeps the settings the analysis derives", () => {
     expect(
-      applyDisplaySettings(DERIVED, {
+      applyDisplaySettings(ANALYSIS_SETTINGS, {
         "graph.show_values": true,
         "graph.metrics": ["periods"],
         "graph.y_axis.title_text": "Users",
       }),
-    ).toEqual({ ...DERIVED, "graph.show_values": true });
+    ).toEqual({ ...CHART_SETTINGS, "graph.show_values": true });
+  });
+
+  it("lets the user change a default", () => {
+    expect(
+      applyDisplaySettings(ANALYSIS_SETTINGS, {
+        "small_multiples.column": null,
+      }),
+    ).toEqual({ ...DERIVED, "small_multiples.column": null });
   });
 });
 
 describe("getDisplaySettings", () => {
-  it("gives nothing when the settings are the derived ones", () => {
-    expect(getDisplaySettings({ ...DERIVED }, DERIVED)).toEqual({});
+  it("gives nothing when the settings are the analysis's", () => {
+    expect(getDisplaySettings(CHART_SETTINGS, ANALYSIS_SETTINGS)).toEqual({});
   });
 
   it("gives the settings the user changed", () => {
     expect(
       getDisplaySettings(
-        { ...DERIVED, "graph.show_values": true, "graph.show_goal": false },
-        DERIVED,
+        {
+          ...CHART_SETTINGS,
+          "graph.show_values": true,
+          "graph.show_goal": false,
+        },
+        ANALYSIS_SETTINGS,
       ),
     ).toEqual({ "graph.show_values": true, "graph.show_goal": false });
   });
@@ -86,12 +110,21 @@ describe("getDisplaySettings", () => {
     expect(
       getDisplaySettings(
         {
-          ...DERIVED,
+          ...CHART_SETTINGS,
           "graph.y_axis.title_text": "Users",
           "graph.show_values": true,
         },
-        DERIVED,
+        ANALYSIS_SETTINGS,
       ),
     ).toEqual({ "graph.show_values": true });
+  });
+
+  it("gives a default the user changed", () => {
+    expect(
+      getDisplaySettings(
+        { ...CHART_SETTINGS, "small_multiples.column": null },
+        ANALYSIS_SETTINGS,
+      ),
+    ).toEqual({ "small_multiples.column": null });
   });
 });

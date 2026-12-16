@@ -1,5 +1,6 @@
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { ClickObject } from "metabase/visualizations/types";
+import { getComputedSettingsForSeries } from "metabase/viz-core";
 
 import {
   PEOPLE_COLUMN,
@@ -88,7 +89,7 @@ describe("getSmallMultiplesCharts", () => {
     expect(
       charts?.charts.map(
         ({ series }) =>
-          series[0].card.visualization_settings["graph.split_panels"],
+          getComputedSettingsForSeries(series)["graph.split_panels"],
       ),
     ).toEqual([false, false]);
   });
