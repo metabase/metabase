@@ -1291,6 +1291,84 @@ describe("NotificationsAdminPage", () => {
       expect(params.get("include-today")).toBe("true");
     });
 
+    it("shows a dashboard subscription's dashboard and schedule, with no question or edit action", async () => {
+      setup({ notifications: [dashboardNotification] });
+      await waitForTableToLoad();
+
+      await userEvent.click(await screen.findByTestId("notification-row-3"));
+      expect(await screen.findByText("Subscription 3")).toBeInTheDocument();
+
+      const sidebar = screen.getByTestId("notification-detail-sidebar");
+      expect(
+        within(sidebar).getByRole("heading", { name: "Sales Dashboard" }),
+      ).toBeInTheDocument();
+      expect(
+        within(sidebar).getByRole("link", { name: "Sales Dashboard" }),
+      ).toHaveAttribute("href", "/dashboard/10-sales-dashboard");
+      expect(within(sidebar).getByText("Schedule")).toBeInTheDocument();
+      expect(within(sidebar).getByText(/9:00 AM/)).toBeInTheDocument();
+      expect(within(sidebar).queryByText("Question")).not.toBeInTheDocument();
+      expect(
+        within(sidebar).queryByRole("button", { name: "Edit" }),
+      ).not.toBeInTheDocument();
+      expect(countRequests("GET", "/api/card")).toBe(0);
+    });
+
+    it("points a dashboard subscription's 'View all' links at the dashboard's subscription runs", async () => {
+      setup({ notifications: [dashboardNotification] });
+      await waitForTableToLoad();
+
+      await userEvent.click(await screen.findByTestId("notification-row-3"));
+      expect(await screen.findByText("Subscription 3")).toBeInTheDocument();
+
+      const links = screen.getAllByRole("link", { name: "View all" });
+      expect(links).toHaveLength(2);
+      links.forEach((link) => {
+        const href = link.getAttribute("href") ?? "";
+        const params = new URLSearchParams(href.split("?")[1]);
+        expect(params.get("run-type")).toBe("subscription");
+        expect(params.get("entity-type")).toBe("dashboard");
+        expect(params.get("entity-id")).toBe("10");
+      });
+    });
+
+    it("deletes an open dashboard subscription from the sidebar menu", async () => {
+      setup({ notifications: [dashboardNotification] });
+      await waitForTableToLoad();
+
+      await userEvent.click(await screen.findByTestId("notification-row-3"));
+      expect(await screen.findByText("Subscription 3")).toBeInTheDocument();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "More actions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /Delete subscription/ }),
+      );
+
+      const confirmModal = await screen.findByTestId("confirm-modal");
+      expect(
+        within(confirmModal).getByText("Delete this subscription?"),
+      ).toBeInTheDocument();
+      expect(
+        within(confirmModal).getByText(
+          "Recipients will stop receiving this subscription.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        within(confirmModal).getByRole("button", { name: "Delete" }),
+      );
+
+      await waitFor(() => {
+        expect(countRequests("POST", BULK_PATH)).toBe(1);
+      });
+      const posts = await getBulkPosts();
+      expect(posts[0].body).toEqual({
+        notification_ids: [3],
+        action: "archive",
+      });
+    });
+
     it("shows loaders in the history sections while the alert detail loads", async () => {
       setup({ notifications: [notification1], detailDelay: 10_000 });
       await waitForTableToLoad();

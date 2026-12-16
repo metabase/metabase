@@ -16,8 +16,8 @@ import {
   Title,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { NotificationId } from "metabase-types/api";
-import { isCardNotification } from "metabase-types/guards";
+import type { AdminNotification, NotificationId } from "metabase-types/api";
+import { isDashboardNotification } from "metabase-types/guards";
 
 import {
   trackAlertsManagementAlertOpened,
@@ -38,11 +38,8 @@ export const SidebarHeader = ({
   onDelete,
   onEdit,
 }: SidebarHeaderProps) => {
-  const cardPayload =
-    notification && isCardNotification(notification)
-      ? notification.payload
-      : null;
-  const cardName = cardPayload?.card?.name ?? t`Untitled question`;
+  const isDashboard =
+    notification !== undefined && isDashboardNotification(notification);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const isEditDisabled =
@@ -104,20 +101,26 @@ export const SidebarHeader = ({
                   leftSection={<Icon name="trash" />}
                   onClick={() => onDelete(notification)}
                 >
-                  {t`Delete alert`}
+                  {isDashboard ? t`Delete subscription` : t`Delete alert`}
                 </Menu.Item>
               )}
             </Menu.Dropdown>
           </Menu>
-          <ActionIcon
-            variant="subtle"
-            aria-label={t`Edit`}
-            size="lg"
-            disabled={isEditDisabled}
-            onClick={!isEditDisabled ? onEdit : undefined}
-          >
-            {isQuestionLoading ? <Loader size="sm" /> : <Icon name="pencil" />}
-          </ActionIcon>
+          {!isDashboard && (
+            <ActionIcon
+              variant="subtle"
+              aria-label={t`Edit`}
+              size="lg"
+              disabled={isEditDisabled}
+              onClick={!isEditDisabled ? onEdit : undefined}
+            >
+              {isQuestionLoading ? (
+                <Loader size="sm" />
+              ) : (
+                <Icon name="pencil" />
+              )}
+            </ActionIcon>
+          )}
           <ActionIcon
             variant="subtle"
             aria-label={t`Close`}
@@ -134,10 +137,12 @@ export const SidebarHeader = ({
           <ChannelAvatarStack handlers={notification.handlers} />
           <Stack gap={0}>
             <Text size="sm" c="text-secondary">
-              {t`Alert ${notification.id}`}
+              {isDashboard
+                ? t`Subscription ${notification.id}`
+                : t`Alert ${notification.id}`}
             </Text>
             <Title order={3} c="text-primary">
-              {cardName}
+              {getNotificationTitle(notification)}
             </Title>
           </Stack>
         </Flex>
@@ -145,3 +150,10 @@ export const SidebarHeader = ({
     </Stack>
   );
 };
+
+const getNotificationTitle = (notification: AdminNotification): string =>
+  isDashboardNotification(notification)
+    ? (notification.payload.dashboard?.name ??
+      notification.dashboard_name ??
+      t`Untitled dashboard`)
+    : (notification.payload?.card?.name ?? t`Untitled question`);

@@ -28,7 +28,12 @@ import { addUndo } from "metabase/redux/undo";
 import { useLocation, useNavigate, useParams } from "metabase/router";
 import { Flex } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { NotificationId, UserId } from "metabase-types/api";
+import type {
+  AdminNotification,
+  NotificationId,
+  UserId,
+} from "metabase-types/api";
+import { isDashboardNotification } from "metabase-types/guards";
 
 import { ChangeOwnerModal } from "../ChangeOwnerModal";
 import { NotificationDetailSidebar } from "../NotificationDetailSidebar";
@@ -209,13 +214,19 @@ export const NotificationsAdminPage = () => {
   }, [deleteNotifications, selectedNotifications, showConfirm]);
 
   const handleSidebarDelete = useCallback(
-    (id: NotificationId) => {
+    (notification: AdminNotification) => {
+      const isSubscription = isDashboardNotification(notification);
       showConfirm({
-        title: t`Delete this alert?`,
-        message: t`Recipients will stop receiving this alert.`,
+        title: isSubscription
+          ? t`Delete this subscription?`
+          : t`Delete this alert?`,
+        message: isSubscription
+          ? t`Recipients will stop receiving this subscription.`
+          : t`Recipients will stop receiving this alert.`,
         confirmButtonText: t`Delete`,
         confirmButtonProps: { color: "negative" },
-        onConfirm: () => deleteNotifications([id], "detail_sidebar"),
+        onConfirm: () =>
+          deleteNotifications([notification.id], "detail_sidebar"),
       });
     },
     [deleteNotifications, showConfirm],
@@ -366,7 +377,7 @@ export const NotificationsAdminPage = () => {
               prevNotificationId={prevNotificationId}
               nextNotificationId={nextNotificationId}
               onClose={handleSidebarClose}
-              onDelete={(notification) => handleSidebarDelete(notification.id)}
+              onDelete={handleSidebarDelete}
             />
           </Sidebar>
         )}
