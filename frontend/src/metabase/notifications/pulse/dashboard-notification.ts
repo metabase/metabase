@@ -19,6 +19,7 @@ import type {
   DraftDashboardSubscription,
   NotificationCronSubscription,
   NotificationDashboardCard,
+  NotificationDashboardHandlerEmail,
   NotificationHandlerDetails,
   NotificationRecipientRawValue,
   NotificationRecipientUser,
@@ -328,6 +329,44 @@ function getChannelHandler(
     .exhaustive();
 }
 
+function isShownRecipient(recipient: DashboardNotificationRecipient): boolean {
+  return (
+    recipient.type === "notification-recipient/raw-value" ||
+    recipient.user != null
+  );
+}
+
+/**
+ * The saved email handlers that showed no recipient, because the server hid
+ * them all or their users are deactivated, and that the sidebar dropped from
+ * the subscription as empty. They are sent back by id, so the server keeps them
+ * and restores their hidden recipients.
+ *
+ * GDGT-3673: whatever replaces this adapter must keep this rule. A handler
+ * that also showed recipients, all of which the editor removed, is still
+ * deleted with its hidden recipients, since the sidebar can't see them.
+ */
+function getUnshownEmailHandlers(
+  channels: Channel[],
+  savedHandlers: DashboardNotificationHandler[],
+): NotificationDashboardHandlerEmail[] {
+  return savedHandlers
+    .filter(
+      (handler): handler is NotificationDashboardHandlerEmail =>
+        handler.channel_type === "channel/email" &&
+        handler.id != null &&
+        !channels.some((channel) => channel.id === handler.id) &&
+        !handler.recipients.some(isShownRecipient),
+    )
+    .map((handler) => ({
+      id: handler.id,
+      channel_type: "channel/email",
+      active: handler.active,
+      details: handler.details,
+      recipients: getDeactivatedUserRecipients(handler),
+    }));
+}
+
 function getDashcards(
   cards: SubscriptionSupportingCard[],
 ): NotificationDashboardCard[] {
@@ -402,9 +441,12 @@ export function getUpdateDashboardNotificationRequest(
       skip_if_empty: subscription.skip_if_empty ?? false,
       dashboard_subscription_dashcards: getDashcards(subscription.cards),
     },
-    handlers: subscription.channels
-      .map((channel) => getChannelHandler(channel, notification.handlers))
-      .filter(isNotNull),
+    handlers: [
+      ...subscription.channels
+        .map((channel) => getChannelHandler(channel, notification.handlers))
+        .filter(isNotNull),
+      ...getUnshownEmailHandlers(subscription.channels, notification.handlers),
+    ],
     subscriptions: [
       getCronSubscription(subscription, notification.subscriptions[0]),
     ],

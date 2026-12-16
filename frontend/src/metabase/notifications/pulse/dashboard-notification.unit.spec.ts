@@ -2,6 +2,7 @@ import {
   type Channel,
   DataPermissionValue,
   type DraftDashboardSubscription,
+  type NotificationDashboardHandlerEmail,
   type Parameter,
   type SubscriptionSupportingCard,
 } from "metabase-types/api";
@@ -516,6 +517,98 @@ describe("getUpdateDashboardNotificationRequest", () => {
         details: null,
       },
     ]);
+  });
+
+  describe("an email channel that the sidebar dropped", () => {
+    const slackHandler = createMockNotificationHandlerSlack({
+      id: 13,
+      recipients: [
+        {
+          id: 41,
+          type: "notification-recipient/raw-value",
+          details: { value: "#general", channel_id: "C001" },
+        },
+      ],
+    });
+    const withEmailHandler = (
+      recipients: NotificationDashboardHandlerEmail["recipients"],
+    ) => ({
+      ...notification,
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          id: 12,
+          active: false,
+          details: createMockNotificationHandlerDetails({ subject: "Hi" }),
+          recipients,
+        }),
+        slackHandler,
+      ],
+    });
+    // the sidebar drops an email channel with no recipients before saving
+    const getRequestWithoutEmailChannel = (
+      saved: ReturnType<typeof withEmailHandler>,
+    ) => {
+      const subscription = getDashboardSubscription(saved, opts);
+      return getUpdateDashboardNotificationRequest(
+        {
+          ...subscription,
+          channels: subscription.channels.filter(
+            (channel) => channel.channel_type !== "email",
+          ),
+        },
+        saved,
+      );
+    };
+
+    it("sends back a handler whose recipients are all deactivated users", () => {
+      const saved = withEmailHandler([
+        createMockNotificationRecipientUser({ id: 21, user_id: 2, user: null }),
+      ]);
+
+      expect(getRequestWithoutEmailChannel(saved).handlers).toEqual([
+        expect.objectContaining({ id: 13, channel_type: "channel/slack" }),
+        {
+          id: 12,
+          channel_type: "channel/email",
+          active: false,
+          details: createMockNotificationHandlerDetails({ subject: "Hi" }),
+          recipients: [
+            {
+              id: 21,
+              type: "notification-recipient/user",
+              user_id: 2,
+              details: null,
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("sends back a handler whose recipients the server hid", () => {
+      const saved = withEmailHandler([]);
+
+      expect(getRequestWithoutEmailChannel(saved).handlers).toEqual([
+        expect.objectContaining({ id: 13, channel_type: "channel/slack" }),
+        {
+          id: 12,
+          channel_type: "channel/email",
+          active: false,
+          details: createMockNotificationHandlerDetails({ subject: "Hi" }),
+          recipients: [],
+        },
+      ]);
+    });
+
+    it("leaves out a handler that showed a recipient", () => {
+      const saved = withEmailHandler([
+        createMockNotificationRecipientUser({ id: 20, user_id: 1 }),
+        createMockNotificationRecipientUser({ id: 21, user_id: 2, user: null }),
+      ]);
+
+      expect(getRequestWithoutEmailChannel(saved).handlers).toEqual([
+        expect.objectContaining({ id: 13, channel_type: "channel/slack" }),
+      ]);
+    });
   });
 });
 
