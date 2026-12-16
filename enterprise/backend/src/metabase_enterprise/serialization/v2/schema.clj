@@ -27,14 +27,3 @@
                                       [:severity    [:enum :error :warning]]
                                       [:description :string]]]]
    [:results [:sequential ::lint-result]]])
-
-(mr/def ::normalized-file
-  "The entity file at `path`, relative to the export root, with its `content` as an export writes it."
-  [:map {:closed true}
-   [:path    :string]
-   [:content :string]])
-
-(mr/def ::normalized-files
-  "The normalized entity files of an export."
-  [:map {:closed true}
-   [:files [:sequential ::normalized-file]]])

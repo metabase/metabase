@@ -30,7 +30,7 @@
    [metabase.util.random :as u.random]
    [ring.core.protocols :as ring.protocols])
   (:import
-   (java.io ByteArrayOutputStream File)))
+   (java.io ByteArrayOutputStream File InputStream OutputStream)))
 
 (set! *warn-on-reflection* true)
 
@@ -358,13 +358,13 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
-(defn- archive-report
-  "What `report-fn` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
+(defn- call-with-unpacked
+  "What `f` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
   a temporary directory that it deletes afterwards with the upload."
-  [file report-fn]
+  [file f]
   (let [dst (io/file parent-dir (u.random/random-name))]
     (try
-      (report-fn (unpack! (:tempfile file) dst))
+      (f (unpack! (:tempfile file) dst))
       (finally
         (delete-dir! dst)
         (io/delete-file (:tempfile file) true)))))
@@ -391,12 +391,23 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (archive-report file v2.lint/lint-dir))
+  (call-with-unpacked file v2.lint/lint-dir))
 
-(api.macros/defendpoint :post "/normalize" :- ::v2.schema/normalized-files
-  "Each entity file of a serialization archive as /export writes it, without importing it. A file is decoded by the
-  schema of its model, which drops the keys the schema does not declare and normalizes queries, and written without the
-  values an export leaves out. Fails with a 422 when a file does not read or does not match the schema of its model.
+(defn- normalized-archive
+  "The bytes of the `.tar.gz` of the export directory `dir`, with its entity files normalized."
+  ^bytes [dir]
+  (v2.normalize/normalize-dir! dir)
+  (let [out (ByteArrayOutputStream.)]
+    (u.compress/tgz dir out)
+    (.toByteArray out)))
+
+(api.macros/defendpoint :post "/normalize" :- (sr/streaming-response-schema (ms/InstanceOfClass InputStream))
+  "Normalize a serialization archive without importing it.
+
+  Outputs a `.tar.gz` file with the files of the archive, each entity file as /export writes it: decoded by the schema of
+  its model, which drops the keys the schema does not declare and normalizes queries, and without the values an export
+  leaves out. The other files are unchanged. Fails with a 422 when an entity file does not read or does not match the
+  schema of its model.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -406,12 +417,17 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (try
-    (archive-report file v2.normalize/normalize-dir)
-    (catch Exception e
-      (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
-               (ex-info (ex-message e) {:status-code 422} e)
-               e)))))
+  (let [archive (try
+                  (call-with-unpacked file normalized-archive)
+                  (catch Exception e
+                    (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
+                             (ex-info (ex-message e) {:status-code 422} e)
+                             e))))]
+    (sr/streaming-response {:content-type "application/gzip"
+                            :status       200
+                            :headers      {"Content-Disposition" "attachment; filename=\"normalized.tar.gz\""}}
+                           [output _cancel-chan]
+      (.write ^OutputStream output ^bytes archive))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/serialization` routes."
