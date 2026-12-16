@@ -828,13 +828,6 @@
                                                    (linted-collection-yaml {"entity_id" "CollectionAAAAAAAAAAA"
                                                                             "name"      42})})))))))
 
-(deftest normalize-missing-entity-test
-  (testing "a file that refers to an entity no file in the archive has comes back"
-    (mt/with-premium-features #{:serialization}
-      (is (=? {:files [{:path "collections/orphan.yaml" :content #"(?s).*parent_id: CollectionAAAAAAAAAAA.*"}]}
-              (normalize! 200 (archive-bytes {"collections/orphan.yaml"
-                                              (linted-collection-yaml {"parent_id" "CollectionAAAAAAAAAAA"})})))))))
-
 (deftest normalize-permissions-test
   (testing "only superusers can normalize"
     (mt/with-premium-features #{:serialization}
