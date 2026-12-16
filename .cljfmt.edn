@@ -74,8 +74,7 @@
   fn                                                                     :all
   metabase.util.malli/defmethod                                          :all
   metabase.util.malli/defn                                               :all
-  metabase.util.malli/defn-                                              :all
-  metabase.util.recognitum.malli/defn                                    :all}
+  metabase.util.malli/defn-                                              :all}
 
  ;; See https://github.com/weavejester/cljfmt/blob/master/cljfmt/resources/cljfmt/indents/clojure.clj for the default
  ;; definitions

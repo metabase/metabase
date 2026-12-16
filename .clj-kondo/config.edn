@@ -616,7 +616,6 @@
   metabase.util.malli/defmethod                                                         schema.core/defmethod
   metabase.util.malli/defn                                                              schema.core/defn
   metabase.util.malli/defn-                                                             schema.core/defn
-  metabase.util.recognitum.malli/defn                                                   schema.core/defn
   metabase.util.malli/fn                                                                schema.core/fn
   metabase.util.namespaces/import-fns                                                   potemkin/import-vars
   metabase.util.performance/doseq                                                       clojure.core/doseq
@@ -869,7 +868,6 @@
    metabase.util.malli/defn-                                                                                                 hooks.clojure.core.def/lint-dynamic
    metabase.util.recognitum/with-unproven-write                                                                              hooks.metabase.toucan.proven-write/unproven-write-opening
    metabase.util.recognitum.malli/defproven                                                                                  hooks.metabase.util.recognitum.malli/defproven
-   metabase.util.recognitum.malli/defn                                                                                       hooks.metabase.util.recognitum.malli/gate-defn
    metabase.util.match/match-one                                                                                             hooks.metabase.util.match/match-one
    metabase.util.match/match-many                                                                                            hooks.metabase.util.match/match-many
    metabase.util.match/match-all                                                                                             hooks.metabase.util.match/match-all
