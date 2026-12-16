@@ -107,6 +107,7 @@
                               :metadata/table-existence-check true
                               :native-pivot-tables            true
                               :now                            true
+                              :percentile-aggregations/discrete true
                               :persist-models                 true
                               :rename                         true
                               :schemas                        true
@@ -355,24 +356,28 @@
   [{driver :engine :as database}]
   (reify clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (sql-jdbc.execute/do-with-connection-with-options
+      (driver/do-with-resilient-connection
        driver
        database
-       nil
-       (fn [^Connection conn]
-         (reduce
-          rf
-          init
-          (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
-            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)
-                  active            (into []
-                                          (comp (filter #(have-privilege-fn % :select))
-                                                (map (fn [table]
-                                                       (-> table
-                                                           driver.s/with-normalized-table-type
-                                                           (assoc :is_writable (have-privilege-fn table :write))))))
-                                          (get-tables database syncable-schemas nil))]
-              (enrich-postgres-tables conn syncable-schemas active)))))))))
+       (fn [driver database]
+         (sql-jdbc.execute/do-with-connection-with-options
+          driver
+          database
+          nil
+          (fn [^Connection conn]
+            (reduce
+             rf
+             init
+             (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
+               (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)
+                     active            (into []
+                                             (comp (filter #(have-privilege-fn % :select))
+                                                   (map (fn [table]
+                                                          (-> table
+                                                              driver.s/with-normalized-table-type
+                                                              (assoc :is_writable (have-privilege-fn table :write))))))
+                                             (get-tables {:engine driver :connection conn} syncable-schemas nil))]
+                 (enrich-postgres-tables conn syncable-schemas active)))))))))))
 
 (defmethod driver/describe-database* :postgres
   [_driver database]
@@ -822,8 +827,8 @@
        driver [:value opts raw-value]))))
 
 (defmethod sql.qp/->honeysql [:postgres :median]
-  [driver [_ _opts arg]]
-  (sql.qp/->honeysql driver [:percentile {} arg 0.5]))
+  [driver [_ opts arg]]
+  (sql.qp/->honeysql driver [:percentile opts arg 0.5]))
 
 (defmethod sql.qp/datetime-diff [:postgres :year]
   [_driver _unit x y]
@@ -1505,7 +1510,7 @@
           (.copyIn copy-manager ^String sql tsvs))))))
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :postgres
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; KNOWN LIMITATION: this won't return privileges for foreign tables, calling has_table_privilege on a foreign table
   ;; result in a operation not supported error
   (->> (jdbc/query
@@ -1533,7 +1538,8 @@
           "   and pg_catalog.has_schema_privilege(current_user, t.schemaname, 'usage')"
           ")"
           "select t.*"
-          "from table_privileges t"]))
+          "from table_privileges t"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        (filter #(or (:select %) (:update %) (:delete %) (:insert %)))))
 
 ;;; ------------------------------------------------- User Impersonation --------------------------------------------------

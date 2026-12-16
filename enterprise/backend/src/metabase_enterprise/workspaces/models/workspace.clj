@@ -76,7 +76,9 @@
 
 (defn- with-workspace-database-defaults
   "Fill server-managed columns that are NOT NULL in the DB with their defaults when callers omit them. `updated_at` is
-  this instance's current time, the clock the busy window of a delete uses."
+  this instance's current time, not the app DB's, which the `:hook/timestamped?` insert hook would set: the busy
+  checks of [[metabase-enterprise.workspaces.core/in-flight-stale-after]] compare it with a cutoff from this
+  instance's clock."
   [wsd workspace-id]
   (merge {:database_details {}
           :output_namespace ""
@@ -97,6 +99,12 @@
         (workspace-database/create-workspace-databases!
          (mapv #(with-workspace-database-defaults % workspace-id) databases)))
       (get-workspace workspace-id))))
+
+(defn create-workspace-database!
+  "Insert the WorkspaceDatabase `wsd` into the Workspace `workspace-id`, filling the columns it omits as
+  [[create-workspace!]] does, see [[with-workspace-database-defaults]]."
+  [workspace-id wsd]
+  (workspace-database/create-workspace-databases! [(with-workspace-database-defaults wsd workspace-id)]))
 
 (defn- reject-active-modification!
   "Throw a 409 if any row in `existing-active` (everything other than `:unprovisioned`)

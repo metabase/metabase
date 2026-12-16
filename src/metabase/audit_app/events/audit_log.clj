@@ -288,6 +288,8 @@
    :event/action-test-run-timeout         [:test_type :test_id :status]
    :event/segment-test-run-start          [:test_type :test_id :status]
    :event/segment-test-run-timeout        [:test_type :test_id :status]
+   :event/measure-test-run-start          [:test_type :test_id :status]
+   :event/measure-test-run-timeout        [:test_type :test_id :status]
    :event/test-suite-run-start            [:suite_id :status]
    :event/test-suite-run-timeout          [:suite_id :status]
    :event/security-advisory-acknowledge   [:advisory_id :title :severity :match_status]
@@ -526,6 +528,7 @@
    :model/ActionTest                 [:action_id :name :description]
    :model/DataTestRun                [:test_type :test_id :status]
    :model/SegmentTest                [:segment_id :name :description]
+   :model/MeasureTest                [:measure_id :name :description]
    :model/SecurityAdvisory           [:advisory_id :title :severity :match_status]
    :model/Tenant                     [:name :slug :is_active :attributes]})
 
@@ -633,6 +636,14 @@
 (events/derive! :event/segment-test-run-timeout ::segment-test-event)
 
 (methodical/defmethod events/publish-event! ::segment-test-event
+  [topic event]
+  (record-manual! topic event))
+
+(events/derive! ::measure-test-event ::event)
+(events/derive! :event/measure-test-run-start ::measure-test-event)
+(events/derive! :event/measure-test-run-timeout ::measure-test-event)
+
+(methodical/defmethod events/publish-event! ::measure-test-event
   [topic event]
   (record-manual! topic event))
 

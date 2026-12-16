@@ -43,3 +43,11 @@
     (doseq [model (keys (dissoc (methods dependencies/spec) :default))]
       (testing model
         (is (seq (dependencies/spec model)))))))
+
+(deftest ^:parallel only-databases-declare-default-schema-columns-test
+  (testing "only Database declares `:default-schema-columns`, since the consumer reads its rows' ids as Database ids"
+    (dependencies/type->model)
+    (is (= #{:model/Database}
+           (into #{}
+                 (filter #(contains? (dependencies/spec %) :default-schema-columns))
+                 (keys (dissoc (methods dependencies/spec) :default)))))))

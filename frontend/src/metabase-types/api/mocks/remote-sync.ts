@@ -18,11 +18,13 @@ import type {
   RemoteSyncDocumentData,
   RemoteSyncFieldUserSettingsData,
   RemoteSyncGlossaryData,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncItem,
   RemoteSyncItemData,
   RemoteSyncItemModel,
   RemoteSyncMeasureData,
+  RemoteSyncMeasureTestData,
   RemoteSyncMergeSummary,
   RemoteSyncNativeQuerySnippetData,
   RemoteSyncPulledOutcome,
@@ -133,6 +135,12 @@ export function createMockRemoteSyncMeasureData(
   opts?: Partial<RemoteSyncMeasureData>,
 ): RemoteSyncMeasureData {
   return { id: 1, name: "Measure", table_id: 1, ...opts };
+}
+
+export function createMockRemoteSyncMeasureTestData(
+  opts?: Partial<RemoteSyncMeasureTestData>,
+): RemoteSyncMeasureTestData {
+  return { id: 1, name: "Measure test", measure_id: 1, ...opts };
 }
 
 export function createMockRemoteSyncNativeQuerySnippetData(
@@ -338,6 +346,13 @@ export const createMockTestRemoteSyncConnectionResponse = (
   opts?: Partial<TestRemoteSyncConnectionResponse>,
 ): TestRemoteSyncConnectionResponse => ({
   status: "success",
+  ...opts,
+});
+
+export const createMockRemoteSyncHasSyncedContentResponse = (
+  opts?: Partial<RemoteSyncHasSyncedContentResponse>,
+): RemoteSyncHasSyncedContentResponse => ({
+  has_synced_content: false,
   ...opts,
 });
 

@@ -38,7 +38,10 @@
                               :test/escaping-like-metacharacters true
                               ;; This pooling test invalidates the user name. The endpoint authenticates
                               ;; with the token and ignores the user name, so the connection stays valid.
-                              ::connection-test/regular-connection-pooling false}]
+                              ::connection-test/regular-connection-pooling false
+                              ;; The endpoint has no savepoints, so the driver's `do-with-test-connection` can't
+                              ;; recover from a failed statement.
+                              :test/transforms-testing-continues-after-error false}]
   (defmethod driver/database-supports? [:motherduck feature] [_driver _feature _db] supported?))
 
 ;; The endpoint ignores unknown connection options. A nonexistent database reliably fails to connect.

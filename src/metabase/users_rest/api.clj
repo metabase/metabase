@@ -186,6 +186,7 @@
   Also takes `group_id`, which filters on group id.
 
   If the user is a sandboxed user, only return themselves regardless of the query parameters."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [status query group_id include_deactivated tenant_id tenancy is_data_analyst can_access_data_studio] :as params}
    :- [:map {:closed true}
@@ -254,6 +255,7 @@
    - If user-visibility is :all or the user is an admin, include all users.
    - If user-visibility is :group, include only users in the same group (excluding the all users group).
    - If user-visibility is :none or the user is sandboxed, include only themselves."
+  {:paging [:limit :offset]}
   []
   ;; defining these functions so the branching logic below can be as clear as possible
   (letfn [(recipient-tenant-filter [] (cond
@@ -472,7 +474,7 @@
             ;; have never been held to the complexity rules that `PUT /api/user/:id/password` enforces.
             [:password               {:optional true} [:maybe ms/NonBlankString]]
             [:user_group_memberships {:optional true} [:maybe [:sequential ::users.schema/user-group-membership]]]
-            [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributes]]
+            [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributesInput]]
             [:source                 {:optional true, :default :admin} [:maybe keyword?]]
             [:tenant_id              {:optional true} [:maybe ms/PositiveInt]]
             [:invite_target          {:optional true} [:maybe users.schema/InviteTarget]]]]
@@ -527,7 +529,7 @@
        [:is_superuser           {:optional true} [:maybe :boolean]]
        [:is_data_analyst        {:optional true} [:maybe :boolean]]
        [:is_group_manager       {:optional true} [:maybe :boolean]]
-       [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributes]]
+       [:login_attributes       {:optional true} [:maybe users.schema/LoginAttributesInput]]
        [:locale                 {:optional true} [:maybe ms/ValidLocale]]
        [:tenant_id              {:optional true} [:maybe ms/PositiveInt]]]]
   (api/read-check (users/fetch-user :id id))

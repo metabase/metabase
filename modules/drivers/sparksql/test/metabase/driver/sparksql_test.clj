@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.sparksql :as sparksql]
+   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.util :as driver.u]
@@ -182,6 +183,21 @@
           (is (= [[1 4] [2 11] [3 11]]
                  (mt/rows (qp/process-query query)))))))))
 
+(deftest ^:parallel cumulative-aggregations-in-expression-test
+  (testing "An expression of cumulative aggregations is computed from the running totals (#15118, #40991)"
+    (mt/test-driver :sparksql
+      (let [mp         (mt/metadata-provider)
+            created-at (lib.metadata/field mp (mt/id :orders :created_at))
+            total      (lib.metadata/field mp (mt/id :orders :total))
+            query      (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                           (lib/breakout (lib/with-temporal-bucket created-at :month))
+                           (lib/aggregate (lib// (lib/cum-sum total) (lib/cum-count)))
+                           (lib/limit 3))]
+        (is (= [["2016-04-01T00:00:00Z" 52.76]
+                ["2016-05-01T00:00:00Z" 65.92]
+                ["2016-06-01T00:00:00Z" 59.5]]
+               (mt/formatted-rows [str 2.0] (qp/process-query query))))))))
+
 (deftest ^:parallel url-building-details-reject-separators-test
   (doseq [details [{:host "localhost" :port 10000 :dbname "a;b"}
                    {:host "localhost" :port 10000 :dbname "a%3Bb"}]]
@@ -191,6 +207,23 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel jdbc-flags-disallowed-connection-parameters-test
+  (testing "jdbc-flags are appended raw to the connection URL, so they are checked like additional-options"
+    (doseq [flags [";socketFactory=com.example.Evil"
+                   ";transportMode=http?SSL_FACTORY=com.example.Evil"
+                   ";hostname%56erifier=com.example.Evil"]]
+      (testing (pr-str flags)
+        (let [details {:host "localhost" :port 10000 :dbname "default" :jdbc-flags flags}]
+          (is (=? {:status-code 400}
+                  (try (driver/validate-db-details! :sparksql details)
+                       nil
+                       (catch clojure.lang.ExceptionInfo e
+                         (ex-data e))))))))
+    (let [details {:host "localhost" :port 10000 :dbname "default" :jdbc-flags ";transportMode=binary"}]
+      (is (nil? (driver/validate-db-details! :sparksql details)))
+      (is (= "jdbc:hive2://localhost:10000/default;transportMode=binary"
+             (:url (:datasource (sql-jdbc.conn/connection-details->spec :sparksql details))))))))
 
 (deftest describe-table-skips-partition-section-test
   (testing "partition columns listed again after `# Partition Information` are not described twice (#67965)"

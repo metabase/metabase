@@ -714,7 +714,7 @@ export function openFilterPopover() {
 }
 
 export function selectFilterOption(fieldLabel: string, optionLabel: string) {
-  cy.findByRole("textbox", { name: fieldLabel }).click();
+  cy.findByRole("combobox", { name: fieldLabel }).click();
   popover().contains(optionLabel).click();
 }
 

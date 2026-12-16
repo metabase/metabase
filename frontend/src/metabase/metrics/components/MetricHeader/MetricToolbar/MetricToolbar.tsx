@@ -7,6 +7,7 @@ import {
   useListBookmarksQuery,
   useListNotificationsQuery,
 } from "metabase/api";
+import { isLibraryRootOrSubCollection } from "metabase/common/collections/utils";
 import { AddToDashSelectDashModal } from "metabase/common/components/Pickers/AddToDashSelectDashModal";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
 import { canAccessDataStudio as canAccessDataStudioSelector } from "metabase/common/data-studio/selectors";
@@ -20,8 +21,7 @@ import { QuestionAlertListModal } from "metabase/notifications/modals/QuestionAl
 import {
   PLUGIN_AUDIT,
   PLUGIN_CACHING,
-  PLUGIN_LIBRARY,
-  PLUGIN_MODERATION,
+  PLUGIN_CONTENT_VERIFICATION,
 } from "metabase/plugins";
 import { ArchiveCardModal } from "metabase/questions/components/ArchiveCardModal";
 import { CardCopyModal } from "metabase/questions/components/CardCopyModal";
@@ -96,7 +96,8 @@ function MetricToolbarButtons({
     });
   const [createBookmark] = useCreateBookmarkMutation();
   const [deleteBookmark] = useDeleteBookmarkMutation();
-  const moderationMenuItems = PLUGIN_MODERATION.useCardMenuItems(card);
+  const moderationMenuItems =
+    PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(card);
   const query = Lib.fromJsQuery(metadataProvider, card.dataset_query);
   const queryInfo = Lib.queryDisplayInfo(query);
 
@@ -110,7 +111,7 @@ function MetricToolbarButtons({
 
   const showDataStudioLink =
     showDataStudioLinkProp &&
-    PLUGIN_LIBRARY.isLibraryCollectionType(card.collection?.type) &&
+    isLibraryRootOrSubCollection({ type: card.collection?.type }) &&
     canAccessDataStudio;
 
   const isCacheableQuestion =

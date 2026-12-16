@@ -12,6 +12,7 @@
 (p/import-vars
  [image-bundle
   image-bundle->attachment
+  image-url!
   make-image-bundle]
  [style
   color-text-light
