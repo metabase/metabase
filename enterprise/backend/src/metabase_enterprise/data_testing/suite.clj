@@ -72,14 +72,38 @@
   [ref->test :- [:map-of TestKey ::data-testing.schema/saved-test]]
   (into {} (mapcat runnable-answers-of-type) (vals (group-by (comp first key) ref->test))))
 
+(mu/defn- subject-tables :- [:map-of TestKey [:maybe ::data-testing.schema/subject-table]]
+  "A map from each ref of `ref->test`, as [[saved-tests-by]] returns it, whose test type has a `:table-subject-model`,
+  to the Table of its saved test's subject, or nil."
+  [ref->test :- [:map-of TestKey ::data-testing.schema/saved-test]]
+  (into {}
+        (mapcat (fn [[test-type entries]]
+                  (when-let [{:keys [subject-key table-subject-model]} (data-testing.test-type/spec test-type)]
+                    (when table-subject-model
+                      (let [tables (u/index-by :subject_id #(dissoc % :subject_id)
+                                               (data-testing.db/subject-tables
+                                                table-subject-model
+                                                (into [] (comp (map (comp subject-key val)) (distinct)) entries)))]
+                        (for [[ref saved-test] entries]
+                          [ref (get tables (subject-key saved-test))]))))))
+        (group-by (comp first key) ref->test)))
+
 (mu/defn- member-response :- ::data-testing.schema/test-suite.member.response
-  "`member` as the current user sees it, given `saved-test`, the test it names, or nil."
-  [{:keys [test_type test_entity_id position]} :- ::data-testing.schema/test-suite.member
-   saved-test                                  :- [:maybe ::data-testing.schema/saved-test]]
-  (let [member {:test_type test_type :test_entity_id test_entity_id :position position}]
+  "`member` as the current user sees it, given `saved-test`, the test it names, or nil, and `ref->table`, as
+  [[subject-tables]] returns it."
+  [{:keys [test_type] :as suite-member} :- ::data-testing.schema/test-suite.member
+   saved-test                           :- [:maybe ::data-testing.schema/saved-test]
+   ref->table                           :- [:map-of TestKey [:maybe ::data-testing.schema/subject-table]]]
+  (let [member (select-keys suite-member [:test_type :test_entity_id :position])
+        ref    (member-ref suite-member)]
     (cond
       (nil? saved-test)          (assoc member :status :missing)
-      (mi/can-read? saved-test)  (assoc member :status :readable :test_id (:id saved-test) :name (:name saved-test))
+      (mi/can-read? saved-test)  (cond-> (assoc member
+                                                :status     :readable
+                                                :test_id    (:id saved-test)
+                                                :name       (:name saved-test)
+                                                :subject_id (get saved-test (:subject-key (data-testing.test-type/spec test_type))))
+                                   (contains? ref->table ref) (assoc :table (get ref->table ref)))
       :else                      (assoc member :status :unreadable))))
 
 (mu/defn suite-responses :- [:sequential ::data-testing.schema/test-suite.response]
@@ -88,11 +112,12 @@
   (let [suite-ids (mapv :id suites)
         members   (data-testing.db/suite-members suite-ids)
         tests     (saved-tests-by :entity_id (mapv member-ref members))
+        tables    (subject-tables tests)
         by-suite  (group-by :suite_id members)
         last-runs (u/index-by :suite_id #(dissoc % :suite_id) (data-testing.db/latest-suite-runs suite-ids))]
     (mapv (fn [suite]
             (assoc suite
-                   :members  (mapv #(member-response % (get tests (member-ref %)))
+                   :members  (mapv #(member-response % (get tests (member-ref %)) tables)
                                    (get by-suite (:id suite)))
                    :last_run (get last-runs (:id suite))))
           suites)))
