@@ -391,8 +391,7 @@ What the shared keys mean, wherever they appear:
 - **A new model.** Give it `app-db-copy/spec`, then each spec whose feature it takes part in, a `Writes` section,
   and a require of its model file in its module's `init.clj`. Failing until then: `all-models-accounted-for-test` in
   `metabase.cmd.copy-test`, `tracked-models-test` in `metabase.change-log.events-test`, `spec-models-test` in
-  `metabase.eid-translation.util-test` (entity ids need `:names` or a place in its not-translated list),
-  `metabase-enterprise.serialization.models.entity-id-test`.
+  `metabase.eid-translation.util-test` (entity ids need `:names` or a place in its not-translated list).
 - **A new name.** `search-models-match-declared-spec-names-test` (`metabase.search.spec-test`),
   `model-param-values-match-item-names-test` (`metabase.collection-items.core-test`), `names-of-recent-views-test`
   (`metabase.activity-feed.recent-views.spec-test`) and `spec-names-test` (`metabase.eid-translation.util-test`)
