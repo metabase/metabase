@@ -219,19 +219,57 @@
                    pulse-id pc-id (pr-str subject) (pr-str cleaned)))
       cleaned)))
 
+(def ^:private parameter-types
+  "A frozen copy of the parameter types of `metabase.lib.schema.parameter/types`."
+  #{"number" "text" "date" "boolean" "date/single" "id" "category" "location/city" "location/state"
+    "location/zip_code" "location/country" "date/range" "date/month-year" "date/quarter-year" "date/relative"
+    "date/all-options" "temporal-unit" "number/!=" "number/<=" "number/=" "number/>=" "number/between" "string/!="
+    "string/=" "string/contains" "string/does-not-contain" "string/ends-with" "string/starts-with" "boolean/="})
+
+(defn- parameter-value?
+  "Whether `x` is a parameter value: a scalar or a list of scalars."
+  [x]
+  (or (not (coll? x))
+      (and (sequential? x) (not-any? coll? x))))
+
+(defn- parameter-entry?
+  "Whether the pulse parameter entry `p` can migrate: it has an id, and its value is a parameter value."
+  [p]
+  (and (map? p)
+       (let [id (get p "id")]
+         (and (string? id) (not (str/blank? id))))
+       (parameter-value? (get p "value"))))
+
+(defn- parameter-key?
+  "Whether a notification keeps the key `k` of a parameter entry with the value `v`: one of the keys the subscription
+  UI saves, with a value the notification accepts."
+  [k v]
+  (case k
+    ("id" "value")  true
+    ("name" "slug") (string? v)
+    "type"          (contains? parameter-types v)
+    "default"       (parameter-value? v)
+    false))
+
 (defn- clean-parameters
-  "The pulse parameters as a JSON string for a notification, without the entries that have no id."
+  "The pulse parameters as a JSON string for a notification: the entries that can migrate, with only the keys a
+  notification keeps. Logs what it drops."
   [pulse-id parameters]
   (let [decoded (try (some-> parameters json/decode)
                      (catch Throwable _ ::unreadable))]
     (if-not (sequential? decoded)
       (do (log/warnf "Pulse %d: its parameters are not a list, so none are migrated" pulse-id)
           "[]")
-      (let [valid? (fn [p] (let [id (when (map? p) (get p "id"))]
-                             (and (string? id) (not (str/blank? id)))))
-            kept   (filterv valid? decoded)]
-        (when (not= (count kept) (count decoded))
-          (log/warnf "Pulse %d: dropped %d parameter(s) without an id" pulse-id (- (count decoded) (count kept))))
+      (let [entries      (filterv parameter-entry? decoded)
+            kept         (mapv #(into {} (filter (fn [[k v]] (parameter-key? k v))) %) entries)
+            dropped      (remove parameter-entry? decoded)
+            dropped-keys (into (sorted-set) (mapcat #(remove (set (keys %2)) (keys %1)) entries kept))]
+        (when (or (seq dropped) (seq dropped-keys))
+          (log/warnf (str "Pulse %d: dropped %d parameter(s) %s, without an id or with a value that is not a scalar or a "
+                          "list of scalars, and the parameter keys %s, which a notification does not keep or whose "
+                          "values it refuses")
+                     pulse-id (count dropped) (pr-str (mapv #(when (map? %) (get % "id")) dropped))
+                     (pr-str (vec dropped-keys))))
         (json/encode kept)))))
 
 (defn- recipient-details

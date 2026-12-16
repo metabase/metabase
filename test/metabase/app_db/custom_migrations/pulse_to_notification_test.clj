@@ -488,6 +488,63 @@
           (migrate!)
           (is (=? [{:payload {:parameters []}}] (notifications-of pulse-id))))))))
 
+(defn- migrated-parameters
+  "The parameters stored for the notifications of the pulse `pulse-id`, decoded."
+  [pulse-id]
+  (map (comp json/decode+kw :parameters) (:notification_dashboard (migrated-rows [pulse-id]))))
+
+(deftest migrate-subscription-parameter-keys-test
+  (testing "a parameter keeps only the keys the subscription UI saves, so it hydrates and round-trips through the API"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [ui-entry {:id "p1" :name "Category" :slug "category" :type "category" :value ["a"] :default ["b"]}
+            pulse-id (create-subscription!
+                      dash-id
+                      {:parameters (json/encode [(assoc ui-entry
+                                                        :fields              [{:id 1}]
+                                                        :hasOnlyFieldTargets true
+                                                        :sectionId           "string"
+                                                        :options             {:case-sensitive false})])}
+                      [{:card_id card-id :position 0}]
+                      [(email-channel)])]
+        (migrate!)
+        (is (= [[ui-entry]] (migrated-parameters pulse-id)))
+        (let [[notification] (notifications-of pulse-id)
+              url            (str "notification/" (:id notification))
+              body           (mt/user-http-request :crowberto :get 200 url)]
+          (is (=? {:payload {:parameters [{:id "p1" :value ["a"]}]}} body))
+          (is (=? {:payload {:parameters [{:id "p1" :value ["a"]}]}}
+                  (mt/user-http-request :crowberto :put 200 url body)))))))
+  (testing "an entry with only the UI keys migrates unchanged"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [entry    {:id "p1" :name "Date" :slug "date" :type "date/single" :value "2024-01-01"}
+            pulse-id (create-subscription! dash-id {:parameters (json/encode [entry])}
+                                           [{:card_id card-id :position 0}] [(email-channel)])]
+        (migrate!)
+        (is (= [[entry]] (migrated-parameters pulse-id)))
+        (is (=? [{:payload {:parameters [{:id "p1" :value "2024-01-01"}]}}] (notifications-of pulse-id)))))))
+
+(deftest migrate-subscription-invalid-parameters-test
+  (testing "an entry whose value is not a scalar or a list of scalars is dropped and logged, and so is a key whose
+            value a notification refuses"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription!
+                      dash-id
+                      {:parameters (json/encode [{:id "p1" :type "category" :value ["a"]}
+                                                 {:id "p2" :type "category" :value {:a 1}}
+                                                 {:id "p3" :value [["b"]]}
+                                                 {:id "p4" :type "bogus/x" :name nil :slug 3 :default {:x 1}
+                                                  :value ["c"]}])}
+                      [{:card_id card-id :position 0}]
+                      [(email-channel)])]
+        (mt/with-log-messages-for-level [messages [metabase.app-db.custom-migrations.pulse-to-notification :warn]]
+          (migrate!)
+          (is (=? [{:level :warn :message #(str/includes? % (format "Pulse %d: dropped" pulse-id))}]
+                  (filter #(str/includes? (:message %) (format "Pulse %d:" pulse-id)) (messages)))))
+        (is (= [[{:id "p1" :type "category" :value ["a"]} {:id "p4" :value ["c"]}]]
+               (migrated-parameters pulse-id)))
+        (is (=? [{:payload {:parameters [{:id "p1" :value ["a"]} {:id "p4" :value ["c"]}]}}]
+                (notifications-of pulse-id)))))))
+
 (deftest migrate-subscription-subject-test
   (testing "the subject is cleaned to what a handler accepts, and a valid one is kept as it is"
     (with-subscriptions-setup! [dash-id card-id]
