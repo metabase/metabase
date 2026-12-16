@@ -586,6 +586,31 @@
         (is (= #{(mt/user->id :rasta)}
                (t2/select-fn-set :user_id :model/PulseChannelRecipient :pulse_channel_id (:id channel))))))))
 
+(deftest update-keeps-columns-another-writer-changed-test
+  (testing "An update writes only the columns it changes: a change that another writer commits after the update read
+            the subscription, and before it writes, stays"
+    (with-dashboard [dash-id _ pulse-id]
+      (mt/with-temp [:model/Collection {collection-id :id} {}]
+        ;; an admin, who may edit the subscription in the collection the sync moves it to
+        (mt/with-current-user (mt/user->id :crowberto)
+          (let [actor   (models.notification/current-viewer)
+                ;; `:archived` as the PUT endpoint's schema adds it to a request that does not name it
+                draft   #(pulse.api/update-draft pulse-id {:skip_if_empty % :archived false} actor)
+                columns #(select-keys (t2/select-one :model/Pulse :id pulse-id) [:name :collection_id :archived :skip_if_empty])]
+            (testing "the dashboard sync renames the subscription and moves it with its dashboard"
+              (let [update (draft true)]
+                (u.rec/write! (u.rec/seal! (stored/dashboard-sync-draft {dash-id {:name "Moved" :collection_id collection-id}})
+                                           stored/messages))
+                (is (= {:name "Moved" :collection_id collection-id :archived false :skip_if_empty false} (columns)))
+                (pulse.api/update-pulse! (pulse.write/seal! update))
+                (is (= {:name "Moved" :collection_id collection-id :archived false :skip_if_empty true} (columns)))))
+            (testing "a status write archives the subscription"
+              (let [update (draft false)]
+                (u.rec/write! (pulse.write/status-changes [{:id pulse-id :archived true}] nil))
+                (is (= {:name "Moved" :collection_id collection-id :archived true :skip_if_empty true} (columns)))
+                (pulse.api/update-pulse! (pulse.write/seal! update))
+                (is (= {:name "Moved" :collection_id collection-id :archived true :skip_if_empty false} (columns)))))))))))
+
 ;;; ------------------------------------------ the actor is the current user ------------------------------------------
 
 (defn- seal-as!

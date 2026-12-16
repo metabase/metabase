@@ -49,12 +49,22 @@
     row
     (update row :channels (fn [channels] (mapv #(assoc % :enabled (not (:archived row))) channels)))))
 
+(defn- without-unchanged-columns
+  "`row`, a subscription [[models.pulse/update-pulse!]] takes, without the columns whose value `existing` holds. Its
+  `:cards` and `:channels` stay."
+  [row existing]
+  (into {} (remove (fn [[k v]] (and (not (#{:cards :channels} k)) (= v (get existing k))))) row))
+
 (defn- write-stored!
   "Write the sealed stored subscription `stored` over `existing`, the hydrated subscription it replaces, or as a new
-  subscription when `existing` is nil. Returns the id of the new subscription, or nil on update."
+  subscription when `existing` is nil. An update writes only the columns that differ from `existing`, so that it does
+  not write back a column that another writer changed since `existing` was read. Returns the id of the new
+  subscription, or nil on update."
   [stored existing]
   (if existing
-    (models.pulse/update-pulse! (:id existing) (with-archive-enabling (subscription-row stored update-columns) existing))
+    (models.pulse/update-pulse! (:id existing) (-> (subscription-row stored update-columns)
+                                                   (with-archive-enabling existing)
+                                                   (without-unchanged-columns existing)))
     (:id (first (models.pulse/create-pulses! [(subscription-row stored create-columns)])))))
 
 (extend-protocol u.rec/Write
