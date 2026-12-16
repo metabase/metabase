@@ -48,7 +48,7 @@
   - a [[serialization.error/read-error]] when it does not read
   - a [[serialization.error/schema-error]] when it does not match the whole schema of its model, as every export is
     checked: its queries and references included, and with no other keys
-  - otherwise a [[serialization.error/target-not-found-error]] for each entity id it refers to that neither the entities
+  - otherwise a [[serialization.error/missing-entity-error]] for each entity id it refers to that neither the entities
     nor their child entities have, unless every instance has it. References to Databases, Tables, Fields and Users are
     not checked."
   [ks read-batch]
@@ -58,4 +58,4 @@
           (for [[[model ref :as reference] referrers] (missing-references (remove invalid ks) read-batch)
                 :when                                 (and (checked-reference? reference) (not (invalid reference)))
                 k                                     referrers]
-            [k (serialization.error/target-not-found-error model ref)]))))
+            [k (serialization.error/missing-entity-error model ref)]))))

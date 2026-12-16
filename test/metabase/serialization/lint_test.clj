@@ -46,7 +46,7 @@
 
 (deftest lint-read-error-test
   (testing "returns the error of an entity that fails to read"
-    (is (=? [{:type ::serialization.schema/read-error-type :file "broken.yaml"}]
+    (is (=? [{:type ::serialization.schema/read-error :file "broken.yaml"}]
             (lint {(serialization/key-of serialized-collection) serialized-collection
                    [:model/Collection (u/generate-nano-id)]     (serialization/read-error "broken" "broken.yaml")}))))
   (testing "any other error of reading throws"
@@ -54,7 +54,7 @@
 
 (deftest lint-schema-error-test
   (testing "returns the error of an entity that does not match the schema of its model"
-    (are [entity error] (=? [{:type  ::serialization.schema/schema-error-type
+    (are [entity error] (=? [{:type  ::serialization.schema/schema-error
                               :model (serialization/model-of entity)
                               :error error}]
                             (lint {[(serialization/model-of entity) (:entity_id entity)] entity}))
@@ -84,7 +84,7 @@
                                               :linkType "dashboard"
                                               :targetId (:entity_id dashboard)
                                               :tabId    tab-id}})
-        not-found    (fn [model id] {:type ::serialization.schema/target-not-found-error-type :model model :id id})]
+        not-found    (fn [model id] {:type ::serialization.schema/missing-entity :model model :id id})]
     (testing "returns no error for references to the other entities and their child entities"
       (is (= [] (lint-entities [source-card card])))
       (is (= [] (lint-entities [dashboard link-to-tab]))))
@@ -97,10 +97,10 @@
              (map first (serialization/lint-all [(serialization/key-of card)] (constantly [card]))))))
     (testing "an entity whose child entities are malformed has only a schema error"
       (doseq [tabs [42 [42]]]
-        (is (=? [{:type ::serialization.schema/schema-error-type}]
+        (is (=? [{:type ::serialization.schema/schema-error}]
                 (lint-entities [(assoc dashboard :tabs tabs)])))))
     (testing "an entity that does not match its schema is found"
-      (is (=? [{:type ::serialization.schema/schema-error-type}]
+      (is (=? [{:type ::serialization.schema/schema-error}]
               (lint-entities [card (assoc source-card :name 42)]))))
     (testing "returns no error for entities that every instance has"
       (is (= [(not-found :model/TransformTag missing-id)]
