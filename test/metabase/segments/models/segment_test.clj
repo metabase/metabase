@@ -353,6 +353,25 @@
                                           "Imported segment with two stages")))
             (is (not (t2/exists? :model/Segment :name "Imported segment with two stages")))))))))
 
+(deftest import-segment-with-inner-query-definition-test
+  (testing "a definition that an older export wrote as the inner part of an MBQL 4 query is imported as a query"
+    (mt/with-model-cleanup [:model/Segment]
+      (let [table     [(:name (mt/db)) (t2/select-one-fn :schema :model/Table (mt/id :venues)) (mt/format-name "venues")]
+            field     (conj table (mt/format-name "price"))
+            entity-id (u/generate-nano-id)]
+        (doseq [definition [{:source-table table, :filter [">" ["field" field nil] 2]}
+                            {:filter [">" ["field" field nil] 2]}]]
+          (serialization/load :model/Segment [{:serdes/meta [{:model "Segment" :id entity-id}]
+                                               :entity_id   entity-id
+                                               :name        "Expensive"
+                                               :creator_id  "rasta@metabase.com"
+                                               :table_id    table
+                                               :definition  definition}])
+          (is (=? {:table_id   (mt/id :venues)
+                   :definition {:stages [{:source-table (mt/id :venues)
+                                          :filters      [[:> {} [:field {} (mt/id :venues :price)] 2]]}]}}
+                  (t2/select-one :model/Segment :entity_id entity-id))))))))
+
 (deftest hydrate-table-test
   (testing "hydrating :table gives each Segment its whole Table, as callers such as the dependency graph read any of its columns"
     (mt/with-temp [:model/Segment segment {}]

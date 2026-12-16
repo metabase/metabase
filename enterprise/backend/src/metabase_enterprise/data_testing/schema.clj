@@ -27,20 +27,23 @@
   "Whether every row of a `rows` value carries a value for each declared column and none besides, which is nothing to
   answer when no column is declared -- the columns have their own schema to fail."
   [{:keys [columns rows]}]
-  (let [declared (into #{} (map :name) columns)]
+  (let [declared (into #{} (map :name) (when (sequential? columns) columns))]
     (or (empty? declared)
+        (not (sequential? rows))
         (every? (fn [row] (and (map? row) (= declared (set (keys row))))) rows))))
 
 (defn- rows-match-columns-message
   "What the first row that does not carry exactly its declared columns got wrong."
   [{{:keys [columns rows]} :value} _options]
-  (let [declared (into #{} (map :name) columns)
+  (let [declared (into #{} (map :name) (when (sequential? columns) columns))
+        rows     (when (sequential? rows) rows)
         offender (first (remove (fn [row] (and (map? row) (= declared (set (keys row))))) rows))
-        missing  (sort (remove (set (keys offender)) declared))
-        extra    (sort (remove declared (keys offender)))]
+        offender (if (map? offender) offender {})
+        missing  (sort (map pr-str (remove (set (keys offender)) declared)))
+        extra    (sort (map pr-str (remove declared (keys offender))))]
     (str "every row must carry exactly the declared columns"
-         (when (seq missing) (str "; missing " (str/join ", " (map pr-str missing))))
-         (when (seq extra) (str "; not declared: " (str/join ", " (map pr-str extra)))))))
+         (when (seq missing) (str "; missing " (str/join ", " missing)))
+         (when (seq extra) (str "; not declared: " (str/join ", " extra))))))
 
 (mr/def ::table
   "A table read by the query under test, by schema and name."
@@ -920,9 +923,9 @@
                 (when (> n 1)
                   (str test-type " test " eid))))
         (frequencies (keep (fn [{:keys [test_type test_entity_id]}]
-                             (when (and test_type test_entity_id)
+                             (when (and ((some-fn keyword? string?) test_type) test_entity_id)
                                [(name test_type) test_entity_id]))
-                           members))))
+                           (when (sequential? members) members)))))
 
 (mr/def ::external-test-suite
   "A TestSuite as serialization writes it, with its members nested in order. A test can be a member at most once."

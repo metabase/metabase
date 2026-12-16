@@ -3,7 +3,6 @@
    [clojure.string :as str]
    [metabase.collections.schema]
    [metabase.documents.prose-mirror :as prose-mirror]
-   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
@@ -108,10 +107,12 @@
                 [:label {:optional true} [:maybe :string]]]])
 
 (def ^:private external-registry
-  "[[lib.schema/external-registry]], plus the serdes paths serialization writes in place of the ids a document's
-  nodes refer to, or the id it keeps when the entity is gone."
-  (assoc lib.schema/external-registry
-         ::prose-mirror/node.entity-id [:maybe [:or :int :string ::external-path]]))
+  "[[lib.schema.id/external-registry]], plus the serdes paths serialization writes in place of the ids a document's
+  nodes refer to, or the id it keeps when the entity is gone, and any host data, which only older exports hold and an
+  import drops."
+  (assoc lib.schema.id/external-registry
+         ::prose-mirror/card-embed.host-data :any
+         ::prose-mirror/node.entity-id       [:maybe [:or :int :string ::external-path]]))
 
 (mr/def ::external-document
   "A Document as serialization writes it, with portable references in place of ids."
