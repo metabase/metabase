@@ -173,10 +173,12 @@
    [:details {:optional true} [:map]]])
 
 (mr/def ::write-opts
-  "The options the write functions of most models take: `:writer`, who writes when it is not a user, and `:context`."
+  "The options the write functions of most models take: `:writer`, who writes when it is not a user, `:context`, and
+  `:copy?`, true when a user's write creates copies of stored rows."
   [:maybe [:map {:closed true}
            [:writer  {:optional true} [:enum :import :revert :replacement :sync :cascade]]
-           [:context {:optional true} [:maybe ::context]]]])
+           [:context {:optional true} [:maybe ::context]]
+           [:copy?   {:optional true} :boolean]]])
 
 (mr/def ::lifecycle
   "A lifecycle event, such as `:event/card-update`: the `:changes` of the rows of one model that one action created,
