@@ -36,9 +36,9 @@
   2)
 
 (defn- effective-setting-value
-  "The effective value of the setting named `setting-name` (env var, DB row or default, through its getter), as the
-  string the setting table would store for it. Throws for a key that is not a string, an unknown setting, a
-  `:sensitive?` or encrypted one, or a value that does not fit the setting's type."
+  "The effective value of the setting named `setting-name` (env var, DB row or default, through its getter, never
+  running its `:init`), as the string the setting table would store for it. Throws for a key that is not a string, an
+  unknown setting, a `:sensitive?` or encrypted one, or a value that does not fit the setting's type."
   [setting-name]
   (when-not (string? setting-name)
     (throw (ex-info "The key of :effective_setting must be a string literal" {:key setting-name})))
@@ -46,7 +46,7 @@
     (when (or sensitive? (not= :no encryption))
       (throw (ex-info (format "Setting %s is sensitive or encrypted and cannot be matched on" setting-name)
                       {:key setting-name})))
-    (setting/value->stored-string setting-type (setting/get setting-name))))
+    (setting/value->stored-string setting-type (setting/read-setting setting-name))))
 
 (defn- resolve-effective-settings
   "`hsql-query` with each `[:effective_setting \"key\"]` replaced by `[:lift value]`, so that the setting's effective

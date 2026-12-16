@@ -296,6 +296,12 @@
   :type :csv
   :encryption :no)
 
+(defsetting sc-matching-init-setting
+  "A :string setting with an :init for the matching tests."
+  :visibility :internal
+  :encryption :no
+  :init       (constantly "initialized"))
+
 (def ^:private typed-setting-values
   "A test setting of each type, and a value to set it to."
   [[:sc-matching-string-setting           "it's; a \"value\""]
@@ -374,8 +380,15 @@
                     {:default {:select [1] :where [:= [:effective_setting "sc-matching-json-setting"] "{\"a\":[1,2]}"]}})))
         (is (false? (matching/execute-matching-query!
                      {:default {:select [1] :where [:= [:effective_setting "sc-matching-json-setting"] "{\"a\":[1]}"]}}))))))
+  (testing "a setting with an :init that has no value binds nil and is not initialized"
+    (try
+      (setting/set! :sc-matching-init-setting nil)
+      (is (nil? (bound-value :sc-matching-init-setting)))
+      (is (nil? (stored-value :sc-matching-init-setting)))
+      (finally
+        (setting/set! :sc-matching-init-setting nil))))
   (testing "a value that does not fit the setting's type fails the query"
-    (mt/with-dynamic-fn-redefs [setting/get (constantly {:not "a boolean"})]
+    (mt/with-dynamic-fn-redefs [setting/read-setting (constantly {:not "a boolean"})]
       (is (= :error (matching/execute-matching-query!
                      {:default {:select [1] :where [:= [:effective_setting "sc-matching-boolean-setting"] "true"]}}))))))
 
