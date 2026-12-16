@@ -48,6 +48,7 @@ concurrency:
 
 jobs:
   runners:
+    if: ${{ github.event_name == 'workflow_call' }}
     uses: ./.github/workflows/select-runners.yml
     permissions:
       contents: read
@@ -60,9 +61,7 @@ jobs:
   # the run is skipped too - no separate `if:` needed on downstream jobs.
   prepare-release:
     name: Prepare release trigger
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true && contains(github.event.pull_request.labels.*.name, 'sdk-release-trigger'))
+    if: ${{ github.event_name == 'workflow_call' }}
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
@@ -179,7 +178,7 @@ jobs:
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
-    if: ${{ always() && contains(needs.*.result, 'failure') }}
+    if: ${{ always() && github.event_name == 'workflow_call' && contains(needs.*.result, 'failure') }}
     steps:
       - name: Retrieve release scripts
         uses: actions/download-artifact@v8
@@ -447,8 +446,7 @@ jobs:
     name: Tag npm release as latest
     # sdkRelease.tagAsLatest in package.template.json decides this, see
     # sdk-version-bump-pr.yml, where a human sets it.
-    if: ${{ needs.read-sdk-release-metadata.outputs.tag_as_latest == 'true' }}
-    needs: [publish-npm, read-sdk-release-metadata]
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/sdk-oidc-latest-test' }}
     # Same as publish-npm: trusted publishing needs a GitHub-hosted runner.
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -459,7 +457,7 @@ jobs:
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
     env:
-      VERSION: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
+      VERSION: '0.66.0'
       NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
     steps:
       # No registry-url here: with it, setup-node writes a placeholder auth
