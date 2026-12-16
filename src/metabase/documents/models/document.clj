@@ -547,11 +547,12 @@
 
 (defn- create-card-rows!
   "Creates a Card from each of `rows`, the rows [[queries.card/new-card-row]] gives, reconciling the positions in their
-  Collections, in one call of [[queries.card/create-cards!]], and returns the new Cards in order."
-  [rows]
+  Collections, in one call of [[queries.card/create-cards!]] with the write options `opts`, and returns the new Cards
+  in order."
+  [rows opts]
   (t2/with-transaction [_conn]
     (run! #(collection/maybe-reconcile-collection-position! (select-keys % [:collection_id :collection_position])) rows)
-    (vec (queries.card/create-cards! rows))))
+    (vec (queries.card/create-cards! rows opts))))
 
 (defn- new-document-card-row
   "The row for [[create-card-rows!]] that `card`, a new Card of a Document, takes for `creator`."
@@ -564,7 +565,7 @@
   without the authoring checks of new cards, since the query and parameters come from cards the caller passed a read
   check on (UXW-5037)."
   [source-cards creator]
-  (create-card-rows! (mapv #(new-document-card-row % creator) source-cards)))
+  (create-card-rows! (mapv #(new-document-card-row % creator) source-cards) {:copy? true}))
 
 (mu/defn update-cards-in-ast :- [:map [:document :any]
                                  [:content_type :string]]
@@ -610,7 +611,7 @@
                                                (cond-> (nil? (:collection_id card-data))
                                                  (assoc :collection_id document-collection-id)))})
                         cards-to-create)
-          created (create-card-rows! (mapv #(new-document-card-row (:data %) creator) entries))]
+          created (create-card-rows! (mapv #(new-document-card-row (:data %) creator) entries) nil)]
       (zipmap (map :key entries) (map :id created)))))
 
 (mu/defn clone-cards-in-document! :- [:map-of ms/PositiveInt ms/PositiveInt]
@@ -629,7 +630,7 @@
                    (documents.db/cards-not-in-document card-ids id))
         sources  (mapv #(assoc % :document_id id :collection_id collection_id) to-clone)
         created  (when (seq sources)
-                   (create-card-rows! (mapv #(new-document-card-row % @api/*current-user*) sources)))]
+                   (create-card-rows! (mapv #(new-document-card-row % @api/*current-user*) sources) {:copy? true}))]
     (zipmap (map :id sources) (map :id created))))
 
 (defn- draft-stored-result-pairings
