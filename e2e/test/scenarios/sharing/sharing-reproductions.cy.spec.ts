@@ -698,8 +698,6 @@ describe("issue 26988", () => {
 
 describe("issue 17658", { tags: "@external" }, () => {
   function moveDashboardToCollection(collectionName: string) {
-    const { first_name, last_name, email } = admin;
-
     cy.request("GET", "/api/collection/tree?tree=true").then(
       ({ body: collections }: { body: Collection[] }) => {
         const { id } = checkNotNull(
@@ -711,54 +709,35 @@ describe("issue 17658", { tags: "@external" }, () => {
           collection_id: id,
         });
 
-        // Create subscription
-        cy.request("POST", "/api/pulse", {
-          name: "Orders in a dashboard",
-          cards: [
+        // Create subscription, monthly on the first Monday at 8
+        H.createDashboardSubscription({
+          dashboard_id: ORDERS_DASHBOARD_ID,
+          dashcards: [
             {
-              id: ORDERS_QUESTION_ID,
-              collection_id: null,
-              description: null,
-              display: "table",
-              name: "Orders",
+              card_id: ORDERS_QUESTION_ID,
+              dashboard_card_id: ORDERS_DASHBOARD_DASHCARD_ID,
               include_csv: false,
               include_xls: false,
-              dashboard_card_id: ORDERS_DASHBOARD_DASHCARD_ID,
-              dashboard_id: ORDERS_DASHBOARD_ID,
-              parameter_mappings: [],
             },
           ],
-          channels: [
-            {
-              channel_type: "email",
-              enabled: true,
-              recipients: [
-                {
-                  id: ADMIN_USER_ID,
-                  email,
-                  first_name,
-                  last_name,
-                  common_name: H.getFullName(admin),
-                },
-              ],
-              details: {},
-              schedule_type: "monthly",
-              schedule_day: "mon",
-              schedule_hour: 8,
-              schedule_frame: "first",
-            },
-          ],
-          skip_if_empty: false,
-          collection_id: id,
-          parameters: [],
-          dashboard_id: ORDERS_DASHBOARD_ID,
+          handler: {
+            channel_type: "channel/email",
+            recipients: [
+              {
+                type: "notification-recipient/user",
+                user_id: ADMIN_USER_ID,
+                details: null,
+              },
+            ],
+          },
+          cron_schedule: "0 0 8 ? * 2#1 *",
         });
       },
     );
   }
 
   beforeEach(() => {
-    cy.intercept("PUT", "/api/pulse/*").as("deletePulse");
+    cy.intercept("PUT", "/api/notification/*").as("deleteSubscription");
     H.restore();
     cy.signInAsAdmin();
 
@@ -783,7 +762,7 @@ describe("issue 17658", { tags: "@external" }, () => {
 
     cy.button("Delete").click();
 
-    cy.wait("@deletePulse").then(({ response }) => {
+    cy.wait("@deleteSubscription").then(({ response }) => {
       expect(response?.body.cause).not.to.exist;
       expect(response?.statusCode).to.eq(200);
     });
@@ -1067,23 +1046,16 @@ describe("issue 54603", () => {
       });
 
       // Subscription bound to the Category filter — removing it should warn.
-      cy.request("POST", "/api/pulse", {
-        name: "Weekly Category Roundup",
+      H.createDashboardSubscription({
         dashboard_id: dashboard.id,
-        cards: [
+        dashcards: [
           {
-            id: ORDERS_QUESTION_ID,
+            card_id: ORDERS_QUESTION_ID,
             include_csv: false,
             include_xls: false,
           },
         ],
-        channels: [
-          {
-            enabled: true,
-            channel_type: "slack",
-            schedule_type: "hourly",
-          },
-        ],
+        handler: { channel_type: "channel/slack", recipients: [] },
         parameters: [FILTER_PARAMETER],
       });
 
