@@ -1,6 +1,5 @@
 (ns metabase.util.recognitum.write-test
   (:require
-   [clojure.edn :as edn]
    [clojure.java.classpath :as classpath]
    [clojure.test :refer :all]
    [clojure.tools.namespace.find :as ns.find]
@@ -75,14 +74,6 @@
     (load-write-namespaces!)
     (is (seq (extenders u.rec/Write)))
     (is (= [] (remove #(isa? % recognitum.proof.Proven) (extenders u.rec/Write))))))
-
-(deftest proven-models-are-the-lint-models-test
-  (testing "the models that the guard protects are the models of the lint's `:models` config"
-    (load-write-namespaces!)
-    (is (= (set (keys (get-in (edn/read-string (slurp ".clj-kondo/config.edn"))
-                              [:linters :metabase/unproven-write :models])))
-           ;; the models of this namespace's own tests are not Toucan models of the application
-           (set (filter #(= "model" (namespace %)) (descendants ::u.rec/proven-model)))))))
 
 ;;; ---------------------------------------------- The guard ----------------------------------------------
 

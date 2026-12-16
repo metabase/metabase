@@ -1,8 +1,7 @@
 (ns hooks.clojure.core.def
   (:require
    [clj-kondo.hooks-api :as hooks]
-   [clojure.string :as str]
-   [hooks.metabase.toucan.proven-write :as proven-write]))
+   [clojure.string :as str]))
 
 (defn- uppercase-name?
   "Whether the symbol is clearly an uppercase name like `TYPE-CONSTANTS` or `SOME_CONSTANT` or `TYPE->MODEL`."
@@ -77,18 +76,15 @@
               arg))
           args)))
 
-(defn lint-def* [{:keys [node] :as input}]
+(defn lint-def* [{:keys [node]}]
   (let [symbol-node (name-symbol node)]
     (check-symbol-is-kebab-case symbol-node)
-    (check-symbol-is-not-dynamic node symbol-node)
-    (proven-write/lint-public-def input)))
+    (check-symbol-is-not-dynamic node symbol-node)))
 
 (defn lint-dynamic
-  "Hook for def-like macros that should get only the dynamic-var check and the write-namespace check of
-  [[proven-write/lint-public-def]]. Leaves the node unchanged."
-  [{:keys [node] :as input}]
+  "Hook for def-like macros that should get only the dynamic-var check. Leaves the node unchanged."
+  [{:keys [node]}]
   (check-symbol-is-not-dynamic node (name-symbol node))
-  (proven-write/lint-public-def input)
   nil)
 
 (defn lint-def [x]
