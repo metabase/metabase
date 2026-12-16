@@ -6,6 +6,7 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
@@ -16,7 +17,6 @@ import { TransformBadge } from "metabase/transforms/components/TransformBadge/Tr
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
-  Box,
   Button,
   Card,
   Ellipsified,
@@ -78,8 +78,7 @@ export const JobListPage = () => {
               <DateTime value={row.original.last_run.start_time} />
             </Ellipsified>
           ) : (
-            // PROTOTYPE: a light placeholder instead of an empty cell
-            <Box c="text-disabled">{t`Never run`}</Box>
+            <EmptyCell>{t`Never run`}</EmptyCell>
           ),
       },
       {

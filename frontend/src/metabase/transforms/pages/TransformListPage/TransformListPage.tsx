@@ -15,7 +15,15 @@ import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { OwnerSummaryCell } from "metabase/common/data-studio/components/OwnerSummaryCell";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import { getLatestDate } from "metabase/common/data-studio/utils/get-latest-date";
+import {
+  type OwnerIdentity,
+  countOwners,
+  getNoOwnerLabel,
+} from "metabase/common/data-studio/utils/owners";
 import { useHasTokenFeature } from "metabase/common/hooks";
 import CS from "metabase/css/core/index.css";
 import { PLUGIN_REPLACEMENT, PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
@@ -42,7 +50,6 @@ import {
   type RenderRowLink,
   Stack,
   TextInput,
-  Tooltip,
   TreeTable,
   type TreeTableColumnDef,
   TreeTableSkeleton,
@@ -50,7 +57,6 @@ import {
 } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import * as Urls from "metabase/urls";
-import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { getUserName } from "metabase/utils/user";
 
 import { CollectionRowMenu } from "./CollectionRowMenu";
@@ -104,9 +110,6 @@ const NODE_ICON_COLORS: Record<TreeNode["nodeType"], ColorName> = {
 
 const getNodeIconColor = (node: TreeNode) => NODE_ICON_COLORS[node.nodeType];
 
-// PROTOTYPE: folder rows roll up the transforms below them, and empty cells get a light placeholder
-const emptyCell = <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>;
-
 function getOwnerLabel(node: TreeNode): string | null {
   const owner = node.owner;
   if (owner?.first_name || owner?.last_name) {
@@ -115,7 +118,17 @@ function getOwnerLabel(node: TreeNode): string | null {
   return node.owner_email ?? owner?.email ?? null;
 }
 
-/** The transforms below a folder row that the current search still shows. */
+function getOwner(node: TreeNode): OwnerIdentity | null {
+  const name = getOwnerLabel(node);
+  if (name == null) {
+    return null;
+  }
+  // Two users can share a name, so tell owners apart by who they are
+  const key = node.owner ? `user:${node.owner.id}` : `email:${name}`;
+  return { key, name };
+}
+
+/** The transforms below a folder row, only those that match the search when there is one. */
 function getTransformNodes(row: Row<TreeNode>): TreeNode[] {
   return row
     .getLeafRows()
@@ -126,53 +139,22 @@ function getTransformNodes(row: Row<TreeNode>): TreeNode[] {
 function FolderOwnerCell({ row }: { row: Row<TreeNode> }) {
   const transforms = getTransformNodes(row);
   if (transforms.length === 0) {
-    return emptyCell;
+    return <EmptyCell />;
   }
-  const countByOwner = new Map<string, number>();
-  let unownedCount = 0;
-  for (const transform of transforms) {
-    const label = getOwnerLabel(transform);
-    if (label) {
-      countByOwner.set(label, (countByOwner.get(label) ?? 0) + 1);
-    } else {
-      unownedCount += 1;
-    }
-  }
-  const count = countByOwner.size;
-  if (count === 0) {
-    return <Box c="text-disabled">{t`None`}</Box>;
-  }
-  const owners = [...countByOwner].sort((a, b) => b[1] - a[1]);
-  if (unownedCount > 0) {
-    owners.push([t`None`, unownedCount]);
-  }
-
-  return (
-    <Tooltip
-      openDelay={300}
-      label={
-        <Stack gap={2}>
-          {owners.map(([label, transformCount]) => (
-            <Group key={label} justify="space-between" gap="lg" wrap="nowrap">
-              <Box>{label}</Box>
-              <Box>{transformCount}</Box>
-            </Group>
-          ))}
-        </Stack>
-      }
-    >
-      <Box>{ngettext(msgid`${count} owner`, `${count} owners`, count)}</Box>
-    </Tooltip>
-  );
+  return <OwnerSummaryCell {...countOwners(transforms, getOwner)} />;
 }
 
 function FolderUpdatedAtCell({ row }: { row: Row<TreeNode> }) {
-  const latest = getTransformNodes(row).reduce<string | undefined>(
-    (latest, { updated_at }) =>
-      updated_at && (!latest || updated_at > latest) ? updated_at : latest,
-    undefined,
+  const latestDate = getLatestDate(
+    getTransformNodes(row).map((node) => node.updated_at),
   );
-  return latest ? <DateTime value={latest} /> : emptyCell;
+  return latestDate ? (
+    <Ellipsified>
+      <DateTime value={latestDate} />
+    </Ellipsified>
+  ) : (
+    <EmptyCell />
+  );
 }
 
 function FolderOutputTableCell({ row }: { row: Row<TreeNode> }) {
@@ -182,9 +164,10 @@ function FolderOutputTableCell({ row }: { row: Row<TreeNode> }) {
   return count > 0 ? (
     <Box>{ngettext(msgid`${count} table`, `${count} tables`, count)}</Box>
   ) : (
-    emptyCell
+    <EmptyCell />
   );
 }
+
 const globalFilterFn = (
   row: { original: TreeNode },
   _columnId: string,
@@ -319,7 +302,6 @@ export const TransformListPage = () => {
           if (row.original.nodeType === "folder") {
             return <FolderOutputTableCell row={row} />;
           }
-          // PROTOTYPE: table names read as identifiers
           return row.original.target?.name ? (
             <Code bg="background_page-tertiary" display="block" maw="100%">
               <Ellipsified ff="inherit" fz="inherit" lh="inherit">
@@ -327,21 +309,14 @@ export const TransformListPage = () => {
               </Ellipsified>
             </Code>
           ) : (
-            emptyCell
+            <EmptyCell />
           );
         },
       },
       {
         id: "owner",
-        accessorFn: (node) => {
-          const owner = node.owner;
-          if (owner) {
-            return owner.first_name && owner.last_name
-              ? `${owner.first_name} ${owner.last_name}`
-              : owner.email;
-          }
-          return node.owner_email ?? "";
-        },
+        // Sorts by the label the cell shows
+        accessorFn: (node) => getOwnerLabel(node) ?? "",
         header: t`Owner`,
         minWidth: 160,
         enableSorting: true,
@@ -350,13 +325,13 @@ export const TransformListPage = () => {
             return <FolderOwnerCell row={row} />;
           }
           if (row.original.nodeType === "library") {
-            return emptyCell;
+            return <EmptyCell />;
           }
           const ownerLabel = getOwnerLabel(row.original);
           return ownerLabel ? (
             <Ellipsified>{ownerLabel}</Ellipsified>
           ) : (
-            <Box c="text-disabled">{t`None`}</Box>
+            <EmptyCell>{getNoOwnerLabel()}</EmptyCell>
           );
         },
       },
@@ -364,8 +339,8 @@ export const TransformListPage = () => {
         id: "updated_at",
         accessorKey: "updated_at",
         header: t`Last Modified`,
-        // Sized to the dates themselves: a cap narrower than a long date
-        // ("September 28, 2026, 12:45 PM") clipped it once the list got wide
+        // Sized to the measured dates. A cap narrower than a long date
+        // ("September 28, 2026, 12:45 PM") clipped it in a wide list.
         width: "auto",
         enableSorting: true,
         sortingFn: "datetime",
@@ -374,10 +349,14 @@ export const TransformListPage = () => {
           if (row.original.nodeType === "folder") {
             return <FolderUpdatedAtCell row={row} />;
           }
+          // Measurement samples some rows, so a longer date further down
+          // truncates rather than overflowing into the next column
           return row.original.updated_at ? (
-            <DateTime value={row.original.updated_at} />
+            <Ellipsified>
+              <DateTime value={row.original.updated_at} />
+            </Ellipsified>
           ) : (
-            emptyCell
+            <EmptyCell />
           );
         },
       },

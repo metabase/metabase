@@ -1,6 +1,7 @@
 import type { SortingState } from "@tanstack/react-table";
 import { t } from "ttag";
 
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
 import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
 import {
   formatRunMethod,
@@ -19,7 +20,6 @@ import {
   Text,
   Tooltip,
 } from "metabase/ui";
-import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import { formatDurationLong } from "metabase/utils/formatting";
 import {
   TRANSFORM_RUN_SORT_COLUMNS,
@@ -32,9 +32,6 @@ import {
 import type { TransformRunSortOptions } from "../types";
 
 import { TagList } from "./TagList";
-
-// PROTOTYPE: placeholders use the lightest text colour
-const emptyCell = <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>;
 
 function getTransformColumn(): TreeTableColumnDef<TransformRun> {
   return {
@@ -125,7 +122,7 @@ function getEndedAtColumn(
     cell: ({ getValue }) => {
       const value = getValue<string | null>();
       if (value == null) {
-        return emptyCell;
+        return <EmptyCell />;
       }
       return <Ellipsified>{String(value)}</Ellipsified>;
     },
@@ -147,7 +144,7 @@ function getDurationColumn(): TreeTableColumnDef<TransformRun> {
     cell: ({ getValue }) => {
       const ms = getValue<number | null>();
       if (ms == null) {
-        return emptyCell;
+        return <EmptyCell />;
       }
       return <Ellipsified>{formatDurationLong(ms)}</Ellipsified>;
     },
@@ -216,8 +213,7 @@ function getTransformTagsColumn(
     cell: ({ row }) => {
       const run = row.original;
       const tags = getTagList(run.transform?.tag_ids ?? [], tagsById);
-      // PROTOTYPE: a light placeholder instead of an empty cell
-      return tags.length > 0 ? <TagList tags={tags} /> : emptyCell;
+      return tags.length > 0 ? <TagList tags={tags} /> : <EmptyCell />;
     },
   };
 }

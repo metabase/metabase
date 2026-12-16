@@ -100,6 +100,8 @@ export type TableListQuery = {
   schemaName?: string;
   include_hidden?: boolean;
   include_editable_data_model?: boolean;
+  /** `GET /api/table` spells this filter with hyphens and ignores `include_editable_data_model` */
+  "include-editable-data-model"?: boolean;
   remove_inactive?: boolean;
   skip_fields?: boolean;
   "can-query"?: boolean;
@@ -113,6 +115,19 @@ export type TableListQuery = {
   "orphan-only"?: boolean;
   "published-only"?: boolean | null;
 };
+
+/** The fields of a `GET /api/table` row that summaries of many tables read. */
+export type TableSummary = Pick<
+  Table,
+  | "id"
+  | "db_id"
+  | "schema"
+  | "owner_user_id"
+  | "owner_email"
+  | "data_layer"
+  | "estimated_row_count"
+  | "collection"
+>;
 
 export interface ForeignKey {
   origin?: Field;

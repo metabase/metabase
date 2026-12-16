@@ -10,6 +10,8 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { useListUsersQuery } from "metabase/api";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { getNoOwnerLabel } from "metabase/common/data-studio/utils/owners";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
 import { getDataLayerLabel } from "metabase/metadata/utils/data-layer";
 import type { SelectionState, TreeTableColumnDef } from "metabase/ui";
@@ -37,9 +39,6 @@ import {
   toggleSchemaSelection,
 } from "../bulk-selection.utils";
 import { TYPE_ICONS } from "../constants";
-import { DataLayerBadge } from "../prototype/DataLayerBadge";
-import { RollupCell, RollupContext } from "../prototype/RollupCell";
-import { useRollups } from "../prototype/rollups";
 import {
   type ChangeOptions,
   type RootNode,
@@ -55,6 +54,11 @@ import {
   nodeToTreePath,
   transformToTreeTableFormat,
 } from "../utils";
+
+import { DataLayerBadge } from "./DataLayerBadge";
+import { RollupCell } from "./RollupCell";
+import { useTableRollups } from "./hooks";
+import { getTableOwner } from "./utils";
 
 const NUMBER_FORMAT_OPTIONS = { maximumFractionDigits: 0 };
 
@@ -101,8 +105,7 @@ export function TablePickerTreeTable({
     );
   }, [usersData]);
 
-  // PROTOTYPE: values of the tables below each database and schema row
-  const rollups = useRollups(tree, ownerNameById);
+  const rollupStates = useTableRollups(tree, ownerNameById);
   const treeData = useMemo(() => transformToTreeTableFormat(tree), [tree]);
 
   const nodeKeyToId = useMemo(() => {
@@ -232,21 +235,21 @@ export function TablePickerTreeTable({
         width: 140,
         cell: ({ row }) => {
           if (row.original.type !== "table") {
-            return <RollupCell column="owner" nodeKey={row.original.nodeKey} />;
+            return (
+              <RollupCell
+                column="owner"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
+            );
           }
           if (!row.original.table) {
             return null;
           }
-          const ownerId = row.original.table.owner_user_id;
-          const ownerName =
-            ownerId != null && ownerNameById.has(ownerId)
-              ? ownerNameById.get(ownerId)
-              : (row.original.table.owner_email ?? null);
-          // PROTOTYPE: say "None" instead of leaving the cell empty
-          return ownerName ? (
-            <Box data-testid="table-owner">{ownerName}</Box>
+          const owner = getTableOwner(row.original.table, ownerNameById);
+          return owner ? (
+            <Box data-testid="table-owner">{owner.name}</Box>
           ) : (
-            <Box c="text-disabled">{t`None`}</Box>
+            <EmptyCell>{getNoOwnerLabel()}</EmptyCell>
           );
         },
       },
@@ -257,7 +260,10 @@ export function TablePickerTreeTable({
         cell: ({ row }) => {
           if (row.original.type !== "table") {
             return (
-              <RollupCell column="data-layer" nodeKey={row.original.nodeKey} />
+              <RollupCell
+                column="data-layer"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
             );
           }
           if (!row.original.table) {
@@ -280,7 +286,12 @@ export function TablePickerTreeTable({
         width: "auto",
         cell: ({ row }) => {
           if (row.original.type !== "table") {
-            return <RollupCell column="rows" nodeKey={row.original.nodeKey} />;
+            return (
+              <RollupCell
+                column="rows"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
+            );
           }
           if (!row.original.table) {
             return null;
@@ -291,10 +302,7 @@ export function TablePickerTreeTable({
               {formatNumber(rowCount)}
             </Box>
           ) : (
-            // PROTOTYPE: a light dash instead of an empty cell
-            <Box w="100%" ta="right" c="text-disabled">
-              —
-            </Box>
+            <EmptyCell w="100%" ta="right" />
           );
         },
       },
@@ -308,7 +316,10 @@ export function TablePickerTreeTable({
         cell: ({ row }) => {
           if (row.original.type !== "table") {
             return (
-              <RollupCell column="published" nodeKey={row.original.nodeKey} />
+              <RollupCell
+                column="published"
+                state={rollupStates.get(row.original.nodeKey)}
+              />
             );
           }
           if (!row.original.table) {
@@ -323,15 +334,14 @@ export function TablePickerTreeTable({
               />
             </Center>
           ) : (
-            // PROTOTYPE: a light dash instead of an empty cell
-            <Center c="text-disabled">—</Center>
+            <EmptyCell />
           );
         },
       });
     }
 
     return columnDefs;
-  }, [isLibraryEnabled, ownerNameById, formatNumber]);
+  }, [isLibraryEnabled, ownerNameById, formatNumber, rollupStates]);
 
   const expandedState = useMemo(
     () => Object.fromEntries([...expandedIds].map((id) => [id, true])),
@@ -470,19 +480,17 @@ export function TablePickerTreeTable({
   );
 
   return (
-    <RollupContext.Provider value={rollups}>
-      <TreeTable
-        instance={instance}
-        showCheckboxes
-        onRowClick={handleRowClick}
-        getSelectionState={getSelectionState}
-        onCheckboxClick={handleCheckboxClick}
-        isChildrenLoading={isChildrenLoading}
-        isRowDisabled={isRowDisabled}
-        getRowProps={getRowProps}
-        ariaLabel={t`Tables`}
-      />
-    </RollupContext.Provider>
+    <TreeTable
+      instance={instance}
+      showCheckboxes
+      onRowClick={handleRowClick}
+      getSelectionState={getSelectionState}
+      onCheckboxClick={handleCheckboxClick}
+      isChildrenLoading={isChildrenLoading}
+      isRowDisabled={isRowDisabled}
+      getRowProps={getRowProps}
+      ariaLabel={t`Tables`}
+    />
   );
 }
 

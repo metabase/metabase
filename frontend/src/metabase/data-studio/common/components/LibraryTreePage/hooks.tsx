@@ -11,6 +11,8 @@ import { t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
+import { EmptyCell } from "metabase/common/data-studio/components/EmptyCell";
+import { getLatestDate } from "metabase/common/data-studio/utils/get-latest-date";
 import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import type {
   LibrarySectionType,
@@ -23,7 +25,6 @@ import {
 import { useSelector } from "metabase/redux";
 import { useSearchParams } from "metabase/router";
 import {
-  Box,
   EntityNameCell,
   Flex,
   Group,
@@ -32,7 +33,6 @@ import {
   type TreeTableColumnDef,
   useTreeTableInstance,
 } from "metabase/ui";
-import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 
 import { EmptyStateAction } from "./EmptyStateAction";
 
@@ -142,24 +142,22 @@ export function useLibraryTreeTableInstance({
           if (model === "empty-state") {
             return null;
           }
-          // PROTOTYPE: a folder without a date of its own shows the latest
-          // change among the items loaded below it; empty cells get a light dash
-          const latest =
+          // A folder without a date of its own shows the latest change among
+          // the items loaded below it
+          const latestDate =
             updatedAt ??
-            row
-              .getLeafRows()
-              .reduce<string | undefined>(
-                (latest, { original }) =>
-                  original.updatedAt && (!latest || original.updatedAt > latest)
-                    ? original.updatedAt
-                    : latest,
-                undefined,
-              );
-          return latest ? (
-            <DateTime value={latest} />
-          ) : (
-            <Box c="text-disabled">{EMPTY_CELL_PLACEHOLDER}</Box>
-          );
+            getLatestDate(
+              row.getLeafRows().map((leafRow) => leafRow.original.updatedAt),
+            );
+          if (latestDate) {
+            return <DateTime value={latestDate} />;
+          }
+          // A folder that can expand but has no rows below it hasn't loaded
+          // them yet, so its date is unknown rather than missing
+          if (row.getCanExpand() && row.subRows.length === 0) {
+            return null;
+          }
+          return <EmptyCell />;
         },
       },
       {

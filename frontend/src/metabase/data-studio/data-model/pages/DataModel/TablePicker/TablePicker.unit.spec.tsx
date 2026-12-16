@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupDatabasesEndpoints,
+  setupTableListEndpoint,
   setupTableSearchEndpoint,
   setupUserKeyValueEndpoints,
   setupUsersEndpoints,
@@ -274,12 +275,12 @@ function setup({
   databases?: Database[];
   tokenFeatures?: Partial<TokenFeatures>;
 } = {}) {
-  setupDatabasesEndpoints(databases);
-  setupTableSearchEndpoint(
-    databases.flatMap(
-      (db) => db.tables?.map((t) => ({ ...t, db_id: db.id })) ?? [],
-    ),
+  const tables = databases.flatMap(
+    (db) => db.tables?.map((t) => ({ ...t, db_id: db.id })) ?? [],
   );
+  setupDatabasesEndpoints(databases);
+  setupTableSearchEndpoint(tables);
+  setupTableListEndpoint(tables);
   setupUsersEndpoints([currentUser]);
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
@@ -656,7 +657,55 @@ describe("TablePicker", () => {
       expect(within(row).queryByLabelText("Published")).not.toBeInTheDocument();
     });
 
-    it("omits empty owner and row count cells", async () => {
+    it("summarizes the tables of a collapsed database on its row", async () => {
+      const rollupDatabase = createMockDatabase({
+        id: nextId(),
+        name: "ROLLUP_DATABASE",
+        tables: [
+          createMockTable({
+            id: nextId(),
+            schema: PUBLIC_SCHEMA.name,
+            owner_user_id: currentUser.id,
+            data_layer: "final",
+            estimated_row_count: 1500,
+            collection: createMockCollection(),
+          }),
+          createMockTable({
+            id: nextId(),
+            schema: PRIVATE_SCHEMA.name,
+            owner_user_id: null,
+            owner_email: null,
+            data_layer: "final",
+            estimated_row_count: null,
+            collection: null,
+          }),
+        ],
+      });
+      setup({
+        databases: [rollupDatabase, DATABASE_WITH_SINGLE_SCHEMA],
+        tokenFeatures: { library: true },
+      });
+      await waitLoading();
+
+      const row = item(rollupDatabase);
+      if (!row) {
+        throw new Error("No row for the database");
+      }
+      expect(
+        await within(row).findByText("1 owner", {}, { timeout: 3000 }),
+      ).toBeInTheDocument();
+      expect(within(row).getByTestId("rollup-data-layer")).toHaveTextContent(
+        "All final",
+      );
+      expect(within(row).getByTestId("rollup-rows")).toHaveTextContent(
+        /^1\.5k$/i,
+      );
+      expect(within(row).getByTestId("rollup-published")).toHaveTextContent(
+        "1 of 2",
+      );
+    });
+
+    it("shows placeholders in empty owner, row count, and published cells", async () => {
       const table = createMockTable({
         id: nextId(),
         name: "EMPTY_METADATA",
@@ -678,10 +727,36 @@ describe("TablePicker", () => {
       expect(
         within(row).queryByTestId("table-expected-rows"),
       ).not.toBeInTheDocument();
+      expect(within(row).getByText("None")).toBeInTheDocument();
+      expect(within(row).getAllByText("—")).toHaveLength(2);
     });
   });
 
   describe("Search view", () => {
+    it("summarizes search results from the matching tables, without requesting every table", async () => {
+      setup({ tokenFeatures: { library: true } });
+      await waitLoading();
+      await waitFor(() => {
+        expect(fetchMock.callHistory.calls("table-list")).toHaveLength(1);
+      });
+
+      await userEvent.type(searchInput(), "foo");
+      expect(
+        await screen.findByText(FOO_TABLE.display_name),
+      ).toBeInTheDocument();
+
+      // The search results label a database by its id when the table has no
+      // `db`. The table list holds 2 tables of this database; 1 matches.
+      const databaseRow = item(String(DATABASE_WITH_MULTIPLE_SCHEMAS.id));
+      if (!databaseRow) {
+        throw new Error("No row for the database");
+      }
+      expect(
+        within(databaseRow).getByTestId("rollup-published"),
+      ).toHaveTextContent("0 of 1");
+      expect(fetchMock.callHistory.calls("table-list")).toHaveLength(1);
+    });
+
     it("should filter tables based on the search input", async () => {
       setup();
 
@@ -1139,7 +1214,7 @@ function item(input: string | { display_name?: string; name: string } | null) {
   if (!textElement) {
     return null;
   }
-  return textElement.closest('[data-testid="tree-item"]') ?? null;
+  return textElement.closest<HTMLElement>('[data-testid="tree-item"]') ?? null;
 }
 
 async function expectRowToBeEmpty(database: Database) {
