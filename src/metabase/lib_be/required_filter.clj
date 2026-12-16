@@ -22,10 +22,9 @@
   the Lib metadata of a Table: the Table has a `:required-filter-set-at`, the question was created before it, and the
   first stage of `stored-query`, legacy or MBQL 5, reads from the Table. A query that only joins the Table does not
   count."
-  [table created-at stored-query]
-  (let [set-at (:required-filter-set-at table)]
-    (boolean
-     (and set-at
-          created-at
-          (.isBefore (->instant created-at) (->instant set-at))
-          (= (:id table) (:source-table (lib-be.models.transforms/query-first-stage stored-query)))))))
+  [{set-at :required-filter-set-at, table-id :id} created-at stored-query]
+  (boolean
+   (and set-at
+        created-at
+        (.isBefore (->instant created-at) (->instant set-at))
+        (= table-id (:source-table (lib-be.models.transforms/query-first-stage stored-query))))))

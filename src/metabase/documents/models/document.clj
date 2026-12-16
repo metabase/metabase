@@ -547,8 +547,7 @@
 
 (defn- create-card-rows!
   "Creates a Card from each of `rows`, the rows [[queries.card/new-card-row]] gives, reconciling the positions in their
-  Collections, in one call of [[queries.card/create-cards!]] with the write options `opts`, and returns the new Cards
-  in order."
+  Collections, in one call of [[queries.card/create-cards!]], and returns the new Cards in order."
   [rows opts]
   (t2/with-transaction [_conn]
     (run! #(collection/maybe-reconcile-collection-position! (select-keys % [:collection_id :collection_position])) rows)

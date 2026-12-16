@@ -2013,9 +2013,8 @@
   (lib-be/with-metadata-provider-cache
     (mapv (fn [query]
             (when (:source-table (lib-be/query-first-stage query))
-              (let [query (lib-be/normalize-query (dissoc query :lib/metadata))]
-                (when (seq query)
-                  (lib/required-filter-violation query)))))
+              (when-let [query (not-empty (lib-be/normalize-query (dissoc query :lib/metadata)))]
+                (lib/required-filter-violation query))))
           queries)))
 
 (defn- check-required-filters
@@ -2044,8 +2043,7 @@
     cards))
 
 (defn- create-card-batch!
-  "Checks and inserts the Cards of `batch`, up to one partition of the call, and returns the new Cards. The required
-  filters of their queries are checked only when `check-required-filters?`."
+  "Checks and inserts the Cards of `batch`, up to one partition of the call, and returns the new Cards."
   [batch importing? check-required-filters?]
   (let [rows       (cond->> batch importing? (mapv queries.serialization/new-card-row))
         dashboards (queries.db/dashboards-for-placement (into #{} (keep :dashboard_id) rows))
@@ -2681,10 +2679,10 @@
 
 (mu/defn update-cards! :- :nil
   "Apply `updates`, each the `:id` of a Card with the columns to give it, which may differ from one to the next, after
-  checking that each can go where it is put and, on a user's write, that a changed query has the required filter of the
-  Table it starts from, in one pass that reads the Cards, what their changes need to know and
-  the rows that depend on them together and writes the Cards that get the same changes with one statement, publishing
-  the event of the writes as the last step with the `:context` of `opts`, such as
+  checking that each can go where it is put and, on a user's write, that a changed query has a filter on the required
+  field of the Table it starts from unless the Card is pre-existing for that Table, in one pass that reads the Cards,
+  what their changes need to know and the rows that depend on them together and writes the Cards that get the same
+  changes with one statement, publishing the event of the writes as the last step with the `:context` of `opts`, such as
   `{:archived-with [:model/Dashboard 1]}` for the Cards that the archive of Dashboard 1 carries."
   ([updates :- [:sequential ::queries.schema/card.update]]
    (update-cards! updates nil))

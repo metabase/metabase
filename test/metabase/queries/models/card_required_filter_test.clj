@@ -4,6 +4,7 @@
   before the rule."
   {:clj-kondo/config '{:lint-as {metabase.queries.models.card-required-filter-test/with-rule clojure.core/fn}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
@@ -41,7 +42,7 @@
 (defn- with-filter
   "`query` with a first-stage filter on its `CREATED_AT` column."
   [query]
-  (lib/filter query (lib/> (orders-column query "CREATED_AT") "1900-01-01")))
+  (lib/filter query 0 (lib/> (orders-column query "CREATED_AT") "1900-01-01")))
 
 (defn- orders-by-month
   "An `orders` query with no date filter."
@@ -90,11 +91,11 @@
   [body]
   (= violation-message body))
 
-(defn- names-the-violation? [text] (boolean (re-find (re-pattern violation-message) text)))
+(defn- names-the-violation? [text] (str/includes? text violation-message))
 
 (deftest ^:synchronized setup-test
   (with-rule [_]
-    (testing "Lib reads the rule through the metadata provider"
+    (testing "Lib metadata of `orders` has the rule set in the app DB"
       (is (=? {:required-filter-field-id (mt/id :orders :created_at)
                :required-filter-set-at   some?}
               (lib.metadata/table (mp) (mt/id :orders)))))))
@@ -118,15 +119,36 @@
       (testing "a change of the copy's query with no date filter is rejected"
         (is (violation-of-orders?
              (mt/user-http-request :crowberto :put 400 (str "card/" (:id copy))
-                                   {:dataset_query (body-query (lib/limit (orders-by-month) 10))})))))))
+                                   {:dataset_query (body-query (lib/limit (orders-by-month) 10))}))))
+      (testing "a change of the copy that leaves its query alone saves"
+        (mt/user-http-request :crowberto :put 200 (str "card/" (:id copy)) {:name "Renamed copy"})
+        (let [stored (mt/user-http-request :crowberto :get 200 (str "card/" (:id copy)))]
+          (mt/user-http-request :crowberto :put 200 (str "card/" (:id copy))
+                                {:name "Renamed again" :dataset_query (:dataset_query stored)}))))))
+
+(deftest ^:synchronized update-of-several-questions-test
+  (testing "each changed query is checked against its own stored question"
+    (with-rule [card-id]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (let [[new-card] (card/create-cards! [(card/new-card-row (card-body (with-filter (orders))
+                                                                            :type :question :display :table)
+                                                                 (mt/user->id :crowberto))])
+              update!    #(card/update-cards! [{:id card-id :dataset_query %1}
+                                               {:id (:id new-card) :dataset_query %2}])]
+          (testing "the pre-existing question drops its filter, the new one keeps it"
+            (is (nil? (update! (orders) (lib/limit (with-filter (orders)) 10)))))
+          (testing "the new question drops its filter"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern violation-message)
+                                  (update! (with-filter (orders)) (orders))))))))))
 
 (deftest ^:synchronized old-question-moved-onto-the-table-test
   (with-rule [_]
     (let [yesterday (t/minus (t/offset-date-time) (t/days 1))
           products  (lib/query (mp) (lib.metadata/table (mp) (mt/id :products)))
-          joined    (lib/join products (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
-                                                        [(lib/= (lib.metadata/field (mp) (mt/id :products :id))
-                                                                (lib.metadata/field (mp) (mt/id :orders :product_id)))]))]
+          joined    (lib/join products
+                              (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
+                                               [(lib/= (lib.metadata/field (mp) (mt/id :products :id))
+                                                       (lib.metadata/field (mp) (mt/id :orders :product_id)))]))]
       (doseq [[description stored] [["an old question on another Table" products]
                                     ["an old question that joins `orders`" joined]]]
         (testing (str description " changed to start from `orders` with no date filter is rejected")
@@ -170,11 +192,13 @@
   (with-rule [card-id]
     (mt/with-temp [:model/Segment {segment-id :id} {:table_id   (mt/id :orders)
                                                     :definition (with-filter (orders))}]
-      (let [rejected  (fn [query] (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body query))))
+      (let [rejected  (fn [query]
+                        (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body query))))
             saved     (fn [query] (mt/user-http-request :crowberto :post 200 "card" (card-body query)))
-            self-join (let [q (lib/join (orders) (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
-                                                                  [(lib/= (lib.metadata/field (mp) (mt/id :orders :id))
-                                                                          (lib.metadata/field (mp) (mt/id :orders :id)))]))]
+            self-join (let [q (lib/join (orders)
+                                        (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
+                                                         [(lib/= (lib.metadata/field (mp) (mt/id :orders :id))
+                                                                 (lib.metadata/field (mp) (mt/id :orders :id)))]))]
                         (lib/filter q (lib/> (m/find-first #(and (= "CREATED_AT" (:name %))
                                                                  (= :source/joins (:lib/source %)))
                                                            (lib/filterable-columns q))
@@ -222,12 +246,13 @@
                                      {:name  "Agent question"
                                       :query (u/encode-base64 (json/encode (body-query (orders))))})))))
       (testing "the Metabot save tool"
-        (let [query (orders)]
+        (let [query (orders)
+              chart {:chart_id               "c-1"
+                     :query_id               "q-1"
+                     :queries                [query]
+                     :visualization_settings {:chart_type :table}}]
           (binding [shared/*memory-atom* (atom {:state   {:queries {"q-1" query}
-                                                          :charts  {"c-1" {:chart_id               "c-1"
-                                                                           :query_id               "q-1"
-                                                                           :queries                [query]
-                                                                           :visualization_settings {:chart_type :table}}}}
+                                                          :charts  {"c-1" chart}}
                                                 :context {}})]
             (mt/with-current-user (mt/user->id :crowberto)
               (is (=? {:class :recoverable
@@ -244,19 +269,25 @@
                   (:result (registry/call-tool v2.tu/all-scopes (str (random-uuid)) "question_write"
                                                {:method "create"
                                                 :name   "MCP question"
-                                                :query  {:database (mt/id) :stages [{:source-table (mt/id :orders)}]}}))))))
+                                                :query  {:database (mt/id)
+                                                         :stages   [{:source-table (mt/id :orders)}]}}))))))
       (mt/with-temp [:model/Collection {coll-id :id} {}]
-        (testing "a dashboard that creates a question"
-          (mt/user-http-request :crowberto :post 400 (str "dashboard/save/collection/" coll-id)
-                                {:name      "Transient dashboard"
-                                 :dashcards [{:row 0 :col 0 :size_x 4 :size_y 4
-                                              :card (card-body (orders))}]}))
+        (testing "a dashboard that creates a filtered question and then an unfiltered one"
+          (is (violation-of-orders?
+               (mt/user-http-request :crowberto :post 400 (str "dashboard/save/collection/" coll-id)
+                                     {:name      "Transient dashboard"
+                                      :dashcards [{:row 0 :col 0 :size_x 4 :size_y 4
+                                                   :card (card-body (with-filter (orders)))}
+                                                  {:row 4 :col 0 :size_x 4 :size_y 4
+                                                   :card (card-body (orders))}]}))))
         (testing "a document that creates a question"
-          (mt/user-http-request :crowberto :post 400 "document/"
-                                {:name          "Document with a new question"
-                                 :document      {:type "doc" :content [{:type "cardEmbed" :attrs {:id -1 :name nil}}]}
-                                 :collection_id coll-id
-                                 :cards         {-1 (card-body (orders))}})))
+          (is (violation-of-orders?
+               (mt/user-http-request :crowberto :post 400 "document/"
+                                     {:name          "Document with a new question"
+                                      :document      {:type    "doc"
+                                                      :content [{:type "cardEmbed" :attrs {:id -1 :name nil}}]}
+                                      :collection_id coll-id
+                                      :cards         {-1 (card-body (orders))}})))))
       (testing "no question is saved"
         (is (= before (t2/count :model/Card)))))))
 
@@ -282,7 +313,8 @@
                                          {:is_deep_copy true})]
           (is (not= card-id (t2/select-one-fn :card_id :model/DashboardCard :dashboard_id (:id copy)))))))
     (testing "the questions that a document copy duplicates"
-      (mt/with-temp [:model/Document {doc-id :id} {:name "Source" :content_type prose-mirror/prose-mirror-content-type}
+      (mt/with-temp [:model/Document {doc-id :id} {:name         "Source"
+                                                   :content_type prose-mirror/prose-mirror-content-type}
                      :model/Card     {in-doc :id} {:name          "In the document"
                                                    :document_id   doc-id
                                                    :dataset_query (orders-by-month)
@@ -294,7 +326,8 @@
     (testing "the copy a document makes of an embedded saved question"
       (let [doc (mt/user-http-request :crowberto :post 200 "document/"
                                       {:name     "Document with an embedded question"
-                                       :document {:type "doc" :content [{:type "cardEmbed" :attrs {:id card-id :name nil}}]}})]
+                                       :document {:type    "doc"
+                                                  :content [{:type "cardEmbed" :attrs {:id card-id :name nil}}]}})]
         (is (= 1 (t2/count :model/Card :document_id (:id doc))))))))
 
 ;;; --------------------------------------------- Writes Metabase makes itself -------------------------------------
@@ -308,8 +341,9 @@
         (testing "a revert sets an unfiltered query on a question created after the rule"
           (let [[created] (card/create-cards! [(assoc row :dataset_query (with-filter (orders)))])]
             (card/update-cards! [{:id (:id created) :dataset_query (orders)}] {:writer :revert})
-            (is (= (mt/id :orders)
-                   (:source-table (lib-be/query-first-stage (t2/select-one-fn :dataset_query :model/Card :id (:id created))))))))))))
+            (is (empty? (-> (t2/select-one-fn :dataset_query :model/Card :id (:id created))
+                            lib-be/query-first-stage
+                            :filters)))))))))
 
 ;;; ------------------------------------------------------ No rule --------------------------------------------------
 
