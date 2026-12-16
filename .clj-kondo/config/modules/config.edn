@@ -2047,7 +2047,6 @@
            metabase.notification.models
            metabase.notification.payload.core
            metabase.notification.recipients
-           metabase.notification.status
            metabase.notification.write}
    :uses #{analytics
            analytics.interface
