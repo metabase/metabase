@@ -24,6 +24,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
+   [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.setting :as mdb.setting]
    [metabase.app-db.test-util :as mdb.test-util]
@@ -51,7 +52,8 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (liquibase Liquibase)))
 
 (set! *warn-on-reflection* true)
 
@@ -3572,3 +3574,72 @@
           (is (= 2 (t2/count :notification_handler)))
           (is (= 4 (t2/count :notification_recipient)))
           (is (not-any? #{collection-id alert-id} (t2/select-fn-vec :legacy_pulse_id :notification_dashboard))))))))
+
+(defn- rollback-last-changesets!
+  "Roll back the last `n` changesets that ran on the app DB, a raw Liquibase rollback."
+  [n]
+  (with-open [conn (.getConnection (mdb/data-source))]
+    (liquibase/with-liquibase [^Liquibase liquibase conn]
+      (liquibase/with-scope-locked liquibase
+        (.rollback liquibase (int n) "")))))
+
+(deftest migrate-dashboard-subscriptions-to-notifications-rollback-test
+  (testing "d3byyt : rolling it back deletes the dashboard notifications, so migrating up again gives one per pulse schedule"
+    (encryption-test/with-secret-key nil
+      (impl/test-migrations "d3byyt" [migrate!]
+        (let [user-id      (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                                :last_name   "User"
+                                                                :email       "user@example.com"
+                                                                :password    "superstrong"
+                                                                :entity_id   (u/generate-nano-id)
+                                                                :date_joined [:now]})
+              database-id  (t2/insert-returning-pk! :metabase_database {:name       "DB"
+                                                                        :engine     "h2"
+                                                                        :created_at [:now]
+                                                                        :updated_at [:now]
+                                                                        :details    "{}"})
+              card-id      (t2/insert-returning-pk! :report_card {:name                   "Card"
+                                                                  :entity_id              (u/generate-nano-id)
+                                                                  :display                "table"
+                                                                  :dataset_query          "{}"
+                                                                  :visualization_settings "{}"
+                                                                  :creator_id             user-id
+                                                                  :database_id            database-id
+                                                                  :created_at             [:now]
+                                                                  :updated_at             [:now]})
+              dashboard-id (t2/insert-returning-pk! :report_dashboard {:name       "Dashboard"
+                                                                       :creator_id user-id
+                                                                       :parameters "[]"
+                                                                       :entity_id  (u/generate-nano-id)
+                                                                       :created_at [:now]
+                                                                       :updated_at [:now]})
+              pulse-id     (t2/insert-returning-pk! :pulse {:creator_id   user-id
+                                                            :name         "Pulse"
+                                                            :parameters   "[]"
+                                                            :dashboard_id dashboard-id
+                                                            :entity_id    (u/generate-nano-id)
+                                                            :created_at   [:now]
+                                                            :updated_at   [:now]})
+              _            (t2/insert! :pulse_card {:pulse_id pulse-id :card_id card-id :position 0
+                                                    :entity_id (u/generate-nano-id)})
+              pc-id        (t2/insert-returning-pk! :pulse_channel {:pulse_id      pulse-id
+                                                                    :channel_type  "email"
+                                                                    :details       (json/encode {:emails ["a@metabase.com"]})
+                                                                    :schedule_type "daily"
+                                                                    :schedule_hour 6
+                                                                    :entity_id     (u/generate-nano-id)
+                                                                    :created_at    [:now]
+                                                                    :updated_at    [:now]})
+              _            (t2/insert! :pulse_channel_recipient {:pulse_channel_id pc-id :user_id user-id})
+              tables       [:notification :notification_dashboard :notification_dashboard_card
+                            :notification_subscription :notification_handler :notification_recipient]
+              row-counts   (fn [] (into {} (map (juxt identity t2/count)) tables))]
+          (migrate!)
+          (is (= {:notification 1 :notification_dashboard 1 :notification_dashboard_card 1
+                  :notification_subscription 1 :notification_handler 1 :notification_recipient 2}
+                 (row-counts)))
+          (rollback-last-changesets! 1)
+          (is (= (zipmap tables (repeat 0)) (row-counts)) "the rollback leaves no notification row")
+          (migrate!)
+          (is (= [pulse-id] (t2/select-fn-vec :legacy_pulse_id :notification_dashboard)))
+          (is (= 1 (t2/count :notification :payload_type "notification/dashboard"))))))))
