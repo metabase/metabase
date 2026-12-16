@@ -36,7 +36,7 @@ type CheckboxValueListProps = {
   allowSelectAll: boolean;
   counts: ReadonlyMap<string, number> | null;
   emptyMessage: ReactNode;
-  /** Renders the label of an option (instead of its plain value) */
+  /** Renders the label of an option (instead of its plain label) */
   renderLabel?: (option: CheckboxValueOption) => ReactNode;
   onChange: (values: string[]) => void;
 };

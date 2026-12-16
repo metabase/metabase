@@ -70,8 +70,6 @@ type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
   /** Differs from `fieldId` when values are remapped, e.g. product title for product ID */
   searchFieldId: FieldId | null;
-  /** The field with the display values, e.g. product title for product ID */
-  remappedFieldId: FieldId | null;
   canListValues: boolean;
   canSearchValues: boolean;
   baseQuery: Lib.Query;
@@ -140,9 +138,8 @@ const getSearchPrompt = (
   query: Lib.Query,
   stageIndex: number,
   { value: column, label }: FilterColumn,
-  isRemapped: boolean,
 ) => {
-  if (isRemapped && Lib.isColumnMetadata(column)) {
+  if (Lib.isColumnMetadata(column)) {
     const { searchField } = Lib.fieldSearchInfo(query, column);
     if (searchField) {
       const searchName = Lib.displayInfo(query, stageIndex, searchField);
@@ -183,10 +180,12 @@ const useValueLabels = (options: readonly CheckboxValueOption[]) => {
     ...pickedLabels,
     ...options.map(({ value, label }) => [value, label] as const),
   ]);
-  const keepPickedLabels = (pickedValues: readonly string[]) =>
+  const keepPickedLabels = (pickedValues: readonly string[]) => {
+    const picked = new Set(pickedValues);
     setPickedLabels(
-      new Map([...labels].filter(([value]) => pickedValues.includes(value))),
+      new Map([...labels].filter(([value]) => picked.has(value))),
     );
+  };
   return { labels, keepPickedLabels };
 };
 
@@ -198,7 +197,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     baseQuery,
     stageIndex,
     fieldId,
-    remappedFieldId,
+    searchFieldId,
     onChange,
   } = props;
   const {
@@ -211,6 +210,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
   } = useFieldValues(props);
   const options = getFieldOptions(values);
   const { labels, keepPickedLabels } = useValueLabels(options);
+  const isRemapped = searchFieldId != null && searchFieldId !== fieldId;
   const column = parts.column.value;
   const counts = useValueCounts({
     query: baseQuery,
@@ -227,12 +227,7 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
   } else if (shouldShowSearchPrompt) {
     return (
       <PickerMessage>
-        {getSearchPrompt(
-          baseQuery,
-          stageIndex,
-          parts.column,
-          remappedFieldId != null,
-        )}
+        {getSearchPrompt(baseQuery, stageIndex, parts.column)}
       </PickerMessage>
     );
   }
@@ -251,17 +246,17 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
       allowSelectAll={canSelectAll}
       counts={counts}
       emptyMessage={<FreeTextMessage query={query} />}
-      renderLabel={({ value, label }) =>
-        labels.get(value) ??
-        (remappedFieldId != null ? (
-          <RemappedLabel
-            fieldId={fieldId}
-            remappedFieldId={remappedFieldId}
-            value={value}
-          />
-        ) : (
-          label
-        ))
+      renderLabel={
+        isRemapped
+          ? ({ value }) =>
+              labels.get(value) ?? (
+                <RemappedLabel
+                  fieldId={fieldId}
+                  remappedFieldId={searchFieldId}
+                  value={value}
+                />
+              )
+          : undefined
       }
       onChange={handleChange}
     />

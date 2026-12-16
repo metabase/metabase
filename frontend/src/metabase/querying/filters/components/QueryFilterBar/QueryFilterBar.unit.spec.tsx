@@ -875,7 +875,7 @@ describe("QueryFilterBar", () => {
     });
 
     describe("remapped values", () => {
-      const setupRemapped = (hasFieldValues: FieldValuesType) => {
+      const createRemappedProductId = (hasFieldValues: FieldValuesType) => {
         const ordersFields = createOrdersTable().fields ?? [];
         const database = createSampleDatabase({
           tables: [
@@ -931,7 +931,7 @@ describe("QueryFilterBar", () => {
             ],
           }),
         );
-        const { getNewQuery } = await setup(setupRemapped("list"));
+        const { getNewQuery } = await setup(createRemappedProductId("list"));
         await goToValues("product id", "Is");
 
         await userEvent.click(await getValueOption("Small Marble Shoes"));
@@ -947,7 +947,7 @@ describe("QueryFilterBar", () => {
           "rus",
           [[1, "Rustic Paper Wallet"]],
         );
-        const { getNewQuery } = await setup(setupRemapped("search"));
+        const { getNewQuery } = await setup(createRemappedProductId("search"));
         await goToValues("product id", "Is");
 
         expect(
@@ -971,7 +971,7 @@ describe("QueryFilterBar", () => {
           "1",
           [1, "Rustic Paper Wallet"],
         );
-        const remapped = setupRemapped("search");
+        const remapped = createRemappedProductId("search");
         await setup({
           ...remapped,
           query: createProductIdFilter(remapped.query, 1),

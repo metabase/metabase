@@ -8,7 +8,6 @@ import type { FieldId } from "metabase-types/api";
 
 import {
   canListFieldValues,
-  canRemapFieldValues,
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
 import { getDatePickerType } from "../dates";
@@ -22,7 +21,6 @@ type ValuePickerType =
       type: "field-values";
       fieldId: FieldId;
       searchFieldId: FieldId | null;
-      remappedFieldId: FieldId | null;
       canListValues: boolean;
       canSearchValues: boolean;
     }
@@ -70,7 +68,6 @@ const getValuePickerType = (
     type: "field-values",
     fieldId,
     searchFieldId,
-    remappedFieldId: canRemapFieldValues(fieldInfo) ? searchFieldId : null,
     canListValues,
     canSearchValues,
   };
@@ -84,13 +81,7 @@ export const renderValuePicker = (
   match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
-      ({
-        fieldId,
-        searchFieldId,
-        remappedFieldId,
-        canListValues,
-        canSearchValues,
-      }) => (
+      ({ fieldId, searchFieldId, canListValues, canSearchValues }) => (
         <Box miw="20rem">
           <FieldValuesList
             {...props}
@@ -102,7 +93,6 @@ export const renderValuePicker = (
             stageIndex={stageIndex}
             fieldId={fieldId}
             searchFieldId={searchFieldId}
-            remappedFieldId={remappedFieldId}
             canListValues={canListValues}
             canSearchValues={canSearchValues}
           />
