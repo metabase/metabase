@@ -1,1 +1,1 @@
-export { SearchableTable } from "./SearchableTable";
+export * from "./SearchableTable";

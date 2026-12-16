@@ -1,7 +1,13 @@
 import type { Row } from "@tanstack/react-table";
-import { useCallback, useMemo } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useCallback,
+  useMemo,
+} from "react";
 import { t } from "ttag";
 
+import { EntityIdCopyButton } from "metabase/common/components/EntityIdFooter";
 import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { useNavigate } from "metabase/router";
@@ -16,20 +22,17 @@ import {
 import * as Urls from "metabase/urls";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
 import type {
-  TestSuiteMemberStatus,
+  TestSuiteMember,
   TestSuiteRunStoredMember,
 } from "metabase-types/api";
 
 import { SuiteTestSubject } from "./components";
-import type {
-  SuiteCatalogTest,
-  SuiteTestCatalog,
-} from "./use-suite-test-catalog";
 import {
   formatSuiteMemberResult,
+  getSuiteMemberName,
+  getSuiteMemberUrl,
   getTestTypeIcon,
   getTestTypeLabel,
-  getUnavailableTestName,
   isFailedSuiteMemberResult,
 } from "./utils";
 
@@ -37,42 +40,32 @@ export type SuiteMemberRow = {
   id: string;
   testType: string;
   testEntityId: string;
-  name: string | undefined;
-  memberStatus: TestSuiteMemberStatus | undefined;
+  member: TestSuiteMember | undefined;
   outcome: TestSuiteRunStoredMember | undefined;
 };
 
 type SuiteMemberTableProps = {
   rows: SuiteMemberRow[];
-  catalog: SuiteTestCatalog;
   resultLabel: string;
   emptyMessage: string;
 };
 
+function getRowUrl(row: SuiteMemberRow) {
+  const testUrl = getSuiteMemberUrl(row.member);
+  if (testUrl === undefined) {
+    return undefined;
+  }
+  const runId = row.outcome?.data_test_run_id;
+  return runId !== undefined ? Urls.dataTestRun(testUrl, runId) : testUrl;
+}
+
 export function SuiteMemberTable({
   rows,
-  catalog,
   resultLabel,
   emptyMessage,
 }: SuiteMemberTableProps) {
   const navigate = useNavigate();
-  const columns = useMemo(
-    () => getColumns(catalog, resultLabel),
-    [catalog, resultLabel],
-  );
-
-  const getRowUrl = useCallback(
-    (row: SuiteMemberRow) => {
-      const catalogTest = catalog.getTest(row.testType, row.testEntityId);
-      const testUrl = catalogTest?.url;
-      if (testUrl === undefined) {
-        return undefined;
-      }
-      const runId = row.outcome?.data_test_run_id;
-      return runId !== undefined ? Urls.dataTestRun(testUrl, runId) : testUrl;
-    },
-    [catalog],
-  );
+  const columns = useMemo(() => getColumns(resultLabel), [resultLabel]);
 
   const handleRowActivate = useCallback(
     (row: Row<SuiteMemberRow>) => {
@@ -81,7 +74,7 @@ export function SuiteMemberTable({
         navigate(url);
       }
     },
-    [getRowUrl, navigate],
+    [navigate],
   );
 
   const instance = useTreeTableInstance({
@@ -109,54 +102,49 @@ export function SuiteMemberTable({
   );
 }
 
-function getTestName(
-  row: SuiteMemberRow,
-  catalogTest: SuiteCatalogTest | undefined,
-) {
-  return (
-    catalogTest?.test.name ??
-    row.name ??
-    getUnavailableTestName(row.memberStatus)
-  );
-}
-
-function getColumns(
-  catalog: SuiteTestCatalog,
-  resultLabel: string,
-): TreeTableColumnDef<SuiteMemberRow>[] {
-  const getCatalogTest = (row: SuiteMemberRow) =>
-    catalog.getTest(row.testType, row.testEntityId);
-
+function getColumns(resultLabel: string): TreeTableColumnDef<SuiteMemberRow>[] {
   return [
     {
       id: "name",
       header: t`Test`,
       minWidth: 240,
-      accessorFn: (row) => getTestName(row, getCatalogTest(row)),
-      cell: ({ row }) => {
-        const catalogTest = getCatalogTest(row.original);
-        const isUnavailable =
-          catalogTest === undefined && row.original.name === undefined;
-        return (
-          <Tooltip label={getTestTypeLabel(row.original.testType)}>
-            <Box miw={0}>
-              <EntityNameCell
-                icon={getTestTypeIcon(row.original.testType)}
-                name={getTestName(row.original, catalogTest)}
-                nameColor={isUnavailable ? "text-secondary" : undefined}
-              />
-            </Box>
-          </Tooltip>
-        );
-      },
+      accessorFn: (row) => getSuiteMemberName(row.member),
+      cell: ({ row }) => (
+        <Tooltip label={getTestTypeLabel(row.original.testType)}>
+          <Box miw={0}>
+            <EntityNameCell
+              icon={getTestTypeIcon(row.original.testType)}
+              name={getSuiteMemberName(row.original.member)}
+              nameColor={
+                row.original.member?.status === "readable"
+                  ? undefined
+                  : "text-secondary"
+              }
+            />
+          </Box>
+        </Tooltip>
+      ),
     },
     {
       id: "subject",
       header: t`What it tests`,
       minWidth: 160,
       enableSorting: false,
+      cell: ({ row }) => <SuiteTestSubject member={row.original.member} />,
+    },
+    {
+      id: "entity-id",
+      header: t`Entity ID`,
+      minWidth: 160,
+      enableSorting: false,
       cell: ({ row }) => (
-        <SuiteTestSubject catalogTest={getCatalogTest(row.original)} />
+        <Box
+          miw={0}
+          onClick={stopRowNavigation}
+          onKeyDown={stopRowKeyboardNavigation}
+        >
+          <EntityIdCopyButton entityId={row.original.testEntityId} />
+        </Box>
       ),
     },
     {
@@ -170,6 +158,15 @@ function getColumns(
       cell: ({ row }) => <MemberResult outcome={row.original.outcome} />,
     },
   ];
+}
+
+function stopRowNavigation(event: MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function stopRowKeyboardNavigation(event: KeyboardEvent) {
+  event.stopPropagation();
 }
 
 function MemberResult({

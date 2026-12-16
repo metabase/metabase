@@ -1,14 +1,22 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import { EntityIdCopyButton } from "metabase/common/components/EntityIdFooter";
 import { Link } from "metabase/common/components/Link";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
-import { Ellipsified } from "metabase/ui";
+import { Ellipsified, Group, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useRunTestSuiteMutation } from "metabase-enterprise/api";
-import type { DataTestType, TestSuite, TestSuiteRun } from "metabase-types/api";
+import type {
+  DataTestType,
+  ReadableTestSuiteMember,
+  TestSuite,
+  TestSuiteMember,
+  TestSuiteRun,
+} from "metabase-types/api";
+import { isDataTestType } from "metabase-types/guards";
 
 import {
   type DataTestSuiteRunTriggeredFrom,
@@ -19,10 +27,6 @@ import { getDataTestTypeDefinition } from "../test-types";
 import type { DataTestTab } from "../types";
 import { getRunStatusInfo } from "../utils";
 
-import type {
-  SuiteCatalogTest,
-  SuiteCatalogTestOf,
-} from "./use-suite-test-catalog";
 import { getSuiteRunErrorMessage } from "./utils";
 
 type SuiteHeaderProps = {
@@ -39,6 +43,11 @@ export function SuiteHeader({ suite, selectedTab, run }: SuiteHeaderProps) {
       runsUrl={Urls.dataStudioTestSuiteRuns(suite.id)}
       selectedTab={selectedTab}
       run={run}
+      actions={
+        run === undefined ? (
+          <SuiteEntityId entityId={suite.entity_id} />
+        ) : undefined
+      }
       renderBreadcrumbs={(suiteBreadcrumbs) => (
         <DataStudioBreadcrumbs>
           <Link to={Urls.dataStudioTestSuites()}>{t`Test suites`}</Link>
@@ -47,6 +56,15 @@ export function SuiteHeader({ suite, selectedTab, run }: SuiteHeaderProps) {
       )}
       data-testid="test-suite-header"
     />
+  );
+}
+
+function SuiteEntityId({ entityId }: { entityId: TestSuite["entity_id"] }) {
+  return (
+    <Group gap="sm" align="center" wrap="nowrap">
+      <Text size="sm" lh="1rem" c="text-secondary">{t`Entity ID`}</Text>
+      <EntityIdCopyButton entityId={entityId} />
+    </Group>
   );
 }
 
@@ -85,22 +103,29 @@ export function RunSuiteButton({ suite, triggeredFrom }: RunSuiteButtonProps) {
 }
 
 export function SuiteTestSubject({
-  catalogTest,
+  member,
 }: {
-  catalogTest: SuiteCatalogTest | undefined;
+  member: TestSuiteMember | undefined;
 }) {
-  return catalogTest !== undefined ? (
-    <SubjectName catalogTest={catalogTest} />
-  ) : null;
+  return member?.status === "readable" ? <SubjectName member={member} /> : null;
 }
 
-function SubjectName<K extends DataTestType>({
-  catalogTest,
+function SubjectName({ member }: { member: ReadableTestSuiteMember }) {
+  if (!isDataTestType(member.test_type)) {
+    return null;
+  }
+  return <DataTestSubjectName member={member} testType={member.test_type} />;
+}
+
+function DataTestSubjectName({
+  member,
+  testType,
 }: {
-  catalogTest: SuiteCatalogTestOf<K>;
+  member: ReadableTestSuiteMember;
+  testType: DataTestType;
 }) {
-  const name = getDataTestTypeDefinition(catalogTest.testType).useSubjectName(
-    catalogTest.test,
+  const name = getDataTestTypeDefinition(testType).useSubjectName(
+    member.subject_id,
   );
   return name !== undefined ? <Ellipsified>{name}</Ellipsified> : null;
 }

@@ -36,6 +36,20 @@ export function setupGetTestSuiteRunEndpoint(run: TestSuiteRun) {
   });
 }
 
+export function setupGetTestSuiteRunEndpointError(
+  run: Pick<TestSuiteRun, "id" | "suite_id">,
+  status: number,
+  body: unknown,
+) {
+  const name = `get-test-suite-run-${run.id}`;
+  fetchMock.removeRoute(name);
+  fetchMock.get(
+    `path:/api/ee/test-suite/${run.suite_id}/runs/${run.id}`,
+    { status, body },
+    { name },
+  );
+}
+
 export function setupRunTestSuiteEndpoint(response: RunTestSuiteResponse) {
   fetchMock.post(`path:/api/ee/test-suite/${response.suite_id}/run`, response);
 }

@@ -1,12 +1,16 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { setupListTestSuitesEndpoint } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import type { TestSuite } from "metabase-types/api";
 import {
@@ -23,8 +27,12 @@ type SetupOpts = {
 };
 
 function setup({ suites }: SetupOpts) {
-  mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupListTestSuitesEndpoint(suites);
+  renderPage();
+}
+
+function renderPage() {
+  mockGetBoundingClientRect({ width: 1000, height: 600 });
   renderWithProviders(
     <>
       <Route path="/data-studio/test-suites" element={<TestSuiteListPage />} />
@@ -118,5 +126,62 @@ describe("TestSuiteListPage", () => {
     setup({ suites: [] });
 
     expect(await screen.findByText("No test suites yet")).toBeInTheDocument();
+  });
+
+  it("shows a loading indicator while the suites load", async () => {
+    fetchMock.get("path:/api/ee/test-suite", [NIGHTLY], { delay: 100 });
+    renderPage();
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("row", { name: /Nightly smoke/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the suites can't be loaded", async () => {
+    fetchMock.get("path:/api/ee/test-suite", {
+      status: 500,
+      body: "The suites could not be loaded",
+    });
+    renderPage();
+
+    expect(
+      await screen.findByText("The suites could not be loaded"),
+    ).toBeInTheDocument();
+  });
+
+  describe("polling", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("polls the suites while a run is in progress and stops once it ends", async () => {
+      jest.useFakeTimers({ advanceTimers: true });
+      let suites: TestSuite[] = [
+        {
+          ...NIGHTLY,
+          last_run: createMockTestSuiteLastRun({ status: "started" }),
+        },
+      ];
+      fetchMock.get("path:/api/ee/test-suite", () => suites);
+      renderPage();
+      const row = await screen.findByRole("row", { name: /Nightly smoke/ });
+      expect(getCell(row, "Status")).toHaveTextContent("In progress");
+
+      suites = [NIGHTLY];
+      await act(() => jest.advanceTimersByTimeAsync(POLLING_INTERVAL));
+      await waitFor(() =>
+        expect(
+          getCell(screen.getByRole("row", { name: /Nightly smoke/ }), "Status"),
+        ).toHaveTextContent("Failed"),
+      );
+
+      const getListCallCount = () =>
+        fetchMock.callHistory.calls("path:/api/ee/test-suite").length;
+      const callCount = getListCallCount();
+      await act(() => jest.advanceTimersByTimeAsync(POLLING_INTERVAL * 3));
+      expect(getListCallCount()).toBe(callCount);
+    });
   });
 });
