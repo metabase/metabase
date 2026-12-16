@@ -22,7 +22,7 @@
    [:field ::lib.schema.metadata/column]])
 
 (defn- starting-table
-  "The metadata of the Table that the first stage of `query` reads from, or nil when it reads from a card or is native."
+  "The metadata of the Table that the first stage of `query` reads from, or nil when it does not read from a Table."
   [query]
   (when-let [table-id (lib.util/source-table-id query)]
     (lib.metadata.protocols/table (lib.metadata/->metadata-provider query) table-id)))
