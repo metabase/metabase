@@ -56,6 +56,11 @@ jobs:
         env:
           RUN_ALL: ${{ needs.gate.outputs.force-run }}
           MATCHED_FILTERS: ${{ needs.gate.outputs.matched }}
+          WEIGHTED_TRIAL: >-
+            ${{ github.event_name == 'pull_request'
+            && github.event.pull_request.base.ref == 'master'
+            && startsWith(github.workflow_ref, format('{0}/.github/workflows/run-tests.yml@', github.repository))
+            && contains(github.event.pull_request.labels.*.name, 'ci:app-db-weighted') }}
         with:
           script: | # js
             const matchedFilters = JSON.parse(process.env.MATCHED_FILTERS || '[]');
@@ -139,14 +144,15 @@ jobs:
                 'test-args': `:only '"test"' :only-tags '[:mb/app-db-migrations-test]' :exclude-tags '[${commonExcludes}]'`,
               },
             ];
-            // Everything else in `test`, in parts of equal test count: Part 2, Part 3 and Part 4. With two parts,
-            // each ran about 10,400 tests and the slowest took the whole 40 minutes of its job.
+            // Keep the count-based split unless this event opts in and the runner has a complete profile.
+            const weightedTrial = !runAll && process.env.WEIGHTED_TRIAL === 'true';
             const partitions = 3;
             for (let index = 0; index < partitions; index++) {
               shards.push({
                 name: `EE App DB Tests (Part ${index + 2})`,
                 'build-static-viz': true,
                 'test-args': `:only '"test"' :partition/total ${partitions} :partition/index ${index} :exclude-tags '[${commonExcludes} :mb/app-db-migrations-test]'`,
+                ...(weightedTrial && { 'weighted-trial': true }),
               });
             }
             core.setOutput('shards', JSON.stringify(shards));
@@ -223,7 +229,9 @@ jobs:
           build-static-viz: ${{ matrix.job.build-static-viz }}
           junit-name: ${{ matrix.version.junit-name }}
           artifact-suffix: ${{ matrix.job.name }}
-          test-args: ${{ matrix.job.test-args }}
+          test-args: >-
+            ${{ matrix.job.test-args }}${{ matrix.job.weighted-trial
+            && format(' :app-db/partition-profile ''"{0}"''', matrix.version.junit-name) || '' }}
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]

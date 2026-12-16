@@ -14,6 +14,7 @@
    [humane-are.core :as humane-are]
    [mb.hawk.core :as hawk]
    [mb.hawk.hooks]
+   [mb.hawk.partition :as hawk.partition]
    [metabase.analytics.core :as analytics.core]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
@@ -157,25 +158,79 @@
         (comp (map str/trim) (remove str/blank?))
         (str/split-lines (slurp file))))
 
+(def ^:private partition-weights-file "test_resources/ci/partition-weights.edn")
+
+(defn- partition-weights [suite]
+  (try
+    (when (.isFile (io/file partition-weights-file))
+      (with-open [reader (java.io.PushbackReader. (io/reader partition-weights-file))]
+        (let [opts {:eof ::eof}
+              {:keys [namespaces weights]} (get (edn/read opts reader) suite)]
+          (when (and (= ::eof (edn/read opts reader))
+                     (set? namespaces)
+                     (map? weights)
+                     (seq weights)
+                     (= namespaces (set (keys weights)))
+                     (every? simple-symbol? namespaces)
+                     (every? pos-int? (vals weights)))
+            weights))))
+    (catch java.io.IOException _ nil)
+    (catch RuntimeException _ nil)))
+
+(defn- weighted-shard [tests weights total index]
+  (let [test-namespace (comp ns-name :ns meta)
+        times          (vec (sort (vals weights)))
+        middle         (quot (count times) 2)
+        median         (if (odd? (count times))
+                         (times middle)
+                         (/ (+' (times (dec middle)) (times middle)) 2))
+        weight         #(get weights % median)
+        namespaces     (sort-by (juxt (comp - weight) str) (into #{} (map test-namespace) tests))
+        shards         (reduce (fn [shards nmspace]
+                                 (let [i (first (sort-by (juxt #(get-in shards [% :weight]) identity) (range total)))]
+                                   (-> shards
+                                       (update-in [i :weight] +' (weight nmspace))
+                                       (update-in [i :namespaces] conj nmspace))))
+                               (vec (repeat total {:weight 0 :namespaces #{}}))
+                               namespaces)]
+    (filterv (comp (get-in shards [index :namespaces]) test-namespace) tests)))
+
+(defrecord ^:private AppDBPartition [suite total index skip-file])
+
+(defmethod hawk/find-tests AppDBPartition
+  [{:keys [suite total index skip-file]} options]
+  (let [tests   (vec (hawk/find-tests "test" options))
+        passed  (when skip-file (read-skipped-tests skip-file))
+        pending #(if passed (remove (comp passed str symbol) %) %)]
+    (if-let [weights (partition-weights suite)]
+      ;; Even when an entire namespace passed, it must still count toward the original assignment.
+      (pending (weighted-shard tests weights total index))
+      (hawk.partition/partition-tests (pending tests) {:partition/total total :partition/index index}))))
+
 (defn parse-options
   "Merge `options` into the defaults and expand the Metabase-only options.
 
   The `:module` or `:modules` option selects the test directories of those modules.
   The `:skip-tests-file` option names a file of `ns/var` names, one per line, which hawk ignores."
-  [options]
-  (let [base (merge (default-options) options)]
-    (cond-> base
-      (or (:modules options) (:module options))
-      (-> (assoc :only (let [modules (cond-> #{}
-                                       (:module options) (conj (:module options))
-                                       (:modules options) (into (:modules options)))]
-                         (module-folders modules)))
-          (dissoc :modules))
+  [{:keys [module modules only only-tags skip-tests-file]
+    suite :app-db/partition-profile, total :partition/total, index :partition/index, :as options}]
+  (let [base (dissoc (merge (default-options) options) :app-db/partition-profile :skip-tests-file)]
+    (cond
+      (and (string? suite) (= "test" only) (empty? only-tags) (not (or module modules))
+           (= 3 total) (#{0 1 2} index))
+      (-> base
+          (assoc :only (->AppDBPartition suite total index skip-tests-file))
+          (dissoc :partition/total :partition/index))
 
-      ;; CI resumes a run that stopped before the end this way, without repeating the tests that already passed.
-      (:skip-tests-file options)
-      (-> (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests (:skip-tests-file options)))
-          (dissoc :skip-tests-file)))))
+      :else
+      (cond-> base
+        (or module modules)
+        (-> (assoc :only (module-folders (cond-> (set modules) module (conj module))))
+            (dissoc :modules))
+
+        ;; CI resumes a run that stopped before the end without repeating the tests that passed.
+        skip-tests-file
+        (update-in [:ignored :vars] (fnil into #{}) (read-skipped-tests skip-tests-file))))))
 
 (comment
   (parse-options {:modules '[sql-parsing]})
