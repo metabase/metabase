@@ -11,6 +11,7 @@ import {
   canSearchFieldValues,
 } from "../../FilterPicker/FilterValuePicker/utils";
 import { getDatePickerType } from "../dates";
+import { replaceStageFilters } from "../trees-to-query";
 
 import { DateValuePicker } from "./DateValuePicker";
 import { FieldValuesList } from "./FieldValuesList";
@@ -32,7 +33,7 @@ const LIST_OPERATORS = ["=", "!="];
 
 const getValuePickerType = (
   query: Lib.Query,
-  { parts, query: text }: ValuePickerProps,
+  { parts, query: text }: ValuePickerProps<Lib.FilterClause>,
 ): ValuePickerType | null => {
   const {
     column: { value: column },
@@ -72,15 +73,21 @@ const getValuePickerType = (
 export const renderValuePicker = (
   query: Lib.Query,
   stageIndex: number,
-  props: ValuePickerProps,
+  props: ValuePickerProps<Lib.FilterClause>,
 ) =>
   match(getValuePickerType(query, props))
     .with(
       { type: "field-values" },
       ({ fieldId, canListValues, canSearchValues }) => (
-        <Box w="20rem">
+        <Box miw="20rem">
           <FieldValuesList
             {...props}
+            baseQuery={
+              props.otherFilters
+                ? replaceStageFilters(query, stageIndex, props.otherFilters)
+                : query
+            }
+            stageIndex={stageIndex}
             fieldId={fieldId}
             canListValues={canListValues}
             canSearchValues={canSearchValues}

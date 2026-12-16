@@ -12,16 +12,28 @@ const OPTIONS: CheckboxValueOption[] = [
   { value: "3", label: "Facebook" },
 ];
 
+const LONG_LIST_OPTIONS: CheckboxValueOption[] = [
+  ...OPTIONS,
+  { value: "4", label: "Google" },
+  { value: "5", label: "Microsoft" },
+  { value: "6", label: "Netflix" },
+  { value: "7", label: "Nvidia" },
+  { value: "8", label: "Oracle" },
+  { value: "9", label: "Tesla" },
+];
+
 type SetupOpts = {
   options?: CheckboxValueOption[];
   selectedValues?: string[];
   query?: string;
+  counts?: ReadonlyMap<string, number> | null;
 };
 
 const setup = ({
   options = OPTIONS,
   selectedValues = [],
   query = "",
+  counts = null,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [string[]]>();
   const keys = createRef<(event: KeyboardEvent) => boolean>();
@@ -38,6 +50,7 @@ const setup = ({
       query={props.query}
       keys={keys}
       onChange={onChange}
+      counts={counts}
       allowSelectAll
       emptyMessage={`No match for ${props.query.trim()}`}
     />
@@ -66,6 +79,70 @@ const getSelectAllCheckbox = () =>
   );
 
 describe("CheckboxValueList", () => {
+  describe("counts", () => {
+    const COUNTS = new Map([
+      ["1", 1500],
+      ["2", 42],
+    ]);
+
+    const WIDE_WINDOW_WIDTH = 2000;
+
+    const setupWideWindow = () => {
+      document.documentElement.style.fontSize = "16px";
+      jest
+        .spyOn(HTMLElement.prototype, "clientWidth", "get")
+        .mockReturnValue(WIDE_WINDOW_WIDTH);
+    };
+
+    const queryCountInRow = (label: string | RegExp, count: string) =>
+      within(screen.getByRole("option", { name: label })).queryByText(count);
+
+    afterEach(() => {
+      document.documentElement.style.fontSize = "";
+      jest.restoreAllMocks();
+    });
+
+    it("shows the row count of each value and 0 for a value without rows", () => {
+      setup({ counts: COUNTS });
+
+      expect(screen.getByText("1.5k")).toBeInTheDocument();
+      expect(screen.getByText("42")).toBeInTheDocument();
+      expect(screen.getAllByText("0")).toHaveLength(1);
+      expect(getOptionLabels()).toHaveLength(OPTIONS.length + 1);
+    });
+
+    it("shows the counts as bars beside the rows of a short list", () => {
+      setupWideWindow();
+      setup({ counts: COUNTS });
+
+      expect(screen.getByText("42")).toBeInTheDocument();
+      expect(queryCountInRow("Apple", "42")).not.toBeInTheDocument();
+    });
+
+    it("shows the counts in the rows of a long list", () => {
+      setupWideWindow();
+      setup({ options: LONG_LIST_OPTIONS, counts: COUNTS });
+
+      expect(queryCountInRow(/Apple/, "42")).toBeInTheDocument();
+    });
+
+    it("shows the counts in the rows when the bars do not fit", () => {
+      setup({ counts: COUNTS });
+
+      expect(queryCountInRow(/Apple/, "42")).toBeInTheDocument();
+    });
+
+    it("toggles a value by a click on its bar", async () => {
+      setupWideWindow();
+      const { onChange } = setup({ counts: COUNTS });
+
+      await userEvent.click(screen.getByText("42"));
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(["2"]);
+    });
+  });
+
   it("shows every option under a Select all row", () => {
     setup();
 

@@ -194,6 +194,8 @@ export type MetabaseColorKey =
   | "segmented_control-pressed"
   | "segmented_control-selected"
   | "shadow-default"
+  | "stats-fill"
+  | "stats-fill-hover"
   | "switch-checked"
   | "switch-disabled"
   | "switch-unchecked"
