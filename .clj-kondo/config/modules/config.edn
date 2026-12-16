@@ -518,7 +518,8 @@
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
                     :model/DashboardBookmark
-                    :model/DocumentBookmark}
+                    :model/DocumentBookmark
+                    :model/ExplorationBookmark}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -1353,7 +1354,8 @@
            models
            remote-sync
            serialization
-           util}
+           util
+           util.config}
    :model-exports #{:model/Glossary}
    :model-imports #{:model/User}}
 
@@ -1563,7 +1565,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{global-system util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -1682,7 +1687,7 @@
   measures
   {:team "UX West"
    :module-exports #{measures.schema}
-   :api  #{metabase.measures.api metabase.measures.init}
+   :api  #{metabase.measures.api metabase.measures.core metabase.measures.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -2389,8 +2394,7 @@
 
   queries
   {:team "Querying"
-   :api  #{metabase.queries.card-schema
-           metabase.queries.core
+   :api  #{metabase.queries.core
            metabase.queries.init
            metabase.queries.models.card
            metabase.queries.models.parameter-card
@@ -2846,6 +2850,7 @@
                     :model/Document
                     :model/DocumentBookmark
                     :model/Exploration
+                    :model/ExplorationBookmark
                     :model/Measure
                     :model/ModelIndex
                     :model/ModerationReview
@@ -2878,7 +2883,7 @@
   {:team "UX West"
    :module-exports #{segments.rest
                      segments.schema}
-   :api  #{metabase.segments.init}
+   :api  #{metabase.segments.core metabase.segments.init}
    :uses #{api.eid-translation
            app-db
            audit-app
@@ -3552,7 +3557,8 @@
            models
            transforms.base
            transforms.indexes
-           util}
+           util
+           util.config}
    :model-imports #{:model/TransformDagRun :model/TransformJobRun}}
 
   upload
@@ -3745,6 +3751,7 @@
            app-db
            audit-app
            change-log
+           dependencies
            driver
            events
            lib
@@ -3882,6 +3889,7 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
            funnysql
@@ -3999,11 +4007,13 @@
            api-keys
            app-db
            driver
+           global-system
            lib
            lib.schema
            permissions
            premium-features
            sample-data
+           server
            settings
            setup
            sso.auth-identity
@@ -4314,7 +4324,6 @@
            models
            permissions
            premium-features
-           queries
            remote-sync
            search
            serialization
@@ -4380,12 +4389,14 @@
            audit-app
            collections
            database-routing
+           dependencies
            driver
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           measures
            measures.schema
            model-persistence
            models
@@ -4398,16 +4409,18 @@
            request
            revisions
            run-tracking
+           segments
            segments.schema
            serialization
            settings
            sql-tools
            sql-tools.parsing
            task
+           transforms
            transforms.base
            transforms.schema
            util
-           workspaces}
+           enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
@@ -4493,6 +4506,7 @@
            util
            util.config
            util.graph
+           enterprise/data-testing
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -4718,10 +4732,17 @@
            logger
            metabot
            notification
+           permissions
            premium-features
            pulse
            queries
+           request
+           settings
+           sso
+           sso.auth-identity
            task.history
+           users
+           users.tenants
            util
            util.config
            warehouses
@@ -5059,9 +5080,9 @@
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.serialization.api
-           metabase-enterprise.serialization.cmd
-           metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.init}
+          metabase-enterprise.serialization.cmd
+          metabase-enterprise.serialization.core
+          metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db

@@ -1,8 +1,9 @@
 (ns metabase.logger.core
-  "Configures the logger system for Metabase. Sets up an in-memory logger in a ring buffer for showing in the UI. Other
-  logging options are set in [[metabase.core.bootstrap]]: the context locator for log4j2 and ensuring log4j2 is the
-  logger that clojure.tools.logging uses."
+  "Configures the logger system for Metabase. Keeps the recent log events in an in-memory buffer, which the Logs page
+  and other readers of [[messages]] show. Other logging options are set in [[metabase.core.bootstrap]]: the context
+  locator for log4j2 and ensuring log4j2 is the logger that clojure.tools.logging uses."
   (:require
+   [clojure.string :as str]
    ;; this ns wires tools.logging to log4j2 and reads *logger-factory*; util.log sits on top of it
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [clojure.tools.logging :as log]
@@ -11,7 +12,9 @@
    [java-time.api :as t]
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
-   [metabase.global-system.system :as system])
+   [metabase.global-system.system :as system]
+   ;; no alias: `log` is clojure.tools.logging here
+   [metabase.util.log])
   (:import
    (java.lang AutoCloseable)
    (org.apache.commons.lang3.exception ExceptionUtils)
@@ -27,8 +30,8 @@
   2500)
 
 (def ^:private ^:const max-log-chars
-  "How many characters of messages and exception lines the buffer keeps at most, over all its events. When a new event
-  goes over this limit, the oldest events go out first. The limit counts characters, not bytes."
+  "How many characters of messages and exception lines the buffer keeps at most, over all its events. The limit counts
+  characters, not bytes."
   4000000)
 
 (def ^:private ^:const max-message-length
@@ -38,6 +41,11 @@
 (def ^:private ^:const max-exception-line-length
   "The longest line of an exception that the buffer keeps."
   500)
+
+(def ^:private ^:const max-exception-chars
+  "How many characters the lines of one exception, its causes included, hold at most. So a task-history row of 100 log
+  entries holds at most about 1M characters of exception lines."
+  10000)
 
 (def ^:private ^:const max-context-value-length
   "The longest value of a log context entry that the buffer keeps."
@@ -51,6 +59,19 @@
   "How many causes between the outer exception and the innermost cause the buffer keeps at most. It keeps the causes
   that are nearest to the innermost cause."
   8)
+
+(def ^:private ^:const max-outer-frames
+  "How many frames of the outer exception of a cause chain the buffer keeps at most."
+  10)
+
+(def ^:private ^:const max-middle-frames
+  "How many frames of each cause between the outer exception and the innermost cause the buffer keeps at most."
+  3)
+
+(def ^:private ^:const max-innermost-frames
+  "How many frames of the innermost cause the buffer keeps at most. An exception without causes is its own innermost
+  cause."
+  20)
 
 (def ^:private empty-buffer
   "A log buffer with no events: the events from oldest to newest, the number of characters that they hold, and how
@@ -81,17 +102,20 @@
       (recur (pop entries) (- total-chars (entry-chars (peek entries))) (inc dropped))
       {:entries entries, :chars total-chars, :dropped dropped})))
 
+(defn buffer-snapshot
+  "The log buffer of this process, from one read: `:events`, its events from newest to oldest, `:dropped`, how many
+  events went out of the buffer since the process started, and its limits `:max-entries` and `:max-chars`."
+  []
+  (let [{:keys [entries dropped]} @@buffer]
+    {:events      (rseq (vec entries))
+     :dropped     dropped
+     :max-entries max-log-entries
+     :max-chars   max-log-chars}))
+
 (defn messages
   "Get the currently buffered log entries, from most-recent to oldest."
   []
-  (rseq (vec (:entries @@buffer))))
-
-(defn buffer-info
-  "What the log buffer of this process holds: `:dropped`, how many events went out of the buffer since the process
-  started, and `:max-entries`, how many events it keeps at most."
-  []
-  {:dropped     (:dropped @@buffer)
-   :max-entries max-log-entries})
+  (:events (buffer-snapshot)))
 
 (defn- elide-string
   "Elides the string to the specified length, adding '...' if it exceeds that length."
@@ -100,49 +124,89 @@
     (str (subs s 0 (- max-length 3)) "...")
     s))
 
-(defn- cause-blocks
-  "The lines of a printed stack trace, split into one block for the outer exception and one for each of its causes.
-  Each block starts with the line that names the exception and its message. A `Caused by:` line of a suppressed
-  exception starts with a tab, so it stays in the block of its exception."
-  [lines]
-  (reduce (fn [blocks ^String line]
-            (if (or (empty? blocks) (.startsWith line "Caused by:"))
-              (conj blocks [line])
-              (conj (pop blocks) (conj (peek blocks) line))))
-          []
-          lines))
+(defn text-lines
+  "The lines of `text`. It splits at each line end: `\\r\\n`, `\\r` or `\\n`."
+  [text]
+  (str/split (str text) #"\r\n|\r|\n"))
 
-(defn- kept-block-lines
-  "At most [[max-exception-message-lines]] lines of the message of `block`, and at most `max-frames` of its other
-  lines. The other lines start with a tab: frames, suppressed exceptions and `... N more` lines. When it cuts lines, a
-  last line tells how many."
-  [block max-frames]
-  (let [[message-lines frames] (split-with #(not (.startsWith ^String % "\t")) block)
-        kept                   (-> []
-                                   (into (take max-exception-message-lines) message-lines)
-                                   (into (take max-frames) frames))
-        cut                    (- (count block) (count kept))]
-    (cond-> kept
-      (pos? cut) (conj (str "\t... " cut " more lines cut")))))
+(defn- frames-in-common
+  "How many of the last frames of `frames` are the same as the last frames of `enclosing-frames`, as Java counts them
+  for the `... N more` line of a printed cause."
+  ^long [frames enclosing-frames]
+  (count (take-while true? (map = (rseq frames) (rseq enclosing-frames)))))
+
+(defn- throwable-lines
+  "The lines of `throwable` in its stack trace, cut to the limits of the buffer:
+  - at most [[max-exception-message-lines]] lines of its message, with `prefix` before the first line;
+  - at most `max-frames` of its frames, with no frames in common with `enclosing-frames`;
+  - a line that tells how many lines it cut, when it cut lines;
+  - the first line of each of its suppressed exceptions, at most `max-frames` of them."
+  [^Throwable throwable prefix enclosing-frames max-frames]
+  (let [frames                     (vec (.getStackTrace throwable))
+        in-common                  (frames-in-common frames (vec enclosing-frames))
+        own-frames                 (subvec frames 0 (- (count frames) in-common))
+        [first-line & other-lines] (text-lines throwable)
+        message-lines              (cons (str prefix first-line) other-lines)
+        ;; text only for the frames that it can keep; the `... N more` line counts as a frame line
+        frame-lines                (concat (map #(str "\tat " %) (take max-frames own-frames))
+                                           (when (pos? in-common) [(str "\t... " in-common " more")]))
+        frame-line-count           (cond-> (count own-frames) (pos? in-common) inc)
+        suppressed-lines           (map #(str "\tSuppressed: " (first (text-lines %))) (.getSuppressed throwable))
+        kept                       (concat (take max-exception-message-lines message-lines)
+                                           (take max-frames frame-lines))
+        kept-suppressed            (take max-frames suppressed-lines)
+        cut                        (- (+ (count message-lines) frame-line-count (count suppressed-lines))
+                                      (count kept)
+                                      (count kept-suppressed))]
+    (concat kept
+            (when (pos? cut) [(str "\t... " cut " more lines cut")])
+            kept-suppressed)))
+
+(defn- count-within
+  "How many of the first `lines` together hold at most `max-chars` characters."
+  [lines max-chars]
+  (count (take-while #(<= % max-chars) (reductions + (map count lines)))))
+
+(defn- cut-to-max-chars
+  "The vector `lines` when it holds at most [[max-exception-chars]] characters. Else its first lines and its last lines,
+  each part with at most half of that, and between them a line that tells how many lines it cut. The last lines are
+  the innermost cause."
+  [lines]
+  (if (<= (transduce (map count) + lines) max-exception-chars)
+    lines
+    (let [half   (quot max-exception-chars 2)
+          n-head (count-within lines half)
+          n-tail (count-within (rseq lines) half)]
+      (-> (subvec lines 0 n-head)
+          (conj (str "\t... " (- (count lines) n-head n-tail) " more lines cut"))
+          (into (subvec lines (- (count lines) n-tail)))))))
 
 (defn exception-lines
   "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
-  It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. For each
-  of these exceptions, it keeps the message and some frames. The outer exception keeps 10 frames, the innermost cause
-  20 and each cause between them 3. When it cuts causes, a line after the outer exception tells how many. It cuts
-  each line to [[max-exception-line-length]] characters."
+  It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. A cause
+  chain with a cycle ends before the cycle. The outer exception keeps [[max-outer-frames]] frames, each cause between
+  [[max-middle-frames]] and the innermost cause [[max-innermost-frames]]. [[throwable-lines]] tells what each
+  exception keeps. When it cuts causes, a line after the outer exception tells how many. It cuts each line to
+  [[max-exception-line-length]] characters, and all the lines to [[max-exception-chars]] characters with
+  [[cut-to-max-chars]]."
   [^Throwable throwable]
-  (let [[outer & causes] (cause-blocks (ExceptionUtils/getStackFrames throwable))
-        middles          (take-last max-middle-causes (butlast causes))
-        cut              (- (count causes) 1 (count middles))]
-    (into []
-          (map #(elide-string % max-exception-line-length))
-          (if (empty? causes)
-            (kept-block-lines outer 20)
-            (concat (kept-block-lines outer 10)
-                    (when (pos? cut) [(str "\t... " cut " more causes cut")])
-                    (mapcat #(kept-block-lines % 3) middles)
-                    (kept-block-lines (last causes) 20))))))
+  (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
+        lines   (fn [i max-frames]
+                  (if (zero? i)
+                    (throwable-lines (chain i) nil nil max-frames)
+                    (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i))) max-frames)))
+        last-i  (dec (count chain))
+        middles (range (max 1 (- last-i max-middle-causes)) last-i)
+        cut     (- last-i 1 (count middles))]
+    (cut-to-max-chars
+     (into []
+           (map #(elide-string % max-exception-line-length))
+           (if (zero? last-i)
+             (lines 0 max-innermost-frames)
+             (concat (lines 0 max-outer-frames)
+                     (when (pos? cut) [(str "\t... " cut " more causes cut")])
+                     (mapcat #(lines % max-middle-frames) middles)
+                     (lines last-i max-innermost-frames)))))))
 
 (defn message-text
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
@@ -150,24 +214,15 @@
   ^String [msg]
   (elide-string (str msg) max-message-length))
 
-(def ^:private context-key-prefix
-  "The prefix of the log context keys that [[metabase.util.log/with-context]] sets."
-  "mb-")
-
 (defn- event-context
-  "The log context of `event` that Metabase set, as a map of its keys without the [[context-key-prefix]] to its values,
-  for example `{\"db-id\" \"1\"}`, or nil when it has none. It cuts each value to [[max-context-value-length]]
-  characters."
+  "The log context of `event` that Metabase set, as [[metabase.util.log/metabase-context]] gives it, for example
+  `{\"db-id\" \"1\"}`, or nil when it has none. It cuts each value to [[max-context-value-length]] characters."
   [^LogEvent event]
   (let [context-data (.getContextData event)]
     ;; most events have no context, and this runs for each event
     (when-not (.isEmpty context-data)
-      (not-empty
-       (into {}
-             (keep (fn [[^String k v]]
-                     (when (.startsWith k context-key-prefix)
-                       [(subs k (count context-key-prefix)) (elide-string (str v) max-context-value-length)])))
-             (.toMap context-data))))))
+      (not-empty (update-vals (metabase.util.log/metabase-context (.toMap context-data))
+                              #(elide-string (str %) max-context-value-length))))))
 
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))
@@ -225,12 +280,11 @@
   (let [config (configuration)]
     (when-let [appender (.getAppender config buffer-appender-name)]
       (doseq [^LoggerConfig logger-config (distinct (cons (.getRootLogger config) (vals (.getLoggers config))))
-              :let [has-it? (.containsKey (.getAppenders logger-config) buffer-appender-name)]]
-        (cond
-          (and (takes-buffer-appender? logger-config) (not has-it?))
+              :let [has-it? (.containsKey (.getAppenders logger-config) buffer-appender-name)
+                    wants?  (takes-buffer-appender? logger-config)]
+              :when (not= wants? has-it?)]
+        (if wants?
           (.addAppender logger-config appender nil nil)
-
-          (and has-it? (not (takes-buffer-appender? logger-config)))
           (.removeAppender logger-config buffer-appender-name)))))
   (.updateLoggers (context)))
 
@@ -344,6 +398,15 @@
 (def levels
   "The valid log levels, from least verbose to most verbose."
   (keys keyword->Level))
+
+(defn ns-under?
+  "True when `logger-name` names the namespace `ns-name` or a namespace under it. It compares whole name parts, so
+  `metabase.task-history` is not under `metabase.task`."
+  [ns-name logger-name]
+  (let [ns-name     (str ns-name)
+        logger-name (str logger-name)]
+    (or (= logger-name ns-name)
+        (str/starts-with? logger-name (str ns-name ".")))))
 
 (defn- ->Level
   "Conversion from a keyword log level to the Log4J constance mapped to that log level. Not intended for use outside of

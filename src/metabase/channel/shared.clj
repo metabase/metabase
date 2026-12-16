@@ -6,6 +6,7 @@
    [malli.error :as me]
    [medley.core :as m]
    [metabase.driver :as driver]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
@@ -73,8 +74,12 @@
           (throw e))))))
 
 (defn- schedule-timezone
+  "The time zone that a schedule runs in: the report timezone, else the time zone of the JVM. The send triggers of
+  notifications and pulses use the same rule."
   []
-  (or (driver/report-timezone) "UTC"))
+  (or (driver/report-timezone)
+      (qp.timezone/system-timezone-id)
+      "UTC"))
 
 (defn- format-time
   "Format hour and minute into a 12-hour time string with AM/PM."

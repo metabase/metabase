@@ -39,8 +39,7 @@
    (java.security.spec PKCS8EncodedKeySpec)
    (java.util ArrayList Collections)
    (javax.net SocketFactory)
-   (javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory X509TrustManager)
-   (org.apache.logging.log4j ThreadContext)))
+   (javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory X509TrustManager)))
 
 (set! *warn-on-reflection* true)
 
@@ -435,13 +434,18 @@
             (throw (ex-info (str "Potentially dangerous keys in " where) {:status-code 400, :disallowed-key match})))]
     (when-let [match (some->> (:additional-options details) (disallowed-connection-parameter driver))]
       (refuse! "additional options" match))
+    (when-let [match (some->> (:jdbc-flags details) (disallowed-connection-parameter driver))]
+      (refuse! "JDBC flags" match))
     (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
       (refuse! "connection details" match)))
   (validate-url-building-details! driver details))
 
-(defn do-with-database-log-context
+(mu/defn do-with-database-log-context
   "Impl of [[with-database-log-context]]."
-  [{:keys [id name]} thunk]
+  [{:keys [id name]} :- [:maybe [:map
+                                 [:id   {:optional true} [:maybe pos-int?]]
+                                 [:name {:optional true} [:maybe :string]]]]
+   thunk             :- fn?]
   (log/with-thread-context (cond-> {}
                              id   (assoc :db-id id)
                              name (assoc :db-name name))
@@ -449,8 +453,9 @@
 
 (defmacro with-database-log-context
   "Run `body` with the id and the name of `database` in the log context, as `mb-db-id` and `mb-db-name`. Each event
-  that `body` logs on this thread then names the database, so a reader of the logs can filter on it. A `database`
-  that is not in the app DB yet can have only a name. This does not change the exceptions that `body` throws, as
+  that `body` logs on this thread then names the database, so a reader of the logs can filter on it. `database` is a
+  map, not an id. A `database` that is not in the app DB yet can have only a name, and a nil `database` adds
+  nothing. This does not change the exceptions that `body` throws, as
   [[metabase.util.log/with-context]] does.
 
     (with-database-log-context database
@@ -464,14 +469,10 @@
   `TimeoutException` when the test takes longer than [[metabase.driver.settings/db-connection-timeout-ms]]. The events
   that the driver logs have the log context of the caller."
   [driver details-map]
-  (let [log-context (ThreadContext/getImmutableContext)]
+  ;; the test runs on a pool thread, which does not inherit the log context
+  (let [can-connect? (log/bound-context-fn #(driver/can-connect? driver details-map))]
     (u/with-timeout (driver.settings/db-connection-timeout-ms)
-      ;; this runs on a pool thread, which does not inherit the log context and has none of its own to keep
-      (ThreadContext/putAll log-context)
-      (try
-        (driver/can-connect? driver details-map)
-        (finally
-          (ThreadContext/clearMap))))))
+      (can-connect?))))
 
 (defn can-connect-with-details?
   "Check whether we can connect to a database with `driver` and `details-map` and perform a basic query such as `SELECT

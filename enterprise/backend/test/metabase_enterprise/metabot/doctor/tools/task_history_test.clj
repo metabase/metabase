@@ -1,5 +1,6 @@
 (ns metabase-enterprise.metabot.doctor.tools.task-history-test
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
@@ -58,26 +59,30 @@
                        (ex-info "Slack API error: invalid_auth" {:error-type :slack/invalid-token})))
        (let [out (run-tool doctor.task-history/task-history-tool {:entity_type "card" :entity_id card-id})]
          (is (str/starts-with? out "2 rows match. The newest 2 follow, newest first, one JSON object per line:"))
-         (is (=? [{:task         "channel-send"
-                   :status       "failed"
-                   :run_type     "alert"
-                   :entity_type  "card"
-                   :entity_id    card-id
-                   :entity_name  "Toucan sightings"
-                   :notification_id 42
-                   :task_details {:message       "Slack API error: invalid_auth"
-                                  :ex-data       {:error-type "slack/invalid-token"}
-                                  :original-info {:channel_type "channel/slack"}}}
-                  {:task "notification-send" :status "success" :task_details {:notification_id 42}}]
-                 (rows out)))
-         (is (not-any? #(contains? (:task_details %) :stacktrace) (rows out)))
+         (testing "with no stack trace, and with no key for a nil value"
+           (is (=? [{:task            "channel-send"
+                     :status          "failed"
+                     :run_type        "alert"
+                     :entity_type     "card"
+                     :entity_id       card-id
+                     :entity_name     "Toucan sightings"
+                     :notification_id 42
+                     :db_id           (symbol "nil #_\"key is not present.\"")
+                     :task_details    {:message       "Slack API error: invalid_auth"
+                                       :ex-data       {:error-type "slack/invalid-token"}
+                                       :original-info {:channel_type "channel/slack"}
+                                       :stacktrace    (symbol "nil #_\"key is not present.\"")}}
+                    {:task         "notification-send"
+                     :status       "success"
+                     :db_id        (symbol "nil #_\"key is not present.\"")
+                     :task_details {:notification_id 42
+                                    :stacktrace      (symbol "nil #_\"key is not present.\"")}}]
+                   (rows out))))
          (testing "the columns come in a fixed order, with task_details last"
            (doseq [line (str/split-lines out)
                    :when (str/starts-with? line "{")]
              (is (str/starts-with? line "{\"id\":"))
-             (is (< (str/index-of line "\"entity_name\":") (str/index-of line "\"task_details\":")))))
-         (testing "a nil value is left out"
-           (is (not-any? #(contains? % :db_id) (rows out)))))))))
+             (is (< (str/index-of line "\"entity_name\":") (str/index-of line "\"task_details\":"))))))))))
 
 (deftest task-history-filters-test
   (do-with-toucan-card!
@@ -96,8 +101,17 @@
            (is (= ["channel-send"] (tasks {:task ["channel-send"] :run_type "alert" :notification_id 42})))
            (is (= ["channel-send"] (tasks {:status "failed" :run_type "alert" :notification_id 42})))
            (is (= ["channel-send" "notification-send"] (tasks {:run_type "alert" :entity_id card-id})))
+           (is (= [] (tasks {:entity_type "dashboard" :entity_id card-id})))
            (is (not (contains? (ids {:hours 1 :task ["sync"] :limit 100}) sync-id)))
            (is (contains? (ids {:hours 4 :task ["sync"] :limit 100}) sync-id)))
+         (testing "with both hours and since, it reads from the later of the two"
+           (let [hours-ago #(str (t/minus (t/offset-date-time) (t/hours %)))]
+             (is (not (contains? (ids {:hours 1 :since (hours-ago 4) :task ["sync"] :limit 100}) sync-id)))
+             (is (not (contains? (ids {:hours 4 :since (hours-ago 1) :task ["sync"] :limit 100}) sync-id)))
+             (is (contains? (ids {:hours 4 :since (hours-ago 5) :task ["sync"] :limit 100}) sync-id))))
+         (testing "a blank task name is refused"
+           (is (= "A task name in task is blank. Leave task out to read the rows of all tasks."
+                  (run-tool doctor.task-history/task-history-tool {:task ["sync" " "]}))))
          (testing "it gives at most `limit` rows, and the count of all matches"
            (let [out (run-tool doctor.task-history/task-history-tool {:run_type "alert" :notification_id 42 :limit 1})]
              (is (str/starts-with? out "2 rows match. The newest 1 follow"))
@@ -119,7 +133,7 @@
                           "No rows match. The task names in the task history: "))))
 
 (deftest task-history-scrubs-secrets-test
-  (testing "task_details do not show the configured SMTP host, credentials and webhook URL and auth info"
+  (testing "task_details do not show the configured SMTP credentials, Slack token and webhook URL and auth info"
     (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
                                        email-smtp-username "mailer-user"
                                        email-smtp-password "hunter2-smtp"
@@ -145,8 +159,9 @@
                                                            :body "sent Bearer s3cret to hooks.example.com"})))
            (let [out (run-tool doctor.task-history/notification-task-history-tool {:run_type        "alert"
                                                                                    :notification_id 42})]
-             (is (str/includes? out (str "Couldn't connect to host, port: [redacted], 587; 535 auth failed for "
-                                         "[redacted] with [redacted]")))
+             (testing "the SMTP host stays, as notification_channels shows it"
+               (is (str/includes? out (str "Couldn't connect to host, port: SMTP.example.com, 587; 535 auth failed for "
+                                           "[redacted] with [redacted]"))))
              (is (str/includes? out "token [redacted] refused"))
              (testing "the ex-data is redacted too, and the webhook host stays, as notification_channels shows it"
                (is (=? {:url "[redacted]" :body "sent [redacted] to hooks.example.com"}
@@ -154,8 +169,7 @@
              (testing "the start of a secret at the end of a cut error is replaced"
                (is (str/includes? out "x [redacted]..."))
                (is (not (str/includes? out "hunter"))))
-             (doseq [secret ["smtp.example.com" "mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N"
-                             "s3cret" "u:pw"]]
+             (doseq [secret ["mailer-user" "hunter2-smtp" "xoxb-1234567890-secret" "T0K3N" "s3cret" "u:pw"]]
                (is (not (str/includes? (u/lower-case-en out) (u/lower-case-en secret))) secret)))))))))
 
 (deftest notification-task-history-real-send-test
@@ -201,12 +215,13 @@
 
 (defn- send-with-channel-off!
   "Send a real alert once to `handler` with no setup of its channel, and return the rows of the alert that
-  `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them."
-  [handler]
+  `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them.
+  The question of the alert is a table, or the `card` of the caller."
+  [handler & [card]]
   (notification.tu/with-notification-testing-setup!
     (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
       (notification.tu/with-javascript-visualization-stub
-        (notification.tu/with-card-notification [n {:card {:name "Plover counts"} :handlers [handler]}]
+        (notification.tu/with-card-notification [n {:card (merge {:name "Plover counts"} card) :handlers [handler]}]
           (u/ignore-exceptions (notification/send-notification! n :notification/sync? true))
           (rows (run-tool doctor.task-history/notification-task-history-tool
                           {:run_type "alert" :notification_id (:id n)})))))))
@@ -219,11 +234,55 @@
               (send-with-channel-off! {:channel_type :channel/email
                                        :recipients   [{:type    :notification-recipient/raw-value
                                                        :details {:value "plover@example.com"}}]})))))
-  (testing "with no Slack app token, the send fails with the error that notification_channels names"
+  (let [slack-handler {:channel_type :channel/slack
+                       :recipients   [{:type    :notification-recipient/raw-value
+                                       :details {:value "#plovers"}}]}]
     (mt/with-temporary-setting-values [slack-app-token nil]
-      (is (=? [{:task         "notification-send"
-                :status       "failed"
-                :task_details {:message "Assert failed: (channel.settings/slack-configured?)"}}]
-              (send-with-channel-off! {:channel_type :channel/slack
-                                       :recipients   [{:type    :notification-recipient/raw-value
-                                                       :details {:value "#plovers"}}]}))))))
+      (testing "with no Slack app token, a table for Slack fails the send with the error that notification_channels names"
+        (is (=? [{:task         "notification-send"
+                  :status       "failed"
+                  :task_details {:message (str "Failed to deliver to channel/slack: Slack is not connected: no "
+                                               "Slack app token is set")
+                                 :ex-data {:failed-handlers [{:error_type "slack/not-configured"}]}}}]
+                (send-with-channel-off! slack-handler))))
+      (testing "with no Slack app token, a Slack message of text only shows success although nothing went out"
+        (is (=? [{:task "channel-send" :status "success" :task_details {:channel_type "channel/slack"}}
+                 {:task "notification-send" :status "success"}]
+                (send-with-channel-off! slack-handler {:display       :scalar
+                                                       :dataset_query (mt/native-query {:query "SELECT 7 AS plovers"})})))))))
+
+(deftest ^:parallel url-secrets-test
+  (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"
+    (is (= ["http://u:p%40ss@alert_receiver:9000/hook" "u:p%40ss" "u:p@ss"]
+           (#'doctor.task-history/url-secrets "http://u:p%40ss@alert_receiver:9000/hook"))))
+  (testing "a URL with a bad escape, which the webhook send also refuses, is the only secret"
+    (is (= ["http://u:p%zz@hooks.example.com"]
+           (#'doctor.task-history/url-secrets "http://u:p%zz@hooks.example.com"))))
+  (testing "a URL with no user info is the only secret"
+    (is (= ["https://hooks.example.com/T0K3N"] (#'doctor.task-history/url-secrets "https://hooks.example.com/T0K3N")))))
+
+(deftest ^:parallel auth-info-values-test
+  (testing "the strings and the numbers of a webhook auth info are secrets, also in a nested map or a list"
+    (is (= #{"Bearer s3cret" "Bearer+s3cret" "987654321" "n3sted-s3cret" "l1st-s3cret"}
+           (set (#'doctor.task-history/auth-info-values {"Authorization" "Bearer s3cret"
+                                                         "token"         987654321
+                                                         "creds"         {"secret" "n3sted-s3cret" "on" true}
+                                                         "keys"          ["l1st-s3cret" nil]})))))
+  (testing "a value that the send puts URL-encoded in a query param is also a secret in that form"
+    (is (= ["Zk9+aB/cD=" "Zk9%2BaB%2FcD%3D"] (#'doctor.task-history/auth-info-values {"api_key" "Zk9+aB/cD="})))))
+
+(deftest secret-values-test
+  (testing "the SMTP credentials, also those of the Cloud SMTP server, and the URL, user info and auth values of a webhook"
+    (mt/with-premium-features #{:cloud-custom-smtp}
+      (mt/with-temporary-setting-values [email-smtp-username          "smtp-us3r"
+                                         email-smtp-password          "smtp-pa55"
+                                         email-smtp-username-override "cloud-us3r"
+                                         email-smtp-password-override "cloud-pa55"]
+        (mt/with-temp [:model/Channel _ {:name    "Heron hook"
+                                         :type    :channel/http
+                                         :details {:url         "https://u:p%40ss@hooks.example.com/T0K3N"
+                                                   :auth-method "query-param"
+                                                   :auth-info   {"creds" {"api_key" "n3sted key"}}}}]
+          (is (set/subset? #{"smtp-us3r" "smtp-pa55" "cloud-us3r" "cloud-pa55"
+                             "https://u:p%40ss@hooks.example.com/T0K3N" "u:p%40ss" "u:p@ss" "n3sted key" "n3sted+key"}
+                           (set (#'doctor.task-history/secret-values)))))))))

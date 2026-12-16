@@ -151,13 +151,34 @@
   {:db_name   (u/qualified-key (t2/table-name :model/Database) :name)
    :db_engine (u/qualified-key (t2/table-name :model/Database) :engine)})
 
-(defn- task-history-where
-  ;; qualified so filters stay unambiguous when the db_name/db_engine sorts join metabase_database
-  [status task]
-  (when (or status task)
-    (cond-> [:and]
-      task   (conj [:= (u/qualified-key (t2/table-name :model/TaskHistory) :task) task])
-      status (conj [:= (u/qualified-key (t2/table-name :model/TaskHistory) :status) (name status)]))))
+(defn- task-history-column [k] (u/qualified-key (t2/table-name :model/TaskHistory) k))
+
+(defn- task-run-column [k] (u/qualified-key (t2/table-name :model/TaskRun) k))
+
+(defn- matching-where
+  "The WHERE clause of the TaskHistory rows that match `filters`, nil when no filter is given. The columns are
+  qualified, so the clause stays unambiguous in a join; a run filter needs the join with TaskRun."
+  [{:keys [tasks status since until run-id run-type entity-type entity-id notification-id]}]
+  (let [clauses (cond-> []
+                  (seq tasks)     (conj [:in (task-history-column :task) tasks])
+                  status          (conj [:= (task-history-column :status) (name status)])
+                  since           (conj [:>= (task-history-column :started_at) since])
+                  until           (conj [:< (task-history-column :started_at) until])
+                  run-id          (conj [:= (task-history-column :run_id) run-id])
+                  run-type        (conj [:= (task-run-column :run_type) (name run-type)])
+                  entity-type     (conj [:= (task-run-column :entity_type) (name entity-type)])
+                  entity-id       (conj [:= (task-run-column :entity_id) entity-id])
+                  notification-id (conj [:= (task-run-column :notification_id) notification-id]))]
+    (when (seq clauses)
+      (into [:and] clauses))))
+
+(defn- matching-query
+  "The join of TaskHistory with TaskRun, narrowed to the `filters`."
+  [filters]
+  (let [where (matching-where filters)]
+    (cond-> {:from      [(t2/table-name :model/TaskHistory)]
+             :left-join [(t2/table-name :model/TaskRun) [:= (task-history-column :run_id) (task-run-column :id)]]}
+      where (assoc :where where))))
 
 (mu/defn task-histories
   "Up to `limit` (offset by `offset`) TaskHistory rows, optionally narrowed to `status` and/or `task`, sorted by
@@ -170,7 +191,7 @@
    limit          :- [:maybe ms/PositiveInt]
    offset         :- [:maybe ms/IntGreaterThanOrEqualToZero]]
   (t2/select :model/TaskHistory
-             (cond-> (if-let [where (task-history-where status task)]
+             (cond-> (if-let [where (matching-where {:tasks (some-> task hash-set) :status status})]
                        {:where where}
                        {})
                ((join-sort-columns) sort-column)
@@ -188,7 +209,9 @@
   "The number of TaskHistory rows, optionally narrowed to `status` and/or `task`."
   [status :- [:maybe [:enum :started :success :failed :unknown]]
    task   :- [:maybe ms/NonBlankString]]
-  (t2/count :model/TaskHistory (if-let [where (task-history-where status task)] {:where where} {})))
+  (t2/count :model/TaskHistory (if-let [where (matching-where {:tasks (some-> task hash-set) :status status})]
+                                 {:where where}
+                                 {})))
 
 (def ^:private database-task-columns
   "The columns of a TaskHistory row of one Database that the database task queries select."
@@ -232,41 +255,23 @@
                           :where  [:<= :rn per-task]}]
               :order-by [[:started_at :desc] [:id :desc]]}))
 
-(defn- th [k] (u/qualified-key (t2/table-name :model/TaskHistory) k))
+(mu/defn task-history-matching-count :- nat-int?
+  "The number of TaskHistory rows that match `filters`."
+  [filters :- ::task-history.schema/task-history.filters]
+  (:n (t2/query-one (assoc (matching-query filters) :select [[[:count :*] :n]]))))
 
-(defn- tr [k] (u/qualified-key (t2/table-name :model/TaskRun) k))
-
-(defn- matching-query
-  "The join of TaskHistory with TaskRun, narrowed to the `filters`."
-  [{:keys [tasks status since until run-id run-type entity-type entity-id notification-id]}]
-  (let [clauses (cond-> []
-                  (seq tasks)     (conj [:in (th :task) tasks])
-                  status          (conj [:= (th :status) (name status)])
-                  since           (conj [:>= (th :started_at) since])
-                  until           (conj [:< (th :started_at) until])
-                  run-id          (conj [:= (th :run_id) run-id])
-                  run-type        (conj [:= (tr :run_type) (name run-type)])
-                  entity-type     (conj [:= (tr :entity_type) (name entity-type)])
-                  entity-id       (conj [:= (tr :entity_id) entity-id])
-                  notification-id (conj [:= (tr :notification_id) notification-id]))]
-    (cond-> {:left-join [(t2/table-name :model/TaskRun) [:= (th :run_id) (tr :id)]]}
-      (seq clauses) (assoc :where (into [:and] clauses)))))
-
-(mu/defn task-histories-matching :- [:map [:total nat-int?] [:rows [:sequential :map]]]
-  "The count of the TaskHistory rows that match `filters`, and up to `limit` of them, newest first. Each row has its
-  `run_id`, and the `run_type`, `entity_type`, `entity_id` and `notification_id` of its TaskRun, nil when it has no
-  run."
+(mu/defn task-histories-matching :- [:sequential :map]
+  "Up to `limit` of the TaskHistory rows that match `filters`, newest first. Each row has its `run_id`, and the
+  `run_type`, `entity_type`, `entity_id` and `notification_id` of its TaskRun, nil when it has no run."
   [filters :- ::task-history.schema/task-history.filters
    limit   :- ms/PositiveInt]
-  (let [query (matching-query filters)]
-    {:total (:n (t2/query-one (assoc query :select [[[:count :*] :n]] :from [(t2/table-name :model/TaskHistory)])))
-     :rows  (t2/select (into [:model/TaskHistory]
-                             (concat (map th [:id :task :status :started_at :ended_at :duration :db_id :task_details
-                                              :run_id])
-                                     (map tr [:run_type :entity_type :entity_id :notification_id])))
-                       (assoc query
-                              :order-by [[(th :started_at) :desc] [(th :id) :desc]]
-                              :limit    limit))}))
+  (t2/select (-> [:model/TaskHistory]
+                 (into (map task-history-column) [:id :task :status :started_at :ended_at :duration :db_id
+                                                  :task_details :run_id])
+                 (into (map task-run-column) [:run_type :entity_type :entity_id :notification_id]))
+             (assoc (dissoc (matching-query filters) :from)
+                    :order-by [[(task-history-column :started_at) :desc] [(task-history-column :id) :desc]]
+                    :limit    limit)))
 
 (mu/defn database-sync-summaries
   "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its

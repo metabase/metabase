@@ -17,9 +17,9 @@ import {
   createMockState,
 } from "__support__/state";
 import { renderWithProviders } from "__support__/ui";
+import { PaletteModals } from "metabase/palette/components/PaletteModals";
 import { useCommandPalette } from "metabase/palette/hooks/useCommandPalette";
-import { useCommandPaletteBasicActions } from "metabase/palette/hooks/useCommandPaletteBasicActions";
-import { Route, useLocation, useParams } from "metabase/router";
+import { Route, useLocation } from "metabase/router";
 import { parseSearchQuery } from "metabase/utils/browser";
 import type {
   CollectionItem,
@@ -34,6 +34,7 @@ import {
   createMockCollectionItem,
   createMockDatabase,
   createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockTokenFeatures,
   createMockUser,
   createMockUserMetabotPermissions,
@@ -50,9 +51,7 @@ const TestComponent = ({
   isLoggedIn: boolean;
 }) => {
   const location = useLocation();
-  const params = useParams();
   const locationQuery = parseSearchQuery(location.search);
-  useCommandPaletteBasicActions({ location, params, isLoggedIn });
   const {
     searchRequestId,
     searchResults,
@@ -73,13 +72,16 @@ const TestComponent = ({
   }, [q, query]);
 
   return (
-    <PaletteResults
-      locationQuery={locationQuery}
-      searchRequestId={searchRequestId}
-      searchResults={searchResults}
-      liveSearchTerm={liveSearchTerm}
-      debouncedSearchTerm={debouncedSearchTerm}
-    />
+    <>
+      <PaletteModals isLoggedIn={isLoggedIn} />
+      <PaletteResults
+        locationQuery={locationQuery}
+        searchRequestId={searchRequestId}
+        searchResults={searchResults}
+        liveSearchTerm={liveSearchTerm}
+        debouncedSearchTerm={debouncedSearchTerm}
+      />
+    </>
   );
 };
 
@@ -112,9 +114,8 @@ const dashboard = createMockCollectionItem({
   description: "Such Bar. Much Wow.",
 });
 
-const recents_1 = createMockRecentCollectionItem({
+const recents_1 = createMockRecentModel({
   ..._.pick(model_1, "id", "name"),
-  model: "dataset",
   moderated_status: "verified",
   parent_collection: {
     id: "root",

@@ -165,8 +165,8 @@ export const TOOL_MESSAGES = {
     done: () => t`Read the notification setup`,
   },
   notification_task_history: {
-    active: () => t`Reading the notification sends`,
-    done: () => t`Read the notification sends`,
+    active: () => t`Reading the notification history`,
+    done: () => t`Read the notification history`,
   },
   question_status: {
     active: () => t`Reading the question status`,
@@ -221,9 +221,21 @@ export const TOOL_MESSAGES = {
     active: () => t`Searching database tables`,
     done: () => t`Searched database tables`,
   },
+  settings: {
+    active: () => t`Reading the settings`,
+    done: () => t`Read the settings`,
+  },
+  sign_in_status: {
+    active: () => t`Reading the sign-in status`,
+    done: () => t`Read the sign-in status`,
+  },
   task_history: {
     active: () => t`Reading the task history`,
     done: () => t`Read the task history`,
+  },
+  user_status: {
+    active: () => t`Reading the account status`,
+    done: () => t`Read the account status`,
   },
   write_transform_python: {
     active: () => t`Writing Python`,

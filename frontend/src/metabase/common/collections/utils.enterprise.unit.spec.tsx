@@ -2,7 +2,6 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import {
   createMockCollection,
-  createMockSearchResult,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
@@ -118,17 +117,17 @@ describe("Collections > utils (enterprise)", () => {
   });
 
   describe("filterOutItemsFromInstanceAnalytics", () => {
-    it("should filter out items directly in an instance analytics collection", () => {
+    it("should filter out items in an instance analytics collection and its descendants", () => {
       const items = [
-        createMockSearchResult({
+        {
           id: 0,
           name: "filter this out",
           collection: createMockCollection({
             id: 1,
             type: "instance-analytics",
           }),
-        }),
-        createMockSearchResult({
+        },
+        {
           id: 2,
           name: "filter this out",
           collection: createMockCollection({
@@ -140,8 +139,8 @@ describe("Collections > utils (enterprise)", () => {
               }),
             ],
           }),
-        }),
-        createMockSearchResult({
+        },
+        {
           id: 5,
           name: "filter this out",
           collection: createMockCollection({
@@ -151,12 +150,12 @@ describe("Collections > utils (enterprise)", () => {
               createMockCollection({ id: 8, type: "instance-analytics" }),
             ],
           }),
-        }),
-        createMockSearchResult({
+        },
+        {
           id: 9,
           name: "keep this",
           collection: createMockCollection({ id: 10 }),
-        }),
+        },
       ];
 
       const result = filterOutItemsFromInstanceAnalytics(items);

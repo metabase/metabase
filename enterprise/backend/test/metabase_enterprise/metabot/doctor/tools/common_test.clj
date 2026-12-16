@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util.string :as u.str]))
 
 (deftest ^:parallel error-text-test
   (testing "a multi-line error becomes one line"
@@ -45,6 +46,9 @@
     (is (= "connect to [redacted] at [redacted] failed"
            (redact "connect to SMTP.example.com at https://h.example.com/T0K failed"
                    ["smtp.example.com" "h.example.com" "https://h.example.com/T0K"]))))
+  (testing "of two values with the same start, the longer one is replaced whole"
+    (is (= "user [redacted] refused" (redact "user admin123 refused" ["admin" "admin123"])))
+    (is (= "user [redacted] refused" (redact "user admin123 refused" ["admin123" "admin"]))))
   (testing "nil and blank values are skipped"
     (is (= "a b" (redact "a b" [nil "" "  "])))
     (is (= "a b" (redact "a b" nil)))))
@@ -61,4 +65,13 @@
   (testing "a start of fewer than 4 characters stays"
     (is (= "connect to hoo..." (redact "connect to hoo..." ["hooks.example.com"]))))
   (testing "a text that is not cut keeps the start of a value"
-    (is (= "connect to hooks.exa" (redact "connect to hooks.exa" ["hooks.example.com"])))))
+    (is (= "connect to hooks.exa" (redact "connect to hooks.exa" ["hooks.example.com"]))))
+  (testing "the start of a cut URL is replaced also when its user info is a value too"
+    (let [url "https://bob:hunter2pass@hooks.example.com/services/T000/B000/SECRETTOKENVALUE123456"]
+      (is (= "Invalid webhook URL: [redacted]..."
+             (redact (u.str/elide (str "Invalid webhook URL: " url) 80) [url "bob:hunter2pass"])))))
+  (testing "a whole value before the `...` is replaced, and a value earlier in the text too"
+    (is (= "user [redacted] token [redacted]..." (redact "user Bob token S3CRET-T0KEN..." ["bob" "s3cret-t0ken"]))))
+  (testing "a long value that is cut is replaced"
+    (let [token (apply str (repeat 1000 "aB3+/="))]
+      (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))

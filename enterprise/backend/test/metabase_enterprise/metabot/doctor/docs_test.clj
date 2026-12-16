@@ -1,5 +1,6 @@
 (ns metabase-enterprise.metabot.doctor.docs-test
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.docs :as doctor.docs]
@@ -9,6 +10,8 @@
   (:import
    (java.io File FileOutputStream)
    (java.net URL URLClassLoader)
+   (java.nio.file Files OpenOption)
+   (java.nio.file.attribute FileAttribute)
    (java.util.zip ZipEntry ZipOutputStream)))
 
 (set! *warn-on-reflection* true)
@@ -260,6 +263,45 @@
         (is (empty? (doctor.docs/search "how do I")))
         (is (empty? (doctor.docs/search "zebra")))))))
 
+(deftest ^:parallel search-ranking-test
+  ;; Each pair of pages wins or loses on one weight of the score.
+  (with-docs {"r/one.md"       "# Webhooks\n\nWebhooks send events."
+              "r/two.md"       "# Other page\n\nWebhooks webhooks webhooks."
+              "r/three.md"     "# Page three\n\n## Retention\n\nRetention text."
+              "r/four.md"      "# Page four\n\nRetention retention retention."
+              "alerts/five.md" "# Page five\n\nAlerts here."
+              "r/six.md"       "# Page six\n\nAlerts alerts alerts alerts."
+              "r/seven.md"     "# Page seven\n\nAlpha beta."
+              "r/eight.md"     (str "# Page eight\n\n" (str/join " " (repeat 10 "alpha")))
+              "r/nine.md"      (str "# Page nine\n\n" (str/join " " (repeat 30 "gamma")))
+              "r/ten.md"       (str "# Page ten\n\n## Gamma\n\n" (str/join " " (repeat 4 "gamma")))}
+    (fn []
+      (testing "a term in the page title counts more than repeats in the text"
+        (is (= "r/one.md" (:path (first (doctor.docs/search "webhooks"))))))
+      (testing "a term in the heading counts more than repeats in the text"
+        (is (= "r/three.md" (:path (first (doctor.docs/search "retention"))))))
+      (testing "a term in the page path counts more than a few repeats in the text"
+        (is (= "alerts/five.md" (:path (first (doctor.docs/search "alerts"))))))
+      (testing "each matched term counts more than repeats of one term"
+        (is (= "r/seven.md" (:path (first (doctor.docs/search "alpha beta"))))))
+      (testing "the repeats of a term count up to 10"
+        (is (= "r/ten.md" (:path (first (doctor.docs/search "gamma")))))))))
+
+(deftest ^:parallel search-snippet-test
+  (let [filler (str/join " " (repeat 60 "filler"))]
+    (with-docs {"long.md" (str "# Long\n\n## Late\n\n" filler " the sync takes 100 kilobytes of text. " filler "\n\n"
+                               "## Early\n\nKilobytes first. " filler)}
+      (fn []
+        (testing "a match far into a long line: the excerpt starts before the match, with … in front"
+          (let [{:keys [snippet]} (first (doctor.docs/search "kilobytes late"))]
+            (is (str/starts-with? snippet "…"))
+            (is (str/includes? snippet "100 kilobytes of text"))
+            (is (= 200 (count snippet)))))
+        (testing "a match near the start of a long line: the excerpt is the start of the line"
+          (let [{:keys [snippet]} (first (doctor.docs/search "kilobytes early"))]
+            (is (str/starts-with? snippet "Kilobytes first. filler"))
+            (is (= 200 (count snippet)))))))))
+
 (deftest docs-version-tag-test
   (doseq [[tag expected] [["v1.64.3" "v0.64"]
                           ["v0.58.1" "v0.58"]
@@ -283,24 +325,11 @@
       (is (nil? (doctor.docs/read-doc "troubleshooting-guide/sync.md"))))))
 
 (deftest ^:parallel repo-docs-test
-  (testing "from source, the doctor reads the repo's docs/ without the developers guide"
+  ;; Only the pages that a doctor skill lists: `docs/util/check-links.sh src` checks them on each PR, so a docs change
+  ;; that moves one fails in its own PR. The fixtures above test the parser.
+  (testing "from source, the doctor reads the repo's docs/"
     (is (doctor.docs/available?))
-    (is (some #(= "troubleshooting-guide/sync-fingerprint-scan.md" (:path %))
-              (doctor.docs/search "sync fingerprint scan")))
-    (is (str/includes? (:text (doctor.docs/read-doc "troubleshooting-guide/sync-fingerprint-scan.md#syncing"))
-                       "## Syncing"))
-    (is (nil? (doctor.docs/read-doc "developers-guide/start.md"))))
-  (testing "edge cases of the real docs: subsections, page plans, snippet includes, snippets that are not pages"
-    (is (str/includes? (:text (doctor.docs/read-doc
-                               "troubleshooting-guide/permissions.md#troubleshooting-data-permissions"))
-                       "### Row and column permissions"))
-    (is (str/starts-with? (:text (doctor.docs/read-doc
-                                  "people-and-groups/saml-google.md#filling-out-the-metabase-saml-form"))
-                          "> Google SAML authentication is only available on Pro and Enterprise plans."))
-    (is (str/includes? (:text (doctor.docs/read-doc
-                               "embedding/browser-reference.md#web-component-metabase-browser-attributes"))
-                       "`collection-page-size`"))
-    (is (nil? (doctor.docs/read-doc "embedding/sdk/api/snippets/CollectionBrowserProps.md")))))
+    (is (some? (:text (doctor.docs/read-doc "troubleshooting-guide/sync-fingerprint-scan.md"))))))
 
 (deftest ^:parallel plans-blockquote-test
   (with-docs {"config.md"  (str/join "\n" ["# Config"
@@ -348,7 +377,11 @@
         (is (= [["before-you-start" "Before you start"] ["embed-a-data-app-1" "Embed a data app"]]
                (:sections (doctor.docs/read-doc "data-app.md"))))
         (is (= "## Embed a data app\n\nEmbed it like this."
-               (:text (doctor.docs/read-doc "data-app.md#embed-a-data-app-1"))))))))
+               (:text (doctor.docs/read-doc "data-app.md#embed-a-data-app-1"))))
+        (testing "the anchor of the level-1 heading names the top of the page, so it reads the whole page"
+          (let [{:keys [text url]} (doctor.docs/read-doc "data-app.md#embed-a-data-app")]
+            (is (str/starts-with? text "# Embed a data app\n\n## Before you start"))
+            (is (str/ends-with? url "/data-app.html#embed-a-data-app"))))))))
 
 (deftest ^:parallel relative-links-test
   (testing "relative links to Markdown files become paths from the docs root, which read_doc accepts"
@@ -389,14 +422,172 @@
                 ["set-mb_db_type" "Set MB_DB_TYPE"]]
                (:sections (doctor.docs/read-doc "emphasis.md"))))))))
 
+(deftest ^:parallel heading-forms-test
+  (testing "the heading forms of the docs get the anchors of the docs site (`bin/verify-doc-links` `headingIds`)"
+    (with-docs {"forms.md" (str/join "\n" ["# Forms"
+                                           ""
+                                           "## Set `MB_DB_TYPE` first"
+                                           ""
+                                           "## Closing marks ##"
+                                           ""
+                                           "~~~"
+                                           "## Not a heading"
+                                           "~~~"
+                                           ""
+                                           "### South America (São Paulo) - `sa-east-1`"
+                                           ""
+                                           "18.228.120.123"
+                                           ""
+                                           "#### Deep heading"
+                                           ""
+                                           "Deep text."
+                                           ""
+                                           "###### Deepest"])}
+      (fn []
+        (is (= [["set-mb_db_type-first" "Set MB_DB_TYPE first"]
+                ["closing-marks" "Closing marks"]
+                ["south-america-são-paulo---sa-east-1" "South America (São Paulo) - sa-east-1"]
+                ["deep-heading" "Deep heading"]
+                ["deepest" "Deepest"]]
+               (:sections (doctor.docs/read-doc "forms.md"))))
+        (testing "a section of level 4 can be read, and the section that holds it holds its text"
+          (is (= "#### Deep heading\n\nDeep text.\n\n###### Deepest" (:text (doctor.docs/read-doc "forms.md#deep-heading"))))
+          (is (str/includes? (:text (doctor.docs/read-doc "forms.md#closing-marks")) "Deep text.")))
+        (testing "a percent-encoded anchor, as in a copied URL, is decoded"
+          (is (str/includes? (:text (doctor.docs/read-doc (str "https://www.metabase.com/docs/latest/forms.html"
+                                                               "#south-america-s%C3%A3o-paulo---sa-east-1")))
+                             "18.228.120.123")))))))
+
+(deftest ^:parallel table-padding-test
+  (testing "the alignment padding of a table row goes, and the cells keep their text"
+    (with-docs {"table.md" (str/join "\n" ["# Table"
+                                           ""
+                                           "## Props"
+                                           ""
+                                           "| Property                 | Type      |"
+                                           "| :----------------------- | :-------: |"
+                                           "| `withTitle`              | `boolean` |"
+                                           ""
+                                           "Text  with  two  spaces."])}
+      (fn []
+        (is (= (str/join "\n" ["## Props"
+                               ""
+                               "| Property | Type |"
+                               "| :--- | :---: |"
+                               "| `withTitle` | `boolean` |"
+                               ""
+                               "Text  with  two  spaces."])
+               (:text (doctor.docs/read-doc "table.md#props"))))))))
+
+(deftest ^:parallel same-page-links-test
+  (with-docs {"questions/start.md" (str/join "\n" ["# Start"
+                                                   ""
+                                                   "See [filters](#filters) and [joins][joins]."
+                                                   ""
+                                                   "## Filters"
+                                                   ""
+                                                   "Filter text."
+                                                   ""
+                                                   "[joins]: #filters"])
+              "README.md"          "# Docs\n\n## Filters\n\nThe filters of README.md."}
+    (fn []
+      (testing "a link to a section of the same page becomes path#anchor, which read_doc reads"
+        (is (str/includes? (:text (doctor.docs/read-doc "questions/start.md"))
+                           "See [filters](questions/start.md#filters) and [joins][joins]."))
+        (is (str/includes? (:text (doctor.docs/read-doc "questions/start.md"))
+                           "[joins]: questions/start.md#filters"))
+        (is (str/starts-with? (:text (doctor.docs/read-doc "questions/start.md#filters")) "## Filters\n\nFilter text.")))
+      (testing "an anchor with no page names no page, also not README.md"
+        (is (nil? (doctor.docs/read-doc "#filters"))))
+      (testing "a docs root path with an anchor is README.md"
+        (is (= "README.md" (:path (doctor.docs/read-doc "/docs/latest/#filters"))))))))
+
+(deftest ^:parallel section-reference-definitions-test
+  (testing "a section ends with the definitions of the reference links that it uses, also from the end of the page"
+    (with-docs {"guide.md" (str/join "\n" ["# Guide"
+                                           ""
+                                           "## Problems"
+                                           ""
+                                           "- [Cannot view a dashboard][viewing] and [Groups][]."
+                                           "- [Inline](other.md) and [not a reference]."
+                                           ""
+                                           "[local]: local.md"
+                                           "See [local]."
+                                           ""
+                                           "## Other"
+                                           ""
+                                           "Text."
+                                           ""
+                                           "[viewing]: ./viewing.md"
+                                           "[groups]: groups.md#mapping"
+                                           "[unused]: unused.md"])}
+      (fn []
+        (is (= (str/join "\n" ["## Problems"
+                               ""
+                               "- [Cannot view a dashboard][viewing] and [Groups][]."
+                               "- [Inline](other.md) and [not a reference]."
+                               ""
+                               "[local]: local.md"
+                               "See [local]."
+                               ""
+                               ""
+                               "[viewing]: viewing.md"
+                               "[groups]: groups.md#mapping"])
+               (:text (doctor.docs/read-doc "guide.md#problems"))))))))
+
+(deftest ^:parallel sdk-type-pages-test
+  (testing "the snippet of an SDK type is a page at the path that the SDK snippets link to, which the search skips"
+    (with-docs {"embedding/sdk/api/snippets/MetabaseQuestion.md"
+                (str "Intro.\n\n## Properties\n\n| <a id=\"entityid\"></a> `entityId` | `string` |\n\n"
+                     "## Methods\n\nNone.")
+                "embedding/sdk/questions.md"
+                "# Questions\n\n## Props\n\nA [question](/docs/latest/embedding/sdk/api/MetabaseQuestion.md) entityId."}
+      (fn []
+        (let [{:keys [title url text]} (doctor.docs/read-doc "/docs/latest/embedding/sdk/api/MetabaseQuestion.md")]
+          (is (= "MetabaseQuestion" title))
+          (is (str/ends-with? url "/embedding/sdk/api/MetabaseQuestion.html"))
+          (is (str/includes? text "`entityId` | `string` |")))
+        (testing "an HTML anchor of a table row reads the section that holds the row"
+          (let [{:keys [text url]} (doctor.docs/read-doc "embedding/sdk/api/MetabaseQuestion.md#entityid")]
+            (is (str/starts-with? text "## Properties\n"))
+            (is (not (str/includes? text "None.")))
+            (is (str/ends-with? url "/MetabaseQuestion.html#entityid"))))
+        (is (nil? (doctor.docs/read-doc "embedding/sdk/api/snippets/MetabaseQuestion.md")))
+        (is (= ["embedding/sdk/questions.md"] (map :path (doctor.docs/search "entityId"))))))))
+
+(deftest ^:parallel read-md-tree-test
+  (testing "the doc files of a folder: the Markdown files, without the parts that are not docs, with `\\n` line ends"
+    (let [root (Files/createTempDirectory "doctor docs tree" (make-array FileAttribute 0))]
+      (try
+        (doseq [[path text] {"a.md"                                   "# A"
+                             "sub/b.md"                               "# B\r\nText."
+                             "notes.txt"                              "Not Markdown."
+                             "CONTRIBUTING.md"                        "# Contributing"
+                             "developers-guide/start.md"              "# Developers"
+                             "util/c.md"                              "# Util"
+                             "embedding/node_modules/react/README.md" "# React"}]
+          (io/make-parents (io/file (str root) path))
+          (spit (io/file (str root) path) text))
+        ;; Bytes that are not UTF-8.
+        (Files/write (.resolve root "bad.md") (byte-array [(unchecked-byte 0xC3) (unchecked-byte 0x28)])
+                     ^"[Ljava.nio.file.OpenOption;" (make-array OpenOption 0))
+        (is (= {"a.md" "# A", "sub/b.md" "# B\nText."}
+               (#'doctor.docs/read-md-tree root)))
+        (finally
+          (doseq [^File f (reverse (file-seq (.toFile root)))]
+            (.delete f)))))))
+
 (deftest ^:parallel read-docs-from-jar-test
-  (testing "the docs in a jar are read from its `bundled-docs` folder, without the parts that are not docs"
+  (testing "in a jar, the docs come from its `bundled-docs` folder, also when the working directory has a `docs/` folder"
+    (is (.isDirectory (io/file "docs")))
     (mt/with-temp-file [jar "doctor bundled docs test.jar"]
       (with-open [zip (ZipOutputStream. (FileOutputStream. jar))]
         ;; A class loader finds a folder of a jar only when the jar has an entry for the folder, as the uberjar has.
         (.putNextEntry zip (ZipEntry. "bundled-docs/"))
         (.closeEntry zip)
-        (doseq [[path text] {"bundled-docs/a.md"      "# A"
+        (doseq [[path text] {;; `u.files/running-from-jar?` looks for this resource.
+                             ".keep-me"               ""
+                             "bundled-docs/a.md"      "# A"
                              "bundled-docs/sub/b.md"  "# B"
                              "bundled-docs/util/c.md" "# C"
                              "other/d.md"             "# D"}]
@@ -405,9 +596,10 @@
           (.closeEntry zip)))
       (let [before (.getContextClassLoader (Thread/currentThread))]
         (try
+          ;; No parent, so that the class loader finds the `.keep-me` of the jar, not the one of `resources/`.
           (.setContextClassLoader (Thread/currentThread)
-                                  (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar)))]) before))
+                                  (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar)))]) nil))
           (is (= {"a.md" "# A", "sub/b.md" "# B"}
-                 (#'doctor.docs/read-bundle)))
+                 (#'doctor.docs/read-files)))
           (finally
             (.setContextClassLoader (Thread/currentThread) before)))))))

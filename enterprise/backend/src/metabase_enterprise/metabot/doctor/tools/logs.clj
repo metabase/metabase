@@ -2,9 +2,9 @@
   "The doctor tool that reads the recent logs of this Metabase node: `read_logs`. It reads the in-memory log buffer of
   [[metabase.logger.core]], filters it here on the server, and returns at most [[max-entries]] events.
 
-  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. The buffer cuts
-  long messages, long lines and long stack traces. A log message can hold data of the instance, for example a table
-  name, a query, a setting value or a driver error. A driver error can quote a password.
+  Its output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
+  hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
+  quote a password.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -17,8 +17,7 @@
    [metabase.util.i18n :refer [tru]])
   (:import
    (java.util.regex Pattern)
-   (org.apache.logging.log4j Level)
-   (org.apache.logging.log4j.core.config LoggerConfig)))
+   (org.apache.logging.log4j Level)))
 
 (set! *warn-on-reflection* true)
 
@@ -27,18 +26,19 @@
   50)
 
 (def ^:private max-output-chars
-  "How many characters of events `read_logs` returns at most. It always returns the newest match, cut to this length."
+  "How many characters of events `read_logs` returns at most."
   30000)
 
 (defn- log-level-presets
   "The display names of the presets of the Log levels page, in the locale of the user, as `GET /api/logger/presets`
-  gives them. They use the same msgids, so they get the same translations. A test checks that they match."
+  gives them."
   []
+  ;; the same msgids as `metabase.logger.rest.api/presets`, so the same translations; a test checks that they match
   [(tru "Sync issue troubleshooting") (tru "Linked filters troubleshooting") (tru "Serialization troubleshooting")])
 
+;; a test checks that this path matches the route `monitorLogLevels` of `metabase/urls/monitor.ts`
 (def ^:private log-levels-path
-  "The path of the Log levels page, which `metabase/urls/monitor.ts` names `monitorLogLevels`. A test checks that
-  they match."
+  "The path of the Log levels page."
   "/monitor/logs/levels")
 
 (defn- min-level-pred
@@ -69,53 +69,57 @@
   "A predicate that is true for an event of the namespace `ns-name` or of a namespace under it. It compares whole name
   parts, so `metabase.task` does not match `metabase.task-history`."
   [ns-name]
-  (let [ns-name      (str/replace (str/trim ns-name) #"\.+$" "")
-        child-prefix (str ns-name ".")]
-    (fn [{:keys [fqns]}]
-      (let [fqns (str fqns)]
-        (or (= fqns ns-name) (str/starts-with? fqns child-prefix))))))
+  (fn [{:keys [fqns]}]
+    (logger/ns-under? ns-name fqns)))
 
 (defn- database-pred
-  "A predicate that is true for an event whose log context names the database with `database-id`. Connection tests,
-  syncs and queries set this context, through [[metabase.driver.util/with-database-log-context]]."
+  "A predicate that is true for an event whose log context names the database with `database-id`, as its `db-id` or
+  as its `destination-db-id`. Connection tests, syncs and queries set `db-id`, through
+  [[metabase.driver.util/with-database-log-context]]. A query that database routing sent to a destination database
+  also has `destination-db-id`."
   [database-id]
   (let [database-id (str database-id)]
-    (fn [{:keys [context]}] (= database-id (get context "db-id")))))
+    (fn [{:keys [context]}]
+      (or (= database-id (get context "db-id"))
+          (= database-id (get context "destination-db-id"))))))
 
 (defn- filters
-  "A pair of a predicate and its description for each filter of `args` that the call gives."
+  "A pair of a predicate and its description for each filter of `args` that the call gives. A namespace with no name
+  part, for example only dots, is no filter."
   [{:keys [level minutes text], ns-name :namespace, database-id :database_id}]
-  (cond-> []
-    level
-    (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
+  (let [ns-name (some-> ns-name str/trim (str/replace #"\.+$" ""))]
+    (cond-> []
+      level
+      (conj [(min-level-pred level) (str "level " (u/upper-case-en level) " and above")])
 
-    minutes
-    (conj [(since-pred minutes) (str "the last " minutes " minutes")])
+      minutes
+      (conj [(since-pred minutes) (str "the last " minutes " minutes")])
 
-    (not (str/blank? ns-name))
-    (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
+      (not (str/blank? ns-name))
+      (conj [(namespace-pred ns-name) (str "namespace " ns-name " and the namespaces under it")])
 
-    (not (str/blank? text))
-    (conj [(text-pred text) (str "text \"" text "\"")])
+      (not (str/blank? text))
+      (conj [(text-pred text) (str "text \"" text "\"")])
 
-    database-id
-    (conj [(database-pred database-id) (str "database " database-id)])))
+      database-id
+      (conj [(database-pred database-id) (str "database " database-id)]))))
 
 (defn- coverage-lines
-  "What the buffer of this node covers: the node, the time range, and the levels that it records. `events` is the
-  whole buffer, newest first, and `buffer-info` is what [[logger/buffer-info]] gives."
-  [events {:keys [dropped], buffer-max-entries :max-entries}]
+  "What the buffer of this node covers: the node, the time range, and the levels that it records. `snapshot` is what
+  [[logger/buffer-snapshot]] gives."
+  [{:keys [events dropped max-chars], buffer-max-entries :max-entries}]
   [(str "Logs of this Metabase node only (process " config/local-process-uuid "). Each node of a cluster keeps its "
         "own logs, and another call can reach another node.")
    (if (seq events)
      (str "The buffer holds " (count events) " events, from " (:timestamp (last events)) " to "
           (:timestamp (first events)) ". "
           (if (pos? dropped)
-            (str "Older events went out of the buffer, which keeps at most " buffer-max-entries " events.")
+            (str "Older events went out of the buffer, which keeps at most " buffer-max-entries " events and "
+                 max-chars " characters of messages and stack traces.")
             "It holds each event since this node started."))
      "The buffer holds no events.")
    ;; the name of the Level object, so a custom Log4j level shows too
-   (str "The metabase logger records " (.getLevel ^LoggerConfig (logger/effective-ns-logger 'metabase)) " and above. "
+   (str "The metabase logger records " (.getLevel (logger/effective-ns-logger 'metabase)) " and above. "
         "A namespace can have a level of its own. An admin sets levels on the Log levels page (" log-levels-path "), "
         "which has the presets " (str/join ", " (map #(str "\"" % "\"") (log-level-presets))) ".")])
 
@@ -129,11 +133,12 @@
 
 (defn- event-lines
   "An event as text: its timestamp, level, logger, log context and message on the first line. The next lines are the
-  other lines of its message and the lines of its exception, each with an indent of two spaces. So only the first line
-  of an event starts with a timestamp, and a log message cannot look like a line of the tool output."
+  other lines of its message and the lines of its exception, each with an indent of two spaces. The message splits at
+  each line end with [[logger/text-lines]], and [[logger/exception-lines]] gives lines with no line ends. So only the
+  first line of an event starts with a timestamp, and a log message cannot look like a line of the tool output."
   [{:keys [timestamp level fqns context msg exception]}]
-  (let [[first-line & other-lines] (str/split-lines (str timestamp " " level " " fqns (context-text context) ": "
-                                                         msg))]
+  (let [[first-line & other-lines] (logger/text-lines (str timestamp " " level " " fqns (context-text context) ": "
+                                                           msg))]
     (str/join "\n" (cons first-line (map #(str "  " %) (concat other-lines exception))))))
 
 (defn- cut-text
@@ -164,15 +169,13 @@
     :else                        (str match-count " events match, oldest first.")))
 
 (defn- logs-text
-  "The `events` of the log buffer (newest first) that match all filters of `args`, with what the buffer covers, as
-  text for the model. `buffer-info` is what [[logger/buffer-info]] gives."
-  [events buffer-info args]
+  "The events of the log buffer `snapshot` that match all filters of `args`, with what the buffer covers, as text for
+  the model. `snapshot` is what [[logger/buffer-snapshot]] gives."
+  [{:keys [events], :as snapshot} args]
   (let [active  (filters args)
-        matches (if (seq active)
-                  (filterv (apply every-pred (map first active)) events)
-                  events)
+        matches (filterv (fn [event] (every? (fn [[pred]] (pred event)) active)) events)
         shown   (shown-events matches)]
-    (str/join "\n" (concat (coverage-lines events buffer-info)
+    (str/join "\n" (concat (coverage-lines snapshot)
                            [(str "Filters: " (if (seq active) (str/join ", " (map second active)) "none"))
                             (match-count-line (count matches) (count shown))]
                            shown))))
@@ -182,21 +185,27 @@
   (declaration [_]
     {:name        "read_logs"
      :description (str "Read the recent logs of this Metabase node from its in-memory buffer. It returns the newest "
-                       "events that match all filters, oldest first: at most " max-entries " events and at most "
-                       max-output-chars " characters. Each event starts with a line that has its timestamp, level, "
-                       "logger, log context in brackets and message. The log context of a connection test, a sync or "
-                       "a query names its database as db-id and db-name. The other lines of the event have an "
-                       "indent: the rest of the message, and the stack trace of its exception with each 'Caused by:' "
-                       "line. The buffer cuts long messages, long lines and long stack traces, and marks each cut "
-                       "with '...'. The output says which node, which time range and which levels the buffer covers. Call it with filters, for example level "
-                       "'error' and the last 30 minutes, and again after the admin reproduces the problem.")
+                       "events that match all filters, oldest first: at most " max-entries " events and about "
+                       max-output-chars " characters of events. Each event starts with a line that has its "
+                       "timestamp, level, logger, its log context in brackets when it has one, and its message. The "
+                       "log context of most connection tests, syncs and queries names the database as db-id and "
+                       "db-name. The connection test of a database that is not saved yet has only db-name. The other "
+                       "lines of the event have an indent: the rest of the message, and the stack trace of its "
+                       "exception: the outer exception, its innermost cause and the causes nearest to it, each with "
+                       "its 'Caused by:' line. The buffer cuts long messages, long lines and long stack traces, and "
+                       "marks each cut with '...'. The output says which node, which time range and which levels the "
+                       "buffer covers. Call it with filters, for example level 'error' and the last 30 minutes, and "
+                       "again after the admin reproduces the problem.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:level {:optional true}
-                    [:maybe [:enum {:description "Only events at this level or more severe."}
-                             "error" "warn" "info" "debug" "trace"]]]
+                    [:maybe (into [:enum {:description "Only events at this level or more severe."}]
+                                  (comp (remove #{:off :fatal}) (map name))
+                                  logger/levels)]]
                    [:minutes {:optional true}
-                    [:maybe [:int {:min 1, :max 1440, :description "Only events of the last this many minutes."}]]]
+                    [:maybe [:int {:min         1
+                                   :max         1440
+                                   :description "Only events of the last N minutes, for example 30."}]]]
                    [:namespace {:optional true}
                     [:maybe [:string {:description (str "Only events of this namespace and of the namespaces "
                                                         "under it, for example 'metabase.sync'. It compares whole "
@@ -206,15 +215,17 @@
                     [:maybe [:string {:description (str "Only events whose message or stack trace holds this text, "
                                                         "in any case.")}]]]
                    [:database_id {:optional true}
-                    [:maybe [:int {:min 1, :description (str "Only events whose log context has this db-id: the "
-                                                             "events of a connection test, a sync or a query of this "
-                                                             "database. With database routing, the events of a query "
-                                                             "have the db-id of the router database, not of the "
-                                                             "destination database. Other events about the database, "
-                                                             "for example a request log line, have no db-id, so read "
-                                                             "also without this filter.")}]]]]})
+                    [:maybe [:int {:min 1, :description (str "Only events whose log context has this id as db-id or "
+                                                             "as destination-db-id: the events of a connection test, "
+                                                             "a sync or a query of this database. With database "
+                                                             "routing, the events of a query have the router "
+                                                             "database as db-id and the destination database that "
+                                                             "the query ran on as destination-db-id, so the id of "
+                                                             "each of the two finds them. Other events about the "
+                                                             "database, for example a request log line, have no "
+                                                             "db-id, so read also without this filter.")}]]]]})
   (handle [_ args _ctx]
-    (doctor.common/tool-output (logs-text (logger/messages) (logger/buffer-info) args))))
+    (doctor.common/tool-output (logs-text (logger/buffer-snapshot) args))))
 
 (def read-logs-tool
   "The `read_logs` tool."

@@ -7,8 +7,8 @@
    [metabase.serialization.core :as serialization]
    [metabase.util.log :as log])
   (:import
-   [java.io File]
-   [java.nio.file Path]))
+   (java.io File)
+   (java.nio.file Path)))
 
 (set! *warn-on-reflection* true)
 

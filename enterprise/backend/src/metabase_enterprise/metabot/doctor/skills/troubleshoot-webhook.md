@@ -23,19 +23,20 @@ Causes to check, most common first:
 
 The receiver answers with an error (an HTTP status in the error of the send)
 - A status from 500 up means that the receiver failed. Metabase sent the call, so the fix is on the receiver's side: ask them to check its logs.
-- 401 or 403 means that the receiver refused the auth. The API key or token of the webhook is wrong or expired, or the auth method (`notification_channels` gives its name) is not the one that the receiver expects. The admin changes it in Admin > Settings > Webhooks.
+- 401 or 403 means that the receiver refused the auth. The password, API key or token of the webhook is wrong or expired, or the auth method (`notification_channels` gives its name) is not the one that the receiver expects. The names `header`, `query-param` and `request-body` say only where Metabase puts the auth info, so ask the admin which method it is. The admin changes it in Admin > Settings > Webhooks.
 - 404 means that the URL is wrong. `notification_channels` shows only the host of the URL, so ask the admin to check the full URL in Admin > Settings > Webhooks.
 
 Metabase cannot reach the receiver (connection refused, timeout or unknown host in the error)
 - Self-hosted: a firewall or proxy blocks the Metabase server from the receiver.
-- "URLs referring to hosts that supply internal hosting metadata are prohibited": the webhook network policy refuses the host. With `external-only`, Metabase does not call hosts on a private network or on the Metabase server (localhost). With `allow-private`, it does not call hosts on the Metabase server. Only `allow-all` lets it call them.
+- "URLs referring to hosts that supply internal hosting metadata are prohibited": the webhook network policy refuses the address of the host, whatever the host is. With `external-only`, Metabase calls only public addresses. With `allow-private`, it also calls private network addresses, but not the Metabase server (localhost) or link-local addresses such as 169.254.169.254. Only `allow-all` lets it call them.
 
 It is turned off or deleted
 - `alerts_and_subscriptions` shows it. Its output says when Metabase turns off or deletes one by itself, and whom it emails about it, so ask whether someone got such an email.
 
 The webhook channel is inactive or gone
 - An error that says that the channel no longer exists or is inactive. `notification_channels` shows whether the channel is active.
-- An inactive webhook was deleted in Admin > Settings > Webhooks, which no longer lists it, so it cannot be turned back on. The admin adds the webhook again, and sets each alert that sent to it to send to the new one.
+- An inactive webhook was deleted in Admin > Settings > Webhooks, which no longer lists it, so it cannot be turned back on. The delete removed it from each alert and subscription, turned off each alert and archived each subscription that it left with nothing to send to, and emailed nobody. `alerts_and_subscriptions` shows such an alert turned off, with no channels. Nothing in the task history shows it, because the alert no longer runs.
+- The admin adds the webhook again, sets each alert that sent to the old one to send to the new one, and turns each alert that the delete turned off back on: a new channel does not turn it on. Only the API sets a webhook on a subscription, and restores a subscription that the delete archived.
 
 Trap: Metabase calls the webhook from the Metabase server, not from the admin's computer. A call that works from their laptop does not prove that Metabase can reach the receiver.
 

@@ -15,6 +15,7 @@
  [metabase.sso.common
   ldap-directory-user
   sso-only-user?
+  sso-source-only?
   sync-group-memberships!]
  [metabase.sso.ldap
   find-user

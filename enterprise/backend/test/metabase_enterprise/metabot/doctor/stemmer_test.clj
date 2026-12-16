@@ -33,5 +33,6 @@
                    ["filter" "filters" "filtered" "filtering"]
                    ["schedule" "schedules" "scheduled"]
                    ["query" "queries"]
-                   ["permission" "permissions"]]]
+                   ["permission" "permissions"]
+                   ["embed" "embeds" "embedding" "embedded"]]]
       (is (= 1 (count (set (map stemmer/stem forms)))) (pr-str forms)))))

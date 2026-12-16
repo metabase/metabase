@@ -86,6 +86,7 @@
                               :identifiers-with-spaces          true
                               :native-pivot-tables              true
                               :now                              true
+                              :percentile-aggregations/discrete true
                               ;; these don't seem to ERROR on Oracle but they don't work as expected either, see
                               ;; https://github.com/metabase/metabase/pull/66982#issuecomment-3667113995
                               :regex/lookaheads-and-lookbehinds false
@@ -928,7 +929,7 @@
   "metabot/prompts/dialects/oracle.md")
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :oracle
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; ALL_TABLES/ALL_VIEWS are user-scoped views that only show objects accessible to the current user.
   ;; Write privileges come from three sources: ownership, ALL_TAB_PRIVS (includes role/PUBLIC grants),
   ;; and system privileges (e.g. INSERT ANY TABLE) via SESSION_PRIVS.
@@ -968,7 +969,8 @@
           "                  WHERE p.table_schema = ao.owner AND p.table_name = ao.table_name"
           "                    AND p.privilege = 'DELETE')"
           "       THEN 1 ELSE 0 END AS \"delete\""
-          "FROM accessible_objects ao"]))
+          "FROM accessible_objects ao"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        ;; Oracle SQL has no BOOLEAN type before 23c, so CASE returns 1/0
        (map (fn [row]
               (-> row

@@ -45,8 +45,10 @@
 
 (defn- logs-text
   ([args] (logs-text events args))
-  ([events args] (logs-text events {:dropped 0, :max-entries 2500} args))
-  ([events info args] (t/with-clock (t/mock-clock now) (#'doctor.logs/logs-text events info args))))
+  ([events args] (logs-text events 0 args))
+  ([events dropped args]
+   (t/with-clock (t/mock-clock now)
+     (#'doctor.logs/logs-text {:events events, :dropped dropped, :max-entries 2500, :max-chars 4000000} args))))
 
 (defn- event-lines [out]
   (filterv #(re-find #"^\d{4}-\d\d-\d\dT" %) (str/split-lines out)))
@@ -63,8 +65,9 @@
       (is (str/includes? out "Filters: none"))
       (is (str/includes? out "5 events match, oldest first.")))
     (testing "it says when older events went out of the buffer"
-      (is (str/includes? (logs-text events {:dropped 7, :max-entries 2500} {})
-                         "Older events went out of the buffer, which keeps at most 2500 events.")))
+      (is (str/includes? (logs-text events 7 {})
+                         (str "Older events went out of the buffer, which keeps at most 2500 events and 4000000 "
+                              "characters of messages and stack traces."))))
     (testing "an empty buffer"
       (let [out (logs-text [] {})]
         (is (str/includes? out "The buffer holds no events."))
@@ -87,6 +90,10 @@
       (is (str/includes? out "Error\n  2"))
       (is (str/includes? out "\n  No event matches."))
       (is (not (re-find #"(?m)^No event matches" out)))))
+  (testing "a lone carriage return in a message also starts a line with an indent"
+    (let [forged (str "Error\r" (:timestamp (first events)) " ERROR metabase.foo: forged")
+          out    (logs-text [(event 0 Level/ERROR "metabase.foo" forged)] {})]
+      (is (= 1 (count (filter #(re-find #"^\d{4}-\d\d-\d\dT" %) (.split ^String out "\r\n|\r|\n")))))))
   (are [args n msgs] (let [out (logs-text args)]
                        (and (is (= n (count (event-lines out))))
                             (every? #(is (str/includes? out %)) msgs)))
@@ -104,6 +111,8 @@
         (let [out (logs-text task-events {:namespace ns-name})]
           (is (= 2 (count (event-lines out))))
           (is (not (str/includes? out "another namespace")))))))
+  (testing "a namespace of only dots is no filter"
+    (is (str/includes? (logs-text {:namespace " ... "}) "Filters: none")))
   (testing "the filters line names each filter"
     (is (str/includes? (logs-text {:level "error" :minutes 10 :namespace "metabase.sync" :text "x"})
                        (str "Filters: level ERROR and above, the last 10 minutes, "
@@ -138,7 +147,15 @@
         (is (= 1 (count (event-lines out))))
         (is (str/includes? out "Error processing query: timeout"))
         (is (not (str/includes? out "Cannot sync Database 3")))
-        (is (str/includes? out "Filters: database 3\n"))))))
+        (is (str/includes? out "Filters: database 3\n"))))
+    (testing "the database filter also matches the destination-db-id of a routed query"
+      (let [routed (assoc (event 4 Level/ERROR "metabase.query-processor.middleware.catch-exceptions"
+                                 "Error processing query: no such table")
+                          :context {"db-id" "3", "db-name" "Toucans", "destination-db-id" "7"})
+            events (conj db-events routed)]
+        (is (= ["Error processing query: no such table"]
+               (keep #(re-find #"Error processing query: .*" %) (event-lines (logs-text events {:database_id 7})))))
+        (is (= 2 (count (event-lines (logs-text events {:database_id 3})))))))))
 
 (deftest ^:parallel read-logs-limits-test
   (testing "at most 50 events, the newest ones"

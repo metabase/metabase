@@ -6,6 +6,7 @@
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.task-history.models.task-history :as task-history]
+   [metabase.task-history.models.task-run :as task-run]
    [metabase.task-history.schema :as task-history.schema]
    [metabase.task-history.task.task-history-cleanup :as task-history-cleanup]
    [metabase.test :as mt]
@@ -304,7 +305,8 @@
                    :model/TaskRun     {run-id :id}   {:run_type :alert :entity_type :card :entity_id card-id
                                                       :notification_id 42 :status :success :started_at (ago 5)}
                    :model/TaskRun     {gone-run :id} {:run_type :subscription :entity_type :dashboard
-                                                      :entity_id Integer/MAX_VALUE :status :success :started_at (ago 5)}
+                                                      :entity_id Integer/MAX_VALUE :notification_id 42 :status :success
+                                                      :started_at (ago 5)}
                    :model/TaskHistory {send-id :id}  {:task "notification-send" :status :success :run_id run-id
                                                       :started_at (ago 4) :ended_at (ago 4)}
                    :model/TaskHistory {failed-id :id} {:task "channel-send" :status :failed :run_id run-id
@@ -338,13 +340,36 @@
           (is (= [failed-id send-id old-id] (ids {:run-id run-id})))
           (is (= [gone-id] (ids {:run-type :subscription})))
           (is (= [failed-id send-id old-id] (ids {:entity-type :card :entity-id card-id})))
-          (is (= [failed-id send-id old-id] (ids {:notification-id 42}))))
+          (is (= [failed-id send-id old-id] (ids {:notification-id 42 :run-type :alert})))
+          (is (= [gone-id] (ids {:notification-id 42 :run-type :subscription}))))
+        (testing "a notification id with no alert or subscription run type is refused, as it can name both"
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42})))
+          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42 :run-type :sync}))))
         (testing "with no filter it reads the rows of every task"
           (is (= #{send-id failed-id no-run-id gone-id other-id old-id} (set (ids {})))))
         (testing "it reads at most `limit` rows, and counts all matches"
           (let [{:keys [total rows]} (task-history/matching-rows {:run-id run-id} 1)]
             (is (= 1 (count rows)))
             (is (= 3 total))))))))
+
+(deftest matching-rows-entity-type-and-id-test
+  (testing "the entity filters match the type and the id of the entity of the run, each on its own"
+    (let [now (t/offset-date-time)
+          run (fn [entity-type entity-id]
+                {:run_type :alert :entity_type entity-type :entity_id entity-id :status :success :started_at now})
+          row (fn [run-id] {:task "notification-send" :status :success :run_id run-id :started_at now :ended_at now})]
+      (mt/with-temp [:model/TaskRun     {card-run :id}  (run :card 7)
+                     :model/TaskRun     {dash-run :id}  (run :dashboard 7)
+                     :model/TaskRun     {other-run :id} (run :card 8)
+                     :model/TaskHistory {card-row :id}  (row card-run)
+                     :model/TaskHistory {dash-row :id}  (row dash-run)
+                     :model/TaskHistory {other-row :id} (row other-run)]
+        (let [ours #{card-row dash-row other-row}
+              ids  (fn [filters] (into #{} (comp (map :id) (filter ours)) (:rows (task-history/matching-rows filters 1000))))]
+          (is (= #{card-row} (ids {:entity-type :card :entity-id 7})))
+          (is (= #{dash-row} (ids {:entity-type :dashboard :entity-id 7})))
+          (is (= #{card-row other-row} (ids {:entity-type :card})))
+          (is (= #{card-row dash-row} (ids {:entity-id 7}))))))))
 
 (deftest matching-rows-statements-do-not-grow-with-rows-test
   (testing "`with-entity-names` and `matching-rows` run the same statements for 2 and 6 rows"
@@ -368,9 +393,9 @@
                                                              :ended_at   (t/offset-date-time)})
                              e)))
             counted (fn [thunk] (events.tu/statement-count! #(doall (thunk))))]
-        (counted #(task-history/with-entity-names (take 1 rows)))
-        (is (= (counted #(task-history/with-entity-names (take 2 rows)))
-               (counted #(task-history/with-entity-names rows))))
+        (counted #(task-run/with-entity-names (take 1 rows)))
+        (is (= (counted #(task-run/with-entity-names (take 2 rows)))
+               (counted #(task-run/with-entity-names rows))))
         (counted #(:rows (task-history/matching-rows {:since since} 1)))
         (is (= (counted #(:rows (task-history/matching-rows {:since since} 2)))
                (counted #(:rows (task-history/matching-rows {:since since} 6)))))))))

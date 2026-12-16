@@ -150,7 +150,7 @@
     (caught "outer exception" middle)))
 
 (deftest ^:parallel exception-lines-test
-  (let [lines  (#'logger/exception-lines (cause-chain))
+  (let [lines  (logger/exception-lines (cause-chain))
         index  (fn [re] (first (keep-indexed (fn [i line] (when (re-find re line) i)) lines)))
         middle (index #"^Caused by: .*middle cause")
         inner  (index #"^Caused by: .*innermost cause")]
@@ -166,11 +166,11 @@
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (nth lines (dec middle))))
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (last lines)))))
   (testing "the lines of a multi-line message do not count as frames"
-    (let [lines (#'logger/exception-lines (caught "line 1\nline 2\nline 3\nline 4\nline 5"))]
+    (let [lines (logger/exception-lines (caught "line 1\nline 2\nline 3\nline 4\nline 5"))]
       (is (= 5 (count (take-while #(not (str/starts-with? % "\t")) lines))))
       (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))
   (testing "it keeps at most 10 lines of the message of one exception"
-    (let [lines (#'logger/exception-lines (caught (str/join "\n" (range 30))))]
+    (let [lines (logger/exception-lines (caught (str/join "\n" (range 30))))]
       (is (= 10 (count (take-while #(not (str/starts-with? % "\t")) lines))))
       (is (= (+ 10 20 1) (count lines)))
       (is (re-find #"^\t\.\.\. \d+ more lines cut$" (last lines)))))
@@ -178,16 +178,49 @@
     (let [chain (reduce (fn [cause i] (ex-info (str "cause " i) {} cause))
                         (ex-info "cause 0" {})
                         (range 1 100))
-          lines (#'logger/exception-lines chain)
+          lines (logger/exception-lines chain)
           heads (filterv #(re-find #"ExceptionInfo: cause \d+" %) lines)]
       (is (= 10 (count heads)))
       (is (re-find #"cause 99" (first heads)))
       (is (some #(= "\t... 90 more causes cut" %) lines))
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
+  (testing "it keeps at most 10000 characters of lines: the first and the last lines, so the innermost cause stays"
+    (let [long-message (fn [i] (str/join "\n" (repeat 10 (str "cause " i " " (apply str (repeat 490 "x"))))))
+          chain        (reduce (fn [cause i] (ex-info (long-message i) {} cause))
+                               (ex-info (long-message 0) {})
+                               (range 1 20))
+          lines        (logger/exception-lines chain)]
+      (is (<= (reduce + (map count lines)) (+ 10000 30)))
+      (is (str/includes? (first lines) "cause 19 "))
+      (is (some #(str/includes? % "cause 0 ") lines))
+      (testing "it cuts the lines between them"
+        (is (not-any? #(str/includes? % "cause 5 ") lines)))))
   (testing "an exception without causes keeps 20 frames"
-    (let [lines (#'logger/exception-lines (caught "no cause"))]
-      (is (= (+ 1 20 1) (count lines))))))
+    (let [lines (logger/exception-lines (caught "no cause"))]
+      (is (= (+ 1 20 1) (count lines)))))
+  (testing "a message line that starts with a tab is a message line, not a frame"
+    (let [lines (logger/exception-lines (caught "line 1\n\tline 2\n\tline 3"))]
+      (is (= ["\tline 2" "\tline 3 {}"] (subvec lines 1 3)))
+      (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))
+  (testing "a message line that starts with 'Caused by:' does not start a cause"
+    (let [lines (logger/exception-lines (caught "outer exception\nCaused by: a quoted error" (caught "real cause")))]
+      (is (= "Caused by: a quoted error {}" (second lines)))
+      (is (= 10 (count (filter #(str/starts-with? % "\tat ") (take-while #(not (re-find #"real cause" %)) lines)))))
+      (is (re-find #"^Caused by: .*real cause" (nth lines (+ 2 10 1))))))
+  (testing "a cause chain with a cycle ends before the cycle, so its deepest cause is the innermost cause"
+    (let [innermost (Exception. "innermost cause")
+          middle    (caught "middle cause" innermost)
+          _         (.initCause innermost middle)
+          lines     (logger/exception-lines (caught "outer exception" middle))]
+      (is (re-find #"^Caused by: .*innermost cause" (last (filter #(str/starts-with? % "Caused by:") lines))))
+      (is (not-any? #(str/includes? % "CIRCULAR REFERENCE") lines))))
+  (testing "it keeps the first line of each suppressed exception"
+    (let [e (caught "outer exception")]
+      (.addSuppressed ^Throwable e (caught "suppressed error\nsecond line"))
+      (let [lines (logger/exception-lines e)]
+        (is (= "\tSuppressed: clojure.lang.ExceptionInfo: suppressed error" (last lines)))
+        (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))))
 
 (deftest ^:parallel buffer-with-test
   (let [entry  (fn [n chars] {:msg (apply str n (repeat (dec chars) "x"))})
@@ -211,50 +244,77 @@
         (is (= ["1"] (map #(subs (:msg %) 0 1) entries)))
         (is (= 1 dropped))))))
 
-(defn- with-empty-buffer
-  "Calls `thunk` with an empty log buffer of its own, so other threads do not add events to it."
-  [thunk]
-  (mc/with-bindings* {@#'logger/buffer (atom @#'logger/empty-buffer)} thunk))
+(defmacro ^:private with-empty-buffer
+  "Runs `body` with an empty log buffer of its own, so other threads do not add events to it."
+  [& body]
+  `(mc/with-bindings {@#'logger/buffer (atom @#'logger/empty-buffer)} ~@body))
 
-(deftest memory-log-limits-messages
+(deftest memory-log-limits-characters-test
   (testing "The memory log buffer limits the characters of messages and their length"
     (with-empty-buffer
-      (fn []
-        (mt/with-log-level :debug
-          (dotimes [_ 1500]
-            (log/debug (apply str (repeat 5000 "a"))))
-          (log/debug (ex-info (apply str (repeat 600 "b")) {}) "exception message")
-          (log/debug (cause-chain) "exception message")
-          (let [messages (logger/messages)]
-            (is (< (count messages) 1500))
-            (is (<= (reduce + (map #'logger/entry-chars messages)) @#'logger/max-log-chars))
-            (is (= 4000 (reduce max 0 (map #(count (:msg %)) messages))))
-            (is (= 500 (reduce max 0 (map count (mapcat :exception messages)))))
-            (testing "a logged exception keeps the line of its innermost cause"
-              (is (some #(re-find #"^Caused by: .*innermost cause" %) (:exception (first messages)))))))))))
+      ;; the level of this namespace itself: an exact logger that another test leaves wins over `metabase`
+      (mt/with-log-level [metabase.logger.core-test :debug]
+        (dotimes [_ 1500]
+          (log/debug (apply str (repeat 5000 "a"))))
+        (log/debug (ex-info (apply str (repeat 600 "b")) {}) "exception message")
+        (log/debug (cause-chain) "exception message")
+        (let [messages (logger/messages)]
+          (is (< 0 (count messages) 1500))
+          (is (<= (reduce + (map #'logger/entry-chars messages)) @#'logger/max-log-chars))
+          (is (= 4000 (reduce max 0 (map #(count (:msg %)) messages))))
+          (is (= 500 (reduce max 0 (map count (mapcat :exception messages)))))
+          (testing "a logged exception keeps the line of its innermost cause"
+            (is (some #(re-find #"^Caused by: .*innermost cause" %) (:exception (first messages))))))))))
+
+(deftest buffer-keeps-2500-events-test
+  (with-empty-buffer
+    (dotimes [i 2600]
+      (log/warn (str "event " i)))
+    (let [{:keys [events dropped]} (logger/buffer-snapshot)]
+      (is (= 2500 (count events)))
+      (is (= 100 dropped))
+      (is (= "event 100" (:msg (last events)))))))
 
 (deftest buffer-keeps-each-event-once-test
   (let [marker   (str "buffer-keeps-each-event-once-test " (random-uuid))
         logged   (fn [] (filterv #(= marker (str (:msg %))) (logger/messages)))]
     (testing "an event of a namespace under the metabase logger"
       (with-empty-buffer
-        (fn []
-          (log/warn marker)
-          (is (= 1 (count (logged)))))))
+        (log/warn marker)
+        (is (= 1 (count (logged))))))
     (testing "an event of a namespace with its own logger"
       (with-empty-buffer
-        (fn []
-          (mt/with-log-level [metabase.logger.core-test :debug]
-            (log/debug marker)
-            (log/warn marker))
-          (is (= [Level/DEBUG Level/WARN] (map :level (reverse (logged))))))))
+        (mt/with-log-level [metabase.logger.core-test :debug]
+          (log/debug marker)
+          (log/warn marker))
+        (is (= [Level/DEBUG Level/WARN] (map :level (reverse (logged)))))))
     (testing "an event of a logger that does not pass its events to its parent"
       (with-empty-buffer
-        (fn []
-          (mt/with-log-level :info
-            (is (not (.isAdditive (logger 'metabase))))
+        (mt/with-log-level :info
+          (is (not (.isAdditive (logger 'metabase))))
+          (log/info marker))
+        (is (= 1 (count (logged))))))
+    (testing "an event below the level of a logger that holds the buffer appender, from a child at a lower level"
+      (with-empty-buffer
+        (mt/with-log-level :info
+          (mt/with-log-level [metabase.logger.core-test :debug]
+            (log/debug marker)))
+        (is (= 1 (count (logged))))))
+    (testing "an event of a logger that `for-ns` makes"
+      (doseq [additive [true false]]
+        (with-empty-buffer
+          (with-open [_ (logger/for-ns (java.io.ByteArrayOutputStream.) 'metabase.logger.core-test
+                                       {:additive additive})]
             (log/info marker))
-          (is (= 1 (count (logged)))))))))
+          (is (= 1 (count (logged))) (str "additive " additive)))))))
+
+(deftest ^:parallel ns-under?-test
+  (are [ns-name logger-name expected] (= expected (logger/ns-under? ns-name logger-name))
+    "metabase.task" "metabase.task"                true
+    "metabase.task" "metabase.task.sync-databases" true
+    "metabase.task" "metabase.task-history"        false
+    "metabase.task" "metabase"                     false
+    'metabase.task  'metabase.task.sync            true))
 
 (defn- with-thread-context-entries
   "Calls `thunk` with the `entries`, a map of strings, in the Log4j thread context."
@@ -270,18 +330,16 @@
         logged (fn [] (first (filter #(= marker (str (:msg %))) (logger/messages))))]
     (testing "an event keeps the log context that Metabase set, without the mb- prefix"
       (with-empty-buffer
-        (fn []
-          (with-thread-context-entries {"mb-db-id" "1", "mb-db-name" "Toucans"} #(log/warn marker))
-          (is (= {"db-id" "1", "db-name" "Toucans"} (select-keys (:context (logged)) ["db-id" "db-name"]))))))
+        (with-thread-context-entries {"mb-db-id" "1", "mb-db-name" "Toucans"} #(log/warn marker))
+        (is (= {"db-id" "1", "db-name" "Toucans"} (select-keys (:context (logged)) ["db-id" "db-name"])))))
     (testing "an event keeps no log context that other code set"
       (with-empty-buffer
-        (fn []
-          (with-thread-context-entries {"not-metabase" "x"} #(log/warn marker))
-          (is (not (contains? (:context (logged)) "not-metabase"))))))
+        (with-thread-context-entries {"not-metabase" "value of other code"} #(log/warn marker))
+        (is (some? (logged)))
+        (is (not-any? #{"value of other code"} (vals (:context (logged)))))))
     (testing "the buffer cuts a long value, and counts the characters of the log context"
       (with-empty-buffer
-        (fn []
-          (with-thread-context-entries {"mb-db-name" (apply str (repeat 1000 "x"))} #(log/warn marker))
-          (let [entry (logged)]
-            (is (= 200 (count (get-in entry [:context "db-name"]))))
-            (is (<= (+ (count marker) (count "db-name") 200) (#'logger/entry-chars entry)))))))))
+        (with-thread-context-entries {"mb-db-name" (apply str (repeat 1000 "x"))} #(log/warn marker))
+        (let [entry (logged)]
+          (is (= 200 (count (get-in entry [:context "db-name"]))))
+          (is (<= (+ (count marker) (count "db-name") 200) (#'logger/entry-chars entry))))))))
