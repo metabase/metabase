@@ -210,9 +210,16 @@
     database_id (conj [:model/Database database_id])))
 
 (defn- import-card-dependencies
-  "The `[model ref]` dependencies of a Card entity."
-  [card]
-  (card-dependencies card import-walkers))
+  "The `[model ref]` dependencies of a Card entity, its Database and the Tables and Fields of its result metadata
+  included."
+  [{:keys [database_id result_metadata] :as card}]
+  (cond-> (into (card-dependencies card import-walkers)
+                (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
+                          (concat (when (vector? table_id) [[:model/Table table_id]])
+                                  (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]
+                                    [:model/Field field-ref]))))
+                result_metadata)
+    database_id (conj [:model/Database database_id])))
 
 (defn import-dependencies
   "The `[model ref]` dependencies of each of the Card `entities`."

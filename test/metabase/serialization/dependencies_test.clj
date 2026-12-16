@@ -44,18 +44,17 @@
               {:timeline.selected_timeline_ids 7 :timeline.excluded_timeline_event_ids true}))))))
 
 (deftest ^:parallel template-tag-table-id-dependencies-test
-  (testing "template tag :table-id is no dependency, since import synthesizes missing Database and Table"
-    (is (= #{} (serialization/import-mbql-dependencies {:table-id ["DB" "SCHEMA" "TABLE"]})))))
+  (testing "template tag :table-id is dependency on its Table"
+    (is (= #{[:model/Table ["DB" "SCHEMA" "TABLE"]]} (serialization/import-mbql-dependencies {:table-id ["DB" "SCHEMA" "TABLE"]})))))
 
 (deftest ^:parallel mbql-dependencies-format-parity-test
-  (testing (str "MBQL dependencies find each reference on both exported and raw form of query, except Database, Table "
-                "and Field, which import synthesizes")
+  (testing "MBQL dependencies find each reference on both exported and raw form of query"
     (let [models (fn [deps] (into #{} (map first) deps))
           eid    (fn [c] (apply str (repeat 21 c)))]
       (testing "MBQL ref clauses"
         (doseq [[label serialized raw ser-models raw-models]
-                [["field (MBQL 5)" [:field {} ["DB" "S" "T" "F"]] [:field {} 53]   #{}               #{:model/Field}]
-                 ["field (legacy)" [:field ["DB" "S" "T" "F"] {}] [:field 53 {}]   #{}               #{:model/Field}]
+                [["field (MBQL 5)" [:field {} ["DB" "S" "T" "F"]] [:field {} 53]   #{:model/Field}   #{:model/Field}]
+                 ["field (legacy)" [:field ["DB" "S" "T" "F"] {}] [:field 53 {}]   #{:model/Field}   #{:model/Field}]
                  ["metric"         [:metric {} (eid \a)]          [:metric {} 99]  #{:model/Card}    #{:model/Card}]
                  ["segment"        [:segment {} (eid \b)]         [:segment {} 5]  #{:model/Segment} #{:model/Segment}]
                  ["measure"        [:measure {} (eid \c)]         [:measure {} 3]  #{:model/Measure} #{:model/Measure}]]]
@@ -64,7 +63,7 @@
             (is (= raw-models (models (serialization/export-mbql-dependencies raw))) "raw form"))))
       (testing "MBQL map keys"
         (doseq [[label serialized raw ser-models raw-models]
-                [["source-table" {:source-table ["DB" "S" "T"]} {:source-table 9} #{}                          #{:model/Table}]
+                [["source-table" {:source-table ["DB" "S" "T"]} {:source-table 9} #{:model/Table}              #{:model/Table}]
                  ["source-card"  {:source-card (eid \d)}        {:source-card 7}  #{:model/Card}               #{:model/Card}]
                  ["snippet-id"   {:snippet-id (eid \e)}         {:snippet-id 2}   #{:model/NativeQuerySnippet} #{:model/NativeQuerySnippet}]]]
           (testing label
@@ -122,12 +121,12 @@
         escapes  (fn [by-model] (serialization/import-escapes by-model {:data-model? true}))]
     (testing "databases, tables and fields are dependencies only with the option"
       (is (= {} (serialization/import-escapes {:model/Card [a b]}))))
-    (testing "only the outermost missing one is an escape"
-      (is (= {[:model/Database "db"] #{a-key b-key}}
+    (testing "missing ones are escapes"
+      (is (= {[:model/Database "db"]            #{a-key b-key}
+              [:model/Table ["db" "s" "t"]]     #{a-key}
+              [:model/Table ["db" nil "u"]]     #{b-key}
+              [:model/Field ["db" "s" "t" "f"]] #{a-key}}
              (escapes {:model/Card [a b]})))
-      (is (= {[:model/Table ["db" "s" "t"]] #{a-key}
-              [:model/Table ["db" nil "u"]] #{b-key}}
-             (escapes {:model/Card [a b] :model/Database [database]})))
       (is (= {[:model/Field ["db" "s" "t" "f"]] #{a-key}}
              (escapes {:model/Card [a] :model/Database [database] :model/Table [table]}))))
     (testing "present ones are no escapes"
