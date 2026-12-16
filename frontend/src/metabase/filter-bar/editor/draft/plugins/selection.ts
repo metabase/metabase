@@ -8,9 +8,9 @@ import {
   type Transaction,
 } from "@tiptap/pm/state";
 
-import { findDraftAt, getDraftRange, getInputRange, getInputs } from "../read";
+import { findDraftAt, getInputRange, getInputs } from "../read";
 
-const keepSelectionInDraft = (
+const keepSelectionInInput = (
   oldState: EditorState,
   state: EditorState,
 ): Transaction | null => {
@@ -23,15 +23,14 @@ const keepSelectionInDraft = (
   if (!draft) {
     return null;
   }
-  const range = getDraftRange(draft);
-  const isInDraft = selection.from > range.from && selection.to < range.to;
-  if (isInDraft) {
-    return null;
-  }
   const input =
     getInputs(draft).find(
       ({ from, to }) => previous.head >= from && previous.head <= to,
     ) ?? getInputRange(draft);
+  const isInInput = selection.from >= input.from && selection.to <= input.to;
+  if (isInInput) {
+    return null;
+  }
   return state.tr.setSelection(
     TextSelection.create(
       state.doc,
@@ -41,15 +40,11 @@ const keepSelectionInDraft = (
   );
 };
 
-/**
- * Prevents selections that would extend beyond the draft,
- * and preferably clamps selection to a text field
- */
+/** Clamps selections that would extend beyond a draft's input to that input */
 export const createDraftSelection = () =>
   Extension.create({
     name: "draftSelection",
-    // Runs before the draft lifecycle, which would exit the draft the
-    // selection left
+    // before draft exit rules
     priority: 1200,
     addProseMirrorPlugins: () => [
       new Plugin({
@@ -57,7 +52,7 @@ export const createDraftSelection = () =>
           const isSelectionOnly =
             transactions.some(({ selectionSet }) => selectionSet) &&
             oldState.doc === state.doc;
-          return isSelectionOnly ? keepSelectionInDraft(oldState, state) : null;
+          return isSelectionOnly ? keepSelectionInInput(oldState, state) : null;
         },
       }),
     ],

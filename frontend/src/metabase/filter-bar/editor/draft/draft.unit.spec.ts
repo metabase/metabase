@@ -299,6 +299,34 @@ describe("draft", () => {
       expect(read()).toMatchObject({ texts: ["20", "5"] });
     });
 
+    // C is between [20] and [100], with the ends at 5–7 and 10–13
+    it.each([
+      { name: "back across the and", anchor: 13, head: 6, texts: ["20", "5"] },
+      {
+        name: "forward across the and",
+        anchor: 5,
+        head: 11,
+        texts: ["5", "100"],
+      },
+      { name: "back over the parts", anchor: 7, head: 2, texts: ["5", "100"] },
+    ])(
+      "keeps a selection $name in the end of a range with the caret",
+      ({ anchor, head, texts }) => {
+        const { editor, operatorPart, read } = setupPillDraft(BETWEEN, [
+          "20",
+          "100",
+        ]);
+        editor.commands.setTextSelection(anchor);
+        selectText(editor, anchor, head);
+        type(editor, "5");
+        expect(read()).toMatchObject({
+          column: COLUMN_PART,
+          operator: operatorPart,
+          texts,
+        });
+      },
+    );
+
     it("keeps a new filter with no text on select all", () => {
       const { editor } = setup({ tokensByTree: [[]] });
       insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
