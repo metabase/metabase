@@ -74,6 +74,36 @@
          (lambdaisland.glogi/log logger# level# nil s#)
          a#))))
 
+(def ^:private context-key-prefix
+  "The prefix of each log context key that [[with-thread-context]] sets."
+  "mb-")
+
+(defn metabase-context
+  "The entries of `context`, a Log4j context map, that Metabase set: a map of each key without its `mb-` prefix to its
+  value, for example `{\"db-id\" \"1\"}`. It leaves out the entries of other code, for example the trace ids."
+  [context]
+  (into {}
+        (keep (fn [[^String k v]]
+                (when (.startsWith k context-key-prefix)
+                  [(subs k (count context-key-prefix)) v])))
+        context))
+
+(defn bound-context-fn
+  "A function that calls `f` with the log context that this thread has now, as `bound-fn*` does for dynamic bindings.
+  Use it for work that runs on another thread: a thread does not inherit the log context. After `f`, the function
+  puts back the log context that its thread had before."
+  [f]
+  (let [context (ThreadContext/getImmutableContext)]
+    (fn [& args]
+      (let [original-context (ThreadContext/getImmutableContext)]
+        (try
+          (ThreadContext/clearMap)
+          (ThreadContext/putAll context)
+          (apply f args)
+          (finally
+            (ThreadContext/clearMap)
+            (ThreadContext/putAll original-context)))))))
+
 (defn with-thread-context-fn
   "Not for public consumption. See macro docstring for details."
   [context-map f]
@@ -81,7 +111,7 @@
         original-context (ThreadContext/getImmutableContext)]
     (try
       (reduce-kv (fn [_ k v]
-                   (ThreadContext/put (perf/str "mb-" (u.format/qualified-name k))
+                   (ThreadContext/put (perf/str context-key-prefix (u.format/qualified-name k))
                                       (str v)))
                  nil context-map)
       (f)
@@ -417,10 +447,7 @@
 (defn with-context-meta
   "Given a map, returns the map with the `::context` set. Used for propagation of log context across threads."
   [m]
-  (vary-meta m assoc ::context (->> (ThreadContext/getImmutableContext)
-                                    (keep (fn [[k v]] (when (str/starts-with? k "mb-")
-                                                        [(str/replace k "mb-" "") v])))
-                                    (into {}))))
+  (vary-meta m assoc ::context (metabase-context (ThreadContext/getImmutableContext))))
 
 (defmacro with-restored-context-from-meta
   "Given a map presumably containing metadata from `with-context-meta`, sets the current ThreadContext"

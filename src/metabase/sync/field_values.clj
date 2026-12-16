@@ -273,7 +273,8 @@
 
   ([database :- ::lib.schema.metadata/database
     table    :- ::warehouse-schema.schema/table]
-   (update-field-values-for-tables! database [table])))
+   (driver.u/with-database-log-context database
+     (update-field-values-for-tables! database [table]))))
 
 (mu/defn- update-field-values-for-database!
   [database :- ::lib.schema.metadata/database]
