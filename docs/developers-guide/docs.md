@@ -71,7 +71,7 @@ clojure -M:ee:doc api-documentation
 
 Save the image as a PNG (or a GIF for animations), usually in the `images` folder next to the page, and link to it with a relative path, like `![Dashboard filters](./images/dashboard-filters.png)`.
 
-When you push to a PR that isn't a draft (or mark a draft ready for review), a bot uploads the image to `cdn.metabase.com`, points the link at the CDN, deletes the file from your branch, and commits. Pull before you push again. The bot fails if no page links to an image you added.
+When you push to a PR that isn't a draft (or mark a draft ready for review), a bot uploads the image to `cdn.metabase.com`, points the link at the CDN with the image's size (`?w=<width>&h=<height>`), deletes the file from your branch, and commits. Pull before you push again. The bot fails if no page links to an image you added.
 
 For an image with light and dark versions, add the dark one with `#gh-dark-mode-only` at the end of the link and mark the light one with `#gh-light-mode-only`, like `![Dashboard filters](./images/dashboard-filters-dark.png#gh-dark-mode-only)`. The bot turns them into linked images so GitHub shows the one that matches the reader's theme. An image without a suffix shows in both themes.
 

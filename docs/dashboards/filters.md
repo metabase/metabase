@@ -7,7 +7,7 @@ redirect_from:
 
 # Dashboard filters and parameters
 
-![Dashboard Filters](https://cdn.metabase.com/docs/8c2d6afe5c94753a9d306a71246adc8b12ee25947aaa51bbb30f93f627fc2656/filters.png)
+![Dashboard Filters](https://cdn.metabase.com/docs/8c2d6afe5c94753a9d306a71246adc8b12ee25947aaa51bbb30f93f627fc2656/filters.png?w=2184&h=746)
 
 Instead of creating duplicate dashboards to show different cuts of the same data (like a different dashboard for each quarter), you can add filter or parameter widgets to let people change _what_ data is displayed (filter the data), or _how_ it's displayed (parameterize the data).
 
@@ -36,7 +36,7 @@ There are two basic types of widgets you can add: filters or parameters. The typ
 
 You can add widgets to the whole dashboard, to [heading cards](./introduction.md#adding-headings-or-descriptions-with-text-cards), or to individual question cards.
 
-![Filter location](https://cdn.metabase.com/docs/ea16650a2587daa6e220b18cbe895da1b80edc49cb4f2a87268b6b31764a2a5e/filter-location.png)
+![Filter location](https://cdn.metabase.com/docs/ea16650a2587daa6e220b18cbe895da1b80edc49cb4f2a87268b6b31764a2a5e/filter-location.png?w=2274&h=978)
 
 - **Dashboard-level widgets** can connect to cards on the entire dashboard, across all tabs.
 - **Header-level widgets** sit on a heading card and can only be connected to cards on the same tab.
@@ -55,7 +55,7 @@ These are just rules of thumb to keep the user experience predictable. Do whatev
 
 ## Add a filter or parameter to a dashboard
 
-![Add a Filter](https://cdn.metabase.com/docs/da373c10e31105d931a302fa53f880cc6dd6589514c3cd1fb17bd0d8c175aee5/add-filter.png)
+![Add a Filter](https://cdn.metabase.com/docs/da373c10e31105d931a302fa53f880cc6dd6589514c3cd1fb17bd0d8c175aee5/add-filter.png?w=2160&h=816)
 
 1. While viewing a dashboard, click the **pencil icon** to enter dashboard editing mode.
 2. You can add a filter or parameter widget to:
@@ -158,7 +158,7 @@ A boolean filter allows people to filter data based on true/false values.
 
 ## Time grouping parameter
 
-![Time grouping](https://cdn.metabase.com/docs/3c0673415db8448cfd0880713ad0944c806e9d043a0642c54161c8b74b146957/time-grouping.png)
+![Time grouping](https://cdn.metabase.com/docs/3c0673415db8448cfd0880713ad0944c806e9d043a0642c54161c8b74b146957/time-grouping.png?w=2240&h=822)
 
 You can add a time grouping widget to a dashboard to change how charts are grouped by time. This widget won't filter the data; it'll change how Metabase aggregates the data. For example, you may want to look at the time series charts grouped by month by default, but give people the option to view the same results by other groupings: by week, by quarter, and so on.
 
@@ -184,7 +184,7 @@ Click a card's dropdown menu to select the field that you want the widget to fil
 
 Here we've wired up a text filter to the "Event types" card, telling Metabase that the column to filter on should be the `Analytics.Event.Button.Label` field:
 
-![Wiring up a dashboard filter to a card](https://cdn.metabase.com/docs/01ea6bd9c089146e29305bf1bcc8f6f9583f89cbd39af399cd57c69dd8fba9e0/wiring-cards.png)
+![Wiring up a dashboard filter to a card](https://cdn.metabase.com/docs/01ea6bd9c089146e29305bf1bcc8f6f9583f89cbd39af399cd57c69dd8fba9e0/wiring-cards.png?w=2284&h=1308)
 
 Which cards you can connect a filter or parameter widget to depends on:
 
@@ -325,7 +325,7 @@ A multi-select filter with the widget type [Dropdown list](#dropdown-list) or [S
 
      In this example, the filter passes along `CA` when people pick "California".
 
-![Selectable values](https://cdn.metabase.com/docs/d781e8a3f9f5bed90bfd380a139a0e2fb161f144c9847a21c9037698065fa77d/selectable-values.png)
+![Selectable values](https://cdn.metabase.com/docs/d781e8a3f9f5bed90bfd380a139a0e2fb161f144c9847a21c9037698065fa77d/selectable-values.png?w=2380&h=1512)
 
 ### Set a default filter value
 
@@ -396,7 +396,7 @@ To turn off the automatic application of filters:
 
 With auto-apply turned off, each time you change a value in a filter, you'll need to click the **Apply** button to refresh the dashboard with the new filter value.
 
-![Click Apply to apply the filters and refresh the dashboard](https://cdn.metabase.com/docs/2bc80d849318d4cfbeea4f1820f153678cfe8e6fd8f424a4bc014dec95bb2241/apply-button.png)
+![Click Apply to apply the filters and refresh the dashboard](https://cdn.metabase.com/docs/2bc80d849318d4cfbeea4f1820f153678cfe8e6fd8f424a4bc014dec95bb2241/apply-button.png?w=2246&h=1516)
 
 ## Using filter widgets
 
@@ -404,7 +404,7 @@ Once you've added a filter to your dashboard, click the filter widget to select 
 
 Your active filter will only apply to your view of the dashboard. If someone else is viewing the same dashboard link at the same time, they won't see your filter.
 
-![Using a filter](https://cdn.metabase.com/docs/c1e8030d4aeabfe5378acbdecb80c4247a644d2a79194f4fc93323a9f1c73d99/use-filter.png)
+![Using a filter](https://cdn.metabase.com/docs/c1e8030d4aeabfe5378acbdecb80c4247a644d2a79194f4fc93323a9f1c73d99/use-filter.png?w=1168&h=150)
 
 You can also set up a dashboard question to [update a filter on click](./interactive.md#use-a-chart-to-filter-a-dashboard).
 

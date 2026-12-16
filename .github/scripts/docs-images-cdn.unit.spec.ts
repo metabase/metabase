@@ -5,6 +5,10 @@ describe("rewriteMarkdown", () => {
     ["docs/questions/images/a.png", "https://cdn.metabase.com/docs/h1/a.png"],
     ["docs/dashboards/images/b.gif", "https://cdn.metabase.com/docs/h2/b.gif"],
   ]);
+  const sizes = new Map([
+    ["https://cdn.metabase.com/docs/h1/a.png", { width: 1280, height: 720 }],
+    ["https://cdn.metabase.com/docs/h2/b.gif", { width: 400, height: 300 }],
+  ]);
 
   it("rewrites ./, ../ and bare paths, keeping titles", () => {
     const { text, used } = rewriteMarkdown(
@@ -15,11 +19,12 @@ describe("rewriteMarkdown", () => {
       ].join("\n"),
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect(text).toBe(
       [
-        "![A](https://cdn.metabase.com/docs/h1/a.png)",
-        '![A](https://cdn.metabase.com/docs/h1/a.png "Title")',
+        "![A](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)",
+        '![A](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720 "Title")',
         "[B](https://cdn.metabase.com/docs/h2/b.gif)",
       ].join("\n"),
     );
@@ -34,8 +39,11 @@ describe("rewriteMarkdown", () => {
       "![A](./docs/questions/images/a.png)",
       "README.md",
       urls,
+      sizes,
     );
-    expect(text).toBe("![A](https://cdn.metabase.com/docs/h1/a.png)");
+    expect(text).toBe(
+      "![A](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)",
+    );
   });
 
   it("matches URL-encoded paths", () => {
@@ -48,8 +56,16 @@ describe("rewriteMarkdown", () => {
           "https://cdn.metabase.com/docs/h3/my-shot.png",
         ],
       ]),
+      new Map([
+        [
+          "https://cdn.metabase.com/docs/h3/my-shot.png",
+          { width: 1280, height: 720 },
+        ],
+      ]),
     );
-    expect(text).toBe("![S](https://cdn.metabase.com/docs/h3/my-shot.png)");
+    expect(text).toBe(
+      "![S](https://cdn.metabase.com/docs/h3/my-shot.png?w=1280&h=720)",
+    );
     expect(used.size).toBe(1);
   });
 
@@ -63,12 +79,13 @@ describe("rewriteMarkdown", () => {
       ].join("\n"),
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect(text).toBe(
       [
-        "![A](https://cdn.metabase.com/docs/h1/a.png#section)",
-        "![A](https://cdn.metabase.com/docs/h1/a.png?raw=true)",
-        "[![A](https://cdn.metabase.com/docs/h1/a.png?raw=true)](https://cdn.metabase.com/docs/h1/a.png?raw=true#gh-dark-mode-only)",
+        "![A](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720#section)",
+        "![A](https://cdn.metabase.com/docs/h1/a.png?raw=true&w=1280&h=720)",
+        "[![A](https://cdn.metabase.com/docs/h1/a.png?raw=true&w=1280&h=720)](https://cdn.metabase.com/docs/h1/a.png?raw=true#gh-dark-mode-only)",
         "[A](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
       ].join("\n"),
     );
@@ -84,12 +101,13 @@ describe("rewriteMarkdown", () => {
       ].join("\n"),
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect(text).toBe(
       [
-        "[![D](https://cdn.metabase.com/docs/h1/a.png)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
-        "[![L](https://cdn.metabase.com/docs/h2/b.gif)](https://cdn.metabase.com/docs/h2/b.gif#gh-light-mode-only)",
-        '[![T](https://cdn.metabase.com/docs/h1/a.png "Title")](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)',
+        "[![D](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
+        "[![L](https://cdn.metabase.com/docs/h2/b.gif?w=400&h=300)](https://cdn.metabase.com/docs/h2/b.gif#gh-light-mode-only)",
+        '[![T](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720 "Title")](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)',
       ].join("\n"),
     );
   });
@@ -99,9 +117,10 @@ describe("rewriteMarkdown", () => {
       "![Click [Save]](./images/a.png#gh-dark-mode-only)",
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect(text).toBe(
-      "[![Click [Save]](https://cdn.metabase.com/docs/h1/a.png)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
+      "[![Click [Save]](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
     );
   });
 
@@ -116,18 +135,65 @@ describe("rewriteMarkdown", () => {
       ].join("\n"),
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect(text).toBe(
       [
         "![A][a]",
-        "[a]: https://cdn.metabase.com/docs/h1/a.png",
-        '   [b]: https://cdn.metabase.com/docs/h2/b.gif#x "Title"',
-        '<img src="https://cdn.metabase.com/docs/h1/a.png" width="300">',
-        "<img alt='B' src='https://cdn.metabase.com/docs/h2/b.gif'>",
+        "[a]: https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720",
+        '   [b]: https://cdn.metabase.com/docs/h2/b.gif?w=400&h=300#x "Title"',
+        '<img src="https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720" width="300">',
+        "<img alt='B' src='https://cdn.metabase.com/docs/h2/b.gif?w=400&h=300'>",
       ].join("\n"),
     );
     expect(used.size).toBe(2);
     expect(missed.size).toBe(0);
+  });
+
+  it("keeps the query and fragment of reference definitions and HTML images", () => {
+    const { text } = rewriteMarkdown(
+      [
+        "[a]: ./images/a.png?raw=true#x",
+        '<img src="../dashboards/images/b.gif?raw=true#x">',
+      ].join("\n"),
+      "docs/questions/page.md",
+      urls,
+      sizes,
+    );
+    expect(text).toBe(
+      [
+        "[a]: https://cdn.metabase.com/docs/h1/a.png?raw=true&w=1280&h=720#x",
+        '<img src="https://cdn.metabase.com/docs/h2/b.gif?raw=true&w=400&h=300#x">',
+      ].join("\n"),
+    );
+  });
+
+  it("wraps and sizes a dark and light pair", () => {
+    const { text, missed } = rewriteMarkdown(
+      "![A](./images/a.png#gh-light-mode-only)\n![A](../dashboards/images/b.gif#gh-dark-mode-only)",
+      "docs/questions/page.md",
+      urls,
+      sizes,
+    );
+    expect(text).toBe(
+      [
+        "[![A](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)](https://cdn.metabase.com/docs/h1/a.png#gh-light-mode-only)",
+        "[![A](https://cdn.metabase.com/docs/h2/b.gif?w=400&h=300)](https://cdn.metabase.com/docs/h2/b.gif#gh-dark-mode-only)",
+      ].join("\n"),
+    );
+    expect(missed.size).toBe(0);
+  });
+
+  it("replaces the size left over from a previous image", () => {
+    const { text } = rewriteMarkdown(
+      "![A](./images/a.png?w=1&h=2)",
+      "docs/questions/page.md",
+      urls,
+      sizes,
+    );
+    expect(text).toBe(
+      "![A](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)",
+    );
   });
 
   it("leaves links in code alone", () => {
@@ -140,7 +206,7 @@ describe("rewriteMarkdown", () => {
       "[a]: ./images/a.png",
       "  ~~~",
     ].join("\n");
-    const result = rewriteMarkdown(text, "docs/questions/page.md", urls);
+    const result = rewriteMarkdown(text, "docs/questions/page.md", urls, sizes);
     expect(result.text).toBe(text);
     expect(result.used.size).toBe(0);
     expect(result.missed.size).toBe(0);
@@ -151,6 +217,7 @@ describe("rewriteMarkdown", () => {
       "![A](<./images/a.png>)\n<img src=./images/a.png>",
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect([...missed]).toEqual(["docs/questions/images/a.png"]);
   });
@@ -165,6 +232,7 @@ describe("rewriteMarkdown", () => {
       markdown,
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect([...used]).toEqual(["docs/questions/images/a.png"]);
     expect([...missed]).toEqual(["docs/questions/images/a.png"]);
@@ -175,20 +243,22 @@ describe("rewriteMarkdown", () => {
       "[![D](./images/a.png)](./images/a.png#gh-dark-mode-only)",
       "docs/questions/page.md",
       urls,
+      sizes,
     );
     expect(text).toBe(
-      "[![D](https://cdn.metabase.com/docs/h1/a.png)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
+      "[![D](https://cdn.metabase.com/docs/h1/a.png?w=1280&h=720)](https://cdn.metabase.com/docs/h1/a.png#gh-dark-mode-only)",
     );
   });
 
   it("leaves external, site-root and unknown links alone", () => {
     const text = [
       "![x](https://example.com/a.png)",
+      "![x](https://cdn.metabase.com/docs/h9/other.png)",
       "![x](/questions/images/a.png)",
       "![x](./images/other.png)",
       "[page](./other.md)",
     ].join("\n");
-    const result = rewriteMarkdown(text, "docs/questions/page.md", urls);
+    const result = rewriteMarkdown(text, "docs/questions/page.md", urls, sizes);
     expect(result.text).toBe(text);
     expect(result.used.size).toBe(0);
   });
