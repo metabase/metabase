@@ -250,22 +250,22 @@
     (vec cards)))
 
 (defn- create!
+  "Creates the subscription `args` describe, as `actor`. Returns it, hydrated."
   [{:keys [dashboard_id channel parameters skip_if_empty] :as args} actor]
   (let [dashboard (-> (v2.resolve/resolve-and-read :model/Dashboard dashboard_id)
                       (t2/hydrate [:dashcards :card]))
         cards     (subscription-cards dashboard)
-        channel   (build-channel nil (or channel "email") true args)
-        pulse     (-> {:cards         cards
-                       :channels      [channel]
-                       :name          (:name dashboard)
-                       :creator_id    api/*current-user-id*
-                       :dashboard_id  (:id dashboard)
-                       :skip_if_empty (boolean skip_if_empty)
-                       :parameters    (subscription-parameters parameters)}
-                      (pulse.api/create-draft actor)
-                      (u.rec/seal-or-throw #(mcp-error % nil))
-                      pulse.api/create-pulse!)]
-    (:id pulse)))
+        channel   (build-channel nil (or channel "email") true args)]
+    (-> {:cards         cards
+         :channels      [channel]
+         :name          (:name dashboard)
+         :creator_id    api/*current-user-id*
+         :dashboard_id  (:id dashboard)
+         :skip_if_empty (boolean skip_if_empty)
+         :parameters    (subscription-parameters parameters)}
+        (pulse.api/create-draft actor)
+        (u.rec/seal-or-throw #(mcp-error % nil))
+        pulse.api/create-pulse!)))
 
 ;;; -------------------------------------------------- Update ------------------------------------------------------
 
@@ -303,6 +303,7 @@
           (build-channel (m/find-first same-type? existing-channels) channel-type enabled? args))))
 
 (defn- update!
+  "Applies the update `args` describe to the subscription `id-or-eid`, as `actor`. Returns the subscription, hydrated."
   [id-or-eid {:keys [channel parameters skip_if_empty archived] :as args} actor]
   (let [subscription (fetch-subscription id-or-eid)
         archived?    (if (contains? args :archived)
@@ -324,8 +325,7 @@
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
     (-> (pulse.api/update-draft (:id subscription) updates actor)
         (u.rec/seal-or-throw #(mcp-error % id-or-eid))
-        pulse.api/update-pulse!)
-    (:id subscription)))
+        pulse.api/update-pulse!)))
 
 ;;; -------------------------------------------------- Schema ------------------------------------------------------
 
@@ -454,12 +454,12 @@
                    :update (when-let [reason (execute-scope-trigger b)]
                              (check-query-execute-scope! token-scopes reason)))
         actor    (models.notification/current-viewer)
-        id       (case op
+        pulse    (case op
                    :create (create! a actor)
                    :update (update! a b actor))]
     (common/success-content
      (v2.write/readback token-scopes [metabot.scope/agent-content-read]
                         (projections/project :subscription :concise
                                              (projections/subscription-row
-                                              (redaction/redact-pulse actor (pulse/retrieve-pulse id))))
+                                              (redaction/redact-pulse actor pulse)))
                         nil))))
