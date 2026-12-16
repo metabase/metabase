@@ -137,6 +137,8 @@ export function toSeriesByBreakoutRawSeries(
           "graph.metrics": [metricCol.name],
           "graph.x_axis.title_text": "",
           "graph.y_axis.title_text": "",
+          // Days without calls should read as zero, not as a line sloping between busy days.
+          "line.missing": "zero" as const,
         },
       },
       data: response.data,
