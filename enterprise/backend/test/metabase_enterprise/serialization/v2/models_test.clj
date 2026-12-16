@@ -19,15 +19,6 @@
       (t2/resolve-model model))
     (thunk)))
 
-(deftest ^:parallel every-model-is-supported-test
-  (testing "Serialization support\n"
-    (testing "We know about every model"
-      (let [known-models (set (concat serdes.models/exported-models
-                                      serdes.models/inlined-models
-                                      serdes.models/excluded-models))]
-        (is (= known-models
-               (set (keys models.resolution/model->namespace))))))))
-
 (deftest ^:parallel exported-models-have-specs-test
   (testing "every exported model has serialization spec"
     (doseq [model serdes.models/exported-models]

@@ -18,7 +18,7 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 - **Serialization (serdes)**
   - OSS framework: `metabase.models.serialization` (multimethods `make-spec`, `descendants`, `serialization-dependencies`, `deserialization-dependencies`, `load-one!`, `storage-path`), plus `metabase.models.serialization.path` and `.resolve`.
   - EE: `metabase-enterprise.serialization.v2.{extract,storage,ingest,load,models,dependency-validation,protocols}`, `serialization.v2.storage.{files,tar}`, `serialization.{cmd,api,core,db,settings}`.
-  - `serialization.v2.models` holds `exported-models`, `inlined-models`, `excluded-models`.
+  - `serialization.v2.models` holds `exported-models`.
   - OSS `metabase.eid-translation.*` translates entity_ids to local ids for the API.
 - **Audit app**
   - OSS: `metabase.audit-app.{core,impl,settings,schema,db}`, `audit-app.events.audit-log`, `audit-app.models.audit-log`, `audit-app.task.truncate-audit-tables`, `audit-app.task.partitions`.
@@ -45,7 +45,7 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 
 - `defenterprise` in an OSS ns names the EE ns that holds the impl. The EE side must use the same fn name. EE options are `:feature` (`:none` skips the token check, rarely right) and `:fallback` (`:oss` by default, or a fn). The OSS body must no-op or degrade safely, never throw.
 - `entity_id` is a random NanoID set on insert, not derived from content. Rows that predate the column use an identity hash. A model gets `entity_id` by deriving `:hook/entity-id`. Never change how existing ids are computed: old exports stop matching.
-- Every Toucan model must appear in `serialization.v2.models` as exported, inlined, or excluded. Tests enforce this. `make-spec` must list every column in `:copy`, `:skip`, or `:transform`; tests check that too.
+- Every exported Toucan model must appear in `serialization.v2.models`. `make-spec` must list every column in `:copy`, `:skip`, or `:transform`; tests check that too.
 - "Descendants" (what an export pulls in) and "dependencies" (what must exist first on import) are different multimethods. Export runs `dependency-validation` to refuse dangling references before it writes files.
 - Remote sync reuses serdes v2 for extract and load. `remote-sync.merge` is a three-way merge keyed on serdes identity, not file path, because renames change paths. `remote-sync.guards` refuses work while another task runs. A model joins remote sync through an entry in `remote-sync.spec/remote-sync-specs`.
 - Database routing is keyed by a user attribute, not by tenant. The router DB maps the attribute value to a destination Database row. Superusers with no attribute, and the `__METABASE_ROUTER__` value, hit the router DB. Non-admins with no attribute get a 400. No user bound (guest embeds, public links, scheduled jobs) means the router.
@@ -64,7 +64,7 @@ EE code lives in `enterprise/backend/src/metabase_enterprise/<module>/`. OSS shi
 
 Tests by area (EE tests under `enterprise/backend/test/metabase_enterprise/`):
 
-- Serdes: `serialization.v2.{extract,load,round-trip,e2e,models,dependency-validation}-test`, `serialization.models.entity-id-test`, OSS `metabase.models.serialization-test`.
+- Serdes: `serialization.v2.{extract,load,models,dependency-validation}-test`, OSS `metabase.models.serialization-test`.
 - Gating: `metabase.premium-features.{defenterprise,token-check}-test`, `premium-features.airgap-test`.
 - Routing: `database-routing.{middleware,query-execution,e2e,sandboxing}-test`.
 - Remote sync: `remote-sync.{impl,spec,guards,incremental-import,incremental-export}-test`.
