@@ -89,8 +89,7 @@ type SuggestionListProps<T> = {
   exact: T | null;
   keys: Ref<KeyHandler>;
   footer?: ReactNode;
-  /** Whether the first item is selected before anything is typed */
-  initialSelection?: "first" | "none";
+  selectFirstByDefault?: boolean;
   onPick: (value: T) => void;
 };
 
@@ -100,7 +99,7 @@ export const SuggestionList = <T,>({
   exact,
   keys,
   footer,
-  initialSelection = "first",
+  selectFirstByDefault = true,
   onPick,
 }: SuggestionListProps<T>) => {
   const store = useCombobox();
@@ -156,7 +155,7 @@ export const SuggestionList = <T,>({
     const firstItemIndex = optionsRef.current.findIndex(
       ({ type }) => type === "item",
     );
-    const shouldStartUnselected = query === "" && initialSelection === "none";
+    const shouldStartUnselected = query === "" && !selectFirstByDefault;
     if (firstItemIndex < 0 || shouldStartUnselected) {
       resetSelectedOption();
       return;
@@ -168,7 +167,7 @@ export const SuggestionList = <T,>({
     query,
     groups,
     optionsRef,
-    initialSelection,
+    selectFirstByDefault,
   ]);
 
   useImperativeHandle(

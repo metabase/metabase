@@ -155,7 +155,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
                 exact={exact}
                 keys={keyHandlerRef}
                 footer={step === "column" && <LogicOperatorsFooter />}
-                initialSelection={step === "column" ? "none" : "first"}
+                selectFirstByDefault={step !== "column"}
                 onPick={suggestion.pick}
               />
             ),
