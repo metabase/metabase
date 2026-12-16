@@ -5,6 +5,7 @@
    [metabase.api.util.handlers :as handlers]
    [metabase.notification.api.admin]
    [metabase.notification.api.notification]
+   [metabase.notification.api.recipients]
    [metabase.notification.api.unsubscribe]
    [potemkin :as p]))
 
@@ -15,7 +16,9 @@
   fetch-notification
   get-notification
   publish-notification-updates!
-  update-notification!])
+  update-notification!]
+ [metabase.notification.api.recipients
+  for-caller])
 
 (def ^{:arglists '([request respond raise])} notification-routes
   "`/api/notification` routes."

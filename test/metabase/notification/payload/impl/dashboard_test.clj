@@ -5,6 +5,7 @@
    [metabase.channel.email.messages :as messages]
    [metabase.config.core :as config]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.users.models.user :as user]
@@ -37,6 +38,21 @@
       (t2/select-one :model/Notification :id (:id notification)))
      {:channel/email #(reset! result (emailed-addresses %))})
     @result))
+
+(deftest subscription-value-keeps-the-dashboard-parameter-type-test
+  (mt/when-ee-evailable
+   (testing "a subscription value stored without a :type is sent with the dashboard parameter's type"
+     (mt/with-premium-features #{:dashboard-subscription-filters}
+       (notification.tu/with-dashboard-notification
+         [notification {:dashboard              {:parameters [{:id "p1" :name "Category" :slug "category"
+                                                               :type "string/="}]}
+                        :notification-dashboard {:parameters [{:id "p1" :value ["Gadget"]}]}}]
+         (is (=? [{:id "p1" :type :string/= :value ["Gadget"]}]
+                 (-> (models.notification/hydrate-notification
+                      (t2/select-one :model/Notification :id (:id notification)))
+                     notification.payload/notification-payload
+                     :payload
+                     :parameters))))))))
 
 (deftest deactivated-user-recipients-are-not-emailed-test
   (testing "dashboard notification emails skip deactivated direct user recipients (GDGT-3651)"

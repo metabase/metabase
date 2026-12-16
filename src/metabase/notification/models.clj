@@ -654,7 +654,7 @@
 ;; ------------------------------------------------------------------------------------------------;;
 
 (t2/deftransforms :model/NotificationDashboard
-  {:parameters parameters/transform-parameters})
+  {:parameters parameters/transform-parameters-with-optional-types})
 
 (t2/define-before-insert :model/NotificationDashboard
   [instance]

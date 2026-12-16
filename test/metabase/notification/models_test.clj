@@ -723,6 +723,10 @@
         (is (not (contains? (t2/select-one :model/NotificationDashboard :id nd-id) :worktree_id)))
         (is (= mdb/default-worktree-id
                (:worktree_id (t2/query-one {:select [:worktree_id] :from [:notification_dashboard] :where [:= :id nd-id]})))))
+      (testing "a parameter without a :type reads back without one, so it can't override the dashboard's type at send"
+        (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id
+                                                              :parameters   [{:id "p1" :value "a"}]}]
+          (is (= [{:id "p1" :value "a"}] (:parameters (t2/select-one :model/NotificationDashboard :id id))))))
       (testing "parameters default to an empty vector"
         (mt/with-temp [:model/NotificationDashboard {id :id} {:dashboard_id dashboard-id}]
           (is (= [] (:parameters (t2/select-one :model/NotificationDashboard :id id))))))

@@ -20,4 +20,5 @@
   search-values-from-field-id]
  [metabase.parameters.schema
   transform-parameter-mappings
-  transform-parameters])
+  transform-parameters
+  transform-parameters-with-optional-types])

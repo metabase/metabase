@@ -136,6 +136,13 @@
      {:in  (comp mi/json-in #(lib/normalize ::parameters %))
       :out (comp (mi/catch-normalization-exceptions #(lib/normalize ::parameters %)) mi/json-out-with-keywordization)}))
 
+#?(:clj
+   (def transform-parameters-with-optional-types
+     "Toucan 2 transform like [[transform-parameters]], but each `:type` is optional and stays absent when it is."
+     {:in  (comp mi/json-in #(lib/normalize ::parameters-with-optional-types %))
+      :out (comp (mi/catch-normalization-exceptions #(lib/normalize ::parameters-with-optional-types %))
+                 mi/json-out-with-keywordization)}))
+
 (mr/def ::parameter-with-value
   "A parameter *value* supplied when running a query, as opposed to a stored parameter declaration. These are the keys
   the frontend's `normalizeParameters` sends. Distinct from `::lib.schema.parameter/parameter`, which requires `:type`
