@@ -7,18 +7,13 @@
 ;;
 ;; There is also a coverage test, which checks if our fixture is missing any models, or have old cruft.
 ;;
-;; If you've been sent here by the coverage test, here are some pointers:
+;; If [[baseline-completeness-test]] reports missing models, start with their tests in v2.extract-test,
+;; adding an extraction test if needed. Use [[add-to-baseline!]] to dump those fixtures into
+;; test_resources/serialization_baseline while the test database is bound.
 ;;
-;; If there are models missing, go to theirs corresponding tests in [[v2.extract-test]], which you may still
-;; need to create, and add a call to `round-trip-test/add-to-baseline!` immediately inside the database
-;; initialization body; Run each test, then remove the calls again.
-;; This will dump additional files into the baseline fixture folder, which you'll need to commit.
-;; Its important that you first run [[baseline-completeness-test]] though to check that the dump is
-;; consistent with the existing contents.
-;; You may need to do some minor cleanup, things like the database sync status may have changed.
-;; You can do this cleanup by hand, or run `(update-baseline!)` to normalize the discrepancies.
-;;
-;; To remove old cruft simply run `(update-baseline!)` (see Rich comment at the bottom)
+;; Rerun the completeness test and review the dump against the existing fixtures. Clean up discrepancies
+;; such as changed database sync status by hand, or use [[update-baseline!]] to normalize the baseline.
+;; To remove fixtures for models that are no longer exported, use [[update-baseline!]].
 (ns metabase-enterprise.serialization.v2.round-trip-test
   (:require
    [clojure.data :as data]
@@ -153,7 +148,12 @@
   #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
     :model/TestFixture :model/TestSuite :model/TransformTest})
 
-;; If this test is failing, read the docstring at the top of this namespace for what to do B-)
+(defn add-to-baseline!
+  "Export fixtures from the bound test database into the checked-in baseline."
+  []
+  (storage/store! (into [] (extract/extract {:include-field-values true :include-metabot true}))
+                  (storage.files/file-writer source-dir)))
+
 (deftest baseline-completeness-test
   (let [ingestable (ingest/ingest-yaml source-dir)
         resources  (ingest/ingest-list ingestable)
@@ -239,7 +239,7 @@
             (is (zero? (t2/count :model/Transform)))))))))
 
 (defn- update-baseline!
-  "Run this if you've examined the output of [[directory-comparison-test]], and are happy to accept the changes."
+  "Re-export the existing baseline with the current serializer."
   []
   (let [temp-dir   (temp-dir "serialization_test")
         output-dir (.toFile (.resolve temp-dir "serialization_output"))]
@@ -251,5 +251,12 @@
                 (into-array [StandardCopyOption/REPLACE_EXISTING]))))
 
 (comment
-  (delete-dir-contents! source-dir)
+  ;; Temporarily copy this call into the extraction test as (round-trip-test/add-to-baseline!).
+  ;; Place it after the fixture rows are created, inside the test DB binding.
+  ;; Run the extraction test once, remove the call, then run baseline-completeness-test
+  ;; and baseline-comparison-test before committing the fixture changes.
+  (add-to-baseline!)
+
+  ;; After an intentional serialization change, inspect the output of
+  ;; baseline-comparison-test, then run this to accept the new output for existing fixtures.
   (update-baseline!))

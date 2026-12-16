@@ -172,7 +172,7 @@
            permissions
            public-sharing
            util}
-   :model-imports #{:model/Action :model/Card :model/Database}}
+   :model-imports #{:model/Action :model/Card}}
 
   activity-feed
   {:team "UX West"
@@ -1991,7 +1991,6 @@
            app-db
            lib
            lib.legacy-mbql
-           lib.schema
            util
            util.classloader
            util.config}
