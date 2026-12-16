@@ -855,6 +855,23 @@ const termsKeyOf = (terms: Term[]) =>
     ]),
   );
 
+function draftProblemOf(
+  draft: MetricDraft,
+  nameOf: (id: string) => string,
+  hasFilterProblem: boolean,
+): string | undefined {
+  if (draft.name.trim() === "") {
+    return "Give the metric a name";
+  }
+  if (
+    !isComplete(draft.formula) ||
+    findProblem(draft.formula, nameOf) != null
+  ) {
+    return "Finish the definition";
+  }
+  return hasFilterProblem ? "Fix the filters" : undefined;
+}
+
 function MetricEditorPage({
   sessionKey,
   dimensionsLayout,
@@ -956,14 +973,7 @@ function MetricEditorPage({
     expandSegments(withoutDrafts(draft), segments),
     resolver,
   );
-  const problem =
-    draft.name.trim() === ""
-      ? "Give the metric a name"
-      : !isComplete(draft.formula) || findProblem(draft.formula, nameOf) != null
-        ? "Finish the definition"
-        : filterProblem != null
-          ? "Fix the filters"
-          : undefined;
+  const problem = draftProblemOf(draft, nameOf, filterProblem != null);
 
   const handleCancel = () => {
     if (isNew) {
@@ -1814,7 +1824,7 @@ function ExplorerBody({
         className={cx(PageS.content, { [S.staticBreakout]: withoutSidebar })}
         style={withoutSidebar ? labelStyle : undefined}
       >
-        {withPreviewTitle && (
+        {withPreviewTitle && hasDefinitions && (
           <Text fz="sm" lh={rem(16)} fw={400} c="text-secondary" mb="md">
             Preview
           </Text>
