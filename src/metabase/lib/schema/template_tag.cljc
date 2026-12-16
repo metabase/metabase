@@ -101,7 +101,7 @@
 
 (defn- dimension->field-id
   [[_tag x y]]
-  (some #(when (or (pos-int? %) (mr/validate ::id/external-field %)) %) [x y]))
+  (some #(when ((some-fn pos-int? sequential?) %) %) [x y]))
 
 (defn normalize-dimension
   "Replace the legacy `:dimension` field ref of a template tag with the `:field-id` it points to."

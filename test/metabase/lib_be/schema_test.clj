@@ -1,0 +1,32 @@
+(ns metabase.lib-be.schema-test
+  (:require
+   [clojure.test :refer :all]
+   [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.core :as lib]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]))
+
+(defn- normalize-external
+  "`x` normalized by `schema` in [[lib-be.schema/external-registry]]."
+  [schema x]
+  (lib/normalize [:schema {:registry lib-be.schema/external-registry} [:ref schema]] x))
+
+(deftest ^:parallel normalize-external-query-options-test
+  (testing "the options of a clause of an exported query get no :lib/uuid, and keep the one they have"
+    (let [field [:field {:base-type :type/Integer} ["Test database" "PUBLIC" "ORDERS" "ID"]]
+          query {:lib/type :mbql/query
+                 :database "Test database"
+                 :stages   [{:lib/type     :mbql.stage/mbql
+                             :source-table ["Test database" "PUBLIC" "ORDERS"]
+                             :expressions  [[:+ {:lib/expression-name "Next"} field 1]]
+                             :aggregation  [[:sum {:lib/uuid "eef18794-7d5f-409c-8017-00d306f9aec3"} field]]
+                             :filters      [[:= {}
+                                             [:expression {:base-type :type/Integer} "Next"]
+                                             [:value {:effective-type :type/Integer} 1]]]
+                             :order-by     [[:asc {} [:aggregation {} "eef18794-7d5f-409c-8017-00d306f9aec3"]]]}]}]
+      (is (= query (normalize-external ::lib-be.schema/maybe-legacy-query query))))))
+
+(deftest ^:parallel normalize-external-visualization-settings-test
+  (testing "the portable references in exported visualization settings are kept"
+    (let [settings {:click_behavior  {:type "link", :linkType "question", :targetId "CardAAAAAAAAAAAAAAAAA"}
+                    :column_settings {(keyword "[\"name\",\"ID\"]") {:column_title "Id"}}}]
+      (is (= settings (normalize-external ::lib.schema.visualization/visualization-settings settings))))))

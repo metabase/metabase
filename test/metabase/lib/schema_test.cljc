@@ -417,11 +417,6 @@
   (is (not (me/humanize (mr/explain ::lib.schema/external-query
                                     native-external-query)))))
 
-(deftest ^:parallel normalize-external-query-test
-  (testing "normalizing an external query adds no :lib/uuid, as the external schema does not require one"
-    (is (= basic-external-query
-           (lib/normalize ::lib.schema/external-query basic-external-query)))))
-
 (deftest ^:parallel normalize-query-drop-limit-in-stage-with-page-test
   (testing "If a query has `:page` we should drop `:limit` since the two conflict during normalization"
     (let [stage {:lib/type     :mbql.stage/mbql

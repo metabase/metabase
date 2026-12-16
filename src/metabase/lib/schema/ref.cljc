@@ -40,7 +40,7 @@
   [m]
   (when (map? m)
     (let [m (-> m
-                common/normalize-options-map
+                common/normalize-map
                 ;; rename old long-namespaced keys to short :lib/* equivalents
                 common/rename-deprecated-lib-keys)]
       ;; remove nil values
@@ -65,7 +65,7 @@
                                                  (or (simple-keyword? k)
                                                      (= (namespace k) "lib"))))
                                           opts)))
-     :decode/normalize (common/options-normalizer normalize-field-options-map)}
+     :decode/normalize normalize-field-options-map}
     ::common/options
     [:map
      ;;
@@ -227,7 +227,7 @@
 
 (mr/def ::expression.options
   [:merge
-   {:decode/normalize (common/options-normalizer normalize-expression-options)}
+   {:decode/normalize normalize-expression-options}
    ::common/options
    [:map
     [:temporal-unit {:optional true} [:ref ::temporal-bucketing/unit]]
@@ -271,7 +271,7 @@
 
 (mr/def ::aggregation-options
   [:merge
-   {:decode/normalize (common/options-normalizer normalize-aggregation-ref-options)}
+   {:decode/normalize normalize-aggregation-ref-options}
    ::common/options
    [:map
     [:name            {:optional true} ::common/non-blank-string]

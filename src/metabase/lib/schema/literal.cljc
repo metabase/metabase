@@ -140,16 +140,15 @@
 ;;; Conversion can take care of `:base-type` <=> `:effective-type` as needed.
 (mr/def ::value.options
   [:merge
+   {:decode/normalize (fn [m]
+                        (when (map? m)
+                          (let [m (common/normalize-map m)]
+                            (cond-> m
+                              (and (:base-type m)
+                                   (not (:effective-type m)))
+                              (assoc :effective-type (:base-type m))))))}
    [:ref ::common/options]
    [:map
-    {:decode/normalize (common/options-normalizer
-                        (fn [m]
-                          (when (map? m)
-                            (-> m
-                                common/normalize-options-map
-                                (cond-> (and (:base-type m)
-                                             (not (:effective-type m)))
-                                  (assoc :effective-type (:base-type m)))))))}
     [:effective-type ::common/base-type]
     [:unit {:optional true} [:maybe ::temporal-bucketing/unit]]
     [:coercion-strategy {:optional true} [:maybe ::common/coercion-strategy]]]])

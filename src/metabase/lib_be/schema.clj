@@ -1,17 +1,19 @@
 (ns metabase.lib-be.schema
-  (:refer-clojure :exclude [empty?])
+  (:refer-clojure :exclude [empty? some])
   (:require
    [metabase.lib-be.models.transforms :as lib-be.transforms]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.middleware-options :as lib.schema.middleware-options]
+   [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.performance :refer [empty?]]))
+   [metabase.util.performance :refer [empty? some]]))
 
 (set! *warn-on-reflection* true)
 
@@ -88,6 +90,29 @@
                        :required   ["type"]}}
    :metabase.legacy-mbql.schema/Query])
 
+(defn- normalize-external-options
+  "[[lib.schema.common/normalize-options-map]] for the options `m` of an exported clause, which can have no `:lib/uuid`."
+  [m]
+  (let [normalized (lib.schema.common/normalize-options-map m)]
+    (cond-> normalized
+      (not (some #(get m %) [:lib/uuid "lib/uuid"])) (dissoc :lib/uuid))))
+
+(mr/def ::external-options
+  "[[lib.schema.common/external-options]] that normalizes without adding a `:lib/uuid`."
+  (assoc-in (mr/schema ::lib.schema.common/external-options) [2 1 :decode/normalize] normalize-external-options))
+
+(mr/def ::external-visualization-settings
+  "Visualization settings as serialization writes them, kept as they are: import normalizes them once their references
+  resolve."
+  [:map {:closed false, :description "visualization settings"}])
+
+(mr/def ::external-parameter-mapping
+  "A `:metabase.parameters.schema/parameter-mapping` whose `:card_id` is the portable reference of a Card."
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
+   [:parameter_id ::lib.schema.parameter/id]
+   [:target       ::lib.schema.parameter/target]
+   [:card_id      {:optional true} [:maybe ::lib.schema.id/card]]])
+
 (def external-registry
   "[[lib.schema/external-registry]] for an exported query, normalized without the app DB. Older exports can have legacy
   queries, and `[dashboard-entity-id entity-id]` references to DashboardCards and DashboardTabs."
@@ -95,6 +120,7 @@
          ::maybe-legacy-query                 [:multi {:dispatch legacy-query?}
                                                [true [:ref ::external-legacy-query]]
                                                [false [:ref ::lib.schema/query]]]
+         ::lib.schema.common/options          ::external-options
          ::lib.schema.id/card                 ms/NanoIdString
          ::lib.schema.id/segment              ms/NanoIdString
          ::lib.schema.id/measure              ms/NanoIdString
@@ -111,4 +137,6 @@
          ::lib.schema.id/document             ms/NanoIdString
          ::lib.schema.id/dashboard-tab        [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
          ::lib.schema.id/transform-tag        ms/NanoIdString
-         :metabase.legacy-mbql.schema/SourceTable [:or ::lib.schema.id/table ::lib.schema.id/card]))
+         ::lib.schema.visualization/visualization-settings ::external-visualization-settings
+         :metabase.parameters.schema/parameter-mapping     ::external-parameter-mapping
+         :metabase.legacy-mbql.schema/SourceTable          [:or ::lib.schema.id/table ::lib.schema.id/card]))
