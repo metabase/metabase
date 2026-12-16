@@ -6,7 +6,6 @@
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.premium-features.core :as premium-features]
-   [metabase.premium-features.token-check :as token-check]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -92,15 +91,15 @@
           (is (= [{:version "1.58.11" :url "https://downloads.example.com/metabase.jar"}]
                  (:download_jar_urls advisory))))))))
 
-(deftest trial-subscription-gate-test
-  (testing "Security Center is not available on trial subscriptions"
+(deftest not-enabled-gate-test
+  (testing "Security Center is not available when it is not enabled"
     (mt/with-premium-features #{:admin-security-center}
-      (mt/with-dynamic-fn-redefs [token-check/is-trial? (constantly true)]
-        (testing "GET /api/ee/security-center returns 402 for trial"
+      (with-redefs [premium-features/security-center-enabled? (constantly false)]
+        (testing "GET /api/ee/security-center returns 402"
           (is (=? {:message  "Security Center is not available on this instance."
                    :status   "error-premium-feature-not-available"}
                   (mt/user-http-request :crowberto :get 402 "ee/security-center"))))
-        (testing "POST acknowledge returns 402 for trial"
+        (testing "POST acknowledge returns 402"
           (is (=? {:message  "Security Center is not available on this instance."
                    :status   "error-premium-feature-not-available"}
                   (mt/user-http-request :crowberto :post 402
