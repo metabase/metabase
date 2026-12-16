@@ -28,6 +28,16 @@ export function setupCreateBookmarkEndpoint({
   );
 }
 
+/**
+ * Answers `POST /api/bookmark/:type/:id` with an error.
+ */
+export function setupCreateBookmarkEndpointWithError(
+  { item_id, type }: Pick<Bookmark, "item_id" | "type">,
+  { status = 500 }: { status?: number } = {},
+) {
+  fetchMock.post(`path:/api/bookmark/${type}/${item_id}`, status);
+}
+
 export function setupBookmarksEndpointsWithError({
   error,
   status = 500,

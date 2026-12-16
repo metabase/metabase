@@ -201,6 +201,7 @@ describe("file-paths.yaml", () => {
 
   it.each([
     "enterprise/frontend/src/embedding-sdk-package/index.ts",
+    "enterprise/frontend/src/embedding-sdk-package/embedding-sdk-api-extractor.json",
     "docs/embedding/sdk/introduction.md",
     ".github/workflows/embedding-sdk.yml",
   ])("builds the SDK package for %s", (path) => {
@@ -402,6 +403,54 @@ describe("file-paths.yaml", () => {
     ".github/actions/create-backport/kondo-ratchets.sh",
     ".github/actions/create-backport/create-backport-test.sh",
   ])("lints and tests %s", (file) => {
+    expect(matches("ci_scripts", file)).toBe(true);
+  });
+
+  it.each([
+    "deps.edn",
+    "modules/drivers/deps.edn",
+    "modules/embedder/deps.edn",
+  ])("matches backend_deps when %s changes", (file) => {
+    expect(matches("backend_deps", file)).toBe(true);
+  });
+
+  it.each([
+    "src/metabase/api/card.clj",
+    "modules/drivers/oracle/deps.edn",
+    "bin/lint-migrations-file/deps.edn",
+  ])("does not match backend_deps when %s changes", (file) => {
+    expect(matches("backend_deps", file)).toBe(false);
+  });
+
+  it.each([
+    ["src/metabase/driver.clj", ["driver_all_versions"]],
+    ["src/metabase/driver/postgres.clj", ["driver_all_versions"]],
+    ["src/metabase/driver/sql_jdbc/execute.clj", ["driver_all_versions"]],
+    ["modules/drivers/oracle/deps.edn", ["driver_all_versions"]],
+    ["modules/drivers/hive-like/deps.edn", ["driver_all_versions"]],
+    ["test/metabase/driver/h2_test.clj", ["driver_all_versions"]],
+    [
+      "test/metabase/driver/postgres/workspace_test.clj",
+      ["driver_all_versions"],
+    ],
+    ["test/metabase/test/data/mysql.clj", ["driver_all_versions"]],
+    ["deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["modules/drivers/deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["modules/embedder/deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["src/metabase/api/card.clj", []],
+    ["src/metabase/app_db/liquibase/mysql.clj", []],
+  ])("selects the DB version filters for %s", (file, expected) => {
+    const versionFilters = ["backend_deps", "driver_all_versions"];
+    expect(
+      versionFilters.filter((name) => name in filters && matches(name, file)),
+    ).toEqual(expected);
+  });
+
+  it("runs host-app tests, required builds, and CI-script tests when run-host-app-e2e action changes", () => {
+    const file = ".github/actions/run-host-app-e2e/action.yml";
+    expect(matches("embedding_sdk_host_sample_apps", file)).toBe(true);
+    expect(matches("build_uberjar", file)).toBe(true);
+    expect(matches("build_embedding_sdk_package", file)).toBe(true);
     expect(matches("ci_scripts", file)).toBe(true);
   });
 });

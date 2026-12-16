@@ -14,6 +14,7 @@ import {
   setupMostRecentlyViewedDashboard,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
+import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import {
   type TestRouter,
   act,
@@ -884,6 +885,30 @@ describe("QueryBuilder", () => {
       expect(
         within(screen.getByTestId("view-footer")).getByText("Visualization"),
       ).toBeInTheDocument();
+    });
+
+    it("closes the Summarize sidebar when the question is moved to trash", async () => {
+      setupListNotificationEndpoints({ card_id: TEST_STRUCTURED_CARD.id }, []);
+      await setup({ card: TEST_STRUCTURED_CARD, dataset: TEST_MODEL_DATASET });
+      await userEvent.click(
+        within(getHeaderActionPanel()).getByText("Summarize"),
+      );
+      expect(await screen.findByTestId("summary-sidebar")).toBeVisible();
+
+      await userEvent.click(screen.getByLabelText("Move, trash, and more…"));
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /Move to trash/ }),
+      );
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Move to trash",
+        }),
+      );
+
+      expect(await screen.findByTestId("archive-banner")).toBeVisible();
+      await waitFor(() =>
+        expect(screen.queryByTestId("summary-sidebar")).not.toBeInTheDocument(),
+      );
     });
 
     it("shows the archive banner and hides the editing actions of an archived question", async () => {

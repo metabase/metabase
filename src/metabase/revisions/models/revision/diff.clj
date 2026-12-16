@@ -51,7 +51,8 @@
   {:transform_id :model/Transform
    :card_id      :model/Card
    :action_id    :model/Action
-   :segment_id   :model/Segment})
+   :segment_id   :model/Segment
+   :measure_id   :model/Measure})
 
 (defn- match-2 [k v1 v2 identifier names]
   (match/match-one [k v1 v2]
@@ -177,7 +178,8 @@
     "TransformTest" (deferred-tru "Transform test")
     "CardTest"      (deferred-tru "Card test")
     "ActionTest"    (deferred-tru "Action test")
-    "SegmentTest"   (deferred-tru "Segment test")))
+    "SegmentTest"   (deferred-tru "Segment test")
+    "MeasureTest"   (deferred-tru "Measure test")))
 
 (defn diff-strings*
   "Create a seq of string describing how `o1` is different from `o2`, naming Collections and Dashboards from `names`.

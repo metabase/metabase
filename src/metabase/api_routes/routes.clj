@@ -61,8 +61,6 @@
   "API route namespaces loaded lazily in `:sidecar` boot profile and eagerly in `:full` boot profile."
   '[metabase.actions-rest.api
     metabase.activity-feed.api
-    metabase.agent-api.api
-    metabase.agent-api.query-guards
     metabase.ai-tracing.api
     metabase.analytics.api
     metabase.analytics.api.metaplow-proxy
@@ -89,6 +87,7 @@
     metabase.login-history.api
     metabase.mcp.callback-api
     metabase.mcp.core
+    metabase.mcp.query-guards
     metabase.mcp.v2.api
     metabase.metabot.api
     metabase.metabot.core
@@ -171,7 +170,7 @@
     (+auth
      (if (or *compile-files* (config/sidecar-boot-profile?))
        base
-       (let [refuse-unscoped (requiring-resolve 'metabase.agent-api.query-guards/+refuse-unscoped-native-sql)
+       (let [refuse-unscoped (requiring-resolve 'metabase.mcp.query-guards/+refuse-unscoped-native-sql)
              check-sql       (requiring-resolve 'metabase.mcp.core/check-execute-sql-allowed!)
              query-run-link  (requiring-resolve 'metabase.metabot.core/+query-run-link)]
          ((routes.common/wrap-middleware-for-open-api-spec-generation
@@ -183,8 +182,6 @@
 (def ^:private route-map
   {"/action"               (+auth (handlers/lazy-ns-route 'metabase.actions-rest.api))
    "/activity"             (+auth (handlers/lazy-ns-route 'metabase.activity-feed.api))
-   "/agent"                (handlers/lazy-route #((requiring-resolve 'metabase.agent-api.api/+agent-api-enabled)
-                                                  @(requiring-resolve 'metabase.agent-api.api/routes)))
    "/alert"                (+auth (handlers/lazy-var-route 'metabase.pulse.api/alert-routes))
    "/analytics"            (+auth (handlers/lazy-ns-route 'metabase.analytics.api))
    "/analytics-proxy"      (+public-exceptions (handlers/lazy-var-route 'metabase.analytics.api.proxy/routes))

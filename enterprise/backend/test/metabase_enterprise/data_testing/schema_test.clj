@@ -239,7 +239,8 @@
 
 (deftest test-schemas-differ-only-in-the-subject-key-test
   (doseq [[test-type subject-key other-key] [[:transform-test :transform_id :card_id]
-                                             [:card-test      :card_id      :transform_id]]
+                                             [:card-test      :card_id      :transform_id]
+                                             [:measure-test   :measure_id   :transform_id]]
           :let [schema (fn [suffix] (keyword "metabase-enterprise.data-testing.schema"
                                              (str (name test-type) suffix)))]]
     (testing (str test-type)
@@ -258,16 +259,17 @@
 
 ;;; ---------------------------------------------- now ----------------------------------------------
 
-(deftest only-the-listed-test-types-take-now-test
-  (let [with-now   #'data-testing.schema/with-now
-        takes-now? (fn [subject-key]
-                     (mr/validate (with-now [:map {:closed true}] subject-key ::data-testing.schema/now)
-                                  {:now nil}))]
-    (testing "control: card, transform and segment tests take `now`"
-      (is (= {:card_id true :transform_id true :segment_id true}
-             (into {} (map (juxt identity takes-now?)) [:card_id :transform_id :segment_id]))))
-    (testing "a test type that is not listed takes none, so a new test type has no `now` until it is listed"
-      (is (false? (takes-now? :action_id))))))
+(deftest only-action-tests-take-no-now-test
+  (is (= {::data-testing.schema/card-test      true
+          ::data-testing.schema/transform-test true
+          ::data-testing.schema/segment-test   true
+          ::data-testing.schema/measure-test   true
+          ::data-testing.schema/action-test    false}
+         (into {}
+               (map (juxt identity #(mr/validate % {:id 1 :now nil})))
+               [::data-testing.schema/card-test ::data-testing.schema/transform-test
+                ::data-testing.schema/segment-test ::data-testing.schema/measure-test
+                ::data-testing.schema/action-test]))))
 
 (defn- now-valid?
   "Whether `value`, as a client sends it, decodes to a valid `now`."
@@ -291,7 +293,8 @@
 (deftest external-now-needs-an-offset-test
   (let [external (fn [now]
                    (mr/validate ::data-testing.schema/external-card-test
-                                {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :now now :inputs [] :expectations []}))]
+                                {:entity_id "aaaaaaaaaaaaaaaaaaaaa" :name "t" :card_id "bbbbbbbbbbbbbbbbbbbbb"
+                                 :creator_id "user@example.com" :now now :inputs [] :expectations []}))]
     (testing "a serialized `now` with an offset is accepted"
       (is (external "2026-10-13T00:00:00Z")))
     (testing "a serialized `now` without an offset is refused by the file's schema"
@@ -303,12 +306,33 @@
         (is (instance? java.util.Date now) text)
         (is (not (mr/validate ::data-testing.schema/now-string now)) text)))))
 
+(def ^:private external-measure-test
+  {:entity_id    "aaaaaaaaaaaaaaaaaaaaa"
+   :name         "t"
+   :measure_id   "bbbbbbbbbbbbbbbbbbbbb"
+   :creator_id   "user@example.com"
+   :inputs       []
+   :expectations []})
+
+(deftest measure-tests-take-now-test
+  (testing "a measure test is written with an optional `now`, and serialized with it as an ISO-8601 string"
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now "2026-10-13T00:00:00Z")))
+    (is (mr/validate ::data-testing.schema/measure-test.create
+                     (assoc definition :measure_id 1 :creator_id 1 :now nil)))
+    (is (mr/validate ::data-testing.schema/external-measure-test
+                     (assoc external-measure-test :now "2026-10-13T00:00:00Z")))
+    (is (not (mr/validate ::data-testing.schema/external-measure-test
+                          (assoc external-measure-test :now "2026-10-13T00:00:00"))))))
+
 (deftest import-refusal-of-now-names-the-reason-test
   (testing "an import that refuses a test's `now` says why, as the API does"
     (let [refusal (fn [now]
                     (try
                       (serialization/check-entity :model/CardTest {:entity_id    "aaaaaaaaaaaaaaaaaaaaa"
                                                                    :name         "t"
+                                                                   :card_id      "bbbbbbbbbbbbbbbbbbbbb"
+                                                                   :creator_id   "user@example.com"
                                                                    :now          now
                                                                    :inputs       []
                                                                    :expectations []})

@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.api]
    [metabase-enterprise.data-testing.card-api]
    [metabase-enterprise.data-testing.fixture-api]
+   [metabase-enterprise.data-testing.measure-api]
    [metabase-enterprise.data-testing.run-api]
    [metabase-enterprise.data-testing.segment-api]
    [metabase-enterprise.data-testing.suite-api]
@@ -169,6 +170,7 @@
    "/transforms"                   (premium-handler metabase-enterprise.transforms.api/routes :transforms-python)
    "/transforms-python"            (premium-handler (handlers/lazy-var-route 'metabase-enterprise.transforms-python.api/routes) :transforms-python)
    "/scim"                         (premium-handler (handlers/lazy-var-route 'metabase-enterprise.scim.routes/routes) :scim)
+   "/measure-test"                 (premium-handler metabase-enterprise.data-testing.measure-api/routes :transforms-testing)
    "/segment-test"                 (premium-handler metabase-enterprise.data-testing.segment-api/routes :transforms-testing)
    "/semantic-search"              (premium-handler (handlers/lazy-var-route 'metabase-enterprise.search.semantic.api/routes) :semantic-search)
    "/security-center"              (premium-handler (handlers/lazy-var-route 'metabase-enterprise.security-center.api/routes) :admin-security-center)

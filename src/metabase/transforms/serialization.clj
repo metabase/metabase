@@ -113,14 +113,32 @@
           (serialization/storage-default-collection-path transform ctx "transforms"))
         entities))
 
+(defn- source-dependencies
+  "The `[model ref]` dependencies of the exported `source` of a Transform outside its query."
+  [{:keys [source-database source-tables source-incremental-strategy]}]
+  (let [tables           (if (map? source-tables) (vals source-tables) source-tables)
+        checkpoint-field (:checkpoint-filter-field-id source-incremental-strategy)]
+    (concat (for [database (cons source-database (map #(when (map? %) (:database_id %)) tables))
+                  :when    (string? database)]
+              [:model/Database database])
+            (for [table tables
+                  :let  [table-ref (if (map? table) (:table_id table) table)]
+                  :when (vector? table-ref)]
+              [:model/Table table-ref])
+            (when (vector? checkpoint-field)
+              [[:model/Field checkpoint-field]]))))
+
 (defn transform-import-dependencies
-  "The `[model ref]` of the Collection, tags and source references of each of the Transform `entities`."
+  "The `[model ref]` of the Collection, tags, and source and target references of each of the Transform `entities`."
   [entities]
-  (mapv (fn [{:keys [collection_id source tags]}]
+  (mapv (fn [{:keys [collection_id source source_database_id tags target]}]
           (set (concat (when collection_id [[:model/Collection collection_id]])
+                       (when source_database_id [[:model/Database source_database_id]])
+                       (serialization/import-mbql-dependencies target)
                        (for [{tag-id :tag_id} tags] [:model/TransformTag tag-id])
                        (when-not (:serdes/unresolved source)
-                         (serialization/import-mbql-dependencies source)))))
+                         (concat (source-dependencies source)
+                                 (serialization/import-mbql-dependencies source))))))
         entities))
 
 (defn transform-loaded-entities

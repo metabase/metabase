@@ -137,7 +137,8 @@
 
 (defmethod driver.sql/db-slot-value :mysql
   [_driver database]
-  (:db (:details database)))
+  ;; Details with both keys connect to `:dbname`, which is the one the admin form stores.
+  ((some-fn (comp not-empty :dbname) (comp not-empty :db)) (:details database)))
 
 (doseq [feature [:actions :actions/custom :actions/data-editing]]
   (defmethod driver/database-supports? [:mysql feature]
@@ -318,10 +319,11 @@
   [driver hsql-form amount unit]
   (h2x/add-interval-honeysql-form driver hsql-form amount unit))
 
+;; MySQL has CTEs from 8.0. MariaDB is always on. Unknown version means off.
 (defmethod driver/database-supports? [:mysql :stage-ctes]
   [_driver _feature db]
-  (not (and (mysql? db)
-            (some-> db :dbms-version :semantic-version first (< 8)))))
+  (boolean (or (mariadb? db)
+               (some-> db :dbms-version :semantic-version (driver.u/semantic-version-gte [8])))))
 
 ;; now() returns current timestamp in seconds resolution; now(6) returns it in nanosecond resolution
 (defmethod sql.qp/current-datetime-honeysql-form :mysql
@@ -481,15 +483,28 @@
       [:substring_index text div pos]
       div -1]]))
 
-(defmethod sql.qp/->honeysql [:mysql :text]
-  [driver [_ _opts value]]
-  (h2x/maybe-cast "CHAR" (sql.qp/->honeysql driver value)))
-
 ;; MySQL/MariaDB `CAST` does not accept `TEXT` as a target type — the string cast target is
 ;; `CHAR`.
+;;
+;; Cast to `CHAR`, a `BIT` value gives its raw bytes, not digits. Under some collations (`utf8mb4_0900_ai_ci`,
+;; `utf8mb4_unicode_ci`) the bytes 0x00 and 0x01 also compare equal, so `GROUP BY CAST(bit_col AS CHAR)` merges
+;; true and false. Adding 0 first makes the value a number, which casts to its decimal digits ("0", "1", "255").
+;; A Boolean on MySQL is a `BIT`, a `TINYINT(1)` or a comparison, and each of them gives the same digits with `+ 0`.
+(defn- boolean-expression?
+  "Whether `expr` is an MBQL expression of a Boolean type. A HoneySQL form or a driver's own clause is not one."
+  [expr]
+  (and (vector? expr)
+       (simple-keyword? (first expr))
+       (map? (second expr))
+       (driver-api/expression-type-of? expr :type/Boolean)))
+
 (defmethod sql.qp/->honeysql [:mysql ::sql.qp/cast-to-text]
-  [driver [_ _opts expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "char"]))
+  [driver [_ {:keys [database-type]} expr]]
+  (let [compiled (sql.qp/->honeysql driver expr)]
+    (h2x/maybe-cast "char" (if (or (= "bit" (some-> database-type u/lower-case-en))
+                                   (boolean-expression? expr))
+                             [:+ compiled [:inline 0]]
+                             compiled))))
 
 (defmethod sql.qp/->honeysql [:mysql :regex-match-first]
   [driver [_ _opts arg pattern]]

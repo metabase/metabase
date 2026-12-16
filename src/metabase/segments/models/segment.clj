@@ -32,6 +32,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.models.table :as table]
+   [metabase.warehouses.models.database :as database]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
@@ -132,6 +134,14 @@
         (log/errorf "Error calculating Segment description: %s" (ex-message e))
         nil))))
 
+(methodical/defmethod t2/batched-hydrate [:model/Segment :table]
+  "The whole Table of each of `segments`."
+  [_model k segments]
+  (mi/instances-with-hydrated-data
+   segments k
+   #(segments.db/tables-by-ids (distinct (keep :table_id segments)))
+   :table_id))
+
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Segment :definition_description]
   [_model _key segments]
   (for [segment segments]
@@ -218,6 +228,14 @@
   [ids :- [:sequential ::lib.schema.id/segment]]
   (app-db/delete-batched! :model/Segment ids
                           {:before-delete delete-tests-and-publish!}))
+
+(defmethod table/delete-for-tables! :model/Segment
+  [_model tables]
+  (delete-segments! (segments.db/segment-ids-of-tables (mapv :id tables))))
+
+(defmethod database/delete-for-databases! :model/Segment
+  [_model databases]
+  (delete-segments! (segments.db/segment-ids-of-databases (mapv :id databases))))
 
 (def ^:private revision-columns
   "The columns of a Segment that its Revisions track and a revert restores."

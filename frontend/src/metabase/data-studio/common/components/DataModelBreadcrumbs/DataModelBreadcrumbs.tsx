@@ -1,4 +1,5 @@
 import { skipToken } from "@reduxjs/toolkit/query";
+import type { ReactNode } from "react";
 
 import { useListDatabaseSchemasQuery } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
@@ -12,6 +13,8 @@ type DataModelBreadcrumbsProps = {
   entityName: string | undefined;
   newEntityLabel: string;
   tableListUrl: string;
+  entityUrl?: string;
+  children?: ReactNode;
 };
 
 export function DataModelBreadcrumbs({
@@ -19,6 +22,8 @@ export function DataModelBreadcrumbs({
   entityName,
   newEntityLabel,
   tableListUrl,
+  entityUrl,
+  children,
 }: DataModelBreadcrumbsProps) {
   const { data: schemas, isLoading } = useListDatabaseSchemasQuery(
     table.db_id ? { id: table.db_id } : skipToken,
@@ -47,7 +52,12 @@ export function DataModelBreadcrumbs({
       <Link to={tableListUrl}>
         <Ellipsified>{table.display_name}</Ellipsified>
       </Link>
-      <span>{entityName ?? newEntityLabel}</span>
+      {entityUrl !== undefined ? (
+        <Link to={entityUrl}>{entityName ?? newEntityLabel}</Link>
+      ) : (
+        <span>{entityName ?? newEntityLabel}</span>
+      )}
+      {children}
     </DataStudioBreadcrumbs>
   );
 }

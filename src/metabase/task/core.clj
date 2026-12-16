@@ -31,6 +31,7 @@
   scheduler-disabled?
   scheduler-info
   skip-scheduler-init?
+  standby-scheduler!
   start-scheduler!
   stop-scheduler!
   trigger-now!])

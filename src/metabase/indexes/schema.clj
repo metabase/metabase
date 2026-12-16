@@ -9,6 +9,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -113,19 +114,27 @@
   "The `:structured` column of a TableIndex, decoded."
   ::index-structured)
 
+(def ^:private properties
+  "The schema of each property of a TableIndex, with the keys that hydration and serialization add."
+  {:id               ms/PositiveInt
+   :transform_id     ::lib.schema.id/transform
+   :index_name       :string
+   :structured       ::table-index.structured
+   :status           ::lib.schema.common/keyword
+   :error_message    :string
+   :created_by       :int
+   :created_at       ms/TemporalInstant
+   :updated_at       ms/TemporalInstant
+   :last_executed_at ms/TemporalInstant
+   :serdes/meta      ::models.schema/external-meta})
+
 (mr/def ::table-index.update
   "What an update of a TableIndex takes: its `id` and the columns to change, any column of `:metabase_table_indexes`."
-  [:map {:closed true}
-   [:id               ms/PositiveInt]
-   [:transform_id     {:optional true} [:maybe ::lib.schema.id/transform]]
-   [:index_name       {:optional true} [:maybe :string]]
-   [:structured       {:optional true} [:maybe ::table-index.structured]]
-   [:status           {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:error_message    {:optional true} [:maybe :string]]
-   [:created_by       {:optional true} [:maybe :int]]
-   [:created_at       {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at       {:optional true} [:maybe ms/TemporalInstant]]
-   [:last_executed_at {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:transform_id :index_name :structured :status :error_message :created_by :created_at :updated_at
+               :last_executed_at]}))
 
 (mr/def ::table-index
   "A TableIndex as selected from the app DB: its `id` and every column of `:metabase_table_indexes`."
@@ -134,16 +143,15 @@
 (mr/def ::table-index.create
   "What creating a TableIndex takes: its Transform, its name, its definition and the User who asks for it, whom an
   import leaves out."
-  [:map {:closed true}
-   [:transform_id ::lib.schema.id/transform]
-   [:index_name   :string]
-   [:structured   ::table-index.structured]
-   [:created_by   {:optional true} [:maybe :int]]])
+  (mu/map-of
+   properties
+   {:required [:transform_id :index_name :structured]
+    :optional [:created_by]}))
 
 (mr/def ::external-table-index
   "A TableIndex as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::table-index [:index_name :structured]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:index_name :structured]
+     :optional [:serdes/meta]})])

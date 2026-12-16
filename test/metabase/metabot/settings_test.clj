@@ -130,7 +130,12 @@
                             (metabot.settings/metabot-search-vector-selection! :nearest)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
                             (metabot.settings/metabot-search-vector-selection! :typo/floor)))
-      (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))))
+      (doseq [value [42 false ["floor"]]]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
+                              (metabot.settings/metabot-search-vector-selection! value))))
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))
+      (metabot.settings/metabot-search-vector-selection! nil)
+      (is (= :floor (metabot.settings/metabot-search-vector-selection)))))
   (testing "an unknown rule from the environment reads as the default"
     (mt/with-temp-env-var-value! ["MB_METABOT_SEARCH_VECTOR_SELECTION" "top"]
       (is (= :floor (metabot.settings/metabot-search-vector-selection))))))

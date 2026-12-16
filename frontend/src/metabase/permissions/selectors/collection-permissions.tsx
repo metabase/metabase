@@ -7,7 +7,7 @@ import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import {
   getCollectionIcon,
   isInstanceAnalyticsCollection,
-  isLibraryCollection,
+  isLibraryRootOrSubCollection,
   nonPersonalOrArchivedCollection,
 } from "metabase/common/collections/utils";
 import {
@@ -16,12 +16,16 @@ import {
   getSpecialGroupType,
   isDefaultGroup,
 } from "metabase/common/utils/groups";
-import { PLUGIN_COLLECTIONS, PLUGIN_TENANTS } from "metabase/plugins";
+import { PLUGIN_TENANTS } from "metabase/plugins";
 import type {
   CollectionTreeItem,
   ExpandedCollection,
   State,
 } from "metabase/redux/store";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { isNotNull } from "metabase/utils/types";
 import {
   type Collection,
@@ -76,8 +80,13 @@ export const getCurrentCollectionId = (
     : parseInt(String(props.params.collectionId));
 };
 
-const getRootCollectionTreeItem = () => {
-  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION);
+type CollectionTreeOpts = {
+  isRemoteSyncEnabled: boolean;
+  isRemoteSyncMarkOfficial: boolean;
+};
+
+const getRootCollectionTreeItem = (opts: CollectionTreeOpts) => {
+  const rootCollectionIcon = getCollectionIcon(ROOT_COLLECTION, opts);
   return {
     ...ROOT_COLLECTION,
     icon: rootCollectionIcon.name,
@@ -91,21 +100,26 @@ const getCollections = (state: State) => {
   return (queryState?.data ?? []).filter(nonPersonalOrArchivedCollection);
 };
 
-const getCollectionsTree = createSelector([getCollections], (collections) => {
-  const libraryCollections = collections.filter(isLibraryCollection);
-  const nonLibraryCollections = collections.filter(
-    (collection: Collection) => !isLibraryCollection(collection),
-  );
+const getCollectionsTree = createSelector(
+  [getCollections, getIsRemoteSyncEnabled, getIsRemoteSyncMarkOfficial],
+  (collections, isRemoteSyncEnabled, isRemoteSyncMarkOfficial) => {
+    const opts = { isRemoteSyncEnabled, isRemoteSyncMarkOfficial };
+    const libraryCollections = collections.filter(isLibraryRootOrSubCollection);
+    const nonLibraryCollections = collections.filter(
+      (collection: Collection) => !isLibraryRootOrSubCollection(collection),
+    );
 
-  return [
-    ...buildCollectionTree(libraryCollections),
-    getRootCollectionTreeItem(),
-    ...buildCollectionTree(nonLibraryCollections),
-  ];
-});
+    return [
+      ...buildCollectionTree(libraryCollections, opts),
+      getRootCollectionTreeItem(opts),
+      ...buildCollectionTree(nonLibraryCollections, opts),
+    ];
+  },
+);
 
 export function buildCollectionTree(
   collections: Collection[] | null,
+  opts: CollectionTreeOpts,
 ): CollectionTreeItem[] {
   if (collections == null) {
     return [];
@@ -114,9 +128,9 @@ export function buildCollectionTree(
     return {
       id: collection.id,
       name: collection.name,
-      icon: getCollectionIcon(collection),
+      icon: getCollectionIcon(collection, opts),
       children: collection?.children
-        ? buildCollectionTree(collection.children)
+        ? buildCollectionTree(collection.children, opts)
         : [],
     };
   });
@@ -286,7 +300,7 @@ const getCollectionDisabledTooltip = (
   isIACollection: boolean,
 ): string | null => {
   if (groupType === "admin" && isIACollection) {
-    return PLUGIN_COLLECTIONS.getInstanceAnalyticsAdminReadonlyMessage();
+    return t`This instance analytics collection is read-only for admin users`;
   }
   if (groupType === "analyst" && isLibrary) {
     return Messages.UNABLE_TO_CHANGE_DATA_ANALYST_LIBRARY_PERMISSIONS;
@@ -326,7 +340,7 @@ export const getCollectionsPermissionEditor = createSelector(
         const isTenantGroup = PLUGIN_TENANTS.isTenantGroup(group);
         const isExternal = isExternalUsersGroup || isTenantGroup;
         const groupType = getSpecialGroupType(group, isExternal);
-        const isLibrary = isLibraryCollection(collection);
+        const isLibrary = isLibraryRootOrSubCollection(collection);
         const defaultGroup = _.find(
           groups,
           isExternalUsersGroup

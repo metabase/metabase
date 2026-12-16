@@ -265,6 +265,29 @@ describe("scenarios > question > summarize sidebar > pivot rows", () => {
     cy.signInAsAdmin();
   });
 
+  it("undoes and redoes adding a pivot row with one browser history step", () => {
+    H.openOrdersTable();
+    cy.intercept("POST", "/api/dataset/pivot").as("pivotQuery");
+    H.summarize();
+    H.clickSummaryField("Created At", { section: "Orders" });
+    H.echartsContainer().should("be.visible");
+
+    cy.button("Pivot into rows and columns").click();
+    H.addSummaryRow("Quantity");
+    cy.wait("@pivotQuery");
+    cy.findByTestId("pivot-table").should("be.visible");
+    H.summaryWellItem("rows", "Quantity").should("be.visible");
+
+    cy.go("back");
+    H.echartsContainer().should("be.visible");
+    H.assertSummaryWellItems("columns", ["Created At: Month"]);
+
+    cy.go("forward");
+    cy.wait("@pivotQuery");
+    cy.findByTestId("pivot-table").should("be.visible");
+    H.summaryWellItem("rows", "Quantity").should("be.visible");
+  });
+
   it("renames a formula chip in Rows, shows the new name in the pivot table and keeps it across a reload", () => {
     const formulaName = "year(Created At)";
     const newName = "Order year";

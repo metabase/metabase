@@ -2,10 +2,10 @@
   "Export: the rows the caller selected as entities, a batch at a time, in one snapshot of the app DB."
   (:require
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.extract :as serialization.extract]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
-   [metabase.serialization.resolve :as resolve]
    [metabase.serialization.util :as serialization.util]
    [metabase.util.log :as log]
    [toucan2.realize :as t2.realize]))
@@ -18,7 +18,7 @@
   [continue-on-error entity]
   (if (instance? Exception entity)
     (let [^Exception e entity]
-      (when-not (or (resolve/target-not-found? e) continue-on-error)
+      (when-not (or (serialization.error/missing-entity-error? (ex-cause e)) continue-on-error)
         (throw e))
       (log/warnf "Skipping %s: %s" (ex-message e) (some-> e ex-cause ex-message)))
     entity))

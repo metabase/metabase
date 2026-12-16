@@ -82,8 +82,8 @@ function setup({
 
   const storeInitialState = createMockState({
     settings: mockSettings({
-      "remote-sync-type": remoteSyncReadOnly ? "read-only" : undefined,
-      "remote-sync-enabled": remoteSyncReadOnly,
+      "git-sync-type": remoteSyncReadOnly ? "read-only" : undefined,
+      "git-sync-enabled": remoteSyncReadOnly,
       "token-features": createMockTokenFeatures({
         remote_sync: remoteSyncReadOnly,
       }),

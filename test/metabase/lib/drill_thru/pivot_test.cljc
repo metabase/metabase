@@ -358,6 +358,43 @@
                                          (meta/id :people :source)]]}]}
                   (lib/drill-thru query -1 nil pivot source-col))))))))
 
+(deftest ^:parallel pivot-drill-filters-dimension-once-when-row-repeats-it-test
+  (testing "breaking out a two-stage query filters a dimension once when the row repeats its column (#85718)"
+    (mu/disable-enforcement
+      (let [base       (as-> (lib/query meta/metadata-provider (meta/table-metadata :orders)) q
+                         (lib/aggregate q (lib/count))
+                         (lib/breakout q (m/find-first #(= (:id %) (meta/id :people :name))
+                                                       (lib/breakoutable-columns q)))
+                         (lib/append-stage q))
+            cols       (lib/returned-columns base)
+            name-col   (m/find-first #(= (:name %) "NAME") cols)
+            count-col  (m/find-first #(= (:name %) "count") cols)
+            query      (lib/filter base (lib/>= count-col 44))
+            fe-column  (fn [col]
+                         (assoc col :field-ref (to-array ["field" (:name col) nil])))
+            context    {:column     (fe-column count-col)
+                        :column-ref (lib/ref count-col)
+                        :value      45
+                        :row        [{:column     (fe-column name-col)
+                                      :column-ref (lib/ref name-col)
+                                      :value      "Test User"}
+                                     {:column     (fe-column count-col)
+                                      :column-ref (lib/ref count-col)
+                                      :value      45}]
+                        :dimensions [{:column     (fe-column name-col)
+                                      :column-ref (lib/ref name-col)
+                                      :value      "Test User"}]}
+            drill      (m/find-first #(= (:type %) :drill-thru/pivot)
+                                     (lib/available-drill-thrus query -1 context))
+            created-at (m/find-first #(= (:id %) (meta/id :orders :created-at))
+                                     (lib/pivot-columns-for-type drill :time))]
+        (is (=? {:stages [{:filters  [[:= {}
+                                       [:field {:source-field (meta/id :orders :user-id)} (meta/id :people :name)]
+                                       "Test User"]]
+                           :breakout [[:field {} (meta/id :orders :created-at)]]}
+                          {:filters [[:>= {} [:field {} "count"] 44]]}]}
+                (lib/drill-thru query -1 nil drill created-at)))))))
+
 (deftest ^:parallel expression-after-aggregation-test
   (testing "custom column defined after aggregation should not offer pivot drill (#66715)"
     (let [;; Stage 0: Count of products by category
