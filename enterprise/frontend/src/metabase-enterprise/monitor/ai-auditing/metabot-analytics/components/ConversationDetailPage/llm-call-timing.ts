@@ -44,15 +44,19 @@ export function getLlmCallTokensLabel(call: LlmCallTiming): string | null {
 }
 
 /**
- * The time an LLM call took, or its status when it did not end well. Null
- * while the call runs.
+ * The time an LLM call took, or its status when it did not end well, for an
+ * aborted call with the time it ran. Null while the call runs.
  */
 export function getLlmCallTimingSummary(call: LlmCallTiming): string | null {
   if (call.status === "error") {
     return t`Failed`;
   }
   if (call.status === "aborted") {
-    return t`Aborted`;
+    if (call.duration_ms == null) {
+      return t`Aborted`;
+    }
+    const duration = formatDurationLong(call.duration_ms);
+    return t`Aborted after ${duration}`;
   }
   if (call.duration_ms == null) {
     return null;

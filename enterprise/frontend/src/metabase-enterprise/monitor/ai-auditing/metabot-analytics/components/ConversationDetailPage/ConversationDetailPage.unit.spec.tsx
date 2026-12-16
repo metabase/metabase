@@ -1165,6 +1165,24 @@ describe("ConversationDetailPage", () => {
         expect(within(succeeded).queryByRole("button")).not.toBeInTheDocument();
       });
 
+      it("shows how long an aborted LLM call ran, or only its status when it has no end", async () => {
+        setup({
+          conversation: llmCallConversation([
+            { iteration: 1, status: "aborted", duration_ms: 2000 },
+            { iteration: 2, status: "aborted", duration_ms: null },
+          ]),
+        });
+
+        const [withEnd, withoutEnd] =
+          await screen.findAllByTestId("llm-call-row");
+        expect(
+          within(withEnd).getByTestId("llm-call-row-timing"),
+        ).toHaveTextContent(`Aborted after ${formatDurationLong(2000)}`);
+        expect(
+          within(withoutEnd).getByTestId("llm-call-row-timing"),
+        ).toHaveTextContent(/^Aborted$/);
+      });
+
       it("shows no label for an LLM call that still runs", async () => {
         setup({
           conversation: llmCallConversation([
