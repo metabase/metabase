@@ -28,7 +28,7 @@ export const DashboardSubscriptionsButton = (
   );
   // A data app renders a UI; a subscription is scheduled email delivered later, out of band.
   // It is deliberately not part of the data-app surface, so the affordance never appears
-  // rather than appearing and failing on the (unscoped) /api/pulse routes behind it.
+  // rather than appearing and failing on the (unscoped) /api/notification routes behind it.
   const isDataAppEmbed = isDataApp();
 
   // We decided not to show the subscriptions button if email is not set up
