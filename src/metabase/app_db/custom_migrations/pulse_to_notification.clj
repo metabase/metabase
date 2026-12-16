@@ -758,8 +758,8 @@
     (insert-channels! pulse-id (mapcat notification-channels dns))))
 
 (defn- insert-pulse!
-  "Insert a pulse for the dashboard notifications `dns`, which share a payload, with the id `pulse-id` when given.
-  Return its id, or nil, with a log, when they have no creator."
+  "Insert a pulse for the dashboard notifications `dns`, which share a payload, with the id `pulse-id` when given, and
+  make it their `legacy_pulse_id`. Return its id, or nil, with a log, when they have no creator."
   [dns pulse-id]
   (let [columns (pulse-columns dns)
         nd      (:nd (first dns))]
@@ -774,6 +774,8 @@
                                                        pulse-id (assoc :id pulse-id)))]
         (insert-cards! pulse-id (:cards (first dns)))
         (insert-channels! pulse-id (mapcat notification-channels dns))
+        ;; so a second restore counts the pulse as moved, and does not delete it
+        (t2/update! :notification_dashboard :id [:in (distinct (map (comp :id :nd) dns))] {:legacy_pulse_id pulse-id})
         pulse-id))))
 
 (defn- payload-groups

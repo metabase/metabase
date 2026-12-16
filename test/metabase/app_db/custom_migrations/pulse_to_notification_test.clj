@@ -822,6 +822,31 @@
                     (channels-of (:id pulse))))
             (is (not= nid (:id pulse)) "sanity check: the ids are unrelated")))))))
 
+(deftest restore-subscription-new-notification-twice-test
+  (testing "a pulse restored from a dashboard notification made after the upgrade survives a second restore, and a
+           migration after it moves the pulse once"
+    (with-subscriptions-setup! [dash-id card-id]
+      (task/init! ::task.notification/SendNotifications)
+      (mt/with-temp [:model/DashboardCard {dashcard :id} {:dashboard_id dash-id :card_id card-id}]
+        (models.notification/create-notifications!
+         [{:payload_type  :notification/dashboard
+           :creator_id    (mt/user->id :rasta)
+           :payload       {:dashboard_id dash-id
+                           :dashboard_subscription_dashcards [{:card_id card-id :dashboard_card_id dashcard}]}
+           :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 8 * * ? *"}]
+           :handlers      [{:channel_type :channel/email
+                            :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}]}]}])
+        (restore!)
+        (let [[pulse-id :as ids] (t2/select-pks-vec :pulse :dashboard_id dash-id)
+              after              (restored-rows pulse-id)]
+          (is (= 1 (count ids)))
+          (is (=? [{:channel_type "email" :schedule_hour 8 :users #{(mt/user->id :rasta)}}] (channels-of pulse-id)))
+          (restore!)
+          (is (= [pulse-id] (t2/select-pks-vec :pulse :dashboard_id dash-id)))
+          (is (= after (restored-rows pulse-id)))
+          (migrate!)
+          (is (= 1 (count (notification-ids-of pulse-id)))))))))
+
 (deftest restore-subscription-split-pulse-test
   (testing "the notifications of a split pulse go back to it when they share a payload"
     (with-subscriptions-setup! [dash-id card-id]
@@ -843,7 +868,10 @@
         (let [[new-pulse :as new-pulses] (t2/select :pulse :dashboard_id dash-id :id [:not= pulse-id])]
           (is (= 1 (count new-pulses)))
           (is (=? {:skip_if_empty true :dashboard_id dash-id} new-pulse))
-          (is (=? [{:schedule_hour 7}] (channels-of (:id new-pulse)))))))))
+          (is (=? [{:schedule_hour 7}] (channels-of (:id new-pulse))))
+          (testing "and survives a second restore"
+            (restore!)
+            (is (= #{pulse-id (:id new-pulse)} (set (t2/select-pks-vec :pulse :dashboard_id dash-id))))))))))
 
 (defn- warnings
   [messages]
@@ -1008,7 +1036,11 @@
         (doseq [id ids]
           (testing id
             (is (= (without (before id)) (without (restored-rows id))))))
-        (is (empty? (filter eids (t2/select-fn-set :entity_id :pulse :id [:in ids]))) "they have new entity_ids"))))
+        (is (empty? (filter eids (t2/select-fn-set :entity_id :pulse :id [:in ids]))) "they have new entity_ids")
+        (testing "a second restore keeps them"
+          (let [after (into {} (map (juxt identity restored-rows)) ids)]
+            (restore!)
+            (is (= after (into {} (map (juxt identity restored-rows)) ids))))))))
   (testing "the legacy id is kept above the ids the database generates next, and a later pulse gets a free id"
     (with-subscriptions-setup! [dash-id card-id]
       (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
