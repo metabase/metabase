@@ -7,6 +7,7 @@
    [malli.core :as mc]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -196,6 +197,27 @@
   (mu/map-of
    fixture-properties
    {:required [:id :entity_id :name :format :columns :fixture_rows :creator_id :created_at :updated_at]}))
+
+(mr/def ::test-fixture.using-test
+  "A saved test whose inputs name a test fixture, with the id of the thing it tests. A card test carries the type of
+  its card, and a segment or measure test the table of its segment or measure, nil when that table is gone."
+  [:map {:closed true}
+   [:test_type  ::test-type]
+   [:id         ms/PositiveInt]
+   [:name       :string]
+   [:subject_id ms/PositiveInt]
+   [:card_type  {:optional true} [:maybe ::lib.schema.metadata/card.type]]
+   [:table      {:optional true} [:maybe [:map {:closed true}
+                                          [:id     ::lib.schema.id/table]
+                                          [:db_id  ::lib.schema.id/database]
+                                          [:schema [:maybe :string]]]]]])
+
+(mr/def ::test-fixture.usage
+  "The saved tests that name a test fixture in an input: those the current user can read, by type and then by name,
+  and the number of the others."
+  [:map {:closed true}
+   [:tests                 [:sequential ::test-fixture.using-test]]
+   [:unreadable_test_count ms/IntGreaterThanOrEqualToZero]])
 
 (mr/def ::test-fixture.synced-item
   "A test fixture as remote sync lists it."
