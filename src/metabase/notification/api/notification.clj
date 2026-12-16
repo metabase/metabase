@@ -455,7 +455,7 @@
 (api.macros/defendpoint :post "/send" :- ::SendNotificationResponse
   "Send an unsaved notification."
   [_route _query body :- ::CreateNotificationParams request]
-  (check-no-resource-templates! (:handlers body))
+  (check-handler-templates! (:handlers body))
   (check-inline-channels! (:handlers body))
   (check-dashboard-notification! body)
   (api/create-check :model/Notification body)

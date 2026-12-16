@@ -1034,6 +1034,37 @@
             (testing "unrelated users cannot send"
               (send! other-user-id 403))))))))
 
+(deftest send-unsaved-notification-template-permissions-test
+  (testing "POST /api/notification/send - attaching a ChannelTemplate requires the same permission as writing one"
+    (mt/with-premium-features #{}
+      (binding [collection/*allow-deleting-personal-collections* true]
+        (mt/with-user-in-groups [_group {:name "template-perms send"}
+                                 user   [_group]]
+          (mt/with-temp
+            [:model/Card            {card-id :id}            {:collection_id (personal-collection-id user)}
+             :model/ChannelTemplate {system-template-id :id} notification.tu/channel-template-email-with-handlebars-body]
+            (let [inline-template (-> notification.tu/channel-template-email-with-handlebars-body
+                                      (update :channel_type u/qualified-name)
+                                      (update-in [:details :type] u/qualified-name))
+                  send!           (fn [user-or-id expected-status handler]
+                                    (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _args] {:status :sent})]
+                                      (mt/user-http-request user-or-id :post expected-status "notification/send"
+                                                            {:payload_type  "notification/card"
+                                                             :payload       {:card_id card-id}
+                                                             :subscriptions []
+                                                             :handlers      [(merge {:channel_type :channel/email
+                                                                                     :recipients   [{:type    :notification-recipient/user
+                                                                                                     :user_id (:id user)}]}
+                                                                                    handler)]})))]
+              (testing "a handler with no template is unaffected"
+                (send! user 200 {}))
+              (testing "a non-admin who can view the card cannot send with a template id or an inline template"
+                (send! user 403 {:template_id system-template-id})
+                (send! user 403 {:template inline-template}))
+              (testing "an admin can"
+                (send! :crowberto 200 {:template_id system-template-id})
+                (send! :crowberto 200 {:template inline-template})))))))))
+
 (deftest send-unsaved-notification-inline-channel-permissions-test
   (testing "POST /api/notification/send with an inline channel requires channel write permission"
     (mt/with-premium-features #{}
