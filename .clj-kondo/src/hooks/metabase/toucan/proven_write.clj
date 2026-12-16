@@ -19,6 +19,6 @@
                   (db-ns/test-file? filename))
       (hooks/reg-finding!
        (assoc (meta head)
-              :message (format "%s may not open proven models with `with-unproven-write`: write through `u.rec/write!`, or add the namespace to `:opening-namespaces` of `:metabase/unproven-write` in the linter's config"
+              :message (format "%s may not open proven models with `with-unproven-write`: call a write function of the model with a sealed value, or add the namespace to `:opening-namespaces` of `:metabase/unproven-write` in the linter's config"
                                ns)
               :type :metabase/unproven-write)))))
