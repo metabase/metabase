@@ -129,10 +129,9 @@
   (let [id->table (u/index-by :id (data-testing.db/table-locations (into [] (keep :table_id) tests)))]
     (map #(with-table id->table %) tests)))
 
-(mu/defn- tests-naming :- [:sequential [:merge
-                                        ::data-testing.schema/test-fixture.using-test
-                                        [:map {:closed true}
-                                         [:can_read :boolean]]]]
+(mu/defn- tests-naming :- [:sequential [:map
+                                        [:test_type ::data-testing.schema/test-type]
+                                        [:can_read  :boolean]]]
   "The saved tests, of every type, with an input that names the fixture with `entity-id`, by type and then by name,
   each with the id of the thing it tests, the type of the card of a card test, the table of the segment or measure of
   a segment or measure test, and whether the current user can read it."
