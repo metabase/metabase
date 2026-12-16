@@ -62,7 +62,9 @@ function executeDeleteGlossaryTermFlow() {
   });
 
   cy.wait("@deleteGlossary");
-  cy.get("table").findByDisplayValue("Kitten").should("not.exist");
+  // Deleting the last term replaces the table with the empty state
+  cy.findByDisplayValue("Kitten").should("not.exist");
+  cy.findByText("No terms yet").should("be.visible");
 }
 
 describe("data reference > glossary", () => {
