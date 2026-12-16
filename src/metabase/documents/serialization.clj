@@ -20,8 +20,9 @@
   ephemeral cached-snapshot record, not a first-class serdes entity — so exporting the integer
   verbatim would, on import, either dangle or silently resolve to an unrelated instance's
   snapshot. Dropping it degrades a static (snapshot-backed) embed to a live embed of the Card,
-  which travels and renders the same query."
-  [:stored_result_id])
+  which travels and renders the same query. `:host_data` describes that snapshot, by the ids of its queries and the
+  Fields it is filtered on."
+  [:stored_result_id :host_data])
 
 (defn- serdes-rewritable-node?
   "The AST nodes whose ids serdes rewrites between database ids and entity ids.
@@ -47,15 +48,19 @@
   (let [id-of (fn [model] (some #(when (= model (:model %)) (:id %)) path))]
     [(id-of "Database") (id-of "Schema") (id-of "Table")]))
 
+(defn- without-local-ids
+  "`node` without the [[local-id-card-embed-attrs]] when it is a cardEmbed."
+  [{:keys [type] :as node}]
+  (cond-> node
+    (= prose-mirror/card-embed-type type) (update :attrs #(apply dissoc % local-id-card-embed-attrs))))
+
 (defn- walk-export-node
   "`node`, a cardEmbed or smartLink, with its database id replaced by the path of the entity it names, which `visit`
   resolves, or unchanged when that entity no longer exists."
   [visit {{:keys [model] :or {model "card"}} :attrs type :type :as node}]
   (let [id-key       (if (= prose-mirror/smart-link-type type) :entityId :id)
         id           (prose-mirror/node-entity-id node)
-        node         (cond-> node
-                       (= prose-mirror/card-embed-type type)
-                       (update :attrs #(apply dissoc % local-id-card-embed-attrs)))
+        node         (without-local-ids node)
         serdes-model (model->serdes-model model)
         path         (when (and id serdes-model)
                        (if (= serdes-model "Table")
@@ -74,7 +79,8 @@
   "`node`, a cardEmbed or smartLink, with the path it names replaced by the id `visit` resolves it to, or unchanged
   when that entity is missing."
   [visit {:keys [attrs type] :as node}]
-  (let [id-key                        (if (= prose-mirror/smart-link-type type) :entityId :id)
+  (let [node                          (without-local-ids node)
+        id-key                        (if (= prose-mirror/smart-link-type type) :entityId :id)
         path                          (get attrs id-key)
         {:keys [model] entity-id :id} (when (sequential? path) (last path))
         id                            (cond

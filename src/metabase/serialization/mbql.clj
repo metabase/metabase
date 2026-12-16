@@ -91,10 +91,11 @@
           [tag :as x]  (clause x)]
       (case (keyword tag)
         (:field :field-id :metric :segment :measure)   (walk-ref (ref-tag->model (keyword tag)) x)
-        (:aggregation :expression :template-tag :value) (cond-> x (map? (second x)) (update 1 walk-options))
-        (:case :if)                                     (mapv #(cond-> (walk-arg %)
-                                                                 (and (vector? %) (not (clause? %))) walk-pairs)
-                                                              x)
+        (:aggregation :expression :template-tag)       (mapv #(cond-> % (map? %) walk-options) x)
+        :value                                         (cond-> x (map? (second x)) (update 1 walk-options))
+        (:case :if)                                    (mapv #(cond-> (walk-arg %)
+                                                                (and (vector? %) (not (clause? %))) walk-pairs)
+                                                             x)
         (mapv walk-arg x)))))
 
 (defn- walk-clauses
