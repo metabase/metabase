@@ -359,6 +359,29 @@
                     (is (= "You don't have permissions to do that."
                            (mt/user-http-request :rasta :post 403 "pulse" (assoc payload :dashboard_id blocked-dashboard-id)))))))))))))))
 
+(deftest create-answers-with-what-the-write-read-back-test
+  (testing "POST /api/pulse answers with the subscription the write read back, and reads it no second time"
+    (mt/with-temp [:model/Card card-1 {}
+                   :model/Card card-2 {}]
+      (mt/with-model-cleanup [:model/Pulse]
+        (let [retrieved (atom 0)
+              original  (mt/original-fn #'models.pulse/retrieve-pulse)
+              created   (mt/with-dynamic-fn-redefs [models.pulse/retrieve-pulse (fn [& args]
+                                                                                  (swap! retrieved inc)
+                                                                                  (apply original args))]
+                          (mt/user-http-request :crowberto :post 200 "pulse"
+                                                {:name          "A Pulse"
+                                                 :cards         [{:id (u/the-id card-1) :include_csv false :include_xls false}
+                                                                 {:id (u/the-id card-2) :include_csv true :include_xls false}]
+                                                 :channels      [(assoc daily-email-channel
+                                                                        :recipients [(mt/fetch-user :rasta)
+                                                                                     {:email "nobody@metabase.com"}])]
+                                                 :skip_if_empty false}))]
+          (is (= 0 @retrieved))
+          (testing "the answer is the subscription as GET /api/pulse/:id reads it"
+            (is (= (dissoc (mt/user-http-request :crowberto :get 200 (str "pulse/" (:id created))) :can_write)
+                   created))))))))
+
 (defn- plain-card-ref [card]
   {:id (u/the-id card), :include_csv false, :include_xls false, :dashboard_card_id nil})
 

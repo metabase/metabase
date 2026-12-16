@@ -123,7 +123,7 @@
       ;; Adding a new pulse at `collection_position` could cause other pulses in this collection to change position,
       ;; check that and fix it if needed
       (collection/maybe-reconcile-collection-position! (select-keys (stored/stored->map stored) [:collection_id :collection_position]))
-      (models.pulse/retrieve-pulse (:id (first (models.pulse/create-pulses! [write])))))))
+      (first (models.pulse/create-pulses! [write])))))
 
 (def ^:private PulseChannelRecipient
   [:map {:closed true}

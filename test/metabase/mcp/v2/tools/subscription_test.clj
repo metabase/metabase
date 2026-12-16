@@ -351,7 +351,7 @@
           (is (= (statements 10) (statements 40))))))))
 
 (deftest create-reads-the-subscription-back-once-test
-  (testing "create reads the written subscription back once, for the response"
+  (testing "create answers with the subscription the write read back, and reads it no second time"
     (mt/with-model-cleanup [:model/Pulse]
       (mt/with-temp [:model/Card {card-id :id} {}
                      :model/Dashboard {dash-id :id} {}
@@ -366,7 +366,7 @@
                                                  (wire {:method       "create"
                                                         :dashboard_id dash-id
                                                         :schedule     {:schedule_type "hourly"}}))))]
-          (is (= 1 @n))
+          (is (= 0 @n))
           (is (= dash-id (:dashboard_id result))))))))
 
 ;;; ------------------------------------------------ schedules -----------------------------------------------------
