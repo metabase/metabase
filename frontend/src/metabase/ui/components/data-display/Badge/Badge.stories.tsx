@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 
 import {
+  BADGE_CATEGORY_COLORS,
   Badge,
   type BadgeColor,
   type BadgeProps,
@@ -22,12 +23,12 @@ const COLORS: BadgeColor[] = [
   "warning",
   "positive",
 ];
-const SIZES = ["xs", "sm"] as const;
+const SIZES = ["xs", "sm", "md", "lg"] as const;
 
 const args = {
   variant: "light",
   color: "neutral",
-  size: "xs",
+  size: "sm",
   children: "Badge",
 };
 
@@ -65,7 +66,7 @@ export const Default = {
 
 const gridStyle = {
   display: "grid",
-  gridTemplateColumns: "24rem 4rem 4rem",
+  gridTemplateColumns: "24rem 4rem 4rem 4rem 4rem",
   columnGap: "1rem",
   rowGap: "0.75rem",
   alignItems: "center",
@@ -107,7 +108,7 @@ const VariantSection = ({
 
 const Overview = ({ children }: BadgeProps) => (
   <StoryShowcase title="Badge">
-    <StorySection title="Sizes" description="Note: the default size is “xs”.">
+    <StorySection title="Sizes" description="Note: the default size is “sm”.">
       <Box style={gridStyle}>
         <SizeHeader />
         <StoryJsx>{`<Badge size="…" />`}</StoryJsx>
@@ -124,6 +125,26 @@ const Overview = ({ children }: BadgeProps) => (
         {children}
       </VariantSection>
     ))}
+
+    <StorySection
+      title="Category colors"
+      description="Chart palette colors for telling apart distinct values in a list. Use getBadgeCategoryColors(values) to give each value in the list its own color."
+    >
+      <Box style={gridStyle}>
+        {VARIANTS.map((variant) => (
+          <Fragment key={variant}>
+            <StoryJsx>{`<Badge variant="${variant}" color={colors.get(value)} />`}</StoryJsx>
+            <Group gap="sm" wrap="nowrap" style={{ gridColumn: "span 4" }}>
+              {BADGE_CATEGORY_COLORS.map((color) => (
+                <Badge key={color} variant={variant} color={color} size="md">
+                  {color}
+                </Badge>
+              ))}
+            </Group>
+          </Fragment>
+        ))}
+      </Box>
+    </StorySection>
 
     <StorySection title="Circle">
       <Box style={gridStyle}>
