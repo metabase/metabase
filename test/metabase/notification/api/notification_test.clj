@@ -1924,6 +1924,22 @@
              (mt/user-http-request :crowberto :put 200 (url dashboard) dashboard)
              (mt/user-http-request :crowberto :put 200 (url card) card))))))))
 
+(deftest update-notification-write-check-before-payload-type-check-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [theirs (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))
+            mine   (mt/user-http-request :rasta :post 200 "notification" (card-body card-id))
+            url    #(format "notification/%d" (:id %))
+            retype #(assoc % :payload_type "notification/system-event")]
+        (testing "a user who can't write the notification gets a 403, whether or not the payload type changes"
+          (mt/user-http-request :rasta :put 403 (url theirs) (retype theirs))
+          (mt/user-http-request :rasta :put 403 (url theirs) theirs)
+          (is (= :notification/card
+                 (keyword (:payload_type (mt/user-http-request :crowberto :get 200 (url theirs)))))))
+        (testing "the creator still gets the 400 for a changed payload type, and can update otherwise"
+          (mt/user-http-request :rasta :put 400 (url mine) (retype mine))
+          (mt/user-http-request :rasta :put 200 (url mine) mine))))))
+
 (deftest send-dashboard-notification-api-test
   (notification.tu/with-channel-fixtures [:channel/email :channel/slack]
     (let [handlers [{:channel_type "channel/email"
