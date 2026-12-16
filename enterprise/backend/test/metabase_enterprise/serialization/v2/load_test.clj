@@ -1054,7 +1054,9 @@
           (let [derived-measure (first (filter #(= "Double Sales" (:name %)) (by-model @serialized "Measure")))]
             (is (=? {:definition {:stages [{:aggregation [[:* {} [:measure {} (:entity_id @msr1s)] 2]]}]}}
                     derived-measure))
-            (is (= #{[:model/Measure (:entity_id @msr1s)]}
+            (is (= #{[:model/Measure (:entity_id @msr1s)]
+                     [:model/Database "my-db"]
+                     [:model/Table ["my-db" nil "sales"]]}
                    (set (serialization/import-mbql-dependencies (:definition derived-measure)))))))
         (testing "deserializing adjusts the measure IDs properly"
           (ts/with-db dest-db
