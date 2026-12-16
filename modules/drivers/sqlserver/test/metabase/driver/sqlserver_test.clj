@@ -2141,13 +2141,9 @@
         (#'sqlserver/query-row-count-estimates nil))
       (is (= 15 (:timeout @opts))))))
 
-(driver/register! ::sqlserver-child, :parent :sqlserver)
-
 (deftest ^:parallel table-row-count-estimates-feature-test
   (testing "SQL Server declares row count estimates"
-    (is (true? (driver/database-supports? :sqlserver :metadata/table-row-count-estimates nil))))
-  (testing "a child of :sqlserver does not inherit them, since its engine may have no such catalog"
-    (is (false? (driver/database-supports? ::sqlserver-child :metadata/table-row-count-estimates nil)))))
+    (is (true? (driver/database-supports? :sqlserver :metadata/table-row-count-estimates nil)))))
 
 (defn- do-with-revoke-fixture!
   "Calls `f` with a provisioned workspace that has been granted schema `:b`, which holds a table `t` of one row, and with

@@ -162,8 +162,8 @@
   (app-db/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
 
 (mu/defn fingerprint-origin-rows :- [:sequential [:map {:closed true}
-                                                   [:id                 ::lib.schema.id/field]
-                                                   [:fingerprint_origin [:maybe :string]]]]
+                                                  [:id                 ::lib.schema.id/field]
+                                                  [:fingerprint_origin [:maybe :string]]]]
   "The stored `fingerprint_origin` text of each of the Fields with `field-ids` that has one. Reads the table, not the
   model, which does not return the column."
   [field-ids :- [:sequential ::lib.schema.id/field]]
