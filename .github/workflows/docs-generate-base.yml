@@ -54,7 +54,8 @@ jobs:
       - name: Prepare frontend environment
         uses: ./.github/actions/prepare-frontend
 
-      # A suite that fails doesn't hold back the docs from the others. The last step fails the job for it.
+      # A suite that fails doesn't stop the others' docs from getting a PR, though that PR waits for a person to review
+      # it. The last step fails the job.
       - name: Generate documentation
         id: generate
         continue-on-error: true
@@ -210,18 +211,18 @@ jobs:
         id: request_review
         if: steps.create_pr.outcome == 'success' && steps.automerge.outcome != 'success'
         run: |
+          REASONS=""
           if [ "$GENERATE_OUTCOME" != "success" ]; then
-            REASON="a docs generator failed, so some pages may be out of date or incomplete. The \"Generate documentation\" step of [the workflow run]($RUN_URL) names the suites that failed."
-            if [ "$LARGE_REMOVALS" == "true" ]; then
-              REASON+=" The PR also deletes or removes more than half of these files:"$'\n\n'"$REMOVED_FILES"
-            fi
-          elif [ "$LARGE_REMOVALS" == "true" ]; then
-            REASON="it deletes or removes more than half of these files, which may mean the docs generator broke:"$'\n\n'"$REMOVED_FILES"$'\n'"Please check them before merging."
-          else
-            REASON="enabling auto-merge failed (see the workflow logs). Please review and merge it manually."
+            REASONS+=$'\n\n'"A docs generator failed, so some pages may be out of date or incomplete. The \"Generate documentation\" step of [the workflow run]($RUN_URL) names the suites that failed."
+          fi
+          if [ "$LARGE_REMOVALS" == "true" ]; then
+            REASONS+=$'\n\n'"It deletes or removes more than half of these files, which may mean the docs generator broke. Please check them before merging:"$'\n\n'"$REMOVED_FILES"
+          fi
+          if [ -z "$REASONS" ]; then
+            REASONS=$'\n\n'"Enabling auto-merge failed (see the workflow logs). Please review and merge it manually."
           fi
           gh pr edit "$PR_NUMBER" --add-reviewer "metabase/tech-writers"
-          gh pr comment "$PR_NUMBER" --body "This PR wasn't merged automatically because $REASON"
+          gh pr comment "$PR_NUMBER" --body "This PR wasn't merged automatically.$REASONS"
         env:
           GH_TOKEN: ${{ secrets.automation_token }}
           GH_REPO: ${{ github.repository }}

@@ -29,39 +29,43 @@
           (throw (ex-info "npm pack failed" {})))
         (apply run command)))))
 
+(defn- error-message
+  "The message of the error that calling `f` throws, if any."
+  [f]
+  (try
+    (f)
+    nil
+    (catch Exception e (ex-message e))))
+
 (defn- copy!
-  "Run [[docs-cli/copy!]] on a checkout holding `existing` docs, with a package holding `package` docs, or with a
-  failing `npm pack` when `package` is nil. Returns the files in the docs folder afterward, and the message of the
-  `:error`, if any."
+  "Run [[docs-cli/copy!]] on a checkout holding the files `existing`, with a package holding `package` docs, or with a
+  failing `npm pack` when `package` is nil. Returns the checkout's files afterward, and the message of the `:error`,
+  if any."
   [existing package]
   (fs/with-temp-dir [dir {}]
     (let [checkout (str (fs/path dir "checkout"))
-          target   (fs/path checkout docs-cli/target-dir)
           source   (fs/path dir "source")]
-      (write-files! target existing)
+      (write-files! checkout existing)
       (write-files! (fs/path source "package" "dist" "docs") package)
-      (let [error (try
-                    (docs-cli/copy! (fake-sh source) checkout "some-package")
-                    nil
-                    (catch Exception e (ex-message e)))]
+      (let [error (error-message #(docs-cli/copy! (fake-sh source) checkout "some-package"))]
         {:error error
          :files (into {}
-                      (for [file (fs/glob target "**")
+                      (for [file (fs/glob checkout "**")
                             :when (fs/regular-file? file)]
-                        [(str (fs/relativize target file)) (slurp (str file))]))}))))
+                        [(str (fs/relativize checkout file)) (slurp (str file))]))}))))
 
 (deftest replaces-the-docs-test
   (testing "the docs are the package's, and a page the package dropped is gone"
     (is (= {:error nil
-            :files {"start.md" "new", "guides/output.md" "guide"}}
-           (copy! {"start.md" "old", "removed.md" "old"}
+            :files {"docs/cli/start.md" "new", "docs/cli/guides/output.md" "guide"}}
+           (copy! {"docs/cli/start.md" "old", "docs/cli/removed.md" "old"}
                   {"start.md" "new", "guides/output.md" "guide"})))))
 
 (deftest package-without-reference-test
   (testing "a package with no landing page throws and leaves the docs as they are"
     (is (= {:error "some-package has no package/dist/docs/start.md"
-            :files {"start.md" "old"}}
-           (copy! {"start.md" "old"} {"index.md" "new"})))))
+            :files {"docs/cli/start.md" "old"}}
+           (copy! {"docs/cli/start.md" "old"} {"index.md" "new"})))))
 
 (deftest package-name-test
   (let [package-name #'docs-cli/package-name]
@@ -74,8 +78,8 @@
 (deftest failed-download-test
   (testing "a failed `npm pack` throws and leaves the docs as they are"
     (is (= {:error "npm pack failed"
-            :files {"start.md" "old"}}
-           (copy! {"start.md" "old"} nil)))))
+            :files {"docs/cli/start.md" "old"}}
+           (copy! {"docs/cli/start.md" "old"} nil)))))
 
 (def ^:private landing-page
   "# Reference
@@ -149,10 +153,7 @@ A [link](elsewhere.md) outside the tables.
 (defn- update-nav-error
   "The message of the error that updating `nav` from the landing page `page` throws, if any."
   [nav page]
-  (try
-    (#'docs-cli/update-nav nav page landing-urls)
-    nil
-    (catch Exception e (ex-message e))))
+  (error-message #(#'docs-cli/update-nav nav page landing-urls)))
 
 (deftest damaged-markers-test
   (let [[before block after] (str/split generated-nav #"(?m)^(?= *# (?:BEGIN|END) )")
@@ -164,6 +165,9 @@ A [link](elsewhere.md) outside the tables.
       "two blocks"   (str generated-nav generated-nav))))
 
 (deftest unlisted-pages-test
+  (testing "a reference with no commands"
+    (is (= "docs/cli/start.md lists no commands"
+           (update-nav-error generated-nav "# Reference\n"))))
   (testing "a renamed section"
     (is (= (str "docs/cli/start.md doesn't match the package's pages."
                 " Not listed: cli/guides/check, cli/guides/output.")
@@ -177,44 +181,29 @@ A [link](elsewhere.md) outside the tables.
   (testing "the spacing of a row doesn't matter"
     (is (nil? (update-nav-error generated-nav (str/replace landing-page "| [mb card]" "|[mb card]"))))))
 
-(defn- copy-with-nav!
-  "Run [[docs-cli/copy!]] on a checkout holding an old landing page and the nav `nav`, with a package whose landing page
-  is `page`, and whose other pages are the ones at the nav urls `urls`. Returns the landing page
-  and the nav afterward, and the message of the `:error`, if any."
-  [nav page urls]
-  (fs/with-temp-dir [dir {}]
-    (let [checkout (str (fs/path dir "checkout"))
-          source   (fs/path dir "source")
-          landing  (str docs-cli/target-dir "/start.md")]
-      (write-files! checkout {landing "old", docs-cli/nav-file nav})
-      (write-files! (fs/path source "package" "dist" "docs")
-                    (into {"start.md" page}
-                          (for [url urls]
-                            [(str (str/replace-first url "cli/" "") ".md") "page"])))
-      (let [error (try
-                    (docs-cli/copy! (fake-sh source) checkout "some-package")
-                    nil
-                    (catch Exception e (ex-message e)))]
-        {:error error
-         :page  (slurp (fs/file checkout landing))
-         :nav   (slurp (fs/file checkout docs-cli/nav-file))}))))
-
 (deftest copy-updates-the-nav-test
-  (testing "the nav lists the new pages"
-    (is (= {:error nil, :page landing-page, :nav generated-nav}
-           (copy-with-nav! (nav-with) landing-page landing-urls))))
-  (testing "a reference with no commands throws, and leaves the docs and the nav as they are"
-    (is (= {:error "docs/cli/start.md lists no commands", :page "old", :nav generated-nav}
-           (copy-with-nav! generated-nav "# Reference\n" #{}))))
-  (testing "a page that the reference doesn't list throws, and leaves the docs and the nav as they are"
-    (is (= {:error "docs/cli/start.md doesn't match the package's pages. Not listed: cli/new."
-            :page  "old"
-            :nav   generated-nav}
-           (copy-with-nav! generated-nav landing-page (conj landing-urls "cli/new"))))))
+  (let [package {"start.md"         landing-page
+                 "guides/output.md" "page"
+                 "guides/check.md"  "page"
+                 "db.md"            "page"
+                 "card.md"          "page"}]
+    (testing "the nav lists the new pages"
+      (is (= {:error nil
+              :files {docs-cli/nav-file           generated-nav
+                      "docs/cli/start.md"         landing-page
+                      "docs/cli/guides/output.md" "page"
+                      "docs/cli/guides/check.md"  "page"
+                      "docs/cli/db.md"            "page"
+                      "docs/cli/card.md"          "page"}}
+             (copy! {docs-cli/nav-file (nav-with), "docs/cli/start.md" "old"} package))))
+    (testing "a page that the reference doesn't list throws, and leaves the docs and the nav as they are"
+      (let [existing {docs-cli/nav-file (nav-with), "docs/cli/start.md" "old"}]
+        (is (= {:error "docs/cli/start.md doesn't match the package's pages. Not listed: cli/new."
+                :files existing}
+               (copy! existing (assoc package "new.md" "page"))))))))
 
 (deftest nav-has-markers-test
   (testing "this checkout's nav has the markers, so the suite keeps its list of commands up to date"
-    (is (str/includes? (#'docs-cli/update-nav (slurp (fs/file u/project-root-directory docs-cli/nav-file))
-                                                landing-page
-                                                landing-urls)
-                       "Read \\\"it\\\""))))
+    (is (= ["BEGIN" "END"]
+           (map second (re-seq @#'docs-cli/marker
+                               (slurp (fs/file u/project-root-directory docs-cli/nav-file))))))))
