@@ -266,8 +266,7 @@
 (defn- shown-warning-numbers
   "The numbers of the events `<prefix> warning <n>` that the output `out` shows, in their order."
   [out]
-  (keep #(some-> (re-find #"^\S+Z WARN \S+: \w+ warning (\d+)" %) second parse-long)
-        (str/split-lines out)))
+  (keep #(some-> (re-find #" WARN \S+: \w+ warning (\d+)" %) second parse-long) (event-lines out)))
 
 (deftest read-task-logs-limits-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs-limits"}}]
