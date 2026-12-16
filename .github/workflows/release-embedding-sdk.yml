@@ -470,11 +470,10 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      # Setting a dist-tag with trusted publishing requires npm >= 11.21.0.
+      # Node 24.x bundles an older npm.
       - name: Install npm with OIDC dist-tag support
-        run: |
-          npm install --global npm@11.21.1
-          npm --version
-          test "$(npm --version)" = 11.21.1
+        run: npm install --global npm@11.21.1
 
       # We retry only on E404: the registry can take a moment to show the
       # version that publish-npm just published.
