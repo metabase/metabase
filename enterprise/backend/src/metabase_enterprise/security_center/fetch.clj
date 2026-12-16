@@ -6,6 +6,7 @@
    [clojure.set :as set]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
+   [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
@@ -35,6 +36,13 @@
   "A map of driver -> honeysql query stored as EDN string."
   [:map-of ::driver :string])
 
+(mr/def ::versioned-matching-query
+  "A matching query for a matching-engine version. The query is checked only for the entry chosen, since a newer engine
+  may take queries of another shape."
+  [:map
+   [:engine_version [:int {:min 1}]]
+   [:query :any]])
+
 (mr/def ::advisory
   [:map
    [:id ::security-center.schema/advisory-id]
@@ -47,6 +55,7 @@
    [:affected_versions [:vector {:min 1} ::affected-version]]
    [:download_jar_urls {:optional true} [:maybe ::security-center.schema/download-jar-urls]]
    [:matching_query [:maybe ::matching-query]]
+   [:matching_queries {:optional true} [:maybe [:sequential ::versioned-matching-query]]]
    [:remediation [:string {:min 1}]]])
 
 ;;; ---------------------------------------- Fetch helpers ----------------------------------------
@@ -90,8 +99,19 @@
                {}
                matching-query)))
 
+(defn- chosen-matching-query
+  "The query of the `matching_queries` entry with the highest engine version this instance runs, else
+  `matching_query`."
+  [{:keys [matching_queries matching_query]}]
+  (if-let [entry (some->> matching_queries
+                          (filter #(<= (:engine_version %) matching/engine-version))
+                          not-empty
+                          (apply max-key :engine_version))]
+    (mu/validate-throw ::matching-query (:query entry))
+    matching_query))
+
 (defn- parse-advisory
-  "Parse matching_query EDN strings, convert temporal strings, and rename :id to :advisory_id."
+  "Parse the chosen matching query's EDN strings, convert temporal strings, and rename :id to :advisory_id."
   [advisory]
   {:advisory_id       (:id advisory)
    :title             (:title advisory)
@@ -101,7 +121,7 @@
    :remediation       (:remediation advisory)
    :affected_versions (:affected_versions advisory)
    :download_jar_urls (:download_jar_urls advisory)
-   :matching_query    (parse-matching-query (:matching_query advisory))
+   :matching_query    (parse-matching-query (chosen-matching-query advisory))
    :published_at      (t/offset-date-time (:published_at advisory))
    :updated_at        (t/offset-date-time (:updated_at advisory))})
 

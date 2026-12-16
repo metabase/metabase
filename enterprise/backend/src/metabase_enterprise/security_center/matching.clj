@@ -2,6 +2,7 @@
   "Advisory matching engine. Evaluates HoneySQL queries against the appdb
    and combines with version checks to determine match status."
   (:require
+   [clojure.walk :as walk]
    [honey.sql :as sql]
    [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
@@ -10,6 +11,7 @@
    [metabase.driver.h2 :as h2]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.security-center.schema :as schema]
+   [metabase.settings.core :as setting]
    [metabase.util.connection :as u.connection]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -28,6 +30,37 @@
   [matching-query]
   (or (get matching-query (mdb/db-type))
       (get matching-query :default)))
+
+(def engine-version
+  "The newest matching-engine version this code runs: 1 is the original engine, 2 adds `[:effective_setting \"key\"]`."
+  2)
+
+(defn- effective-setting-value
+  "The effective value of the setting named `setting-name` (env var, DB row or default, through its getter), as the
+  string the setting table would store for it. Throws for a key that is not a string, an unknown setting, a
+  `:sensitive?` or encrypted one, or a value that does not fit the setting's type."
+  [setting-name]
+  (when-not (string? setting-name)
+    (throw (ex-info "The key of :effective_setting must be a string literal" {:key setting-name})))
+  (let [{setting-type :type :keys [sensitive? encryption]} (setting/resolve-setting setting-name)]
+    (when (or sensitive? (not= :no encryption))
+      (throw (ex-info (format "Setting %s is sensitive or encrypted and cannot be matched on" setting-name)
+                      {:key setting-name})))
+    (setting/value->stored-string setting-type (setting/get setting-name))))
+
+(defn- resolve-effective-settings
+  "`hsql-query` with each `[:effective_setting \"key\"]` replaced by `[:lift value]`, so that the setting's effective
+  value reaches the database as a bound parameter."
+  [hsql-query]
+  (walk/postwalk (fn [form]
+                   (if (and (vector? form)
+                            (not (map-entry? form))
+                            (= :effective_setting (first form)))
+                     (if (= 2 (count form))
+                       [:lift (effective-setting-value (second form))]
+                       (throw (ex-info ":effective_setting takes exactly one key" {:form form})))
+                     form))
+                 hsql-query))
 
 (def ^:private query-timeout-seconds
   "Maximum execution time in seconds for advisory matching queries."
@@ -61,13 +94,14 @@
 (mu/defn execute-matching-query! :- QueryResult
   "Execute a matching query against the appdb.
    Returns true if rows matched, false if no rows, :error if query failed.
+   `[:effective_setting \"key\"]` in the query stands for the setting's effective value, bound as a parameter.
    nil matching_query means 'affects all instances' — returns true."
   [matching-query :- ::schema/matching-query]
   (if (nil? matching-query)
     true
     (if-let [query (select-query-for-dialect matching-query)]
       (try
-        (boolean (seq (query-read-only! query)))
+        (boolean (seq (query-read-only! (resolve-effective-settings query))))
         (catch Throwable e
           (log/warnf "Matching query failed: %s" (ex-message e))
           :error))
