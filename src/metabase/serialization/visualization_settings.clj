@@ -10,7 +10,6 @@
    [metabase.serialization.resolve :as resolve]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.match :as match]
    [metabase.visualization-settings.dynamic-goals :as dynamic-goals]))
 
 (set! *warn-on-reflection* true)
@@ -35,35 +34,23 @@
    "question"   :model/Card
    "table"      :model/Table})
 
-(defn- walk-export-viz-link-card
+(defn- walk-viz-link-card
+  "`settings` with the id of the entity a link card links to, or the reference to it, replaced by what `visit` returns."
   [visit settings]
   (m/update-existing-in
    settings
    [:link :entity]
-   (fn [{:keys [id model] :as entity}]
-     (merge entity
-            {:id (case model
-                   "table"    (resolve/visit-some :model/Table id visit)
-                   "database" (resolve/visit-some :model/Database id visit)
-                   (if-let [model (link-card-model->toucan-model model)]
-                     (resolve/visit-some model id visit)
-                     id))}))))
+   (fn [{:keys [model] :as entity}]
+     (m/update-existing entity :id
+                        (fn [id]
+                          (if-let [model (link-card-model->toucan-model model)]
+                            (resolve/visit-some model id visit)
+                            id))))))
 
-(defn- json-export-mbql
-  "Converts IDs to fully qualified names inside a JSON string, with what `visit` returns for their references."
-  [visit json-str]
-  (->> json-str
-       json/decode+kw
-       (mbql/walk-export visit)
-       json/encode))
-
-(defn- json-import-mbql
-  "Converts fully qualified names to IDs in MBQL embedded inside a JSON string, with what `visit` returns for them."
-  [visit json-str]
-  (->> json-str
-       json/decode+kw
-       (mbql/walk-import visit)
-       json/encode))
+(defn- walk-dimension-key
+  "`json-key`, the JSON of the dimension a click behavior maps to, with the dimension replaced by what `walk` returns."
+  [walk json-key]
+  (-> json-key u/qualified-name json/decode+kw walk json/encode))
 
 (defn- walk-export-viz-click-behavior-link
   [visit {:keys [linkType type] :as click-behavior}]
@@ -106,15 +93,15 @@
 
 (defn- walk-export-viz-click-behavior-mapping [visit mapping]
   (-> mapping
-      (m/update-existing    :id                  #(json-export-mbql visit %))
-      (m/update-existing-in [:target :id]        #(json-export-mbql visit %))
-      (m/update-existing-in [:target :dimension] #(mbql/walk-export visit %))))
+      (m/update-existing    :id                  #(walk-dimension-key (partial mbql/walk-export-clause visit) %))
+      (m/update-existing-in [:target :id]        #(walk-dimension-key (partial mbql/walk-export-clause visit) %))
+      (m/update-existing-in [:target :dimension] #(mbql/walk-export-clause visit %))))
 
 (defn- walk-import-viz-click-behavior-mapping [visit mapping]
   (-> mapping
-      (m/update-existing    :id                  #(json-import-mbql visit %))
-      (m/update-existing-in [:target :id]        #(json-import-mbql visit %))
-      (m/update-existing-in [:target :dimension] #(mbql/walk-import-refs visit %))))
+      (m/update-existing    :id                  #(walk-dimension-key (partial mbql/walk-import-clause visit) %))
+      (m/update-existing-in [:target :id]        #(walk-dimension-key (partial mbql/walk-import-clause visit) %))
+      (m/update-existing-in [:target :dimension] #(mbql/walk-import-clause visit %))))
 
 (defn- walk-export-viz-click-behavior-mappings
   "The `:parameterMapping` on a `:click_behavior` viz settings is a map of IDs turned into JSON strings, so its keys
@@ -123,7 +110,7 @@
   (into {}
         (map (fn [[k mapping]]
                (if (dimension-param-mapping? mapping)
-                 [(json-export-mbql visit k)
+                 [(walk-dimension-key (partial mbql/walk-export-clause visit) k)
                   (walk-export-viz-click-behavior-mapping visit mapping)]
                  [k mapping])))
         mappings))
@@ -134,7 +121,7 @@
   [visit mappings]
   (into {} (for [[json-key mapping] mappings]
              (if (dimension-param-mapping? mapping)
-               [(json-import-mbql visit json-key)
+               [(walk-dimension-key (partial mbql/walk-import-clause visit) json-key)
                 (walk-import-viz-click-behavior-mapping visit mapping)]
                [json-key mapping]))))
 
@@ -150,24 +137,45 @@
           (m/update-existing-in [:click_behavior :parameterMapping]
                                 #(walk-import-viz-click-behavior-mappings visit %))))
 
-(defn- walk-export-pivot-table [visit settings]
-  (some-> settings
-          (m/update-existing-in [:pivot_table.column_split :rows] #(mbql/walk-export visit %))
-          (m/update-existing-in [:pivot_table.column_split :columns] #(mbql/walk-export visit %))))
+(defn- update-each
+  "The value of `k` in `m`, a list, with `f` applied to each of its items; anything else stays as it is."
+  [m k f]
+  (m/update-existing m k #(cond->> % (sequential? %) (mapv f))))
 
-(defn- walk-import-pivot-table [visit settings]
-  (some-> settings
-          (m/update-existing-in [:pivot_table.column_split :rows] #(mbql/walk-import visit %))
-          (m/update-existing-in [:pivot_table.column_split :columns] #(mbql/walk-import visit %))))
+(defn- walk-column-settings-key
+  "`column-key`, the JSON `[\"ref\", <reference>]`, `[\"name\", <name>]` or bare reference that a column's settings are
+  stored under, with the reference replaced by what `walk-column` returns for it."
+  [walk-column column-key]
+  (let [[tag column :as decoded] (json/decode+kw (u/qualified-name column-key))]
+    (json/encode (if (and (= tag "ref") (= 2 (count decoded)))
+                   [tag (walk-column column)]
+                   (walk-column decoded)))))
 
-(defn- walk-export-column-settings
-  "Column settings use a JSON-encoded string as a map key, and it contains field numbers.
-  This function parses those keys, converts the IDs to references, and serializes them back to JSON."
-  [visit settings]
-  (when settings
-    (-> settings
-        (update-keys #(->> % json/decode (mbql/walk-export visit) json/encode))
-        (update-vals #(walk-export-viz-click-behavior visit %)))))
+(defn- walk-columns
+  "`settings`, those of a chart, with everything that refers to a column in them replaced by what `walk-column` returns
+  for it. The column of a table has its reference under `:fieldRef`, and in older settings under one of two other
+  spellings of it."
+  [walk-column settings]
+  (-> settings
+      (update-each :table.columns (fn [column]
+                                    (reduce #(m/update-existing %1 %2 walk-column) column [:fieldRef :field_ref :fieldref])))
+      (update-each :table.column_formatting #(update-each % :columns walk-column))
+      (m/update-existing :pivot_table.column_split
+                         #(reduce (fn [split k] (update-each split k walk-column)) % [:rows :columns :values]))
+      (m/update-existing :pivot_table.collapsed_rows #(update-each % :rows walk-column))
+      (u/update-some :column_settings update-keys (partial walk-column-settings-key walk-column))))
+
+(defn- walk-click-behaviors
+  "`settings` with the click behavior of the chart and of each of its columns replaced by `walk-click-behavior`."
+  [walk-click-behavior settings]
+  (-> (walk-click-behavior settings)
+      (u/update-some :column_settings update-vals walk-click-behavior)))
+
+(defn- update-chart-settings
+  "`settings` with `f` applied to them and to the settings of the chart that a visualizer dashcard nests in them."
+  [settings f]
+  (-> (f settings)
+      (m/update-existing-in [:visualization :settings] f)))
 
 (defn- walk-export-card-dimension-ref
   [visit s]
@@ -182,24 +190,20 @@
       (str "card:" (visit :model/Card (parse-long card-id)))
       source-id)))
 
+(defn- walk-visualizer-sources
+  "Visualizer dashcard `settings` with the sources of each column replaced: a column of a card by `walk-source-id` of
+  the `:sourceId` of its map, and the names of all columns of a card, which are a string, by `walk-name-ref`."
+  [walk-source-id walk-name-ref settings]
+  (let [walk-source #(if (map? %) (m/update-existing % :sourceId walk-source-id) (walk-name-ref %))]
+    (m/update-existing-in settings [:visualization :columnValuesMapping] update-vals
+                          #(cond->> % (sequential? %) (mapv walk-source)))))
+
 (defn walk-export-visualizer-settings
   "Visualizer dashcard `settings` with their embedded card ids replaced by what `visit` returns for their references."
   [visit settings]
-  (m/update-existing-in
-   settings
-   [:visualization :columnValuesMapping]
-   (fn [mapping]
-     (into {}
-           (for [[k cols] mapping]
-             (let [updated-cols (cond
-                                  (and (coll? cols) (map? (first cols)))
-                                  (mapv #(update % :sourceId (partial walk-export-visualizer-source-id visit)) cols)
-
-                                  (and (coll? cols) (string? (first cols)))
-                                  (mapv #(walk-export-card-dimension-ref visit %) cols)
-
-                                  :else cols)]
-               [k updated-cols]))))))
+  (walk-visualizer-sources (partial walk-export-visualizer-source-id visit)
+                           (partial walk-export-card-dimension-ref visit)
+                           settings))
 
 (defn timeline-setting-ids
   "The ids stored under a `:timeline.*` visualization setting. Settings saved before these keys were validated can
@@ -241,49 +245,14 @@
   "The `:visualization_settings` map with its ids replaced by what `visit` returns for their references."
   [visit settings]
   (when settings
-    (as-> settings $
-      (mbql/walk-export visit $)
-      (walk-export-viz-link-card visit $)
-      (walk-export-viz-click-behavior visit $)
-      (walk-export-visualizer-settings visit $)
-      (walk-export-pivot-table visit $)
-      (walk-export-timeline-events visit $)
-      (walk-export-dynamic-goals visit $)
-      (m/update-existing $ :column_settings #(walk-export-column-settings visit %)))))
-
-(defn- walk-import-viz-link-card
-  [visit settings]
-  (m/update-existing-in
-   settings
-   [:link :entity]
-   (fn [{:keys [id model] :as entity}]
-     (merge entity
-            {:id (case model
-                   "table"    (resolve/visit-some :model/Table id visit)
-                   "database" (resolve/visit-some :model/Database id visit)
-                   (if-let [model (link-card-model->toucan-model model)]
-                     (resolve/visit-some model id visit)
-                     id))}))))
-
-(defn- walk-import-visualizations [visit entity]
-  (match/replace entity
-    [#{:field "field"} (opts :guard map?) (fully-qualified-name :guard vector?)]
-    [:field (walk-import-visualizations visit opts) (visit :model/Field fully-qualified-name)]
-
-    [#{:field "field"} (fully-qualified-name :guard vector?) opts]
-    [:field (visit :model/Field fully-qualified-name) (walk-import-visualizations visit opts)]
-
-    [#{:field-id "field-id"} (fully-qualified-name :guard vector?) opts]
-    [:field-id (visit :model/Field fully-qualified-name) (walk-import-visualizations visit opts)]
-
-    [#{:field-id "field-id"} (fully-qualified-name :guard vector?)]
-    [:field-id (visit :model/Field fully-qualified-name)]))
-
-(defn- walk-import-column-settings [visit settings]
-  (when settings
-    (-> settings
-        (update-keys #(->> % name json/decode (walk-import-visualizations visit) json/encode))
-        (update-vals #(walk-import-viz-click-behavior visit %)))))
+    (->> (update-chart-settings settings
+                                #(->> %
+                                      (walk-columns (partial mbql/walk-export-column-ref visit))
+                                      (walk-click-behaviors (partial walk-export-viz-click-behavior visit))))
+         (walk-viz-link-card visit)
+         (walk-export-visualizer-settings visit)
+         (walk-export-timeline-events visit)
+         (walk-export-dynamic-goals visit))))
 
 (defn- walk-import-card-dimension-ref
   [visit s]
@@ -303,19 +272,9 @@
 (defn walk-import-visualizer-settings
   "Exported visualizer dashcard `settings` with their embedded entity ids replaced by what `visit` returns for them."
   [visit settings]
-  (m/update-existing-in
-   settings
-   [:visualization :columnValuesMapping]
-   update-vals
-   (fn [cols]
-     (cond
-       (and (coll? cols) (map? (first cols)))
-       (mapv #(update % :sourceId (partial walk-import-visualizer-source-id visit)) cols)
-
-       (and (coll? cols) (string? (first cols)))
-       (mapv #(walk-import-card-dimension-ref visit %) cols)
-
-       :else cols))))
+  (walk-visualizer-sources (partial walk-import-visualizer-source-id visit)
+                           (partial walk-import-card-dimension-ref visit)
+                           settings))
 
 (defn- walk-import-timeline-fks [visit refs model]
   (u/keepv (fn [x]
@@ -338,30 +297,21 @@
                                       (when (mbql/entity-id? id)
                                         (visit model id)))))
 
-(defn- walk-import-viz-column-settings
-  "Import `:column_settings`, dropping the `nil` that older exports wrote for settings without any."
-  [visit settings]
-  (if (some? (:column_settings settings))
-    (update settings :column_settings #(walk-import-column-settings visit %))
-    (dissoc settings :column_settings)))
-
 (defn walk-import-visualization-settings
   "The exported `:visualization_settings` map with its references replaced by what `visit` returns for them,
   normalized as their column stores them."
   [visit settings]
   (when settings
-    (as-> settings $
-      (walk-import-visualizations visit $)
-      (walk-import-viz-link-card visit $)
-      (walk-import-viz-click-behavior visit $)
-      (walk-import-visualizer-settings visit $)
-      (walk-import-pivot-table visit $)
-      (walk-import-timeline-events visit $)
-      (walk-import-dynamic-goals visit $)
-      (walk-import-viz-column-settings visit $)
-      (cond->> $
-        (not (resolve/collecting? visit))
-        (lib/normalize ::lib.schema.visualization/visualization-settings)))))
+    (cond->> (->> (update-chart-settings settings
+                                         #(->> %
+                                               (walk-columns (partial mbql/walk-import-column-ref visit))
+                                               (walk-click-behaviors (partial walk-import-viz-click-behavior visit))))
+                  (walk-viz-link-card visit)
+                  (walk-import-visualizer-settings visit)
+                  (walk-import-timeline-events visit)
+                  (walk-import-dynamic-goals visit))
+      (not (resolve/collecting? visit))
+      (lib/normalize ::lib.schema.visualization/visualization-settings))))
 
 (defn export-visualization-settings
   "Each of the `:visualization_settings` of `xs` exported by [[walk-export-visualization-settings]], with the database

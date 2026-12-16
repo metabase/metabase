@@ -55,13 +55,16 @@
   export-dependencies
   export-escapes
   export-mbql-dependencies
+  export-parameter-mappings-dependencies
   export-parameters-dependencies
   export-visualization-settings-dependencies
   import-dependencies
   import-escapes
   import-mbql-dependencies
+  import-parameter-mappings-dependencies
   import-parameters-dependencies
-  import-visualization-settings-dependencies]
+  import-visualization-settings-dependencies
+  walk-dependencies]
  [serialization.entity
   entity-ref
   check-entity
@@ -136,9 +139,13 @@
   recording-card-entity-ids
   serialized-query-source-table
   walk-export
+  walk-export-clause
+  walk-export-query-refs
+  walk-export-template-tags
   walk-import
-  walk-export-refs
-  walk-import-refs]
+  walk-import-clause
+  walk-import-query-refs
+  walk-import-template-tags]
  [resolve
   collecting?
   export-in-bulk

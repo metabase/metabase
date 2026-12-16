@@ -54,8 +54,7 @@
    [:semantic_type           {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
    [:fk_target_field_id      {:optional true} [:maybe ::lib.schema.id/field]]
    [:settings                {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-   [:visibility_type         {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:lib/source_display_name {:optional true} [:maybe :string]]])
+   [:visibility_type         {:optional true} [:maybe ::lib.schema.metadata/column.visibility-type]]])
 
 (def ^:private properties
   "The schema of each property of a Card, with the keys that hydration and serialization add."
@@ -78,9 +77,7 @@
    :enable_embedding                          [:boolean {:default false}]
    :embedding_params                          ms/EmbeddingParams
    :cache_ttl                                 :int
-   :result_metadata                           [:or
-                                               ::card.result-metadata
-                                               [:sequential ::card.result-metadata.model-override]]
+   :result_metadata                           ::card.result-metadata
    :collection_position                       [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]
    :entity_id                                 ms/NanoIdString
    :parameters                                [:sequential {:default []} ::card.parameter]
@@ -527,7 +524,11 @@
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    (mu/map-of
-    properties
+    (assoc properties
+           :dimensions      ::lib-metric.schema/persisted-dimensions
+           :result_metadata [:or
+                             [:sequential ::card.result-metadata.model-override]
+                             ::card.result-metadata])
     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params

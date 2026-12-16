@@ -45,11 +45,15 @@
 
 (deftest ^:parallel template-tag-table-id-dependencies-test
   (testing "template tag :table-id is dependency on its Table"
-    (is (= #{[:model/Table ["DB" "SCHEMA" "TABLE"]]} (serialization/import-mbql-dependencies {:table-id ["DB" "SCHEMA" "TABLE"]})))))
+    (is (= #{[:model/Table ["DB" "SCHEMA" "TABLE"]]}
+           (serialization/import-mbql-dependencies
+            {:stages [{:template-tags [{:type "table", :table-id ["DB" "SCHEMA" "TABLE"]}]}]})))))
 
 (deftest ^:parallel mbql-dependencies-format-parity-test
   (testing "MBQL dependencies find each reference on both exported and raw form of query"
     (let [models (fn [deps] (into #{} (map first) deps))
+          query  (fn [stage] {:lib/type :mbql/query, :stages [stage]})
+          clause (fn [clause] (query {:filters [[:= {} clause 1]]}))
           eid    (fn [c] (apply str (repeat 21 c)))]
       (testing "MBQL ref clauses"
         (doseq [[label serialized raw ser-models raw-models]
@@ -59,16 +63,16 @@
                  ["segment"        [:segment {} (eid \b)]         [:segment {} 5]  #{:model/Segment} #{:model/Segment}]
                  ["measure"        [:measure {} (eid \c)]         [:measure {} 3]  #{:model/Measure} #{:model/Measure}]]]
           (testing label
-            (is (= ser-models (models (serialization/import-mbql-dependencies serialized))) "exported form")
-            (is (= raw-models (models (serialization/export-mbql-dependencies raw))) "raw form"))))
+            (is (= ser-models (models (serialization/import-mbql-dependencies (clause serialized)))) "exported form")
+            (is (= raw-models (models (serialization/export-mbql-dependencies (clause raw)))) "raw form"))))
       (testing "MBQL map keys"
         (doseq [[label serialized raw ser-models raw-models]
                 [["source-table" {:source-table ["DB" "S" "T"]} {:source-table 9} #{:model/Table}              #{:model/Table}]
                  ["source-card"  {:source-card (eid \d)}        {:source-card 7}  #{:model/Card}               #{:model/Card}]
-                 ["snippet-id"   {:snippet-id (eid \e)}         {:snippet-id 2}   #{:model/NativeQuerySnippet} #{:model/NativeQuerySnippet}]]]
+                 ["snippet-id"   {:template-tags [{:snippet-id (eid \e)}]} {:template-tags [{:snippet-id 2}]} #{:model/NativeQuerySnippet} #{:model/NativeQuerySnippet}]]]
           (testing label
-            (is (= ser-models (models (serialization/import-mbql-dependencies serialized))) "exported form")
-            (is (= raw-models (models (serialization/export-mbql-dependencies raw))) "raw form")))))))
+            (is (= ser-models (models (serialization/import-mbql-dependencies (query serialized)))) "exported form")
+            (is (= raw-models (models (serialization/export-mbql-dependencies (query raw)))) "raw form")))))))
 
 (deftest export-escapes-test
   (testing "escapes are dependencies outside given rows, with rows depending on them"

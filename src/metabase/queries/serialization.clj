@@ -17,19 +17,23 @@
 (def ^:private export-walkers
   "The dependency walkers for a Card row with database ids."
   {:mbql                   serialization/export-mbql-dependencies
+   :clause                 #(serialization/walk-dependencies serialization/walk-export-clause %)
+   :parameter-mappings     serialization/export-parameter-mappings-dependencies
    :parameters             serialization/export-parameters-dependencies
    :visualization-settings serialization/export-visualization-settings-dependencies})
 
 (def ^:private import-walkers
   "The dependency walkers for Card entities, which hold references."
   {:mbql                   serialization/import-mbql-dependencies
+   :clause                 #(serialization/walk-dependencies serialization/walk-import-clause %)
+   :parameter-mappings     serialization/import-parameter-mappings-dependencies
    :parameters             serialization/import-parameters-dependencies
    :visualization-settings serialization/import-visualization-settings-dependencies})
 
 (defn- result-metadata-dependencies
-  "The dependencies of a Card's `:result_metadata`: what their field refs refer to, found with `mbql`."
-  [metadata {:keys [mbql]}]
-  (into #{} (comp (keep :field_ref) (mapcat mbql)) metadata))
+  "The dependencies of a Card's `:result_metadata`: what their field refs refer to, found with `clause`."
+  [metadata {:keys [clause]}]
+  (into #{} (comp (keep :field_ref) (mapcat clause)) metadata))
 
 (defn storage-paths
   "The storage path of each of the Card `entities`, in the directory of its Dashboard or Document when it has one."
@@ -79,7 +83,7 @@
                                        :id :table_id])
                   (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                   (m/update-existing :id field)
-                  (m/update-existing :field_ref #(serialization/walk-export visit %))
+                  (m/update-existing :field_ref #(serialization/walk-export-clause visit %))
                   (m/update-existing :fk_target_field_id field)))
             result_metadata)
 
@@ -102,7 +106,7 @@
                             (-> column
                                 (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                                 (m/update-existing :id #(serialization/visit-some :model/Field % visit))
-                                (m/update-existing :field_ref #(serialization/walk-import-refs visit %))
+                                (m/update-existing :field_ref #(serialization/walk-import-clause visit %))
                                 (m/update-existing :fk_target_field_id
                                                    #(if (number? %) % (serialization/visit-some :model/Field % visit)))))))
     (and (some? result-metadata) (not (serialization/collecting? visit)))
@@ -181,18 +185,18 @@
 
 (defn- dimension-mappings-dependencies
   "The dependencies of the `:dimension_mappings` a Card entity of an older export holds: what their targets refer to,
-  found with `mbql`."
-  [mappings {:keys [mbql]}]
-  (into #{} (comp (keep :target) (mapcat mbql)) mappings))
+  found with `clause`."
+  [mappings {:keys [clause]}]
+  (into #{} (comp (keep :target) (mapcat clause)) mappings))
 
 (defn- card-dependencies
   "The dependencies of a Card, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
   [{:keys [collection_id dataset_query dimension_mappings parameter_mappings result_metadata source_card_id
            dashboard_id document_id] :as card}
-   {:keys [mbql parameters visualization-settings] :as walkers}]
+   {:keys [mbql parameter-mappings parameters visualization-settings] :as walkers}]
   (set
    (concat
-    (mapcat mbql parameter_mappings)
+    (parameter-mappings parameter_mappings)
     (dimension-mappings-dependencies dimension_mappings walkers)
     (parameters (:parameters card))
     (when source_card_id #{[:model/Card source_card_id]})

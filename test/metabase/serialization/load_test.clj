@@ -77,6 +77,21 @@
           (is (= "changed again" (t2/select-one-fn :name :model/Card :id (:id card)))))
         (is (some? coll))))))
 
+(deftest import-malformed-references-test
+  (testing "an entity whose references can't be read is left out with its error, and the rest loads"
+    (mt/with-temp [:model/Card card {:name "card"}]
+      (let [[exported-card] (export-all :model/Card [card])]
+        (doseq [[k malformed] {:dataset_query          {:lib/type :mbql/query, :stages "x"}
+                               :parameters             "x"
+                               :parameter_mappings     1
+                               :visualization_settings "x"}]
+          (testing k
+            (t2/update! :model/Card :id (:id card) {:name "changed"})
+            (is (= 1 (count (load-all [(assoc exported-card :entity_id (eid \x) k malformed) exported-card]
+                                      :continue-on-error true))))
+            (is (= "card" (t2/select-one-fn :name :model/Card :id (:id card))))
+            (is (not (t2/exists? :model/Card :entity_id (eid \x))))))))))
+
 (defn- max-id [table]
   (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [table]})) 0))
 

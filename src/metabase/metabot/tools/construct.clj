@@ -852,7 +852,7 @@
     (first (serialization/export-in-bulk (serialization.protocol.mp/export-store metadata-provider
                                                                                  permission-aware-content-store)
                                          [field-ref]
-                                         serialization/walk-export-refs))))
+                                         serialization/walk-export-clause))))
 
 (defn- foreign-key-target-table-id
   [metadata-provider field]
