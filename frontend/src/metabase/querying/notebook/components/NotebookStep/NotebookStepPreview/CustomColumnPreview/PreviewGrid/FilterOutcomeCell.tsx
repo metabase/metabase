@@ -1,4 +1,4 @@
-import { t } from "ttag";
+import { c } from "ttag";
 
 import { Flex, Icon } from "metabase/ui";
 
@@ -16,6 +16,7 @@ export function FilterOutcomeCell({
     <Flex component="span" align="center" gap="xs">
       <Icon
         name={isMatch ? "check" : "close"}
+        aria-hidden
         size={12}
         c={isPositive ? "feedback-positive" : "text-disabled"}
       />
@@ -25,8 +26,13 @@ export function FilterOutcomeCell({
 }
 
 function getOutcomeLabel(isMatch: boolean, isInResultColumn: boolean) {
-  if (!isMatch) {
-    return t`Excluded`;
+  if (isInResultColumn) {
+    return isMatch
+      ? c("Filter preview cell: the row stays in the step's result").t`Included`
+      : c("Filter preview cell: the row is left out of the step's result")
+          .t`Excluded`;
   }
-  return isInResultColumn ? t`Included` : t`Matches`;
+  return isMatch
+    ? c("Filter preview cell: the row matches this filter").t`Matches`
+    : c("Filter preview cell: this filter removes the row").t`Excluded`;
 }

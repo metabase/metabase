@@ -1,4 +1,4 @@
-import { t } from "ttag";
+import { c } from "ttag";
 
 import { extractRemappedColumns } from "metabase/viz-core";
 import type {
@@ -155,7 +155,9 @@ function getInResultColumn(resultCols: DatasetColumn[]): DatasetColumn {
   }
   return {
     name,
-    display_name: t`In result`,
+    display_name: c(
+      "Title of a filter preview column that tells if the row stays in the step's result",
+    ).t`In result`,
     source: "fields",
     base_type: "type/Boolean",
     effective_type: "type/Boolean",
