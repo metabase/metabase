@@ -22,5 +22,5 @@ export const useValueCounts = ({
   );
   const data = useStatsData(statsQuery);
 
-  return useMemo(() => (data ? parseValueCounts(data.rows) : null), [data]);
+  return useMemo(() => (data ? parseValueCounts(data) : null), [data]);
 };
