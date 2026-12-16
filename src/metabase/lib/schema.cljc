@@ -259,7 +259,8 @@
         (lib.schema.util/matching-locations form pred)))))
 
 (defn- aggregation-ref-errors-for-stage [stage]
-  (let [uuids (into #{} (map (comp :lib/uuid second)) (:aggregation stage))
+  (let [uuids (when (sequential? (:aggregation stage))
+                (into #{} (comp (filter sequential?) (map (comp :lib/uuid second))) (:aggregation stage)))
         pred #(bad-ref-clause? :aggregation uuids %)
         form (stage-with-joins-and-namespaced-keys-removed stage)]
     (when (lib.schema.util/pred-matches-form? form pred)

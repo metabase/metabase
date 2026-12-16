@@ -131,18 +131,21 @@
     ;; NOTE: unlike the readers below, this feeds `deserialization-dependencies`, which runs on the already-serialized
     ;; form where `:entityId` is a serdes path (a vector of {:model :id} maps), not a raw id — so it is not guarded
     ;; with `node-entity-id` here.
-    (set (prose-mirror/collect-ast (update document :document prose-mirror/normalize-document)
-                                   (fn document-deps [{:keys [type attrs]}]
-                                     (cond
-                                       (and (= prose-mirror/smart-link-type type)
-                                            (contains? model->serdes-model (:model attrs)))
-                                       (:entityId attrs)
+    ;; A node whose entity was gone at the export keeps its local id, which names no entity.
+    (into #{}
+          (filter sequential?)
+          (prose-mirror/collect-ast (update document :document prose-mirror/normalize-document)
+                                    (fn document-deps [{:keys [type attrs]}]
+                                      (cond
+                                        (and (= prose-mirror/smart-link-type type)
+                                             (contains? model->serdes-model (:model attrs)))
+                                        (:entityId attrs)
 
-                                       (= prose-mirror/card-embed-type type)
-                                       (:id attrs)
+                                        (= prose-mirror/card-embed-type type)
+                                        (:id attrs)
 
-                                       :else
-                                       nil))))))
+                                        :else
+                                        nil))))))
 
 (defn- path-key
   "The `[model ref]` of the entity a document names by `path`."
