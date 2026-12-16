@@ -67,9 +67,42 @@
                 {:label (nth table_id 2) :suffix "___tableusersettings"}))
         entities))
 
-(defn table-user-settings-import-dependencies
-  "The Collection each of the TableUserSettings `entities` depends on, if any."
-  [entities]
-  (mapv (fn [{:keys [collection_id]}]
-          (cond-> #{} collection_id (conj [:model/Collection collection_id])))
+(defn- column-dependencies
+  "For each of `entities`, the set of `[model ref]` of the refs in its columns, by `column->model`."
+  [column->model entities]
+  (mapv (fn [entity]
+          (into #{} (keep (fn [[column model]] (some->> (get entity column) (vector model)))) column->model))
         entities))
+
+(defn table-import-dependencies
+  "The Database each of the Table `entities` depends on."
+  [entities]
+  (column-dependencies {:db_id :model/Database} entities))
+
+(defn field-import-dependencies
+  "The Table, parent Field and foreign key target each of the Field `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id           :model/Table
+                        :parent_id          :model/Field
+                        :fk_target_field_id :model/Field}
+                       entities))
+
+(defn dimension-import-dependencies
+  "The Fields each of the Dimension `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :human_readable_field_id :model/Field} entities))
+
+(defn field-values-import-dependencies
+  "The Field each of the FieldValues `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field} entities))
+
+(defn field-user-settings-import-dependencies
+  "The Fields each of the FieldUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:field_id :model/Field, :fk_target_field_id :model/Field} entities))
+
+(defn table-user-settings-import-dependencies
+  "The Table and the Collection, if any, each of the TableUserSettings `entities` depends on."
+  [entities]
+  (column-dependencies {:table_id :model/Table, :collection_id :model/Collection} entities))

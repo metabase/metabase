@@ -3,9 +3,15 @@ import { NodeSelection } from "@tiptap/pm/state";
 import { match } from "ts-pattern";
 
 import { isPillNode } from "../../nodes/types";
-import { commitDraft, editPill, getValueStep } from "../actions";
+import { commitDraft, editPill } from "../actions";
 import { setDraftValues } from "../layout";
-import { findDraftAt, getCaretInput, getInputRange, readDraft } from "../read";
+import {
+  findDraftAt,
+  getCaretInput,
+  getCompleteParts,
+  getInputRange,
+  readDraft,
+} from "../read";
 
 import { finishPartEdit } from "./keys";
 
@@ -44,16 +50,23 @@ const moveToNextInput = (editor: Editor) => {
 
 const advanceValues = (editor: Editor, key: "," | "Tab") => {
   const draft = findDraftAt(editor.state.selection.$from);
-  const step = draft ? getValueStep(readDraft(draft)) : null;
-  if (!draft || !step) {
+  if (!draft) {
+    return false;
+  }
+  const draftState = readDraft(draft);
+  const parts =
+    draftState.step === "value" ? getCompleteParts(draftState) : null;
+  if (!parts) {
     return false;
   }
   const commit = () => commitDraft(editor, draft);
   const isTab = key === "Tab";
-  const hasText = readDraft(draft).text.trim() !== "";
-  return match(step.operator.valueKind)
+  const hasText = draftState.text.trim() !== "";
+  return match(parts.operator.valueKind)
     .with("multi", () =>
-      isTab && !hasText ? commit() : setDraftValues(editor, draft, step.values),
+      isTab && !hasText
+        ? commit()
+        : setDraftValues(editor, draft, parts.values),
     )
     .with("range", () => moveToNextInput(editor) || commit())
     .otherwise(() => isTab && commit());

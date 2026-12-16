@@ -470,6 +470,37 @@ describe("FilterBar", () => {
       expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("commits a changed pill when the bar loses the focus", async () => {
+      const { onChange } = await setup({
+        value: [leaf(mockFilter("subtotal", ">", "10"))],
+      });
+      await editPill(0);
+      await typeText("0");
+
+      await blur();
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter("subtotal", ">", "100")),
+      ]);
+    });
+
+    it("commits a new filter when the bar loses the focus", async () => {
+      const { onChange } = await setup();
+      await focusBar();
+      await typeText("subtotal");
+      await userEvent.keyboard("{Enter}");
+      await typeText("greater than");
+      await userEvent.keyboard("{Enter}");
+      await typeText("10");
+
+      await blur();
+
+      expect(onChange).toHaveBeenLastCalledWith([
+        leaf(mockFilter("subtotal", ">", "10")),
+      ]);
+    });
+
     it("does not call onChange for an invalid document", async () => {
       const { onChange } = await setup({
         value: [leaf(mockSegment("Active users"))],
@@ -620,6 +651,50 @@ describe("FilterBar", () => {
       expect(screen.getByText("Subtotal")).toBeInTheDocument();
       expect(screen.queryByText("Status")).not.toBeInTheDocument();
       expect(screen.queryByText("Summaries")).not.toBeInTheDocument();
+    });
+
+    it("selects no column until text is typed", async () => {
+      await setup();
+      await focusBar();
+      expect(
+        screen.queryByRole("option", { selected: true }),
+      ).not.toBeInTheDocument();
+
+      await typeText("sub");
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        "Subtotal",
+      );
+    });
+
+    it("keeps the column on Tab after Shift+Tab back to it", async () => {
+      await setup();
+      await focusBar();
+      await typeText("sub");
+      await userEvent.keyboard("{Enter}");
+
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+
+      await userEvent.keyboard("{Tab}");
+
+      expect(within(getEditor()).getByText("Subtotal")).toBeInTheDocument();
+      expect(within(getEditor()).queryByText("ID")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        "is between",
+      );
+    });
+
+    it("selects the first operator", async () => {
+      await setup();
+      await focusBar();
+      await typeText("sub");
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        "is between",
+      );
     });
 
     it.each(["{Enter}", "{Tab}"])(

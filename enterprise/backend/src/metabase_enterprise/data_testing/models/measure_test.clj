@@ -2,6 +2,7 @@
   "`:model/MeasureTest`: a saved test of one measure."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -11,8 +12,10 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.measures.core :as measures]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.revisions.core :as revisions]
@@ -113,14 +116,16 @@
   (data-testing.models/query-database-id (:definition measure)))
 
 (defmethod data-testing.models/saved-test-spec :model/MeasureTest [_model]
-  {:test-type         :measure
-   :subject-key       :measure_id
-   :subject           data-testing.db/measure
-   :subjects          data-testing.db/measures-by-ids
-   :database-id       measure-database-id
-   :validate-test     validate-test
-   :check-testable    data-testing.subject.measure/check-testable
-   :refuses-archived? true})
+  {:test-type                :measure
+   :subject-key              :measure_id
+   :subject                  data-testing.db/measure
+   :subjects                 data-testing.db/measures-by-ids
+   :database-id              measure-database-id
+   :database-columns         #{:definition}
+   :subject-ids-of-databases measures/measure-ids-of-databases
+   :validate-test            validate-test
+   :check-testable           data-testing.subject.measure/check-testable
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/MeasureTest [_model]
   {:skip? false})
@@ -158,3 +163,6 @@
   {:track          [:measure_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/MeasureTest [model]
+  (data-testing.dependencies/saved-test-spec model (data-testing.models/saved-test-spec model)))

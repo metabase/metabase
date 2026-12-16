@@ -1,5 +1,5 @@
 import * as Lib from "metabase-lib";
-import type { RowValue } from "metabase-types/api";
+import type { DatasetData } from "metabase-types/api";
 
 const dropStagesAfter = (query: Lib.Query, stageIndex: number): Lib.Query =>
   Lib.stageCount(query) > stageIndex + 1
@@ -53,11 +53,16 @@ export const getValueCountsQuery = (
     : null;
 };
 
-export const parseValueCounts = (
-  rows: RowValue[][],
-): Map<string, number> | null => {
+export const parseValueCounts = ({
+  rows,
+  cols,
+}: Pick<DatasetData, "rows" | "cols">): Map<string, number> | null => {
+  const isDisplayColumn = cols.map((col) => col.remapped_from !== undefined);
+  const valueCountRows = rows.map((row) =>
+    row.filter((_, index) => !isDisplayColumn[index]),
+  );
   const counts = new Map(
-    rows.flatMap(([value, count]): [string, number][] =>
+    valueCountRows.flatMap(([value, count]): [string, number][] =>
       value !== null && value !== undefined && typeof count === "number"
         ? [[String(value), count]]
         : [],

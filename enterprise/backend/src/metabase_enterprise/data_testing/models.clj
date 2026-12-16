@@ -3,6 +3,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
@@ -17,6 +18,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
@@ -27,6 +29,7 @@
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
    [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -213,14 +216,27 @@
    [:database-id
     {:description "A function from a subject to the id of the Database a run of its tests sends SQL to, or nil."}
     ifn?]
+   [:database-columns
+    {:description "The columns of the subject's table whose update can change what `:database-id` returns."}
+    [:set :keyword]]
+   [:database-columns-via
+    {:optional    true
+     :description (str "By the type of an entity that the subject depends on, the columns of that entity whose "
+                       "update can change what `:database-id` returns.")}
+    [:map-of :keyword [:set :keyword]]]
+   [:subject-ids-of-databases
+    {:description (str "A function from Database ids to the ids of the subjects whose tests' runs send SQL to one of "
+                       "those Databases.")}
+    ifn?]
    [:validate-test
     {:description (str "A function of a subject id and a test definition that throws the typed refusal of a test "
                        "that could not run.")}
     ifn?]
    [:check-testable
     {:optional    true
-     :description (str "A function of a subject that throws the typed refusal of a subject no test could run, such "
-                       "as a card with no query.")}
+     :description (str "A function of a subject, and optionally of a fn of a table id that says which tables are "
+                       "active, that throws the typed refusal of a subject no test could run, "
+                       "such as a card with no query.")}
     ifn?]
    [:refuses-archived?
     {:optional    true
@@ -574,13 +590,15 @@
   (data-testing.runner/validate-test :transform (data-testing.db/transform transform-id) definition))
 
 (defmethod saved-test-spec :model/TransformTest [_model]
-  {:test-type          :transform
-   :subject-key        :transform_id
-   :subject            data-testing.db/transform
-   :subjects           data-testing.db/transforms
-   :database-id        transforms-base.i/source-db-id
-   :validate-test      validate-test
-   :remote-sync-guard? true})
+  {:test-type                :transform
+   :subject-key              :transform_id
+   :subject                  data-testing.db/transform
+   :subjects                 data-testing.db/transforms
+   :database-id              transforms-base.i/source-db-id
+   :database-columns         #{:source}
+   :subject-ids-of-databases transforms/transform-ids-for-source-databases
+   :validate-test            validate-test
+   :remote-sync-guard?       true})
 
 (defmethod app-db-copy/spec :model/TransformTest [_model]
   {:skip? false})
@@ -618,3 +636,6 @@
   {:track          [:transform_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/TransformTest [model]
+  (data-testing.dependencies/saved-test-spec model (saved-test-spec model)))

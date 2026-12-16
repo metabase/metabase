@@ -107,9 +107,9 @@ The agent writes the CLI commands and creates the questions and dashboard for yo
 
 ### 1. Configure Git integration on both Metabase instances
 
-In your development Metabase, [set Git integration to **Use git-backed version control**](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
+In your development Metabase, [set Git integration to **Read-write**](../data-modeling/semantic-layer/git-integration.md#setting-up-git-integration) pointed at your repo.
 
-Set Git integration in your production Metabase to **Publish from Git**, pointed at the same repo.
+Set Git integration in your production Metabase to **Read-only**, pointed at the same repo.
 
 ### 2. Create a worktree from the Metabase UI
 

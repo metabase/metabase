@@ -1,8 +1,14 @@
 (ns metabase.oauth-server.test-util
   "Helpers for tests that exercise the OAuth server."
   (:require
+   [clojure.string :as str]
    [metabase.oauth-server.api.oauth :as api.oauth]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.test.http-client :as client])
+  (:import
+   (java.util Base64)))
+
+(set! *warn-on-reflection* true)
 
 (defn reset-token-throttlers!
   "Clear failed attempts counted by the OAuth token endpoint."
@@ -23,3 +29,116 @@
                    :scopes            ["openid"]
                    :registration_type "static"}]
      ~@body))
+
+(def ^:private redirect-uri
+  "https://example.com/callback")
+
+(defn register-client!
+  "Register a confidential client through `POST /oauth/register`, asking for `scopes`;
+  `oauth-server-dynamic-registration-enabled` has to be on. Registering repeatedly is fine: the per-IP throttle counts
+  only failed attempts."
+  [scopes & {:as overrides}]
+  (binding [client/*url-prefix* ""]
+    (client/client :post 201 "oauth/register"
+                   (merge {:redirect_uris              [redirect-uri]
+                           :client_name                "Test Client"
+                           :grant_types                ["authorization_code" "refresh_token"]
+                           :response_types             ["code"]
+                           :scope                      (str/join " " scopes)
+                           :token_endpoint_auth_method "client_secret_basic"}
+                          overrides))))
+
+(defn hidden-field
+  [body field]
+  (second (re-find (re-pattern (str "name=\"" field "\"[^>]*value=\"([^\"]*)\"")) body)))
+
+(defn csrf-cookie
+  [response]
+  (or (get-in response [:cookies "metabase.OAUTH_CSRF" :value])
+      (let [set-cookie (get-in response [:headers "Set-Cookie"])]
+        (some #(when (string? %) (second (re-find #"metabase\.OAUTH_CSRF=([a-f0-9]+)" %)))
+              (cond
+                (string? set-cookie)     [set-cookie]
+                (sequential? set-cookie) set-cookie
+                :else                    [])))))
+
+(defn query-param
+  [url param]
+  (when-let [query (second (str/split (str url) #"\?" 2))]
+    (some (fn [pair]
+            (let [[k v] (str/split pair #"=" 2)]
+              (when (= k param) v)))
+          (str/split query #"&"))))
+
+(defn consent-page
+  "`GET /oauth/authorize` as `user`. Returns the full response whatever its status."
+  [user client-id scopes]
+  (binding [client/*url-prefix* ""]
+    ;; `/oauth/authorize` answers a stale session with a login 302, not the 401 the test client retries, so revalidate
+    ;; the session first
+    (mt/user-http-request user :get 200 "api/user/current")
+    (mt/user-http-request-full-response
+     user :get "oauth/authorize"
+     :client_id     client-id
+     :redirect_uri  redirect-uri
+     :response_type "code"
+     :scope         (str/join " " scopes)
+     :state         "test-state")))
+
+(defn- approve!
+  [user client-id consent]
+  (let [body    (:body consent)
+        offered (hidden-field body "scope")]
+    (binding [client/*url-prefix* ""]
+      (mt/user-http-request-full-response
+       user :post 302 "oauth/authorize/decision"
+       {:request-options {:headers {"content-type" "application/x-www-form-urlencoded"
+                                    "cookie"       (str "metabase.OAUTH_CSRF=" (csrf-cookie consent))}}}
+       {:approved      "true"
+        :csrf_token    (hidden-field body "csrf_token")
+        :params_sig    (hidden-field body "params_sig")
+        :client_id     client-id
+        :redirect_uri  redirect-uri
+        :response_type "code"
+        :scope         offered
+        :granted_scope (vec (str/split offered #" "))
+        :state         "test-state"}))))
+
+(defn basic-auth
+  [client-id client-secret]
+  (str "Basic " (.encodeToString (Base64/getEncoder)
+                                 (.getBytes (str client-id ":" client-secret) "UTF-8"))))
+
+(defn- token-request!
+  [client params & {:keys [expected-status] :or {expected-status 200}}]
+  (binding [client/*url-prefix* ""]
+    (client/client :post expected-status "oauth/token"
+                   {:request-options {:headers {"content-type"  "application/x-www-form-urlencoded"
+                                                "authorization" (basic-auth (:client_id client)
+                                                                            (:client_secret client))}}}
+                   params)))
+
+(defn grant!
+  "Drive the public authorization-code flow as `user` for `client` and return the token response."
+  [user client scopes]
+  (let [decision (approve! user (:client_id client) (consent-page user (:client_id client) scopes))]
+    (token-request! client {:grant_type   "authorization_code"
+                            :code         (query-param (get-in decision [:headers "Location"]) "code")
+                            :redirect_uri redirect-uri})))
+
+(defn refresh!
+  [client refresh-token & {:as opts}]
+  (token-request! client {:grant_type "refresh_token" :refresh_token refresh-token} opts))
+
+(defn read-registration
+  [client & {:keys [expected-status] :or {expected-status 200}}]
+  (binding [client/*url-prefix* ""]
+    (client/client :get expected-status (str "oauth/register/" (:client_id client))
+                   {:request-options
+                    {:headers {"authorization" (str "Bearer " (:registration_access_token client))}}})))
+
+(defn current-user-with-bearer
+  [access-token & {:keys [expected-status] :or {expected-status 200}}]
+  (binding [client/*url-prefix* ""]
+    (client/client :get expected-status "api/user/current"
+                   {:request-options {:headers {"authorization" (str "Bearer " access-token)}}})))

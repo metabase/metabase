@@ -25,7 +25,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.core :as metrics]
    [metabase.model-persistence.settings :as model-persistence.settings]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.queries.models.card :as queries.card]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
@@ -554,7 +553,9 @@
                          [:model/Collection coll-eid]
                          [:model/Document document-eid]
                          [:model/Card model-eid]
-                         [:model/Card card-eid]}
+                         [:model/Card card-eid]
+                         [:model/Database "Linked database"]
+                         [:model/Table ["Linked database" "Public" "Linked table"]]}
                        (first (serialization/import-dependencies :model/Dashboard [extracted-dashboard]))))
                 (storage/store! (seq extraction) (storage.files/file-writer dump-dir))))
             (testing "ingest and load"
@@ -895,7 +896,7 @@
                                             :no-data-model true}) (storage.files/file-writer dump-dir))
           (spit (io/file dump-dir "collections" "corrupt.yaml") "\0")
           (testing "continue-on-error false (default) — throws on ingestion errors"
-            (is (thrown-with-msg? Exception #"Failed to read 1 file\(s\) during ingestion: corrupt\.yaml"
+            (is (thrown-with-msg? Exception #"Failed to read 1 file\(s\) during ingestion: collections/corrupt\.yaml"
                                   (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))))
           (testing "continue-on-error true — collects ingestion errors without throwing"
             (let [result (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)
@@ -1044,7 +1045,8 @@
                                                                                                               [:field %products.category {:join-alias "Products"}]]}]})}]
             ;; Populate the native source card's result_metadata the way the app does when a user runs and
             ;; saves the query. This is the state serdes must preserve across the round-trip.
-            (let [source-cols  (-> (qp/process-query (t2/select-one-fn :dataset_query (card-schema/selection) :id native-id))
+            (let [source-cols  (-> (t2/select-one-fn :dataset_query [:model/Card :id :dataset_query] :id native-id)
+                                   qp/process-query
                                    (get-in [:data :results_metadata :columns]))
                   source-names (mapv :name source-cols)]
               (t2/update! :model/Card :id native-id {:result_metadata source-cols})

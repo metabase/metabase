@@ -67,14 +67,9 @@ Metabase supports user provisioning via the SCIM protocol.
 [oidc]: ./authenticating-with-oidc.md
 [oidc-keycloak]: ./oidc-keycloak.md
 [azure-ad]: ./saml-azure.md
-[google-sign-in]: ./google-and-ldap.md#enabling-google-sign-in
 [jwt]: ./authenticating-with-jwt.md
-[ldap]: ./google-and-ldap.md#enabling-ldap-authentication
-[ldap-group-membership-filter]: ./google-and-ldap.md#ldap-group-membership-filter
-[ldap-user-attributes]: ./google-and-ldap.md#syncing-user-attributes-with-ldap
 [saml-okta]: ./saml-okta.md
 [saml]: ./authenticating-with-saml.md
 [saml-auth0]: ./saml-auth0.md
 [saml-google]: ./saml-google.md
 [saml-keycloak]: ./saml-keycloak.md
-[sso-def]: https://www.metabase.com/glossary/sso

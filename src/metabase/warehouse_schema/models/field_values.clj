@@ -941,14 +941,15 @@
   {:skip? false})
 
 (defmethod serialization/spec :model/FieldValues [_]
-  {:schema        ::warehouse-schema.schema/external-field-values
-   :identity      [:field_id :type]
-   :copy          [:type :values :human_readable_values :has_more_values :hash_key]
-   :skip          [:last_used_at]
-   :transform     {:field_id serialization/field-transform}
-   :defaults      {:has_more_values false}
-   :storage-paths warehouse-schema.serialization/field-values-storage-paths
-   :insert!       create-field-values!
-   :update!       #(do (update-field-values! %) %)
-   :delete!       delete-field-values!
-   :rows-by-refs  serialization/field-values-rows-by-refs})
+  {:schema              ::warehouse-schema.schema/external-field-values
+   :identity            [:field_id :type]
+   :copy                [:type :values :human_readable_values :has_more_values :hash_key]
+   :skip                [:last_used_at]
+   :transform           {:field_id serialization/field-transform}
+   :defaults            {:has_more_values false}
+   :storage-paths       warehouse-schema.serialization/field-values-storage-paths
+   :import-dependencies warehouse-schema.serialization/field-values-import-dependencies
+   :insert!             create-field-values!
+   :update!             #(do (update-field-values! %) %)
+   :delete!             delete-field-values!
+   :rows-by-refs        serialization/field-values-rows-by-refs})

@@ -17,6 +17,7 @@ import {
 } from "../nodes/types";
 
 import type {
+  CompleteParts,
   DraftPart,
   DraftParts,
   DraftPos,
@@ -57,6 +58,13 @@ export const getInputRange = (draft: DraftPos) => {
 };
 
 export const hasParts = (draft: DraftNode) => draft.childCount > 1;
+
+// A draft with only the input of an edited part isn't empty: e.g. the column
+// of a new filter, edited after ← from the operator
+export const isEmptyDraft = (draft: DraftNode) =>
+  !hasParts(draft) &&
+  draft.textContent === "" &&
+  getDraftPart(draft.child(0)) === null;
 
 const getAllowedSteps = ({
   column,
@@ -132,6 +140,45 @@ const getFieldValues = (
     .with("single", () => texts.slice(0, 1))
     .with("range", () => texts.slice(0, 2))
     .otherwise(() => []);
+};
+
+const splitList = (text: string) =>
+  text
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
+
+const addListValues = (values: readonly unknown[], text: string) => {
+  const texts = new Set(values.map(String));
+  const added = splitList(text).filter((value) => !texts.has(value));
+  return [...values, ...new Set(added)];
+};
+
+/**
+ * The column, operator and values of a draft at its last step, with the typed
+ * text added to list values. Null before the last step.
+ */
+export const getCompleteParts = (draft: DraftState): CompleteParts | null => {
+  const {
+    column,
+    operator: operatorPart,
+    step,
+    allowedSteps,
+    text,
+    values,
+  } = draft;
+  const isAtLastStep = step === allowedSteps.at(-1);
+  if (!column || !operatorPart || !isAtLastStep) {
+    return null;
+  }
+  const { operator } = operatorPart;
+  return {
+    column: column.column,
+    targetTree: column.targetTree,
+    operator,
+    values:
+      operator.valueKind === "multi" ? addListValues(values, text) : values,
+  };
 };
 
 export const getDraftRange = (draft: DraftPos) => ({
