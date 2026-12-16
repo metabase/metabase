@@ -17,6 +17,7 @@
    [metabase.notification.api.notification :as notification-api]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.payload.execute :as notification.execute]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
@@ -1973,6 +1974,36 @@
              (is (=? {:channel/email [{:recipients ["someone@example.com"]}]
                       :channel/slack [{:channel "#general" :blocks (mt/malli=? [:sequential {:min 3} :map])}]}
                      captured)))))))))
+
+(deftest send-archived-dashboard-notification-api-test
+  (testing "POST /api/notification/:id/send skips a stored dashboard notification whose dashboard is archived"
+    (notification.tu/with-notification-testing-setup!
+      (notification.tu/with-dashboard-notification
+        [notification {:handlers [{:channel_type :channel/email
+                                   :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}]}]
+        (let [dashboard-id      (-> notification :payload :dashboard_id)
+              executions        (atom 0)
+              execute-dashboard (mt/original-fn #'notification.execute/execute-dashboard)
+              send!             (fn []
+                                  (let [result (volatile! nil)
+                                        sent   (notification.tu/with-captured-channel-send!
+                                                 (vreset! result (mt/user-http-request :crowberto :post 200
+                                                                                       (format "notification/%d/send" (:id notification)))))]
+                                    {:result @result :sent sent}))]
+          (mt/with-dynamic-fn-redefs [notification.execute/execute-dashboard
+                                      (fn [& args] (swap! executions inc) (apply execute-dashboard args))]
+            (t2/update! :model/Dashboard :id dashboard-id {:archived true})
+            (let [{:keys [result sent]} (send!)]
+              (is (zero? @executions))
+              (is (empty? sent))
+              (is (= {:status "skipped" :skip_reason "Archived"} result)))
+            (testing "control: once restored, it runs and sends"
+              (t2/update! :model/Dashboard :id dashboard-id {:archived false})
+              (reset! executions 0)
+              (let [{:keys [result sent]} (send!)]
+                (is (= 1 @executions))
+                (is (=? {:channel/email [{:recipients ["crowberto@metabase.com"]}]} sent))
+                (is (= {:status "sent"} result))))))))))
 
 (deftest dashboard-notification-permissions-test
   (mt/with-model-cleanup [:model/Notification]
