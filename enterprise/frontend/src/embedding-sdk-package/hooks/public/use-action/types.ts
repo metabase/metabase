@@ -177,14 +177,14 @@ export type ActionDefinition = ImplicitActionDefinition | TableActionDefinition;
 /** TS value type for a single action parameter, derived from its `jsType`. */
 type ActionParamValue<TParam extends ActionParameterDefinition> =
   TParam["jsType"] extends "string"
-    ? string | null
+    ? string
     : TParam["jsType"] extends "number"
-      ? number | null
+      ? number
       : TParam["jsType"] extends "boolean"
-        ? boolean | null
+        ? boolean
         : TParam["jsType"] extends "Date"
-          ? string | Date | null
-          : RowValue | null;
+          ? string | Date
+          : Exclude<RowValue, null>;
 
 type RequiredParameterNames<TParameters> = {
   [TName in keyof TParameters]: TParameters[TName] extends { required: true }
@@ -194,10 +194,11 @@ type RequiredParameterNames<TParameters> = {
 
 /**
  * The parameters of an action definition, which type the hook's `execute`:
- * each typed by its `jsType`, and optional unless it is `required`. A required
- * parameter takes a value, not `null`, which the database would refuse. The
- * action of an app built for Metabase 65 or 66 takes its table's fields, by
- * `slug`, each optional, since the database decides what a row needs.
+ * each typed by its `jsType`, optional unless it is `required`, and never
+ * `null`. The server ignores a `null`, so an action can't clear a column: leave
+ * a parameter out to keep its column as it is. The action of an app built for
+ * Metabase 65 or 66 takes its table's fields, by `slug`, each optional, since
+ * the database decides what a row needs.
  *
  * @category useAction
  * @notExported ActionParamValue
@@ -209,9 +210,8 @@ export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
   >;
 }
   ? {
-      [TName in RequiredParameterNames<TParameters>]: Exclude<
-        ActionParamValue<TParameters[TName]>,
-        null
+      [TName in RequiredParameterNames<TParameters>]: ActionParamValue<
+        TParameters[TName]
       >;
     } & {
       [TName in Exclude<
@@ -227,7 +227,7 @@ export type ActionParametersFromDefinition<TDefinition> = TDefinition extends {
     ? {
         [TKey in keyof TFields as TFields[TKey]["slug"]]?: ActionParamValue<
           TFields[TKey]
-        >;
+        > | null;
       }
     : Record<string, unknown>;
 

@@ -171,6 +171,38 @@ describe("mockDataAppAction", () => {
     expect(refund.calls()).toHaveLength(0);
   });
 
+  it("rejects null for an optional parameter, which the server would ignore", async () => {
+    const refund = mockDataAppAction(REFUND_ORDER, { "rows-updated": 1 });
+
+    // @ts-expect-error an optional parameter is left out, never null; the mock checks it at runtime too
+    await setup({
+      parameters: { id: 7, status: null },
+      dataAppActions: [refund],
+    });
+
+    expect(
+      await screen.findByText(
+        /"status" can't be null: an action can't clear a column, so leave it out/,
+      ),
+    ).toBeInTheDocument();
+    expect(refund.calls()).toHaveLength(0);
+  });
+
+  it("accepts null for a field of an older app's action defined by its table", async () => {
+    const refund = mockDataAppAction(TABLE_REFUND_ORDER, {
+      "rows-updated": 1,
+    });
+
+    await setup({
+      action: TABLE_REFUND_ORDER,
+      parameters: { id: 7, status: null },
+      dataAppActions: [refund],
+    });
+
+    expect(await screen.findByText("Refunded 1 order")).toBeInTheDocument();
+    expect(refund.calls()).toEqual([{ parameters: { id: 7, status: null } }]);
+  });
+
   it("accepts the parameters of an older app's action defined by its table", async () => {
     const refund = mockDataAppAction(TABLE_REFUND_ORDER, {
       "rows-updated": 1,

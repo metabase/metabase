@@ -349,6 +349,7 @@ function OlderAppDefinitionsStillTypeCheck() {
   void useMetabaseQuery(orderCount).data?.rawRows?.[0]?.[0];
 
   void useAction(addTeam).execute({ team_name: "Blue" });
+  void useAction(addTeam).execute({ team_name: "Blue", created_at: null });
 
   return null;
 }

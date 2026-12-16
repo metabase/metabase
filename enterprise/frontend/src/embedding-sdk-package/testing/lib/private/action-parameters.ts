@@ -46,6 +46,9 @@ export function getActionParametersError(
   parameters: ActionParameters,
 ): string | null {
   const definitions = getParameterDefinitions(action);
+  // The server ignores a null; only the deprecated table-defined action of an
+  // app built for Metabase 65 or 66 is typed to send one.
+  const acceptsNull = !("parameters" in action);
   const unknownName = Object.keys(parameters).find(
     (name) => !_.has(definitions, name),
   );
@@ -60,6 +63,9 @@ export function getActionParametersError(
     if (value === undefined || value === null) {
       if (required === true) {
         return `"${name}" is required`;
+      }
+      if (value === null && !acceptsNull) {
+        return `"${name}" can't be null: an action can't clear a column, so leave it out`;
       }
     } else if (!isValueOfType(value, jsType)) {
       return `"${name}" must be a ${jsType} value`;

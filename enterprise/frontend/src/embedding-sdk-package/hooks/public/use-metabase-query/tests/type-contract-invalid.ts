@@ -188,6 +188,9 @@ function InvalidTypeFixtures() {
   // @ts-expect-error a required parameter takes a value, not null
   useAction(CreateOrder).execute({ status: null });
 
+  // @ts-expect-error an optional parameter is left out, never null: the server ignores a null
+  useAction(CreateOrder).execute({ status: "shipped", amount: null });
+
   // @ts-expect-error `result` is discriminated by the action's kind
   void useAction(CreateOrder).result?.["rows-updated"];
 
