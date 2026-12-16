@@ -2967,11 +2967,21 @@
   "Use the planner to compile the analysis state to a query."
   lib.analysis/->mbql)
 
+(defn- analysis-defaults [kind]
+  {:kind kind
+   :date-range "past90days"
+   :counting :person
+   :granularity :day
+   :display.settings {}
+   :display.colors {}
+   :habit.values :count})
+
 (defn ^:export analysis-from-js-analysis
   "Take a JS analysis object and turn it into an analysis state."
   [metadata-provider js-analysis]
   (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis
-                                          (js->clj js-analysis))]
+                                          (js->clj js-analysis))
+        analysis (merge (analysis-defaults (:kind analysis)) analysis)]
     (update analysis :base-query (partial lib.core/query metadata-provider))))
 
 (defn ^:export analysis-to-js-analysis
@@ -2981,21 +2991,15 @@
 
 (defn ^:export analysis-from-table-metadata
   "idk lol"
-  [metadata-provider table-id kind event-settings]
-  (let [{person "columns.person" timestamp "columns.timestamp"} (js->clj event-settings)
+  [metadata-provider {:keys [event-settings] table-id :id} kind]
+  (let [{person :columns.person timestamp :columns.timestamp} event-settings
         base-query (lib.core/query metadata-provider table-id)
         person-column (lib.metadata.column/column-with-unique-key base-query person)
         timestamp-column (lib.metadata.column/column-with-unique-key base-query timestamp)]
-    (doto {:kind (keyword kind)
-           :date-range "past90days"
-           :counting :person
-           :granularity :day
-           :columns.person person-column
-           :columns.timestamp timestamp-column
-           :display.settings {}
-           :display.colors {}
-           :habit.values :count
-           :base-query base-query}
+    (doto (merge (analysis-defaults (keyword kind))
+                 {:columns.person person-column
+                  :columns.timestamp timestamp-column
+                  :base-query base-query})
       (lib.analysis/validate!))))
 
 (defn ^:export analysis-display-info
