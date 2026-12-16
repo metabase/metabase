@@ -774,30 +774,27 @@
       (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"})))))))
 
 (defn- normalize!
-  "The normalize report of the archive `ba`, expecting the HTTP `status`."
+  "The normalize response for the archive `ba`, expecting the HTTP `status`."
   [status ba]
   (post-archive "normalize" status ba))
 
 (defn- normalized-files
-  "The `{path content}` of the `files` of a normalize report."
+  "The `{path content}` of the `files` of a normalize response."
   [files]
   (into {} (map (juxt :path :content)) files))
 
 (deftest normalize-export-test
-  (testing "the files of an export come back as they are, with the lint report, and nothing is imported or left behind"
+  (testing "the files of an export come back as they are, and nothing is imported or left behind"
     (with-serialization-test-data! [coll dash _card]
       (let [ba          (do-export (:id coll))
             known-files (set (.list (io/file api.serialization/parent-dir)))]
         (t2/update! :model/Dashboard :id (:id dash) {:name "urquan"})
-        (let [{:keys [files] :as report} (normalize! 200 ba)]
-          (is (=? {:status "passed" :summary {:errors 0 :warnings 1} :results [{:rule_id "missing-database"}]}
-                  report))
-          (is (= (dissoc (into {}
-                               (map (fn [[path ^bytes content]]
-                                      [(str/replace-first path #"^[^/]+/" "") (String. content "UTF-8")]))
-                               (u.compress/untgz-files ba))
-                         "export.log")
-                 (normalized-files files))))
+        (is (= (dissoc (into {}
+                             (map (fn [[path ^bytes content]]
+                                    [(str/replace-first path #"^[^/]+/" "") (String. content "UTF-8")]))
+                             (u.compress/untgz-files ba))
+                       "export.log")
+               (normalized-files (:files (normalize! 200 ba)))))
         (is (= "urquan" (t2/select-one-fn :name :model/Dashboard :id (:id dash))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
 
@@ -820,15 +817,23 @@
                                                                  "entity_id"   "CollectionAAAAAAAAAAA"
                                                                  "name"        "Test collection"})})))))))))
 
-(deftest normalize-lint-errors-test
-  (testing "an archive with lint errors returns them and no files"
+(deftest normalize-invalid-file-test
+  (testing "a file that does not read or does not match the schema of its model fails with a 422 that names it"
     (mt/with-premium-features #{:serialization}
-      (is (=? {:status  "failed"
-               :summary {:errors 1 :warnings 0 :files 2}
-               :results [{:rule_id "read-error" :file "collections/broken.yaml"}]
-               :files   []}
-              (normalize! 200 (archive-bytes {"collections/broken.yaml" "name: [unclosed\n"
-                                              "collections/valid.yaml"  (linted-collection-yaml {})})))))))
+      (is (= "Failed to read file: collections/broken.yaml"
+             (normalize! 422 (archive-bytes {"collections/broken.yaml" "name: [unclosed\n"
+                                             "collections/valid.yaml"  (linted-collection-yaml {})}))))
+      (is (re-find #"Invalid Collection \"CollectionAAAAAAAAAAA\": .*:name"
+                   (normalize! 422 (archive-bytes {"collections/invalid.yaml"
+                                                   (linted-collection-yaml {"entity_id" "CollectionAAAAAAAAAAA"
+                                                                            "name"      42})})))))))
+
+(deftest normalize-missing-entity-test
+  (testing "a file that refers to an entity no file in the archive has comes back"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:files [{:path "collections/orphan.yaml" :content #"(?s).*parent_id: CollectionAAAAAAAAAAA.*"}]}
+              (normalize! 200 (archive-bytes {"collections/orphan.yaml"
+                                              (linted-collection-yaml {"parent_id" "CollectionAAAAAAAAAAA"})})))))))
 
 (deftest normalize-permissions-test
   (testing "only superusers can normalize"
@@ -841,8 +846,7 @@
 (deftest normalize-skipped-entity-test
   (testing "an entity that an import skips has no file, and the others come back"
     (mt/with-premium-features #{:serialization}
-      (is (=? {:status "passed"
-               :files  [{:path "collections/valid.yaml" :content string?}]}
+      (is (=? {:files [{:path "collections/valid.yaml" :content string?}]}
               (normalize! 200 (archive-bytes
                                {"collections/http.yaml"  (u.yaml/generate-string {"name"        "Test action"
                                                                                   "type"        "http"

@@ -393,10 +393,10 @@
   (api/check-superuser)
   (archive-report file v2.lint/lint-dir))
 
-(api.macros/defendpoint :post "/normalize" :- ::v2.schema/normalize-report
-  "The /lint report of a serialization archive, and each file of the archive as /export writes it. An entity file is
-  decoded by the schema of its model, which drops the keys the schema does not declare and normalizes queries, and
-  written without the values an export leaves out. When /lint finds errors, `files` is empty.
+(api.macros/defendpoint :post "/normalize" :- ::v2.schema/normalized-files
+  "Each entity file of a serialization archive as /export writes it, without importing it. A file is decoded by the
+  schema of its model, which drops the keys the schema does not declare and normalizes queries, and written without the
+  values an export leaves out. Fails with a 422 when a file does not read or does not match the schema of its model.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -406,7 +406,12 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (archive-report file v2.normalize/normalize-dir))
+  (try
+    (archive-report file v2.normalize/normalize-dir)
+    (catch Exception e
+      (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
+               (ex-info (ex-message e) {:status-code 422} e)
+               e)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/serialization` routes."

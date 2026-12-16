@@ -92,6 +92,7 @@
   load-error?
   missing-entity-error?
   read-error
+  read-error?
   schema-error?]
  [serialization.writes
   delete!

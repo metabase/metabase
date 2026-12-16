@@ -31,11 +31,10 @@
                                   :snippet-collections :library :official-collections}
         (mt/with-empty-h2-app-db!
           (round-trip-test/load-extract! round-trip-test/source-dir dump-dir))
-        (let [counts                 #(mapv t2/count [:model/Collection :model/Card :model/Dashboard :model/Database])
-              before                 (counts)
-              {:keys [status files]} (v2.normalize/normalize-dir (io/file dump-dir))]
+        (let [counts          #(mapv t2/count [:model/Collection :model/Card :model/Dashboard :model/Database])
+              before          (counts)
+              {:keys [files]} (v2.normalize/normalize-dir (io/file dump-dir))]
           (testing "the files of an export come back byte for byte, and nothing is written to the app DB"
-            (is (= :passed status))
             (is (< 100 (count files)))
             (doseq [{:keys [path content]} files]
               (testing path

@@ -34,9 +34,7 @@
    [:path    :string]
    [:content :string]])
 
-(mr/def ::normalize-report
-  "The `::lint-report` of entity files, with the `files` an export writes for them."
-  [:merge
-   ::lint-report
-   [:map {:closed true}
-    [:files [:sequential ::normalized-file]]]])
+(mr/def ::normalized-files
+  "The normalized entity files of an export."
+  [:map {:closed true}
+   [:files [:sequential ::normalized-file]]])
