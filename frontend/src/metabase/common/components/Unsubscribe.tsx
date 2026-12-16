@@ -4,9 +4,7 @@ import { t } from "ttag";
 
 import {
   useUndoUnsubscribeFromNotificationByEmailMutation,
-  useUndoUnsubscribeFromPulseMutation,
   useUnsubscribeFromNotificationByEmailMutation,
-  useUnsubscribeFromPulseMutation,
 } from "metabase/api";
 import { NotFound } from "metabase/common/components/ErrorPages";
 import { LighthouseIllustration } from "metabase/common/components/LighthouseIllustration";
@@ -174,8 +172,6 @@ function useUnsubscribeRequest({
     return undefined;
   }, [hash, email, pulseId, notificationHandlerId]);
 
-  const [unsubscribeFromPulse] = useUnsubscribeFromPulseMutation();
-  const [undoUnsubscribeFromPulse] = useUndoUnsubscribeFromPulseMutation();
   const [unsubscribeFromNotification] =
     useUnsubscribeFromNotificationByEmailMutation();
   const [undoUnsubscribeFromNotification] =
@@ -189,28 +185,20 @@ function useUnsubscribeRequest({
         }
 
         if (action.type === "unsubscribe") {
-          const unsubscribe = notificationHandlerId
-            ? unsubscribeFromNotification
-            : unsubscribeFromPulse;
-          return { ...(await unsubscribe(params).unwrap()), type: action.type };
+          return {
+            ...(await unsubscribeFromNotification(params).unwrap()),
+            type: action.type,
+          };
         }
 
-        const undo = notificationHandlerId
-          ? undoUnsubscribeFromNotification
-          : undoUnsubscribeFromPulse;
         return {
-          ...(await undo({ undo_token: action.undoToken }).unwrap()),
+          ...(await undoUnsubscribeFromNotification({
+            undo_token: action.undoToken,
+          }).unwrap()),
           type: action.type,
         };
       },
-      [
-        params,
-        notificationHandlerId,
-        unsubscribeFromPulse,
-        undoUnsubscribeFromPulse,
-        unsubscribeFromNotification,
-        undoUnsubscribeFromNotification,
-      ],
+      [params, unsubscribeFromNotification, undoUnsubscribeFromNotification],
     );
 
   return {

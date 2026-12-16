@@ -343,9 +343,8 @@ export type BulkNotificationPayload = {
   creator_id?: UserId;
 };
 
-// Unauthenticated, hash-based email unsubscribe (pulse subscriptions and
-// notifications). The two endpoints accept mutually-exclusive id keys, so both
-// are optional here.
+// Unauthenticated, hash-based email unsubscribe. Exactly one id key is sent:
+// pulse-id for links in emails sent by the legacy pulse system.
 export type UnsubscribeRequest = {
   hash: string;
   email: string;
