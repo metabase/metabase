@@ -138,7 +138,7 @@
                   (import! dump-dir)
                   nil
                   (catch clojure.lang.ExceptionInfo e
-                    (some #(when (serialization/target-not-found? %) (ex-data %))
+                    (some #(when (serialization/target-not-found-error? %) (ex-data %))
                           (take-while some? (iterate ex-cause e)))))))
         (is (not (t2/exists? :model/DataApp :entity_id "pZrj7PDuz3vSWYYi0QFhd")))))))
 

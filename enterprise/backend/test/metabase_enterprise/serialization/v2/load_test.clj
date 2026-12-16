@@ -1715,7 +1715,7 @@
                                nil
                                (catch clojure.lang.ExceptionInfo e e))]
           (is (=? {:id collection-eid}
-                  (some #(when (serialization/target-not-found? %) (ex-data %))
+                  (some #(when (serialization/target-not-found-error? %) (ex-data %))
                         (take-while some? (iterate ex-cause e)))))
           (is (not (t2/exists? :model/Card :entity_id card-eid))))))))
 
@@ -1789,7 +1789,7 @@
                       (ex-data e))))
             (testing "cause chain names missing target"
               (is (=? {:model :model/Collection :id "missingcollection0001"}
-                      (some #(when (serialization/target-not-found? %) (ex-data %))
+                      (some #(when (serialization/target-not-found-error? %) (ex-data %))
                             (take-while some? (iterate ex-cause e))))))))
         (testing "a result_metadata table_id naming an absent database creates a stub database"
           (let [ingestion (ts/ingestion-in-memory [{:serdes/meta     [{:model "Card" :id "0123456789abcdef_0125"}]
@@ -1932,15 +1932,15 @@
     (testing "Missing template_tags field -> {} when selected"
       (mt/with-empty-h2-app-db!
         (let [snippet-data {:serdes/meta [{:model "NativeQuerySnippet"
-                                           :id    "test-entity-1"
+                                           :id    "test-entity-1aaaaaaaa"
                                            :label "test_snippet_1"}]
                             :name        "no-tags-field"
                             :content     "WHERE id = {{id}}"
                             :creator_id  "test@example.com"
-                            :entity_id   "test-entity-1"}
+                            :entity_id   "test-entity-1aaaaaaaa"}
               ingestion    (ts/ingestion-in-memory [snippet-data])]
           (serdes.load/load-metabase! ingestion)
-          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-1")]
+          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-1aaaaaaaa")]
             ;; Toucan hooks compute the template-tags:
             (is (=? {"id" {:type         :text
                            :display-name "ID"
@@ -1949,21 +1949,21 @@
     (testing "Empty map template_tags -> preserved as empty map"
       (mt/with-empty-h2-app-db!
         (let [snippet-data {:serdes/meta   [{:model "NativeQuerySnippet"
-                                             :id    "test-entity-2"
+                                             :id    "test-entity-2aaaaaaaa"
                                              :label "test_snippet_2"}]
                             :name          "empty-tags"
                             :content       "SELECT 1"
                             :template_tags {}
                             :creator_id    "test@example.com"
-                            :entity_id     "test-entity-2"}
+                            :entity_id     "test-entity-2aaaaaaaa"}
               ingestion    (ts/ingestion-in-memory [snippet-data])]
           (serdes.load/load-metabase! ingestion)
-          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-2")]
+          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-2aaaaaaaa")]
             (is (= {} template-tags))))))
     (testing "Snippet template tags get preserved rather than recalculated"
       (mt/with-empty-h2-app-db!
         (let [snippet-data {:serdes/meta   [{:model "NativeQuerySnippet"
-                                             :id    "test-entity-3"
+                                             :id    "test-entity-3aaaaaaaa"
                                              :label "test_snippet_3"}]
                             :name          "with-tags"
                             :content       "WHERE id = {{snippet: id}}"
@@ -1973,10 +1973,10 @@
                                                   ;; Definitely not calculated that way:
                                                   :display-name "Snippet: WOOP"}}
                             :creator_id    "test@example.com"
-                            :entity_id     "test-entity-3"}
+                            :entity_id     "test-entity-3aaaaaaaa"}
               ingestion    (ts/ingestion-in-memory [snippet-data])]
           (serdes.load/load-metabase! ingestion)
-          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-3")]
+          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-3aaaaaaaa")]
             (is (=? {"snippet: id" {:type         :snippet
                                     :name         "snippet: id"
                                     :display-name "Snippet: WOOP"}}

@@ -34,24 +34,33 @@
   [file]
   (serialization/parse-entity-yaml (slurp file)))
 
+(defn- relative-path
+  "The `/`-separated path of `file` relative to `root-dir`."
+  [^File root-dir ^File file]
+  (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))
+
+(defn- read-error
+  "The [[serialization/read-error]] of `file` under `root-dir` failing to read with `e`."
+  [root-dir file e]
+  (let [path (relative-path root-dir file)]
+    (serialization/read-error (format "Failed to read file: %s" path) path e)))
+
 (defn- ingestible-file?
   "Whether `file` is a regular file that [[serialization/entity-file-path?]] accepts. Dotfiles are excluded (editor temp files, see
   #41567)."
   [^File root-dir ^File file]
   (and (.isFile file)
-       (serialization/entity-file-path? (str/replace (str (.relativize (.toPath root-dir) (.toPath file))) "\\" "/"))))
+       (serialization/entity-file-path? (relative-path root-dir file))))
 
 (defn- file-key!
   "Parses `file` and returns the `[model ref]` key of its entity, or nil on parse failure, recording the exception in
   the `errors` atom."
-  [^File file errors]
+  [root-dir ^File file errors]
   (try
     (serialization/key-of (ingest-file file))
     (catch Exception e
       (log/warn (u/strip-error e "Error reading file during ingestion"))
-      (let [file-name (.getName file)]
-        (swap! errors conj (ex-info (format "Failed to parse file: %s" file-name)
-                                    {:file file-name} e)))
+      (swap! errors conj (read-error root-dir file e))
       nil)))
 
 (defn- ingest-all
@@ -62,7 +71,7 @@
   (let [errors (atom [])]
     {:entities (into {} (for [^File file (file-seq root-dir)
                               :when (ingestible-file? root-dir file)
-                              :let  [k (file-key! file errors)]
+                              :let  [k (file-key! root-dir file errors)]
                               :when k]
                           [k file]))
      :errors   @errors}))
@@ -96,7 +105,7 @@
                                                     (when (.isFile resource)
                                                       (slurp resource)))))
                   (catch Exception e
-                    (throw (ex-info "Unable to ingest file" {:file (.getName ^File file) :key k} e)))))))
+                    (throw (read-error root-dir file e)))))))
           ks))
 
   (ingest-errors [_]

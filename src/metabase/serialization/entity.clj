@@ -9,6 +9,7 @@
    [malli.util :as mut]
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
@@ -67,10 +68,12 @@
        (lib/normalize schema entity {:throw? true})
        (catch Exception e
          (let [error (some-> (ex-data e) :error :explain mu.humanize/humanize)]
-           (throw (ex-info (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
-                                   (pr-str (or error (ex-message e))))
-                           {:model model :error error}
-                           e))))))))
+           (throw (serialization.error/schema-error
+                   (format "Invalid %s %s: %s" (name model) (pr-str (entity-ref model entity))
+                           (pr-str (or error (ex-message e))))
+                   error
+                   {:model model :id (entity-ref model entity)}
+                   e))))))))
 
 (defn validate-export
   "In dev and test, throws when `entity`, exported from a row of `model`, does not match the schema of its spec."

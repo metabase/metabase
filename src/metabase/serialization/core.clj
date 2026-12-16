@@ -25,6 +25,7 @@
   (:require
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.export :as serialization.export]
    [metabase.serialization.files :as serialization.files]
    [metabase.serialization.load :as serialization.load]
@@ -78,12 +79,22 @@
   import
   load
   load-all
-  load-error
-  load-error?
   load-order
   loaded-entities
   local-rows
   with-import-transaction]
+ [serialization.error
+  error-type
+  extract-error
+  extract-error?
+  load-error
+  load-error?
+  read-error
+  read-error?
+  schema-error
+  schema-error?
+  target-not-found-error
+  target-not-found-error?]
  [serialization.writes
   delete!
   insert!
@@ -134,8 +145,6 @@
   export-in-bulk
   found-or-nil
   import-in-bulk
-  target-not-found
-  target-not-found?
   visit-some]
  [protocol.app-db
   channel-rows-by-refs

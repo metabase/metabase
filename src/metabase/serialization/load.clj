@@ -5,6 +5,7 @@
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.spec :as serialization.spec]
@@ -263,26 +264,23 @@
                                       (every? (some-fn loaded stripped) deps)))
                            (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (ex-info "Circular dependency that no stripped keys break" {:keys remaining})))
+                (throw (serialization.error/load-error "Circular dependency that no stripped keys break" {:keys remaining})))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
-(defn load-error
-  "The error of `entity`, an entity of `model`, failing to load with `e`. Its ex-data names the entity by
-  `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
+(defn- load-error
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`. Its ex-data
+  names the entity by `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
   [model entity e]
-  (let [[_ id] (serialization.entity/key-of entity)]
-    (ex-info (format "Failed to load %s" (serialization.entity/log-str entity))
-             (cond-> {::type :load-error :model model :id id :name (when (string? (:name entity)) (:name entity))}
-               (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
-             e)))
-
-(defn load-error?
-  "Whether `e` is a [[load-error]]."
-  [e]
-  (= :load-error (::type (ex-data e))))
+  (let [id (serialization.entity/entity-ref model entity)]
+    (serialization.error/load-error (format "Failed to load %s %s" (name model) (pr-str id))
+                                    (cond-> {:model model
+                                             :id    id
+                                             :name  (when (string? (:name entity)) (:name entity))}
+                                      (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
+                                    e)))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in

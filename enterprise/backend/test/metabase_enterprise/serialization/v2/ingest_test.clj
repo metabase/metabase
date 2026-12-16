@@ -5,6 +5,7 @@
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.ingest :as ingest]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.schema :as serialization.schema]
    [metabase.util.yaml :as yaml]))
 
 (set! *warn-on-reflection* true)
@@ -77,8 +78,8 @@
     (let [ingestable (ingest/ingest-yaml dump-dir)]
       (is (= [[:model/Collection "1234567890abcdefABCDE"]]
              (vec (ingest/ingest-list ingestable))))
-      (is (= [{:file "broken.yaml"}]
-             (map ex-data (ingest/ingest-errors ingestable)))))))
+      (is (=? [{:type ::serialization.schema/read-error-type :file "collections/broken.yaml"}]
+              (map ex-data (ingest/ingest-errors ingestable)))))))
 
 (def ^:private plugin-files
   "The resource files a custom viz plugin's YAML lists."
