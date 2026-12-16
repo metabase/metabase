@@ -238,7 +238,14 @@
             (is (not (str/includes? content "document_schema_collect")))
             (is (str/includes? content "no metric or model fits the request, you cannot build this chart"))
             (is (not (str/includes? content "reply in one sentence"))
-                "the profile requires a tool call in each step, so the model cannot reply in text")))))))
+                "the profile requires a tool call in each step, so the model cannot reply in text")))
+        (testing "the chart rules are there with and without the SQL capability"
+          (doseq [capabilities [#{} #{:permission-write-sql-queries}]]
+            (let [content (render capabilities)]
+              (is (str/includes? content "Never guess an id"))
+              (is (str/includes? content "`get_field_values`"))
+              (is (str/includes? content "If the user names a saved question"))
+              (is (str/includes? content "Never group or\n  filter by another column")))))))))
 
 ;;; Embedded profile (BOT-1891)
 ;;;

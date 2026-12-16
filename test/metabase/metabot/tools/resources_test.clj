@@ -340,6 +340,18 @@
                                               {:uris ["metabase://table/99999999"]}
                                               #{"read_resource" "search"}))))))))
 
+(deftest ^:parallel a-read-of-table-zero-is-recoverable-test
+  (testing "the model sometimes guesses table id 0; the read fails as not found, so the turn goes on (BOT-2560)"
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [uri ["metabase://table/0" "metabase://table/0/fields" "metabase://model/0/fields"
+                   "metabase://metric/0/dimensions"]]
+        (testing uri
+          (is (=? {:class :recoverable
+                   :code  :metabase.metabot.tools.core/all-items-failed}
+                  (test-util/tool-failure read-resource/read-resource-tool
+                                          {:uris [uri]}
+                                          #{"read_resource" "search"}))))))))
+
 (deftest ^:parallel a-recovery-step-naming-a-missing-tool-is-dropped-test
   (mt/with-current-user (mt/user->id :crowberto)
     (testing "the `search` step survives in a profile that has search"

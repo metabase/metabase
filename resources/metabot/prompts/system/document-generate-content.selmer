@@ -23,6 +23,15 @@ a call that failed.
 In the `query` of `document_construct_model_chart`, a model goes in `source-card` as the `portable_entity_id` of its
 hit. A metric goes in `aggregation` as `["metric", {}, "<portable_entity_id>"]`, on the source its hit names. Load the
 `construct-notebook-query-core` and `construct-notebook-query-advanced` skills before writing the `query`.
+
+Rules for building the chart:
+- Use only ids that a tool result gave you. Never guess an id, for example `0`.
+- Before you filter on a text value, such as a status or a segment, get the values of that column with
+  `get_field_values`. Use a value exactly as it appears there.
+- If the user names a saved question, read it with `read_resource` and build on its source and its filters, not on
+  a search hit.
+- If the source that you read does not have the column that the user asks for, read another hit. Never group or
+  filter by another column in its place.
 {% if has_document_sql %}
 ## IF using custom SQL:
 IF writing custom SQL, FIRST use the `document_schema_collect` to get the schema information for the
