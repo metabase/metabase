@@ -51,7 +51,8 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   Metric tree, History (`getTabReworkTabs` in `MetricTabs.tsx`). No About or Overview: About redirects
   to Definition (`EE/pages/DataStudioMetricAboutPage`), and About's side panel (`DescriptionSection`)
   sits right of the Definition (`sidebar` prop of `FiltersInPillDefinition`; `isCompact`: no About title,
-  Last updated at the bottom). The Metric tree is unchanged.
+  Last updated at the bottom). Its Source lists every table of the formula's measures (`sourceTablesOf`,
+  `sidebar` is a render function given them). The Metric tree is unchanged.
 - V7 custom expression (`v7-custom-expression`, style `inline-expression`) is V7, plus `=` (or
   Custom expression) at the draft measure's function step: it opens Bar below's formula bar under
   the bar on the draft's table (`MeasureFormulaBar` `initialTable`), straight to the formula.
@@ -76,7 +77,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
 | `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
 | `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. `dimensionsLayout`: V7 (`step`) has two steps, Definition then Dimensions; V7 one page (`below`) has the dimensions under the chart, remapped as the formula changes. In both, Save creates a metric and opens its Definition |
-| `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 or V7 editor (V7 shows `HeadlineValue`, the big number above the chart, only here), V5SideBySide and the tree in `ReadOnlyContext` |
+| `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 or V7 editor, V5SideBySide and the tree in `ReadOnlyContext`. V7 non-admin has two tabs (`getV7NonAdminTabs`): Overview at the About URL (no expression bar, `HeadlineValue`, About's panel right without Relationships and no Last updated, no empty description, and a Definition box (`FormulaDefinition`, measures and metrics linked) above Source, the real dimension charts below via `footer`, as wide as the chart; `/query` redirects to it. `use-viewer-url.ts` keeps the explorer's hash on `/metric/:id`, else it jumps to `/explore`) and Metric tree |
 | Library page | `EE/../pages/LibraryPage/SeedPrototypeMetrics.tsx` | Seeds a Library, the example measures and one metric card per example on a fresh instance |
 | `/prototypes/…` (canvas) | `P/index.ts` | Older standalone iterations (`explorer`, `explorer_v2`, `investigation`, …). V5+ is only in Data Studio |
 

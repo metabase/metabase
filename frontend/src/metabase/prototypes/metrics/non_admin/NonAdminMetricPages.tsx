@@ -1,6 +1,7 @@
 /* eslint-disable boundaries/element-types -- throwaway prototype: wraps the real main-app metric pages. */
 import type { ComponentType } from "react";
 
+import { useGetMetricQuery } from "metabase/api/metric";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
   MAIN_APP_VARIANTS,
@@ -12,12 +13,15 @@ import {
   useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
+import { MetricDimensionGrid } from "metabase/metrics/components/MetricDimensionGrid";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
 import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
+import { MetricAboutPage } from "metabase/metrics/pages/MetricAboutPage";
+import { DescriptionSection } from "metabase/metrics/pages/MetricAboutPage/MetricAbout";
 import { MetricDimensionsPage } from "metabase/metrics/pages/MetricDimensionsPage";
 import { MetricQueryPage } from "metabase/metrics/pages/MetricQueryPage";
 import { metricUrls } from "metabase/metrics/urls";
-import { useParams } from "metabase/router";
+import { Navigate, useParams } from "metabase/router";
 import {
   FixedSizeIcon,
   Flex,
@@ -27,6 +31,7 @@ import {
   Text,
   UnstyledButton,
 } from "metabase/ui";
+import type { CardId } from "metabase-types/api";
 
 import S from "../definition_variants/DefinitionVariantBar.module.css";
 import { useChosenExample } from "../definition_variants/exampleChoice";
@@ -83,7 +88,19 @@ export function withMainAppBar(Page: ComponentType) {
   };
 }
 
-/** V6's or V7's Definition as a non-admin sees it: the pills, nothing to edit. */
+/** The Overview tab's charts, one per dimension, under V7's Overview card. */
+function OverviewCharts({ cardId }: { cardId: CardId }) {
+  const { data: metric } = useGetMetricQuery(cardId);
+  const dimensions = metric?.dimensions ?? [];
+  return dimensions.length > 0 ? (
+    <MetricDimensionGrid metricId={cardId} dimensions={dimensions} />
+  ) : null;
+}
+
+/**
+ * V6's Definition as a non-admin sees it: the pills, nothing to edit. V7's is
+ * the Overview: no bar, About's panel on the right, the charts under it.
+ */
 function NonAdminDefinition() {
   const { cardId } = useParams<MetricPageParams>();
   const isV7 = useMainAppVariant() === "v7-non-admin";
@@ -105,6 +122,23 @@ function NonAdminDefinition() {
                   renderHeader={() => (
                     <MetricPageShell card={card} urls={metricUrls} />
                   )}
+                  sidebar={
+                    isV7
+                      ? (sourceTables, definition) => (
+                          <DescriptionSection
+                            card={card}
+                            urls={metricUrls}
+                            sourceTables={sourceTables}
+                            definition={definition}
+                            isNonAdmin
+                            isCompact
+                          />
+                        )
+                      : undefined
+                  }
+                  footer={
+                    isV7 ? <OverviewCharts cardId={card.id} /> : undefined
+                  }
                 />
               </V7Context.Provider>
             </V6Context.Provider>
@@ -165,12 +199,22 @@ function NonAdminMetricTree() {
   );
 }
 
-export const MainMetricQueryPage = withMainAppBar(function MetricQuery() {
-  return useMainAppVariant() === "current" ? (
-    <MetricQueryPage />
-  ) : (
+export const MainMetricAboutPage = withMainAppBar(function MetricAbout() {
+  return useMainAppVariant() === "v7-non-admin" ? (
     <NonAdminDefinition />
+  ) : (
+    <MetricAboutPage />
   );
+});
+
+export const MainMetricQueryPage = withMainAppBar(function MetricQuery() {
+  const { cardId } = useParams<MetricPageParams>();
+  const variant = useMainAppVariant();
+  if (variant === "v7-non-admin") {
+    // V7 folds the Definition into the Overview (the About URL).
+    return <Navigate to={`/metric/${cardId}`} replace />;
+  }
+  return variant === "current" ? <MetricQueryPage /> : <NonAdminDefinition />;
 });
 
 export const MainMetricDimensionsPage = withMainAppBar(

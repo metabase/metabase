@@ -34,9 +34,9 @@ const newMetricPage = () =>
   );
 
 const metricAboutPage = () =>
-  import(/* webpackChunkName: "metrics" */ "./pages/MetricAboutPage").then(
-    ({ MetricAboutPage }) => withBar(MetricAboutPage),
-  );
+  nonAdminPages().then(({ MainMetricAboutPage }) => ({
+    Component: MainMetricAboutPage,
+  }));
 
 const metricOverviewPage = () =>
   import(/* webpackChunkName: "metrics" */ "./pages/MetricOverviewPage").then(

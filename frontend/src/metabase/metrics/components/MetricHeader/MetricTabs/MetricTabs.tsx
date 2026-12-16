@@ -52,6 +52,10 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   const mainAppVariant = useMainAppVariant();
   const isNonAdminPrototype =
     !urls.hasDefinitionPrototypes && mainAppVariant === "v6-non-admin";
+  // Prototype: Iteration 7 in the main app: Overview (About folded into the
+  // Definition) and the Metric tree, nothing else.
+  const isV7NonAdmin =
+    !urls.hasDefinitionPrototypes && mainAppVariant === "v7-non-admin";
   const tabUrls = useMemo(
     () =>
       isNonAdminPrototype
@@ -68,17 +72,19 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   );
   const tabs = useMemo(
     () =>
-      isTabRework
-        ? getTabReworkTabs(card, tabUrls, canSeeDependencies)
-        : getTabs(
-            card,
-            query,
-            tabUrls,
-            hasDimensions,
-            canSeeDependencies,
-            showDimensions,
-            !isNonAdminPrototype,
-          ),
+      isV7NonAdmin
+        ? getV7NonAdminTabs(card, tabUrls)
+        : isTabRework
+          ? getTabReworkTabs(card, tabUrls, canSeeDependencies)
+          : getTabs(
+              card,
+              query,
+              tabUrls,
+              hasDimensions,
+              canSeeDependencies,
+              showDimensions,
+              !isNonAdminPrototype,
+            ),
     [
       card,
       query,
@@ -88,6 +94,7 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
       showDimensions,
       isNonAdminPrototype,
       isTabRework,
+      isV7NonAdmin,
     ],
   );
   return <PillTabNavigation tabs={tabs} />;
@@ -161,6 +168,19 @@ function getTabs(
     });
   }
 
+  return tabs.map((tab) => ({
+    ...tab,
+    isSelected: (pathname) => stripMetricSlug(pathname, aboutUrl) === tab.to,
+  }));
+}
+
+/** V7 non-admin: Overview (the About URL) and Metric tree. */
+function getV7NonAdminTabs(card: Card, urls: MetricUrls): PillTab[] {
+  const aboutUrl = urls.about(card.id);
+  const tabs: PillTab[] = [
+    { label: t`Overview`, to: aboutUrl },
+    { label: t`Metric tree`, to: `/metric/${card.id}/metric-tree` },
+  ];
   return tabs.map((tab) => ({
     ...tab,
     isSelected: (pathname) => stripMetricSlug(pathname, aboutUrl) === tab.to,

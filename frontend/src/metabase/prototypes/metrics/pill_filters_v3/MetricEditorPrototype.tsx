@@ -2,6 +2,7 @@
 import cx from "classnames";
 import {
   type CSSProperties,
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -11,12 +12,16 @@ import {
 } from "react";
 
 import {
+  skipToken,
   useCreateCardMutation,
   useGetCardQuery,
+  useGetMeasureQuery,
   useListMeasuresQuery,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
+import { MetadataCard } from "metabase/common/data-studio/components/AboutSidebar/MetadataCard";
+import { MetadataRowLink } from "metabase/common/data-studio/components/AboutSidebar/MetadataRowLink";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
   PaneHeader,
@@ -537,6 +542,90 @@ const NAME_TOUCHED = new SessionStore<boolean>();
 const NEW_METRIC_MAPPINGS = new SessionStore<NewMetricMapping | undefined>();
 const SEGMENT_CATALOG = new SessionStore<Segment[]>();
 
+/** The tables of every measure in the formula, metrics flattened. */
+function sourceTablesOf(
+  draft: MetricDraft,
+  resolver: Resolver,
+  nameOf: (id: string) => string,
+): string[] {
+  const tables = flattenDraft(draft, resolver).flatMap((token) =>
+    token.kind === "term"
+      ? (MEASURE_TABLES[nameOf(token.measureId)] ??
+        EXTENDED_TABLES[nameOf(token.measureId)] ??
+        [])
+      : [],
+  );
+  return [...new Set(tables)];
+}
+
+/** A formula term's measure (`measure:1`) or metric (`metric:2`), linked to its page. */
+function TermLink({ id, name }: { id: string; name: string }) {
+  const [kind, rawId] = id.split(":");
+  const numericId = Number(rawId);
+  const isMeasure = kind === "measure" && Number.isFinite(numericId);
+  const { data: measure } = useGetMeasureQuery(
+    isMeasure ? numericId : skipToken,
+  );
+  if (kind === "metric" && Number.isFinite(numericId)) {
+    return (
+      <MetadataRowLink to={`/metric/${numericId}`}>{name}</MetadataRowLink>
+    );
+  }
+  if (measure) {
+    return (
+      <MetadataRowLink
+        to={`/data-studio/library/tables/${measure.table_id}/measures/${measure.id}`}
+      >
+        {name}
+      </MetadataRowLink>
+    );
+  }
+  return <>{name}</>;
+}
+
+/** The formula in a card, each measure and metric linked, filters in brackets after it. */
+function FormulaDefinition({
+  draft,
+  nameOf,
+  segments,
+}: {
+  draft: MetricDraft;
+  nameOf: (id: string) => string;
+  segments: Segment[];
+}) {
+  const filterName = (id: string) =>
+    segments.find((s) => s.id === id || `${SEGMENT_PREFIX}${s.id}` === id)
+      ?.name ?? id.replace(SEGMENT_PREFIX, "");
+  return (
+    <MetadataCard withConnector={false}>
+      <Text lh="lg">
+        {draft.formula.map((token, index) => {
+          const prev = draft.formula[index - 1];
+          const isAfterOpen = prev?.kind === "paren" && prev.side === "(";
+          const isClose = token.kind === "paren" && token.side === ")";
+          const space = index > 0 && !isAfterOpen && !isClose ? " " : "";
+          if (token.kind === "term") {
+            return (
+              <Fragment key={token.key}>
+                {space}
+                <TermLink id={token.measureId} name={nameOf(token.measureId)} />
+                {token.filters.length > 0 &&
+                  ` (${token.filters.map(filterName).join(", ")})`}
+              </Fragment>
+            );
+          }
+          return (
+            <Fragment key={token.key}>
+              {space}
+              {token.kind === "op" ? token.op : token.side}
+            </Fragment>
+          );
+        })}
+      </Text>
+    </MetadataCard>
+  );
+}
+
 /**
  * The Definition or Dimensions tab of a real metric, in Data Studio: this
  * prototype's editor, started from the example of the same name or from the
@@ -550,6 +639,7 @@ export function FiltersInPillDefinition({
   tab,
   renderHeader,
   sidebar,
+  footer,
 }: {
   card: CardType;
   /** The example to start from; by default the one named like the metric. */
@@ -557,8 +647,10 @@ export function FiltersInPillDefinition({
   sessionKey: string;
   tab: "Definition" | "Dimensions";
   renderHeader: (actions: ReactNode) => ReactNode;
-  /** Shown to the right of the Definition (V7 tab rework: About's side panel). */
-  sidebar?: ReactNode;
+  /** Shown to the right of the Definition (V7 tab rework: About's side panel), given the formula's tables. */
+  sidebar?: (sourceTables: string[], definition: ReactNode) => ReactNode;
+  /** Shown under the Definition (V7 non-admin Overview: the dimension charts). */
+  footer?: ReactNode;
 }) {
   const sources = useSourceItems();
   const [segments, setSegments] = useSessionState(
@@ -611,6 +703,7 @@ export function FiltersInPillDefinition({
       fixedTab={tab}
       renderHeader={renderHeader}
       sidebar={sidebar}
+      footer={footer}
     />
   );
 }
@@ -767,6 +860,7 @@ function MetricEditorPage({
   fixedTab,
   renderHeader,
   sidebar,
+  footer,
   cardId,
   collection,
   isNew,
@@ -791,7 +885,8 @@ function MetricEditorPage({
   fixedTab?: string;
   /** Replaces the prototype's own header. */
   renderHeader?: RenderEditorHeader;
-  sidebar?: ReactNode;
+  sidebar?: (sourceTables: string[], definition: ReactNode) => ReactNode;
+  footer?: ReactNode;
   dimensionsOnly: boolean;
   segments: Segment[];
   onCreateSegment: (segment: Segment) => void;
@@ -1073,9 +1168,26 @@ function MetricEditorPage({
           </Card>
           {sidebar && (
             <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
-              {sidebar}
+              {sidebar(
+                sourceTablesOf(draft, resolver, nameOf),
+                <FormulaDefinition
+                  key="definition"
+                  draft={draft}
+                  nameOf={nameOf}
+                  segments={segments}
+                />,
+              )}
             </Stack>
           )}
+        </Flex>
+      )}
+      {tab === "Definition" && footer && (
+        // As wide as the chart above: the sidebar's column stays empty.
+        <Flex gap="lg">
+          <Box flex={1} miw={0}>
+            {footer}
+          </Box>
+          {sidebar && <Box flex="0 0 360px" />}
         </Flex>
       )}
       {isMappingBelow && (
@@ -1573,7 +1685,8 @@ function EmbeddedExplorer({
     <MetricsViewerProvider value={viewerState}>
       <Stack px="xxl" h="100%" gap={0} className={PageS.root}>
         <Box pt="xxl" flex="0 0 auto">
-          {
+          {/* V7 non-admin Overview: no expression bar, only the number. */}
+          {!(isV7 && isReadOnly) && (
             <DefinitionEditor
               draft={draft}
               onChange={onChange}
@@ -1606,7 +1719,7 @@ function EmbeddedExplorer({
                 },
               }}
             />
-          }
+          )}
           {isV7 && isReadOnly && <HeadlineValue />}
         </Box>
         {newSegment && newSegmentTerm?.kind === "term" && (

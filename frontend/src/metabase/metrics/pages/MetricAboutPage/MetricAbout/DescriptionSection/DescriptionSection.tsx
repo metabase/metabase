@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { jt, msgid, ngettext, t } from "ttag";
 
 import { DateTime } from "metabase/common/components/DateTime";
@@ -25,17 +26,28 @@ interface DescriptionSectionProps {
   urls: MetricUrls;
   /** Prototype (V7 tab rework): no About title, last updated at the bottom. */
   isCompact?: boolean;
+  /** Prototype: the tables of the formula's measures, when it has several. */
+  sourceTables?: string[];
+  /** Prototype (V7 non-admin): no Relationships, no Last updated, no empty description. */
+  isNonAdmin?: boolean;
+  /** Prototype (V7 non-admin): the formula, in a box above Source. */
+  definition?: ReactNode;
 }
 
 export function DescriptionSection({
   card,
   urls,
   isCompact = false,
+  sourceTables,
+  isNonAdmin = false,
+  definition,
 }: DescriptionSectionProps) {
   const canSeeRelationships =
     useSelector(
       (state) => getUserIsAdmin(state) || getUserIsEntitledAnalyst(state),
-    ) && PLUGIN_DEPENDENCIES.isEnabled;
+    ) &&
+    PLUGIN_DEPENDENCIES.isEnabled &&
+    !isNonAdmin;
 
   const { dependentsCount, dependenciesCount } =
     PLUGIN_DEPENDENCIES.useGetDependenciesCount({
@@ -44,6 +56,7 @@ export function DescriptionSection({
     });
 
   const dependenciesUrl = urls.dependencies(card.id);
+  const showDescription = !isNonAdmin || Boolean(card.description);
 
   return (
     <AboutSidebar
@@ -51,8 +64,18 @@ export function DescriptionSection({
       pt={isCompact ? 0 : undefined}
     >
       {!isCompact && <AboutHeader updatedAt={card.updated_at} />}
-      <CardDescription card={card} />
-      <CardSourceSubSection card={card} urls={urls} mt="xxl" />
+      {showDescription && <CardDescription card={card} />}
+      {definition && (
+        <AboutSubSection title={t`Definition`} mt={showDescription ? "xxl" : 0}>
+          {definition}
+        </AboutSubSection>
+      )}
+      <CardSourceSubSection
+        card={card}
+        urls={urls}
+        tableNames={sourceTables}
+        mt="xxl"
+      />
 
       {canSeeRelationships && (
         <AboutSubSection title={t`Relationships`} mt="xxl">
@@ -86,7 +109,7 @@ export function DescriptionSection({
           </MetadataCard>
         </AboutSubSection>
       )}
-      {isCompact && (
+      {isCompact && !isNonAdmin && (
         <Tooltip label={<DateTime value={card.updated_at} />} offset={8}>
           <Text size="sm" c="text-secondary" w="fit-content" mt="xxl">
             {t`Last updated ${getRelativeTime(card.updated_at)}`}

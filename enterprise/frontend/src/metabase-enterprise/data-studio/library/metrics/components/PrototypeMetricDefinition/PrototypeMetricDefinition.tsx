@@ -80,13 +80,16 @@ export function PrototypeMetricDefinition({
                     tab={tab}
                     renderHeader={renderHeader}
                     sidebar={
-                      isTabReworkVariant(variant) ? (
-                        <DescriptionSection
-                          card={card}
-                          urls={dataStudioMetricUrls}
-                          isCompact
-                        />
-                      ) : undefined
+                      isTabReworkVariant(variant)
+                        ? (sourceTables) => (
+                            <DescriptionSection
+                              card={card}
+                              urls={dataStudioMetricUrls}
+                              sourceTables={sourceTables}
+                              isCompact
+                            />
+                          )
+                        : undefined
                     }
                   />
                 </MeasureCreateStyleContext.Provider>

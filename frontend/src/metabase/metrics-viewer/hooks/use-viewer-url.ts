@@ -200,11 +200,11 @@ export function useViewerUrl(
     if (hash !== undefined && hash !== lastHashRef.current) {
       lastHashRef.current = hash;
       // DSN-785 prototype (branch never merges): embedded under /prototypes
-      // or in a metric's Definition (Data Studio or main app), keep the state on the
+      // or in a metric's Definition or V7 Overview (Data Studio or main app), keep the state on the
       // current page instead of jumping to /explore.
       const isPrototype =
         window.location.pathname.startsWith("/prototypes") ||
-        /^(\/data-studio\/library\/metrics\/(new|[^/]+\/query)|\/metric\/[^/]+\/query)/.test(
+        /^(\/data-studio\/library\/metrics\/(new|[^/]+\/query)|\/metric\/[^/]+(\/query)?\/?$)/.test(
           window.location.pathname,
         );
       const url = isPrototype
