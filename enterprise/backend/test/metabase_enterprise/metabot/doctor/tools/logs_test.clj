@@ -242,7 +242,8 @@
         (task-history/with-task-history {:task "sync" :db_id db-id}
           (log/info "starting the sync")
           (task-history/with-task-history {:task "sync-fields" :db_id db-id}
-            (log/warn (ex-info "outer error" {} (Exception. "the root cause")) "Error syncing Fields for orders"))))
+            (log/warn (ex-info "outer error" {} (Exception. "the root cause")) "Error syncing Fields for orders"))
+          (log/fatal "the sync stopped")))
       (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")
             out     (run-task-logs {:task_id sync-id})]
         (testing "the header names the task, its database, its status and the node"
@@ -256,7 +257,38 @@
           (is (str/includes? out "Filters: level WARN and above"))
           (is (not (str/includes? out "starting the sync"))))
         (testing "with level info, the INFO line shows too"
-          (is (str/includes? (run-task-logs {:task_id sync-id :level "info"}) "starting the sync")))))))
+          (is (str/includes? (run-task-logs {:task_id sync-id :level "info"}) "starting the sync")))
+        (testing "with level error, a FATAL line shows and a WARN line does not"
+          (let [out (run-task-logs {:task_id sync-id :level "error"})]
+            (is (re-find #"(?m)^\S+Z FATAL metabase-enterprise\.metabot\.doctor\.tools\.logs-test: the sync stopped$" out))
+            (is (not (str/includes? out "Error syncing Fields")))))))))
+
+(defn- shown-warning-numbers
+  "The numbers of the events `<prefix> warning <n>` that the output `out` shows, in their order."
+  [out]
+  (keep #(some-> (re-find #"^\S+Z WARN \S+: \w+ warning (\d+)" %) second parse-long)
+        (str/split-lines out)))
+
+(deftest read-task-logs-limits-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs-limits"}}]
+    (mt/with-model-cleanup [:model/TaskHistory]
+      (task-history/with-task-history {:task "sync" :db_id db-id}
+        (dotimes [i 60]
+          (log/warn (str "short warning " i))))
+      (task-history/with-task-history {:task "analyze" :db_id db-id}
+        (dotimes [i 10]
+          (log/warn (str "long warning " i " " (str/join (repeat 3900 "x"))))))
+      (testing "it shows the newest 50 events, oldest first"
+        (let [out (run-task-logs {:task_id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")})]
+          (is (str/includes? out "60 events match. These are the newest 50, oldest first."))
+          (is (= (range 10 60) (shown-warning-numbers out)))))
+      (testing "it shows only the newest events that fit in about 30000 characters, oldest first"
+        (let [out   (run-task-logs {:task_id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "analyze")})
+              shown (shown-warning-numbers out)]
+          (is (< 0 (count shown) 10))
+          (is (= (range (- 10 (count shown)) 10) shown))
+          (is (str/includes? out (str "10 events match. These are the newest " (count shown) ", oldest first.")))
+          (is (< (count out) 32000)))))))
 
 (deftest read-task-logs-filters-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs-filters"}}]
@@ -317,7 +349,7 @@
         (is (str/includes? out "1 event matches."))
         (is (re-find #"(?m)^2026-01-01T00:00:04Z ERROR metabase\.pulse: could not send$" out))))))
 
-(deftest read-task-logs-missing-task-test
+(deftest ^:parallel read-task-logs-missing-task-test
   (is (= (str "There is no task " Integer/MAX_VALUE ". Call database_status for the task ids of the tasks of a "
               "database.")
          (run-task-logs {:task_id Integer/MAX_VALUE}))))
