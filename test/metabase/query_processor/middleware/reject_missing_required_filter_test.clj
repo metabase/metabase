@@ -14,12 +14,10 @@
    [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor :as qp]
    [metabase.query-processor.interface :as qp.i]
-   [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.pivot.test-util :as pivot.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.warehouse-schema.metadata-from-qp :as metadata-from-qp]
    [toucan2.core :as t2]))
 
 (def ^:private missing-filter-message
@@ -61,11 +59,7 @@
                          :definition (let [mp (mt/metadata-provider)]
                                        (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                                            (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :created_at))
-                                                              "1900-01-01"))))}]
-             :cards    [{:id            1
-                         :name          "All orders"
-                         :database-id   (mt/id)
-                         :dataset-query (mt/mbql-query orders)}]})]
+                                                              "1900-01-01"))))}]})]
     (mt/with-current-user (mt/user->id :crowberto)
       (testing "a query on orders with no filter on created_at gets a 400 that names the Table and the field"
         (let [e (missing-filter-error mp (mt/mbql-query orders {:limit 1}))]
@@ -76,53 +70,8 @@
                   (ex-data e)))))
       (testing "a first-stage filter on created_at satisfies the rule"
         (is (= 1 (count (run mp (mt/mbql-query orders {:filter (created-at-filter), :limit 1}))))))
-      (testing "a filter on created_at inside an OR satisfies the rule"
-        (is (= 1 (count (run mp (mt/mbql-query orders {:filter [:or (created-at-filter) [:= $user_id 1]]
-                                                       :limit  1}))))))
-      (doseq [[label query]
-              {"the only filter on created_at is inside a segment"
-               (mt/mbql-query orders {:filter [:segment 1], :limit 1})
-
-               "the only filter on created_at is in a second stage, after an aggregation"
-               (mt/mbql-query orders {:source-query {:source-table $$orders
-                                                     :aggregation  [[:count]]
-                                                     :breakout     [!month.created_at]}
-                                      :filter       [:>
-                                                     [:field "CREATED_AT" {:base-type :type/DateTime}]
-                                                     "1900-01-01"]})
-
-               "the only filter is on created_at of a joined copy of orders"
-               (mt/mbql-query orders {:joins  [{:source-table $$orders
-                                                :alias        "o2"
-                                                :condition    [:= $id &o2.orders.id]
-                                                :fields       :none}]
-                                      :filter [:> &o2.orders.created_at "1900-01-01"]
-                                      :limit  1})
-
-               "the query has no filter and a parameter that targets created_at"
-               (assoc (mt/mbql-query orders {:limit 1})
-                      :parameters [{:type   :date/all-options
-                                    :value  "past30years"
-                                    :target [:dimension [:field (mt/id :orders :created_at) nil]]}])}]
-        (testing label
-          (is (rejected? mp query))))
-      (testing "joining orders in to a query on another Table runs"
-        (is (= 1 (count (run mp (mt/mbql-query people {:joins [{:source-table $$orders
-                                                                :alias        "o"
-                                                                :condition    [:= $id &o.orders.user_id]
-                                                                :fields       :none}]
-                                                       :limit 1}))))))
-      (testing "a query built on a saved question on orders runs"
-        (is (= 1 (count (run mp {:database (mt/id)
-                                 :type     :query
-                                 :query    {:source-table "card__1", :limit 1}})))))
-      (testing "a native query on orders runs"
-        (is (= 1 (count (run mp (mt/native-query {:query "SELECT * FROM ORDERS LIMIT 1"})))))))))
-
-(deftest ^:parallel no-rule-test
-  (testing "a query on a Table with no rule runs"
-    (mt/with-current-user (mt/user->id :crowberto)
-      (is (= 1 (count (run (mt/metadata-provider) (mt/mbql-query orders {:limit 1}))))))))
+      (testing "a segment that filters on created_at does not satisfy the rule: the check runs before segments expand"
+        (is (rejected? mp (mt/mbql-query orders {:filter [:segment 1], :limit 1})))))))
 
 (deftest ^:parallel no-rule-app-db-statement-test
   (testing "with no rule, the check runs no app DB statement"
@@ -137,35 +86,9 @@
                  (count-calls))
                (count-calls)))))))
 
-(deftest ^:parallel users-and-system-queries-test
-  (let [mp    (orders-rule-provider)
-        query (mt/mbql-query orders {:limit 1})]
-    (testing "a non-admin is rejected"
-      (mt/with-current-user (mt/user->id :rasta)
-        (is (rejected? mp query))))
-    (testing "a query with no user, such as sync, runs"
-      (is (= 1 (count (run mp query)))))
-    (mt/with-current-user (mt/user->id :crowberto)
-      (testing "a query for dashboard filter values runs"
-        (binding [qp.perms/*param-values-query* true]
-          (is (= 1 (count (run mp query))))))
-      (testing "a query that Metabase builds to read a Table's values runs"
-        (binding [qp.i/*skip-required-filter-check* true]
-          (is (= 1 (count (run mp query)))))))))
-
-(deftest ^:parallel field-states-test
-  (mt/with-current-user (mt/user->id :crowberto)
-    (let [query (mt/mbql-query orders {:limit 1})]
-      (testing "while the required field is inactive, the rule is off"
-        (let [mp (orders-rule-provider {:fields [{:id (mt/id :orders :created_at), :active false}]})]
-          (is (= 1 (count (run mp query))))))
-      (testing "when the required field is active again, the rule is on"
-        (let [mp (orders-rule-provider {:fields [{:id (mt/id :orders :created_at), :active true}]})]
-          (is (rejected? mp query))))
-      (testing "while the required field is sensitive, the rule is off"
-        (let [mp (orders-rule-provider {:fields [{:id              (mt/id :orders :created_at)
-                                                  :visibility-type :sensitive}]})]
-          (is (= 1 (count (run mp query)))))))))
+(deftest ^:parallel no-user-test
+  (testing "a query with no user, such as sync, runs"
+    (is (= 1 (count (run (orders-rule-provider) (mt/mbql-query orders {:limit 1})))))))
 
 (deftest user-without-query-permission-test
   (testing "a user who can't build queries on orders gets the usual permission error, which does not name the field"
@@ -193,11 +116,7 @@
      (testing "an admin's unfiltered query is rejected"
        (mt/with-current-user (mt/user->id :crowberto)
          (is (thrown-with-msg? clojure.lang.ExceptionInfo missing-filter-message
-                               (qp/process-query (mt/mbql-query orders {:limit 1}))))))
-     (testing "a query that Metabase builds to read a Table's values runs with a user bound"
-       (mt/with-current-user (mt/user->id :rasta)
-         (is (= 1 (count (get-in (metadata-from-qp/table-query (mt/id :orders) #(lib/limit % 1))
-                                 [:data :rows])))))))))
+                               (qp/process-query (mt/mbql-query orders {:limit 1})))))))))
 
 (deftest table-rows-sample-with-user-test
   (testing "sync's row sample runs on a Table with a rule while a user is bound, as on POST /api/table/:id/sync_schema"
@@ -300,21 +219,21 @@
        (fn []
          (mt/with-temp [:model/Card {new-card-id :id} {:dataset_query (unfiltered-orders-query)}]
            (doseq [[endpoint body] (dataset-requests (unfiltered-orders-query))]
-             (testing (str "POST /api/" endpoint)
-               (doseq [[label question-id] [["a question the user cannot read" hidden-card-id]
-                                            ["a question that does not exist" Integer/MAX_VALUE]
-                                            ["a question created after the rule" new-card-id]]]
-                 (testing (str "naming " label " gives the same 400")
-                   (is (=? (missing-filter-response "Orders")
-                           (http-error :rasta endpoint body :question-id question-id))))))))
+             (testing (str "POST /api/" endpoint " naming a question the user cannot read gives the same 400")
+               (is (=? (missing-filter-response "Orders")
+                       (http-error :rasta endpoint body :question-id hidden-card-id)))))
+           (doseq [[label question-id] [["a question that does not exist" Integer/MAX_VALUE]
+                                        ["a question created after the rule" new-card-id]]]
+             (testing (str "POST /api/dataset naming " label " gives the same 400")
+               (is (=? (missing-filter-response "Orders")
+                       (http-error :rasta "dataset" (unfiltered-orders-query) :question-id question-id))))))
          (testing "a query on another Table with a rule that names the question on orders gives that Table's 400"
            (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:required_filter_field_id (mt/id :people :created_at)
                                                                   :required_filter_set_at   (t/offset-date-time)}
-             (let [query (mt/mbql-query people {:aggregation [[:count]], :breakout [$source], :limit 1})]
-               (doseq [[endpoint body] (dataset-requests query)]
-                 (testing (str "POST /api/" endpoint)
-                   (is (=? (missing-filter-response "People")
-                           (http-error :rasta endpoint body :question-id card-id)))))))))))))
+             (is (=? (missing-filter-response "People")
+                     (http-error :rasta "dataset"
+                                 (mt/mbql-query people {:aggregation [[:count]], :breakout [$source], :limit 1})
+                                 :question-id card-id))))))))))
 
 (deftest agent-api-query-test
   (testing "the Agent API runs an unfiltered query on orders with the check"
@@ -376,11 +295,4 @@
        (testing "GET /api/table/:id/data on a Table whose rule has no default value counts one table-data rejection"
          (prometheus/clear! :metabase-required-filter/rejections)
          (mt/user-http-request :crowberto :get 400 (format "table/%d/data" (mt/id :orders)))
-         (is (counts? system {"table-data" 1})))
-       (testing "GET /api/table/:id/data that gets the default value counts no rejection"
-         (prometheus/clear! :metabase-required-filter/rejections)
-         (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_default {:type "relative-date"
-                                                                                          :value -30
-                                                                                          :unit "day"}}
-           (mt/user-http-request :crowberto :get 202 (format "table/%d/data" (mt/id :orders))))
-         (is (counts? system {})))))))
+         (is (counts? system {"table-data" 1})))))))

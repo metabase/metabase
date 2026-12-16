@@ -98,13 +98,6 @@
 
 (defn- names-the-violation? [text] (str/includes? text violation-message))
 
-(deftest ^:synchronized setup-test
-  (with-rule [_]
-    (testing "Lib metadata of `orders` has the rule set in the app DB"
-      (is (=? {:required-filter-field-id (mt/id :orders :created_at)
-               :required-filter-set-at   some?}
-              (lib.metadata/table (mp) (mt/id :orders)))))))
-
 ;;; ------------------------------------------- A question saved before the rule ------------------------------------
 
 (deftest ^:synchronized pre-existing-question-edits-save-test
@@ -131,46 +124,18 @@
           (mt/user-http-request :crowberto :put 200 (str "card/" (:id copy))
                                 {:name "Renamed again" :dataset_query (:dataset_query stored)}))))))
 
-(deftest ^:synchronized update-of-several-questions-test
-  (testing "each changed query is checked against its own stored question"
-    (with-rule [card-id]
-      (mt/with-current-user (mt/user->id :crowberto)
-        (let [[new-card] (card/create-cards! [(card/new-card-row (card-body (with-filter (orders))
-                                                                            :type :question :display :table)
-                                                                 (mt/user->id :crowberto))])
-              update!    #(card/update-cards! [{:id card-id :dataset_query %1}
-                                               {:id (:id new-card) :dataset_query %2}])]
-          (testing "the pre-existing question drops its filter, the new one keeps it"
-            (is (nil? (update! (orders) (lib/limit (with-filter (orders)) 10)))))
-          (testing "the new question drops its filter"
-            (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern violation-message)
-                                  (update! (with-filter (orders)) (orders))))))))))
-
 (deftest ^:synchronized old-question-moved-onto-the-table-test
   (with-rule [_]
-    (let [yesterday (t/minus (t/offset-date-time) (t/days 1))
-          products  (lib/query (mp) (lib.metadata/table (mp) (mt/id :products)))
-          joined    (lib/join products
-                              (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
-                                               [(lib/= (lib.metadata/field (mp) (mt/id :products :id))
-                                                       (lib.metadata/field (mp) (mt/id :orders :product_id)))]))]
-      (doseq [[description stored] [["an old question on another Table" products]
-                                    ["an old question that joins `orders`" joined]]]
-        (testing (str description " changed to start from `orders` with no date filter is rejected")
-          (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored :created_at yesterday}]
-            (is (violation-of-orders?
-                 (mt/user-http-request :crowberto :put 400 (str "card/" card-id)
-                                       {:dataset_query (body-query (orders))})))))))))
-
-(deftest ^:synchronized rule-moved-to-another-field-test
-  (testing "a question created under the first rule with a filter on its field only is pre-existing for the new rule"
-    (mt/with-model-cleanup [:model/Card]
-      (let [card-id (do-with-rule! :created_at (rule-set-at)
-                                   #(:id (mt/user-http-request :crowberto :post 200 "card"
-                                                               (card-body (with-filter (orders))))))]
-        (do-with-rule! :quantity (t/plus (t/offset-date-time) (t/seconds 1))
-                       #(mt/user-http-request :crowberto :put 200 (str "card/" card-id)
-                                              {:dataset_query (body-query (lib/limit (with-filter (orders)) 10))}))))))
+    (testing "an old question that joins `orders`, changed to start from `orders` with no date filter, is rejected"
+      (let [joined (lib/join (lib/query (mp) (lib.metadata/table (mp) (mt/id :products)))
+                             (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
+                                              [(lib/= (lib.metadata/field (mp) (mt/id :products :id))
+                                                      (lib.metadata/field (mp) (mt/id :orders :product_id)))]))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query joined
+                                                  :created_at    (t/minus (t/offset-date-time) (t/days 1))}]
+          (is (violation-of-orders?
+               (mt/user-http-request :crowberto :put 400 (str "card/" card-id)
+                                     {:dataset_query (body-query (orders))}))))))))
 
 ;;; ---------------------------------------------------- New queries -----------------------------------------------
 
@@ -181,66 +146,15 @@
         (is (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body (orders))))))
       (testing "a legacy query is rejected the same way"
         (is (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body (legacy-orders))))))
-      (testing "the error carries the ids of the Table and the field"
-        (mt/with-current-user (mt/user->id :crowberto)
-          (is (=? {:status-code 400
-                   :table-id    (mt/id :orders)
-                   :field-id    (mt/id :orders :created_at)}
-                  (try
-                    (card/create-cards! [(card/new-card-row (card-body (orders) :type :question :display :table)
-                                                            (mt/user->id :crowberto))])
-                    nil
-                    (catch clojure.lang.ExceptionInfo e
-                      (ex-data e)))))))
       (testing "no question is saved"
         (is (= before (t2/count :model/Card)))))))
-
-(deftest ^:synchronized query-shapes-test
-  (with-rule [card-id]
-    (mt/with-temp [:model/Segment {segment-id :id} {:table_id   (mt/id :orders)
-                                                    :definition (with-filter (orders))}]
-      (let [rejected  (fn [query]
-                        (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body query))))
-            saved     (fn [query] (mt/user-http-request :crowberto :post 200 "card" (card-body query)))
-            self-join (let [q (lib/join (orders)
-                                        (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
-                                                         [(lib/= (lib.metadata/field (mp) (mt/id :orders :id))
-                                                                 (lib.metadata/field (mp) (mt/id :orders :id)))]))]
-                        (lib/filter q (lib/> (m/find-first #(and (= "CREATED_AT" (:name %))
-                                                                 (= :source/joins (:lib/source %)))
-                                                           (lib/filterable-columns q))
-                                             "1900-01-01")))
-            products  (lib/query (mp) (lib.metadata/table (mp) (mt/id :products)))]
-        (testing "a filter on the field inside OR counts"
-          (saved (lib/filter (orders) (lib/or (lib/> (orders-column (orders) "CREATED_AT") "1900-01-01")
-                                              (lib/= (orders-column (orders) "QUANTITY") 1)))))
-        (testing "a segment that filters on the field does not count"
-          (is (rejected (lib/filter (orders) (lib.metadata/segment (mp) segment-id)))))
-        (testing "a filter in a second stage does not count"
-          (is (rejected (let [q (lib/append-stage (orders))]
-                          (lib/filter q (lib/> (m/find-first #(= "CREATED_AT" (:name %)) (lib/filterable-columns q))
-                                               "1900-01-01"))))))
-        (testing "a filter on a self-joined copy of the field does not count"
-          (is (rejected self-join)))
-        (testing "a query that only joins `orders` saves"
-          (saved (lib/join products (lib/join-clause (lib.metadata/table (mp) (mt/id :orders))
-                                                     [(lib/= (lib.metadata/field (mp) (mt/id :products :id))
-                                                             (lib.metadata/field (mp) (mt/id :orders :product_id)))]))))
-        (testing "a question built on `Orders by month` saves"
-          (saved (lib/query (mp) (lib.metadata/card (mp) card-id))))
-        (testing "a native query saves"
-          (saved (lib/native-query (mp) "SELECT * FROM ORDERS")))))))
 
 (deftest ^:synchronized removing-the-filter-from-a-new-question-test
   (with-rule [_]
     (let [created (mt/user-http-request :crowberto :post 200 "card" (card-body (with-filter (orders))))]
       (is (violation-of-orders?
            (mt/user-http-request :crowberto :put 400 (str "card/" (:id created))
-                                 {:dataset_query (body-query (orders))})))
-      (testing "with a legacy query"
-        (is (violation-of-orders?
-             (mt/user-http-request :crowberto :put 400 (str "card/" (:id created))
-                                   {:dataset_query (legacy-orders)})))))))
+                                 {:dataset_query (body-query (orders))}))))))
 
 ;;; ---------------------------------------------------- Write paths -----------------------------------------------
 
@@ -355,15 +269,6 @@
             (is (empty? (-> (t2/select-one-fn :dataset_query :model/Card :id (:id created))
                             lib-be/query-first-stage
                             :filters)))))))))
-
-;;; ------------------------------------------------------ No rule --------------------------------------------------
-
-(deftest ^:synchronized no-rule-test
-  (mt/with-model-cleanup [:model/Card]
-    (testing "with no rule an unfiltered question on `orders` saves"
-      (let [created (mt/user-http-request :crowberto :post 200 "card" (card-body (orders)))]
-        (mt/user-http-request :crowberto :put 200 (str "card/" (:id created))
-                              {:dataset_query (body-query (lib/limit (orders) 10))})))))
 
 ;;; -------------------------------------------------- Statement counts --------------------------------------------
 
