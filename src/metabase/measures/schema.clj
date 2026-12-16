@@ -2,7 +2,6 @@
   (:require
    [clojure.string :as str]
    [metabase.lib-be.schema :as lib-be.schema]
-   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.measure :as lib.schema.measure]
@@ -33,42 +32,31 @@
                     (if (sequential? error) (str/join ", " error) (str error))))}
      #(mr/validate ::lib.schema.measure/definition %)]]])
 
-(mr/def ::measure.dimension
-  "One entry of the `:dimensions` column of a Measure, decoded."
-  ::lib-metric.schema/persisted-dimension)
-
-(mr/def ::measure.dimension-mapping
-  "One entry of the `:dimension_mappings` column of a Measure, decoded."
-  ::lib-metric.schema/dimension-mapping)
-
 (mr/def ::measure.name
   ms/NonBlankString)
 
 (def ^:private properties
   "The schema of each property of a Measure, with the keys that hydration and serialization add."
-  {:id                 ::lib.schema.id/measure
-   :table_id           ::lib.schema.id/table
-   :creator_id         ::lib.schema.id/user
-   :name               ::measure.name
-   :description        :string
-   :archived           [:boolean {:default false}]
-   :definition         ::measure.definition
-   :created_at         ms/TemporalInstant
-   :updated_at         [:or ms/TemporalInstant [:= :updated_at]]
-   :entity_id          ms/NanoIdString
-   :dimensions         [:sequential ::measure.dimension]
-   :dimension_mappings [:sequential ::measure.dimension-mapping]
-   :creator            :metabase.users.schema/user
-   :table              :metabase.warehouse-schema.schema/table
-   :serdes/meta        ::models.schema/external-meta})
+  {:id          ::lib.schema.id/measure
+   :table_id    ::lib.schema.id/table
+   :creator_id  ::lib.schema.id/user
+   :name        ::measure.name
+   :description :string
+   :archived    [:boolean {:default false}]
+   :definition  ::measure.definition
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :entity_id   ms/NanoIdString
+   :creator     :metabase.users.schema/user
+   :table       :metabase.warehouse-schema.schema/table
+   :serdes/meta ::models.schema/external-meta})
 
 (mr/def ::measure.update
   "What an update of a measure takes: its `:id` and the columns to change, each optional."
   (mu/map-of
    properties
    {:required [:id]
-    :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at :entity_id
-               :dimensions :dimension_mappings]}))
+    :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at :entity_id]}))
 
 (mr/def ::measure
   "A Measure as selected from the app DB: every column of `:measure`, plus `:creator` and `:table` some callers
@@ -77,7 +65,7 @@
    properties
    {:required [:id]
     :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at :entity_id
-               :dimensions :dimension_mappings :creator :table]}))
+               :creator :table]}))
 
 (mr/def ::measure.revision
   "A Measure as a Revision stores it: its tracked columns."

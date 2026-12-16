@@ -36,7 +36,9 @@ import {
   type SourceReplacementRun,
   type SupportAccessGrant,
   type TableDependencyNode,
+  type TestFixture,
   type TestFixtureDependencyNode,
+  type TestFixtureId,
   type TransformDependencyNode,
   type TransformTest,
   type TransformTestDependencyNode,
@@ -439,4 +441,29 @@ export function provideDataTestRunListTags(
   runs: DataTestRun[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+export function provideTestFixtureTags(
+  fixture: TestFixture,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("test-fixture", fixture.id)];
+}
+
+export function provideTestFixtureListTags(
+  fixtures: TestFixture[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
+}
+
+export function provideTestFixtureTestsTags(
+  fixtureId: TestFixtureId,
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    idTag("test-fixture", fixtureId),
+    listTag("transform-test"),
+    listTag("card-test"),
+    listTag("segment-test"),
+    listTag("action-test"),
+    listTag("measure-test"),
+  ];
 }

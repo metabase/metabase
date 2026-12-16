@@ -38,6 +38,7 @@
  [metrics.perms
   filter-dimensions-for-user
   filter-dimensions-for-user-batch
+  filter-measure-dimensions-for-user
   sandbox-restricted-fields]
  [metrics.transforms
   normalize-curated-dimension
@@ -45,8 +46,6 @@
   normalize-target-ref
   normalize-dimension-mapping
   transform-curated-dimensions
-  transform-dimensions
-  transform-dimension-mappings
   walk-import-dimensions
   walk-import-dimension-mappings])
 
@@ -98,88 +97,8 @@
   {:arglists '([metric curated-dimensions])}
   (fn [metric _curated-dimensions] (:lib/type metric)))
 
-(defmulti save-dimensions!
-  "Persists dimensions and dimension-mappings to the storage of `entity`, a measure.
-   This writes to the app DB."
-  {:arglists '([entity dimensions dimension-mappings])}
-  (fn [entity _dimensions _dimension-mappings] (:lib/type entity)))
-
-(defmulti save-all-dimensions!
-  "Persists `changes`, each `[entity dimensions dimension-mappings]` of an entity of `metadata-type`."
-  {:arglists '([metadata-type changes])}
-  (fn [metadata-type _changes] metadata-type))
-
-(defmethod save-all-dimensions! :default
-  [_metadata-type changes]
-  (doseq [[entity dimensions dimension-mappings] changes]
-    (save-dimensions! entity dimensions dimension-mappings)))
-
-(mu/defn- measure-owner-key :- :string
-  "The salt that scopes the computed dimension ids of `measure` to it; see
-   [[metabase.lib-metric.dimension.jvm/compute-dimension-pairs]].
-
-   A measure has no `:entity-id` on its metadata (`:metabase.lib.schema.metadata/measure` is closed), so the salt is
-   its local id — enough, since these ids are never required to agree across instances."
-  [measure :- ::lib.schema.metadata/measure]
-  (str "measure/" (:id measure)))
-
-;;; A measure stores its dimension list in the `dimensions` and `dimension_mappings` columns of its row, with a copy
-;;; of each column's properties, and the list is synced with the columns of its query on every load.
-
-(defn- changed-dimensions
-  "`[new-dims new-mappings]` when they differ from the currently stored set, else nil."
-  [old-dims old-mappings new-dims new-mappings]
-  (when (or (lib-metric/dimensions-changed? old-dims new-dims)
-            (lib-metric/mappings-changed? old-mappings new-mappings))
-    [new-dims new-mappings]))
-
-(defn- measure-dimension-changes
-  "Measures are fully synced on every load: recompute from the visible columns and reconcile with the
-   persisted set — preserving the UUIDs (and user edits) of dimensions that already existed, adding
-   new columns, and marking removed columns `:status/orphaned`. Measures have no curation API."
-  [computed-pairs persisted-dims persisted-mappings]
-  (let [{:keys [dimensions dimension-mappings]}
-        (lib-metric/reconcile-dimensions-and-mappings computed-pairs persisted-dims persisted-mappings)]
-    (changed-dimensions (lib-metric/extract-persisted-dimensions (or persisted-dims []))
-                        persisted-mappings
-                        (lib-metric/extract-persisted-dimensions dimensions)
-                        dimension-mappings)))
-
-(mu/defn- measure-pairs :- [:maybe [:sequential ::lib-metric.schema/computed-pair]]
-  "The computed dimension pairs of the query of `measure`, or nil when it has none."
-  [metadata-provider :- ::lib.schema.metadata/metadata-provider
-   measure           :- ::lib.schema.metadata/measure]
-  (when-let [query (lib-metric/dimensionable-query measure)]
-    (lib-metric/compute-dimension-pairs metadata-provider (measure-owner-key measure) query)))
-
-(mu/defn sync-dimensions!
-  "Sync to the app DB the stored dimension lists of the measures with `ids`, all together: each is recomputed from the
-   columns of its query and reconciled with the stored one (see [[measure-dimension-changes]]). When the sync of one
-   measure throws, the exception propagates and nothing is saved.
-
-   `metadata-type` is `:metadata/measure`. A metric has nothing to sync: it stores only what a user or an import
-   chose, and the rest of its dimension list, the status of each dimension included, is computed when it is read. So
-   with `:metadata/metric` this does nothing."
-  [metadata-type :- [:enum :metadata/metric :metadata/measure]
-   ids           :- [:maybe [:sequential [:or ::lib.schema.id/card ::lib.schema.id/measure]]]]
-  (when (and (= metadata-type :metadata/measure) (seq ids))
-    (let [mp       (lib-metric/metadata-provider)
-          measures (lib.metadata.protocols/metadatas mp {:lib/type :metadata/measure :id (set ids)})
-          changes  (into []
-                         (keep (fn [measure]
-                                 (when-let [pairs (measure-pairs mp measure)]
-                                   (when-let [[dimensions dimension-mappings]
-                                              (measure-dimension-changes
-                                               pairs
-                                               (lib-metric/get-persisted-dimensions measure)
-                                               (lib-metric/get-persisted-dimension-mappings measure))]
-                                     [measure dimensions dimension-mappings]))))
-                         measures)]
-      (when (seq changes)
-        (save-all-dimensions! :metadata/measure changes)))))
-
-;;; An export made before curated dimensions holds the dimension list of a metric in the earlier format, the way a
-;;; measure stores its list. [[stored-lists->curated-dimensions]] converts such a list to a curated list.
+;;; An export made before curated dimensions holds the dimension list of a metric in the earlier format.
+;;; [[stored-lists->curated-dimensions]] converts such a list to a curated list.
 
 (mr/def ::stored-list-card
   "A row of a metric Card, or what an import deserializes to one, with a dimension list in the earlier format."
@@ -219,28 +138,17 @@
    `{:dimensions … :dimension_mappings …}` in the shape [[filter-dimensions-for-user]] consumes, or nil when the
    entity has no dimension list.
 
-   - A measure's computed dimensions are reconciled with the stored ones, as [[sync-dimensions!]] stores them.
+   - A measure has a dimension for every column its query can reach.
    - A metric has its curated list resolved against the columns of its query, or its default list when it has no
-     curated list, as the metadata provider computed it.
+     curated list.
 
    `metadata-type` is `:metadata/metric` or `:metadata/measure`; `id` is the entity id."
   [metadata-type id]
-  (let [mp (lib-metric/metadata-provider)]
-    (when-let [entity (first (lib.metadata.protocols/metadatas mp {:lib/type metadata-type :id #{id}}))]
-      (let [persisted-dims     (lib-metric/get-persisted-dimensions entity)
-            persisted-mappings (lib-metric/get-persisted-dimension-mappings entity)]
-        (case metadata-type
-          :metadata/measure
-          (when-let [pairs (measure-pairs mp entity)]
-            (let [{:keys [dimensions dimension-mappings]}
-                  (lib-metric/reconcile-dimensions-and-mappings pairs persisted-dims persisted-mappings)]
-              {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
-               :dimension_mappings dimension-mappings}))
-
-          :metadata/metric
-          (when persisted-dims
-            {:dimensions         persisted-dims
-             :dimension_mappings (or persisted-mappings [])}))))))
+  (when-let [entity (first (lib.metadata.protocols/metadatas (lib-metric/metadata-provider)
+                                                             {:lib/type metadata-type :id #{id}}))]
+    (when-let [dimensions (lib-metric/get-persisted-dimensions entity)]
+      {:dimensions         dimensions
+       :dimension_mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])})))
 
 (mr/def ::dimension-list
   "The dimension list of a metric as its readers see it, under the keys a Card row has for it."
