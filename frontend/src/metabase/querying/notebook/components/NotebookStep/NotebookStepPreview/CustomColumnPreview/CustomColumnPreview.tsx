@@ -19,13 +19,12 @@ import { PREVIEW_BOX_CLASS_NAME } from "../utils";
 
 import S from "./CustomColumnPreview.module.css";
 import { PreviewContentView } from "./PreviewContentView";
-import type { CustomColumnPreviewSpec } from "./custom-column-preview";
 import { getContent, getLoadedContent } from "./preview-content";
-import type { PreviewContent, PreviewResult } from "./types";
+import type { ColumnPreviewSpec, PreviewContent, PreviewResult } from "./types";
 
 type CustomColumnPreviewProps = {
   labelId: string;
-  preview: CustomColumnPreviewSpec;
+  preview: ColumnPreviewSpec;
   question: Question;
   isStale: boolean;
   onRefresh: () => void;
@@ -33,8 +32,9 @@ type CustomColumnPreviewProps = {
 
 /**
  * Unlike VisualizationPreview, which shows the step's rows as a table question, this shows
- * only the primary key and the inputs of the custom columns, then the custom columns after a
- * divider, with its own loading, empty and error states.
+ * only the input columns of the preview, such as the inputs of the custom columns or the
+ * groupings of a summary, then its calculated columns after a divider, with its own
+ * loading, empty and error states.
  *
  * The last result stays, dimmed, while the preview is stale or loading. A stale preview
  * keeps its request, so the same query can use it again, but its response doesn't show.
@@ -108,6 +108,15 @@ export function CustomColumnPreview({
         onRefresh={withFocusReturn(onRefresh)}
         onRetry={withFocusReturn(refetch)}
       />
+    </PreviewBox>
+  );
+}
+
+export function CustomColumnPreviewLoader() {
+  const content: PreviewContent = { type: "loading", lastResult: null };
+  return (
+    <PreviewBox status={getStatusText(content)}>
+      <PreviewContentView content={content} />
     </PreviewBox>
   );
 }

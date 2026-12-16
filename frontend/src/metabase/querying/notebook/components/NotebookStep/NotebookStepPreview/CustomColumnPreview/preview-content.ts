@@ -5,11 +5,13 @@ import type { Dataset } from "metabase-types/api";
 
 import { getPreviewErrorMessage } from "../utils";
 
-import {
-  type CustomColumnPreviewSpec,
-  getCustomColumnPreviewData,
-} from "./custom-column-preview";
-import type { LoadedContent, PreviewContent, PreviewResult } from "./types";
+import { getColumnPreviewData } from "./column-preview-data";
+import type {
+  ColumnPreviewSpec,
+  LoadedContent,
+  PreviewContent,
+  PreviewResult,
+} from "./types";
 
 type GetContentOptions = {
   isStale: boolean;
@@ -35,7 +37,7 @@ export function getContent({
 
 /** Null until the query has a result or an error. */
 export function getLoadedContent(
-  preview: CustomColumnPreviewSpec,
+  preview: ColumnPreviewSpec,
   question: Question,
   result: Dataset | null,
   error: unknown,
@@ -47,7 +49,7 @@ export function getLoadedContent(
   if (result === null) {
     return null;
   }
-  const data = getCustomColumnPreviewData(
+  const data = getColumnPreviewData(
     preview,
     result.data.cols,
     result.data.rows,
