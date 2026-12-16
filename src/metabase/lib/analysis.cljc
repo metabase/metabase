@@ -94,7 +94,26 @@
         moment      (fn [units-from-now]
                       (cond-> (lib/relative-datetime units-from-now unit)
                         (and offset-value offset-unit) (lib/+ (lib/interval offset-value offset-unit))))]
-    {:start (moment start), :end (moment end), :unit unit}))
+    {:start (moment start), :end (moment (inc end))}))
+
+(defn- with-numeric-value
+  "`date-range` with the `:last` or `:next` of a `:time-interval` as the number of units it means, which
+  [[lib/relative-date-filter-parts]] reads."
+  [[tag opts column value unit :as date-range]]
+  (if-let [n (and (= :time-interval tag) ({:last -1, :next 1} value))]
+    [tag opts column n unit]
+    date-range))
+
+(defn- one-unit-bounds
+  "The bounds of `date-range` when it is `[:= column [:relative-datetime n unit]]`, which keeps the one `unit`, the
+  bucket of `column`, that is `n` from the current one. A `:current` moment is the current unit of the bucket."
+  [[tag _opts column moment :as date-range]]
+  (when (and (= := tag) (= 4 (count date-range)))
+    (let [[moment-tag _opts n moment-unit] moment
+          unit                             (:unit (lib/temporal-bucket column))
+          n                                (if (= :current n) 0 n)]
+      (when (and (= :relative-datetime moment-tag) unit (number? n) (contains? #{nil unit} moment-unit))
+        {:start (lib/relative-datetime n unit), :end (lib/relative-datetime (inc n) unit)}))))
 
 (defn- specific-bounds
   [[operator _options _column from to] with-time?]
@@ -102,16 +121,17 @@
                   :=       from
                   :between to
                   nil)]
-    {:start from, :end to, :unit (if with-time? :minute :day)}))
+    {:start from
+     :end   (lib/+ (lib/datetime to) (lib/interval 1 (if with-time? :minute :day)))}))
 
 (defn date-range-bounds
-  "The first and the last unit of time that `date-range` keeps. `date-range` is a condition on a temporal column of
-  `query`. `:start` and `:end` are each an expression for a moment, and the range is every `:unit` from the one
-  `:start` is in to the one `:end` is in.
+  "The bounds of `date-range`, a condition on a temporal column of `query`: `:start`, the first moment it keeps, and
+  `:end`, the first moment after it. Each is an expression for a moment, or a date string.
 
   nil for a range that is open on a side or isn't one span, like one that leaves out the weekends."
   [query date-range]
-  (or (some-> (lib/relative-date-filter-parts query -1 date-range) relative-bounds)
+  (or (some-> (lib/relative-date-filter-parts query -1 (with-numeric-value date-range)) relative-bounds)
+      (one-unit-bounds date-range)
       (when-let [{:keys [with-time?]} (lib/specific-date-filter-parts query -1 date-range)]
         (specific-bounds date-range with-time?))))
 
@@ -316,8 +336,8 @@
 (defn- observed-until
   "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]], but not one
   after now: the last moment a Cohorts analysis observes. A period that hasn't begun can't be observed yet."
-  [{:keys [end unit]}]
-  (let [last-moment #(lib/+ (range-moment end) (lib/interval 1 unit) (lib/interval -1 :second))]
+  [{:keys [end]}]
+  (let [last-moment #(lib/+ (range-moment end) (lib/interval -1 :second))]
     (lib/case [[(lib/> (last-moment) (lib/now)) (lib/now)]] (last-moment))))
 
 (def ^:private max-offsets

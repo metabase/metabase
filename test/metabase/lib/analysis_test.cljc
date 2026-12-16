@@ -392,7 +392,8 @@
                         :people   (-> query :stages second :joins first :stages)}))
         ;; The range's last moment, but not one after now.
         until      (let [last-moment [:+ {}
-                                      [:datetime {} "2024-03-31"] [:interval {} 1 :day] [:interval {} -1 :second]]]
+                                      [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]
+                                      [:interval {} -1 :second]]]
                      [:case {} [[[:> {} last-moment [:now {}]] [:now {}]]] last-moment])]
     (testing "a range with bounds observes the cohorts to its end, and reads the events once less than without bounds"
       (is (=? {:valid?   true
@@ -585,35 +586,46 @@
         relative   (fn [value unit & [offset-value offset-unit options]]
                      (lib/relative-date-filter-clause created-at value unit offset-value offset-unit options))
         bounds     (fn [date-range] (analysis/date-range-bounds query date-range))]
-    (testing "a relative range runs from its first unit to its last"
+    (testing "a relative range runs from its first unit to the start of the unit after its last"
       (testing "in the past, up to the unit before the current one"
-        (is (=? {:start [:relative-datetime {} -30 :day], :end [:relative-datetime {} -1 :day], :unit :day}
+        (is (=? {:start [:relative-datetime {} -30 :day], :end [:relative-datetime {} 0 :day]}
                 (bounds (relative -30 :day)))))
       (testing "or up to the current one"
-        (is (=? {:start [:relative-datetime {} -30 :day], :end [:relative-datetime {} 0 :day], :unit :day}
+        (is (=? {:start [:relative-datetime {} -30 :day], :end [:relative-datetime {} 1 :day]}
                 (bounds (relative -30 :day nil nil {:include-current true})))))
       (testing "in the future"
-        (is (=? {:start [:relative-datetime {} 1 :week], :end [:relative-datetime {} 2 :week], :unit :week}
+        (is (=? {:start [:relative-datetime {} 1 :week], :end [:relative-datetime {} 3 :week]}
                 (bounds (relative 2 :week))))
-        (is (=? {:start [:relative-datetime {} 0 :week], :end [:relative-datetime {} 2 :week], :unit :week}
+        (is (=? {:start [:relative-datetime {} 0 :week], :end [:relative-datetime {} 3 :week]}
                 (bounds (relative 2 :week nil nil {:include-current true})))))
       (testing "the current unit alone"
-        (is (=? {:start [:relative-datetime {} 0 :month], :end [:relative-datetime {} 0 :month], :unit :month}
+        (is (=? {:start [:relative-datetime {} 0 :month], :end [:relative-datetime {} 1 :month]}
                 (bounds (relative 0 :month)))))
-      (testing "moved by an offset"
-        (is (=? {:start [:+ {} [:relative-datetime {} -3 :month] [:interval {} -1 :year]]
-                 :end   [:+ {} [:relative-datetime {} -1 :month] [:interval {} -1 :year]]
-                 :unit  :month}
-                (bounds (relative -3 :month -1 :year))))))
-    (testing "a range between two dates runs from the first day to the last"
-      (is (= {:start "2024-01-01", :end "2024-03-31", :unit :day}
-             (bounds (lib/between created-at "2024-01-01" "2024-03-31"))))
+      (testing "moved by an offset, which moves both ends as the filter does"
+        (is (=? {:start [:+ {} [:relative-datetime {} -3 :month] [:interval {} -1 :week]]
+                 :end   [:+ {} [:relative-datetime {} 0 :month] [:interval {} -1 :week]]}
+                (bounds (relative -3 :month -1 :week)))))
+      (testing "written with :last or :next"
+        (is (=? {:start [:relative-datetime {} -1 :week], :end [:relative-datetime {} 0 :week]}
+                (bounds (lib/time-interval created-at :last :week))))
+        (is (=? {:start [:relative-datetime {} 1 :month], :end [:relative-datetime {} 2 :month]}
+                (bounds (lib/time-interval created-at :next :month)))))
+      (testing "written as one unit of the column"
+        (let [by-day (lib/with-temporal-bucket created-at :day)]
+          (is (=? {:start [:relative-datetime {} -1 :day], :end [:relative-datetime {} 0 :day]}
+                  (bounds (lib/= by-day (lib/relative-datetime -1 :day)))))
+          (is (=? {:start [:relative-datetime {} 0 :day], :end [:relative-datetime {} 1 :day]}
+                  (bounds (lib/= by-day (lib/relative-datetime :current))))))))
+    (testing "a range between two dates runs from the first day to the start of the day after the last"
+      (is (=? {:start "2024-01-01", :end [:+ {} [:datetime {} "2024-03-31"] [:interval {} 1 :day]]}
+              (bounds (lib/between created-at "2024-01-01" "2024-03-31"))))
       (testing "and one day is a range of that day"
-        (is (= {:start "2024-01-01", :end "2024-01-01", :unit :day}
-               (bounds (lib/= created-at "2024-01-01")))))
+        (is (=? {:start "2024-01-01", :end [:+ {} [:datetime {} "2024-01-01"] [:interval {} 1 :day]]}
+                (bounds (lib/= created-at "2024-01-01")))))
       (testing "by the minute when it has times"
-        (is (= {:start "2024-01-01T10:00:00", :end "2024-01-02T12:30:00", :unit :minute}
-               (bounds (lib/between created-at "2024-01-01T10:00:00" "2024-01-02T12:30:00"))))))
+        (is (=? {:start "2024-01-01T10:00:00"
+                 :end [:+ {} [:datetime {} "2024-01-02T12:30:00"] [:interval {} 1 :minute]]}
+                (bounds (lib/between created-at "2024-01-01T10:00:00" "2024-01-02T12:30:00"))))))
     (testing "a range has no bounds when it is open on a side, or isn't one span, or isn't about dates"
       (is (nil? (bounds (lib/> created-at "2024-01-01"))))
       (is (nil? (bounds (lib/< created-at "2024-01-01"))))

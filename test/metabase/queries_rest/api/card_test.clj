@@ -7118,9 +7118,10 @@
                        (lib.analysis/date-range-bounds
                         query (params.dates/date-string->filter date-range created-at)))]
       (doseq [date-range ["past30days" "past30days~" "next2weeks" "thismonth" "past3months-from-1years"
+                          "lastweek" "lastmonth" "lastyear" "yesterday" "today"
                           "2024-01-01~2024-03-31" "2024-01-01"]]
         (testing date-range
-          (is (=? {:start some?, :end some?, :unit keyword?}
+          (is (=? {:start some?, :end some?}
                   (bounds date-range)))))
       (testing "but for a range that is open on a side, or isn't one span"
         (doseq [date-range ["~2024-01-01" "2024-01-01~" "exclude-days-Mon"]]
