@@ -63,8 +63,8 @@ export function getFilterPreview(
         Lib.displayInfo(unfilteredQuery, stageIndex, expression).displayName,
     ),
   );
-  // a driver can reject a filter name as a column alias (MongoDB rejects a dot), so the
-  // outcome columns get plain names, and the filter names only title the headers
+  // a driver can reject a filter name as a column alias, so the outcome columns get
+  // plain names, and the filter names only title the headers
   const outcomeNames = filters.map((_, index) =>
     getUniqueName(`filter_outcome_${index + 1}`, usedNames),
   );
@@ -201,7 +201,7 @@ function usesSegment(part: Lib.ExpressionParts | Lib.ExpressionArg): boolean {
   return Lib.isExpressionParts(part) && part.args.some(usesSegment);
 }
 
-function getUniqueName(name: string, usedNames: Set<string>) {
+export function getUniqueName(name: string, usedNames: Set<string>) {
   let uniqueName = name;
   for (let suffix = 2; usedNames.has(uniqueName); suffix++) {
     uniqueName = `${name}_${suffix}`;

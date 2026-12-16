@@ -17,6 +17,7 @@ import {
   getPreviewRows,
   hasOneValuePerColumn,
 } from "./column-preview-data";
+import { getUniqueName } from "./filter-preview";
 import { sampleRowIndexes } from "./sample-rows";
 import type { FilterOutcomes, FilterPreviewSpec } from "./types";
 
@@ -148,13 +149,11 @@ function isTrueOutcome(value: RowValue) {
 
 /** Named apart from the result columns, because the grid tells columns apart by name. */
 function getInResultColumn(resultCols: DatasetColumn[]): DatasetColumn {
-  const names = new Set(resultCols.map((col) => col.name));
-  let name = IN_RESULT_COLUMN_NAME;
-  for (let suffix = 2; names.has(name); suffix++) {
-    name = `${IN_RESULT_COLUMN_NAME}_${suffix}`;
-  }
   return {
-    name,
+    name: getUniqueName(
+      IN_RESULT_COLUMN_NAME,
+      new Set(resultCols.map((col) => col.name)),
+    ),
     display_name: c(
       "Title of a filter preview column that tells if the row stays in the step's result",
     ).t`In result`,
