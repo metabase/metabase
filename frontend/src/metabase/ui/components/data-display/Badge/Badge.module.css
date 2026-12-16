@@ -7,6 +7,14 @@
   letter-spacing: 0;
 }
 
+.root[data-variant="filled"] {
+  --badge-filled-bg: var(--badge-filled-bg-light);
+}
+
+[data-mantine-color-scheme="dark"] .root[data-variant="filled"] {
+  --badge-filled-bg: var(--badge-filled-bg-dark);
+}
+
 .root[data-size="xs"] {
   letter-spacing: 0.25px;
 }

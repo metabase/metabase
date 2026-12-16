@@ -29,6 +29,16 @@ const FILLED_BG: Record<BadgeColor, ColorName> = {
   positive: "feedback-positive",
 };
 
+// The base shades above are too bright behind the dark text the dark theme
+// uses, so the dark theme keeps the strong shades.
+const FILLED_BG_DARK: Record<BadgeColor, ColorName> = {
+  neutral: "feedback-neutral-strong",
+  brand: "background_surface-brand-strong",
+  negative: "feedback-negative-strong",
+  warning: "feedback-warning-strong",
+  positive: "feedback-positive-strong",
+};
+
 const FILLED_TEXT: Record<BadgeColor, ColorName> = {
   neutral: "core-white_constant",
   brand: "text-primary-inverse",
@@ -81,6 +91,17 @@ const isBadgeSize = (value: unknown): value is BadgeSize =>
 
 const CATEGORY_LIGHT_BG_PERCENT = 22;
 
+// The darker accents read better with white text; the pastel ones need dark
+// text. The accents look the same in both themes, so this holds in both.
+const CATEGORY_FILLED_WHITE_TEXT: Record<BadgeCategoryColor, boolean> = {
+  accent0: true,
+  accent2: true,
+  accent4: false,
+  accent5: false,
+  accent6: false,
+  accent7: true,
+};
+
 const isBadgeCategoryColor = (value: unknown): value is BadgeCategoryColor =>
   BADGE_CATEGORY_COLORS.some((categoryColor) => categoryColor === value);
 
@@ -95,7 +116,9 @@ type BadgeRootVars = Partial<
     | "--badge-fz"
     | "--badge-bg"
     | "--badge-color"
-    | "--badge-bd",
+    | "--badge-bd"
+    | "--badge-filled-bg-light"
+    | "--badge-filled-bg-dark",
     string
   >
 >;
@@ -122,7 +145,10 @@ export const badgeOverrides = {
         if (isIndicator) {
           root["--badge-bg"] = color(INDICATOR_BG[badgeColor]);
         } else if (variant === "filled") {
-          root["--badge-bg"] = color(FILLED_BG[badgeColor]);
+          // Badge.module.css picks one of these per color scheme.
+          root["--badge-filled-bg-light"] = color(FILLED_BG[badgeColor]);
+          root["--badge-filled-bg-dark"] = color(FILLED_BG_DARK[badgeColor]);
+          root["--badge-bg"] = "var(--badge-filled-bg)";
           root["--badge-color"] = color(FILLED_TEXT[badgeColor]);
         } else if (variant === "light") {
           const text = ACCENT_TEXT[badgeColor];
@@ -141,11 +167,10 @@ export const badgeOverrides = {
         if (isIndicator) {
           root["--badge-bg"] = color(badgeColor);
         } else if (variant === "filled") {
-          // The accent stays pastel in the dark theme too, so the text on it
-          // has to stay dark, which no text token does in both themes.
           root["--badge-bg"] = color(badgeColor);
-          root["--badge-color"] =
-            `color-mix(in srgb, ${color(badgeColor)} 25%, black)`;
+          root["--badge-color"] = CATEGORY_FILLED_WHITE_TEXT[badgeColor]
+            ? color("core-white_constant")
+            : `color-mix(in srgb, ${color(badgeColor)} 25%, black)`;
         } else if (variant === "light") {
           root["--badge-bg"] = tint(badgeColor, CATEGORY_LIGHT_BG_PERCENT);
           root["--badge-color"] = text;

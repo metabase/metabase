@@ -54,6 +54,31 @@ describe("Badge", () => {
     );
   });
 
+  it("gives a filled badge a background for each color scheme", () => {
+    setup({ color: "brand", variant: "filled" });
+    expect(getBadgeVar("--badge-filled-bg-light")).toBe(
+      "var(--mb-color-core-brand)",
+    );
+    expect(getBadgeVar("--badge-filled-bg-dark")).toBe(
+      "var(--mb-color-background_surface-brand-strong)",
+    );
+  });
+
+  it.each([
+    ["accent0", true],
+    ["accent7", true],
+    ["accent4", false],
+    ["accent6", false],
+  ] as const)(
+    "gives a filled %s category badge white text: %s",
+    (color, isWhite) => {
+      setup({ color, variant: "filled" });
+      expect(
+        getBadgeVar("--badge-color") === "var(--mb-color-core-white_constant)",
+      ).toBe(isWhite);
+    },
+  );
+
   it("tints a light category badge with its accent color", () => {
     setup({ color: "accent2", variant: "light" });
     expect(getBadgeVar("--badge-bg")).toContain("--mb-color-accent2");
