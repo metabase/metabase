@@ -88,6 +88,8 @@
 (p/import-vars
  [metabase.settings.models.setting
   admin-writable-site-wide-settings
+  anonymous-readable-visibilities
+  authenticated-readable-visibilities
   can-read-setting?
   current-user-readable-visibilities
   custom-disabled-reasons!
