@@ -135,15 +135,11 @@ export function ViewTitleHeader({
   const handleFocusFilters = () => filterBarRef.current?.focus();
 
   const handleExpandFilters = () => {
-    const shouldFocus =
-      isFilterBarEnabled && getFilterItems(query).length === 0;
-    if (!shouldFocus) {
-      expandFilters();
-      return;
-    }
     // A collapsed bar is not mounted: render it now, so there is something to focus.
     flushSync(expandFilters);
-    handleFocusFilters();
+    if (getFilterItems(query).length === 0) {
+      handleFocusFilters();
+    }
   };
 
   useEffect(() => {
