@@ -141,6 +141,12 @@
   (when-let [key-specs (unique-key-specs resolved-query query ret-cols)]
     (into [] (remove (comp ordered-idxs :idx)) key-specs)))
 
+(defn- apply-order-specs [query columns specs]
+  (reduce (fn [query {:keys [idx dir]}]
+            (lib/order-by query (nth columns idx) dir))
+          query
+          specs))
+
 (defn- serialize-preserving-parameters
   "`query` serialized, with `:parameters` carried over from `serialized-query`.
 
@@ -391,10 +397,7 @@
                             ;; the unaggregated stage already carries the total order; the appended
                             ;; stage starts bare, so it is re-imposed there.
                             with-order  (if aggregated?
-                                          (reduce (fn [q {:keys [idx dir]}]
-                                                    (lib/order-by q (nth target-cols idx) dir))
-                                                  base
-                                                  specs)
+                                          (apply-order-specs base target-cols specs)
                                           base)]
                         (->> (-> with-order
                                  supersede-previous-keyset
@@ -402,19 +405,17 @@
                                                  (assoc-in [1 keyset-marker] true))))
                              (serialize-preserving-parameters resolved-query))))))))))))))
 
-(defn with-total-order
-  "`serialized-query` with the tiebreakers that make its row order total appended to the last
-   stage's order-bys — the same total order [[next-page-cursor!]] seeks past, imposed on the
-   execution itself so the page that was served and the page that continues it agree on how ties
-   break. Run a query through this before executing it if it may later be paged: a cursor is
-   minted only for a query whose order is already total, so skipping this costs paging, never
-   correctness.
+(defn- add-tiebreakers [serialized-query query]
+  (when-not (lib/single-row-summary? (lib/query-stage query -1))
+    (let [columns (vec (lib/returned-columns query))]
+      (when-let [ordered (order-by-specs query columns)]
+        (let [ordered-indexes (into #{} (map :idx) ordered)]
+          (when-let [tiebreakers (seq (tiebreaker-specs serialized-query query columns ordered-indexes))]
+            (apply-order-specs query columns tiebreakers)))))))
 
-   Returns the query unchanged when its order is already total, when no tiebreakers can be
-   derived (an order-by outside the projection, or a projection with no provable unique key —
-   see [[unique-key-specs]]), when a join makes them unsound anyway (see [[next-page-query]]), or
-   on any failure to rehydrate or manipulate the query. Idempotent: a second pass finds every
-   tiebreaker already ordered."
+(defn total-order-result
+  "Return the serialized query and whether paging added an order-by to its last stage.
+   Compare the order-by counts after normalizing the input query."
   [serialized-query]
   (or (when (and (map? serialized-query)
                  (pos-int? (:database serialized-query))
@@ -424,20 +425,23 @@
         (try
           (let [mp (lib-be/application-database-metadata-provider (:database serialized-query))]
             (when-not (fan-out-join? mp serialized-query)
-              (let [query    (lib/query mp serialized-query)
-                    ret-cols (vec (lib/returned-columns query))]
-                (when-let [ordered (order-by-specs query ret-cols)]
-                  (when-let [tiebreakers (seq (tiebreaker-specs serialized-query query ret-cols
-                                                                (into #{} (map :idx) ordered)))]
-                    (->> (reduce (fn [q {:keys [idx dir]}]
-                                   (lib/order-by q (nth ret-cols idx) dir))
-                                 query
-                                 tiebreakers)
-                         (serialize-preserving-parameters serialized-query)))))))
+              (let [query (lib/query mp serialized-query)]
+                (when-let [ordered (add-tiebreakers serialized-query query)]
+                  {:query           (serialize-preserving-parameters serialized-query ordered)
+                   :added-order-by? (> (count (lib/order-bys ordered -1))
+                                       (count (lib/order-bys query -1)))}))))
           (catch Exception e
             (log/warn e "Failed to impose a total order on the query")
             nil)))
-      serialized-query))
+      {:query serialized-query, :added-order-by? false}))
+
+(defn with-total-order
+  "Append any missing tiebreakers to the last stage before executing a query that may need a cursor.
+   The returned query preserves the caller's parameters and order-bys.
+   Return the original query if it needs no tiebreakers, no safe total order can be derived, or rewriting fails.
+   Apply this before execution so [[next-page-cursor!]] can seek past rows in the order they were returned."
+  [serialized-query]
+  (:query (total-order-result serialized-query)))
 
 (defn next-page-cursor!
   "For a truncated MBQL page, build the next-page query (the same resolved query with a

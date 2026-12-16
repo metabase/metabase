@@ -176,22 +176,24 @@
                     {:status-code 400}))))
 
 (defn validate-serialized-query!
-  "Sanity-check a decoded MBQL query map from a client-reachable base64 payload (query_handle or token).
-   Require `:stages` to be a non-empty sequence of maps, and the last-stage `:limit` (if present) a
-   positive integer; otherwise downstream paging arithmetic would throw on the malformed shape and
-   surface a 500 instead of a clean 400.
+  "Sanity-check a decoded MBQL query map from a client-reachable base64 payload.
+   Require a nonempty sequence of stages and a positive last-stage limit when present.
+   Pass `:allow-zero-limit?` for callers that can execute a zero limit without creating a zero-sized page.
    Deep MBQL validation still happens in the QP at execution."
-  [query-map]
-  (let [stages (:stages query-map)]
-    (when-not (and (sequential? stages) (seq stages) (every? map? stages))
-      (throw (ex-info "Invalid query: expected a serialized MBQL query with a non-empty :stages of maps."
-                      {:status-code 400 :query-map query-map})))
-    ;; `contains?` (not `when-let`) so an explicit `false`/`nil` limit is caught, not skipped.
-    (when (contains? (last stages) :limit)
-      (let [limit (:limit (last stages))]
-        (when-not (and (int? limit) (pos? limit))
-          (throw (ex-info "Invalid query: last-stage :limit must be a positive integer."
-                          {:status-code 400 :query-map query-map})))))))
+  ([query-map]
+   (validate-serialized-query! query-map nil))
+  ([query-map {:keys [allow-zero-limit?]}]
+   (let [stages (:stages query-map)]
+     (when-not (and (sequential? stages) (seq stages) (every? map? stages))
+       (throw (ex-info "Invalid query: expected a serialized MBQL query with a non-empty :stages of maps."
+                       {:status-code 400, :query-map query-map})))
+     (when-let [[_ limit] (find (last stages) :limit)]
+       (let [valid-limit? (if allow-zero-limit? nat-int? pos-int?)]
+         (when-not (valid-limit? limit)
+           (throw (ex-info (if allow-zero-limit?
+                             "Invalid query: last-stage :limit must be a non-negative integer."
+                             "Invalid query: last-stage :limit must be a positive integer.")
+                           {:status-code 400, :query-map query-map}))))))))
 
 (defn check-mcp-ui-native-query!
   "Throw a 403 if `request` is authenticated by an MCP Apps UI credential that may not run `query` as raw SQL.

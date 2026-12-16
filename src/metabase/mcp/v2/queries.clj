@@ -157,7 +157,7 @@
                                                             "have expired; run the query again.")])))
         query (decode-stored-query encoded_query)]
     (query-guards/reject-native-query! query)
-    (query-guards/validate-serialized-query! query)
+    (query-guards/validate-serialized-query! query {:allow-zero-limit? true})
     (query-guards/check-token-query-permissions! query)
     {:query query :prompt prompt}))
 
@@ -183,7 +183,7 @@
             (common/throw-teaching-error (message/msg [(str "Query handle not found — it may "
                                                             "have expired; run the query again.")])))
         query (decode-stored-query encoded_query)]
-    (query-guards/validate-serialized-query! query)
+    (query-guards/validate-serialized-query! query {:allow-zero-limit? true})
     (query-guards/check-token-query-permissions! query)
     (when (seq (:parameters query))
       (common/throw-teaching-error
