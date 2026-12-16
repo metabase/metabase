@@ -4,7 +4,55 @@
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
-   [metabase.util.malli :as mu]))
+   [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
+
+(mr/def ::drill.dimension
+  "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
+  [:map {:decode/normalize lib.schema.common/normalize-map}
+   [:column [:ref ::lib.schema/column-unique-key]]
+   [:value  :any]])
+
+(mr/def ::drill
+  "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
+  in the cell."
+  [:map {:decode/normalize lib.schema.common/normalize-map}
+   [:type       [:ref ::lib.schema.common/keyword]]
+   [:dimensions [:sequential [:ref ::drill.dimension]]]])
+
+;; this looks like the same thing as lib.schema/product-analysis, but it's
+;; subtly different: the name field under habit.active is not used here while
+;; it needs to be persisted, and this map accepts :drill while the other does
+;; not because it's never persisted.
+(mr/def ::analysis
+  [:map {:closed true}
+   [:kind [:enum {:decode/normalize keyword} :habit]]
+   [:base-query ::query]
+   [:date-range :string]
+   [:columns.person :string]
+   [:columns.timestamp :string]
+   [:drill        {:optional true} [:maybe [:ref ::analysis-drill]]] ; never saved
+   [:habit.active {:optional true} [:maybe [:map
+                                            [:name [:maybe :string]]
+                                            [:conditions [:sequential {:min 1}
+                                                          ::lib.schema.expression/boolean]]]]]
+   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+   [:granularity [:enum {:decode/normalize keyword} :day :week]]
+   [:counting [:enum {:decode/normalize keyword} :person]]
+   [:breakout {:optional true} [:maybe ::breakout]]
+   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
+   ;; analysis's color slot.
+   [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
+   [:display.colors {:optional true} [:map-of
+                                      ;; The keys are color slot names like "series", so they are strings. The
+                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
+                                      ;; with a picked color wouldn't match its own schema once it's read.
+                                      {:decode/normalize #(cond-> % (map? %)
+                                                                  (update-keys lib.schema.common/normalize-string-key))}
+                                      :string :string]]])
 
 (defn- named [clause column-name]
   (lib.options/update-options clause assoc :name column-name))

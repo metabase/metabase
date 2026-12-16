@@ -6,7 +6,7 @@
   Some primitives below are duplicated from [[metabase.util.malli.schema]] since that's not `.cljc`. Other stuff is
   copied from [[metabase.legacy-mbql.schema]] so this can exist completely independently; hopefully at some point in the
   future we can deprecate that namespace and eventually do away with it entirely."
-  (:refer-clojure :exclude [ref every? some select-keys empty? get-in update-keys])
+  (:refer-clojure :exclude [ref every? some select-keys empty? get-in])
   (:require
    [medley.core :as m]
    [metabase.lib.options :as lib.options]
@@ -37,7 +37,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? select-keys some empty? get-in update-keys]]))
+   [metabase.util.performance :refer [every? select-keys some empty? get-in]]))
 
 (comment metabase.lib.schema.expression.arithmetic/keep-me
          metabase.lib.schema.expression.conditional/keep-me
@@ -859,42 +859,3 @@
   [:and
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
-
-(mr/def ::analysis-drill.dimension
-  "A clicked cell's value in one of the analysis's result columns. `:column` is the column's unique key."
-  [:map {:decode/normalize common/normalize-map}
-   [:column [:ref ::column-unique-key]]
-   [:value  :any]])
-
-(mr/def ::analysis-drill
-  "A clicked cell of an analysis's result, and what to show for it instead of the result. `:actors` lists the actors
-  in the cell."
-  [:map {:decode/normalize common/normalize-map}
-   [:type       [:ref ::common/keyword]]
-   [:dimensions [:sequential [:ref ::analysis-drill.dimension]]]])
-
-(mr/def ::product-analysis
-  [:map {:closed true}
-   [:kind [:enum {:decode/normalize keyword} :habit]]
-   [:base-query ::query]
-   [:date-range :string]
-   [:columns.person :string]
-   [:columns.timestamp :string]
-   [:drill        {:optional true} [:maybe [:ref ::analysis-drill]]] ; never saved
-   [:habit.active {:optional true} [:maybe [:map
-                                            [:name [:maybe :string]]
-                                            [:conditions [:sequential {:min 1}
-                                                          ::expression/boolean]]]]]
-   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week]]
-   [:counting [:enum {:decode/normalize keyword} :person]]
-   [:breakout {:optional true} [:maybe ::breakout]]
-   ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
-   ;; analysis's color slot.
-   [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
-   [:display.colors {:optional true} [:map-of
-                                      ;; The keys are color slot names like "series", so they are strings. The
-                                      ;; Card model reads its JSON with keyword keys, so without this an analysis
-                                      ;; with a picked color wouldn't match its own schema once it's read.
-                                      {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
-                                      :string :string]]])

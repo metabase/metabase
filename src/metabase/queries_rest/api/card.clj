@@ -16,7 +16,6 @@
    [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.column :as lib.metadata.column]
-   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -495,7 +494,7 @@
                                                       [:size_x ms/PositiveInt]
                                                       [:size_y ms/PositiveInt]]]]
    [:product_analysis       {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
-                                              ::lib.schema/product-analysis]]
+                                              ::lib.analysis/analysis]]
    [:source_card_id         {:optional true} [:maybe ms/PositiveInt]]])
 
 (defn- check-parameter-permissions
@@ -628,7 +627,7 @@
    [:dashboard_id           {:optional true} [:maybe ms/PositiveInt]]
    [:dashboard_tab_id {:optional true} [:maybe ms/PositiveInt]]
    [:product_analysis {:optional true} [:maybe {:decode/api #(some-> % u/kebab-keys)}
-                                        ::lib.schema/product-analysis]]])
+                                        ::lib.analysis/analysis]]])
 
 (defn- populate-collection-id
   "`card-updates` with the `collection-id` that [[queries/actual-collection-id]] gives them when they change the

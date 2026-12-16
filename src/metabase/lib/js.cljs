@@ -2970,7 +2970,7 @@
 (defn ^:export analysis-from-js-analysis
   "Take a JS analysis object and turn it into an analysis state."
   [metadata-provider js-analysis]
-  (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis-state
+  (let [analysis (lib.normalize/normalize :metabase.lib.analysis/analysis
                                           (js->clj js-analysis))]
     (update analysis :base-query (partial lib.core/query metadata-provider))))
 
@@ -3020,7 +3020,7 @@
   [{:keys [base-query] :as analysis} {new-filters :filters :as update-fields}]
   (let [update-fields (dissoc (js->clj update-fields :keywordize-keys true) :filters)
         base-query (reduce lib.core/filter base-query new-filters)]
-    (doto (lib.normalize/normalize :metabase.lib.analysis/analysis-state
+    (doto (lib.normalize/normalize :metabase.lib.analysis/analysis
                                    (merge analysis update-fields {:base-query base-query}))
       (lib.analysis/validate!))))
 
