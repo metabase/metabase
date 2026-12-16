@@ -232,6 +232,54 @@ const TERM_COUNTS: Record<string, string> = {
   "gross-margin-ratio": "six terms",
 };
 
+/** A metric over the Accounts table that already picked its date. */
+const accountsMetric = (name: string, side: Term["side"]) =>
+  term(
+    name,
+    name,
+    side,
+    [
+      column(name, "Time", "date"),
+      column(name, "Plan", "string"),
+      column(name, "Source", "string"),
+      column(name, "Country", "country"),
+      column(name, "Seats", "number"),
+      column(name, "Trial Converted", "boolean"),
+    ],
+    "metric",
+  );
+
+/** The Sample Database's Products columns, reached from another table. */
+const sampleProduct = (table: string) => {
+  const via = { fk: "Product", table: "Products" };
+  return [
+    column(table, "Category", "string", via),
+    column(table, "Vendor", "string", via),
+    column(table, "Price", "number", via),
+    column(table, "Rating", "number", via),
+    column(table, "Created At", "date", via),
+  ];
+};
+
+const sampleUser = (table: string) => {
+  const via = { fk: "User", table: "People" };
+  return [
+    column(table, "Source", "string", via),
+    column(table, "State", "state", via),
+    column(table, "City", "string", via),
+    column(table, "Birth Date", "date", via),
+    column(table, "Created At", "date", via),
+  ];
+};
+
+const orderColumns = [
+  column("Orders", "Created At", "date"),
+  column("Orders", "Quantity", "number"),
+  column("Orders", "Total", "number"),
+  ...sampleProduct("Orders"),
+  ...sampleUser("Orders"),
+];
+
 /** V5's examples: the term count in each name, and one with many dimensions. */
 export const V5_SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
   ...SIDE_BY_SIDE_EXAMPLES.map((example) => ({
@@ -246,12 +294,41 @@ export const V5_SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
   },
   {
     id: "cancellations-per-new-account",
-    name: "Cancellations per new account (one measure twice)",
-    hint: "New accounts · Canceled ÷ New accounts. A measure used twice gets one column, so Canceled At on top and Created At below can't be mapped yet.",
+    name: "Cancellations per new account (one measure, two dates)",
+    hint: "Stress test: two metrics over one measure. Each already picked its date, Canceled At or Created At, so Time matches by itself.",
     terms: [
-      term("new-accounts", "New accounts", "top", [
-        ...dimensionsOf("Accounts"),
-        column("Accounts", "Canceled At", "date"),
+      accountsMetric("Accounts canceled", "top"),
+      accountsMetric("Accounts created", "bottom"),
+    ],
+  },
+  {
+    id: "reviews-per-order",
+    name: "Reviews per order (look-alike columns)",
+    hint: "Stress test: Orders reaches three Created Ats, Reviews two, and there's a Rating that is the review's or the product's. Only the product's matches.",
+    terms: [
+      term("reviews", "Reviews", "top", [
+        column("Reviews", "Created At", "date"),
+        column("Reviews", "Rating", "number"),
+        column("Reviews", "Reviewer", "string"),
+        ...sampleProduct("Reviews"),
+      ]),
+      term("orders", "Orders", "bottom", orderColumns),
+    ],
+  },
+  {
+    id: "net-revenue-per-google-customer",
+    name: "Net revenue per Google customer (four terms)",
+    hint: "Stress test: three terms repeat the same columns. Created At matches the order's date to the customer's, though orders reach the customer's too.",
+    terms: [
+      term("revenue", "Revenue", "top", orderColumns),
+      term("discounts", "Discounts", "top", orderColumns),
+      term("tax", "Tax", "top", orderColumns),
+      term("new-customers", "New customers", "bottom", [
+        column("People", "Created At", "date"),
+        column("People", "Source", "string"),
+        column("People", "State", "state"),
+        column("People", "City", "string"),
+        column("People", "Birth Date", "date"),
       ]),
     ],
   },
@@ -446,6 +523,19 @@ const sharedDimensions = (terms: Term[]): Dimension[] =>
     },
   );
 
+/** A metric that counts by one date offers it as its Time, and no other date. */
+const withOwnTime = (dimensions: Dimension[], date: string | undefined) =>
+  date == null
+    ? dimensions
+    : dimensions.flatMap((dimension) => {
+        if (dimension.kind !== "date") {
+          return [dimension];
+        }
+        return dimension.label === date
+          ? [{ ...dimension, label: "Time" }]
+          : [];
+      });
+
 /**
  * A formula's measures and metrics as terms to map, each once. Ids are per
  * term: two measures of one table have the same columns, and each is mapped
@@ -462,7 +552,7 @@ export function termsOfFormula(
     const inner = source.inner(termId);
     const isMetric = inner != null || termId.startsWith("metric:");
     const dimensions = inner
-      ? sharedDimensions(termsOfFormula(inner, source))
+      ? withOwnTime(sharedDimensions(termsOfFormula(inner, source)), inner.date)
       : source.dimensionsOf(termId);
     return term(
       termId,

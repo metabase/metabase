@@ -183,6 +183,7 @@ import {
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
 import { OpenEntityContext } from "./openEntity";
+import { useTermDates } from "./useTermDates";
 
 const TABS = [
   "About",
@@ -1716,6 +1717,8 @@ function EmbeddedExplorer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the formula's content
   }, [initialLoadComplete, draftKey, loadedCount, isValid]);
+
+  useTermDates(viewerState, flat);
 
   if (!initialLoadComplete) {
     return (

@@ -25,7 +25,7 @@ export type PrototypeVariant =
   | "v6"
   | "v5-dimensions";
 
-export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
+const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "extended-mapping": EXTENDED_MAPPING_EXAMPLES,
   "filters-in-pill": V3_EXAMPLES,
   v5: V3_EXAMPLES,
@@ -44,6 +44,26 @@ export const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
   "v4-side-by-side": SIDE_BY_SIDE_EXAMPLES,
   "v4-alien-spaceship": SIDE_BY_SIDE_EXAMPLES,
 };
+
+/** Labelled New and listed first, in this order. */
+const NEW_EXAMPLE_IDS = [
+  "cancellations-per-new-account",
+  "reviews-per-order",
+  "net-revenue-per-google-customer",
+  "accounts-canceled",
+  "accounts-created",
+];
+
+/** A variant's examples as its picker lists them, the new ones apart. */
+export function pickerExamples(variant: PrototypeVariant) {
+  const examples = EXAMPLES_BY_VARIANT[variant];
+  return {
+    newExamples: NEW_EXAMPLE_IDS.flatMap(
+      (newId) => examples.find(({ id }) => id === newId) ?? [],
+    ),
+    otherExamples: examples.filter(({ id }) => !NEW_EXAMPLE_IDS.includes(id)),
+  };
+}
 
 /** The example picked for a metric in a prototype; "" means the metric itself. */
 const CHOICES = new SessionStore<string>();

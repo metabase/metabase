@@ -6,7 +6,14 @@ import type { DimensionMapping } from "./dimensions";
 export type Op = "+" | "−" | "×" | "÷";
 
 export type FormulaToken =
-  | { key: string; kind: "term"; measureId: string; filters: string[] }
+  | {
+      key: string;
+      kind: "term";
+      measureId: string;
+      filters: string[];
+      /** The date column it's charted by, when its metric picked one. */
+      date?: string;
+    }
   | { key: string; kind: "op"; op: Op }
   | { key: string; kind: "paren"; side: "(" | ")" };
 
@@ -18,6 +25,8 @@ export type MetricDraft = {
   where: WhereToken[];
   /** The author's changes to which dimensions the metric has. */
   mapping: DimensionMapping;
+  /** The date column the metric counts by, like "Canceled At". */
+  date?: string;
 };
 
 export const OP_ITEMS: { op: Op; label: string; keys: string }[] = [

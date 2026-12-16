@@ -280,7 +280,7 @@ export function flattenDraft(
     const filters = [...new Set([...token.filters, ...passed])];
     const inner = resolver.inner(token.measureId);
     if (!inner) {
-      return [{ ...token, key, filters }];
+      return [{ ...token, key, filters, date: draft.date }];
     }
     const parts = flattenDraft(inner, resolver, filters, `${key}/`);
     return draft.formula.length === 1

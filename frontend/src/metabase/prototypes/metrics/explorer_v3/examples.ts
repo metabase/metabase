@@ -381,6 +381,12 @@ export type MetricExample = {
   hint: string;
   formula: Part[];
   where: string[];
+  /**
+   * The date column it counts by, when its tables have several. Without it
+   * the viewer picks one, like a customer's Birth Date next to an order's
+   * Created At.
+   */
+  date?: string;
 };
 
 export const EXAMPLES: MetricExample[] = [
@@ -428,13 +434,31 @@ export const EXAMPLES: MetricExample[] = [
     where: [],
   },
   {
-    id: "cancellations-per-new-account",
-    name: "Cancellations per new account",
-    hint: "Accounts canceled in a month over accounts created that month: the same measure twice, by Canceled At on top and Created At below. One column per measure can't map that yet.",
+    id: "accounts-created",
+    name: "Accounts created",
+    hint: "Accounts counted by Created At. One half of Cancellations per new account.",
+    formula: ["New accounts"],
+    where: [],
+    date: "Created At",
+  },
+  {
+    id: "accounts-canceled",
+    name: "Accounts canceled",
+    hint: "The same measure, counted by Canceled At. The other half of Cancellations per new account.",
     formula: [
       { measure: "New accounts", filters: ["Active subscription = false"] },
+    ],
+    where: [],
+    date: "Canceled At",
+  },
+  {
+    id: "cancellations-per-new-account",
+    name: "Cancellations per new account",
+    hint: "Stress test: one measure by two dates. Accounts canceled in a month over accounts created that month, so it takes two metrics.",
+    formula: [
+      { metric: "accounts-canceled", filters: [] },
       "÷",
-      "New accounts",
+      { metric: "accounts-created", filters: [] },
     ],
     where: [],
   },
@@ -455,6 +479,7 @@ export const EXAMPLES: MetricExample[] = [
     hint: "Measures from two tables, Orders and People: which date column does each one use?",
     formula: ["Revenue", "÷", "New customers"],
     where: [],
+    date: "Created At",
   },
   {
     id: "large-order-revenue-per-new-customer",
@@ -466,6 +491,7 @@ export const EXAMPLES: MetricExample[] = [
       "New customers",
     ],
     where: [],
+    date: "Created At",
   },
   {
     id: "google-revenue-per-new-customer",
@@ -475,6 +501,31 @@ export const EXAMPLES: MetricExample[] = [
       { metric: "revenue-per-new-customer", filters: ["Source = Google"] },
     ],
     where: [],
+  },
+  {
+    id: "reviews-per-order",
+    name: "Reviews per order",
+    hint: "Stress test: look-alike columns. Orders reaches three Created Ats, Reviews two, and Rating is either the review's or the product's.",
+    formula: ["Reviews", "÷", "Orders"],
+    where: [],
+  },
+  {
+    id: "net-revenue-per-google-customer",
+    name: "Net revenue per Google customer",
+    hint: "Stress test: one filter for the whole metric. Every pill needs its own From Google segment, from two tables.",
+    formula: [
+      "(",
+      { measure: "Revenue", filters: ["Source = Google"] },
+      "−",
+      { measure: "Discounts", filters: ["Source = Google"] },
+      "−",
+      { measure: "Tax", filters: ["Source = Google"] },
+      ")",
+      "÷",
+      { measure: "New customers", filters: ["Source = Google"] },
+    ],
+    where: [],
+    date: "Created At",
   },
   {
     id: "payments-per-new-account",
@@ -487,6 +538,8 @@ export const EXAMPLES: MetricExample[] = [
 
 /** The examples offered as pills: metrics that are math over measures. */
 export const COMPOSITE_IDS = [
+  "accounts-created",
+  "accounts-canceled",
   "average-order-value",
   "revenue-per-new-customer",
   "payments-per-new-account",
@@ -542,6 +595,7 @@ export function exampleDraft(
     formula,
     where: example.where.map((filter) => ({ key: newKey(), filter })),
     mapping: EMPTY_MAPPING,
+    date: example.date,
   };
 }
 

@@ -105,7 +105,7 @@ All in `P/pill_filters_v3/`, built on pieces of `P/explorer_v3/`.
 | Column stats in V7 drafts (histogram, value counts) | `pill_filters_v3/stats/` |
 | Starting from the metric's own query | `definition_variants/metricFilters.ts` |
 | Missing example measures | `explorer_v3/MissingMeasures.tsx` |
-| Examples | `explorer_v3/examples.ts` |
+| Examples; `date` is the date column an example's terms are charted by | `explorer_v3/examples.ts`; applied by `pill_filters_v3/useTermDates.ts` |
 | Fake AI | `explorer_v3/fakeAi.ts` |
 | Measure → table map, columns, segment catalog | `explorer_v3/catalog.ts`, `explorer_v3/segments.ts` |
 

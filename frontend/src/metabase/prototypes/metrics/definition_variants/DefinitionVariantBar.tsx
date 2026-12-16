@@ -15,6 +15,7 @@ import {
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { useParams } from "metabase/router";
 import {
+  Badge,
   FixedSizeIcon,
   Group,
   Menu,
@@ -25,8 +26,8 @@ import {
 
 import S from "./DefinitionVariantBar.module.css";
 import {
-  EXAMPLES_BY_VARIANT,
   type PrototypeVariant,
+  pickerExamples,
   useChosenExample,
 } from "./exampleChoice";
 
@@ -232,7 +233,8 @@ function ExamplePicker({
   emptyLabel: string;
 }) {
   const [exampleId, setExampleId] = useChosenExample(variant, cardId);
-  const examples = EXAMPLES_BY_VARIANT[variant];
+  const { newExamples, otherExamples } = pickerExamples(variant);
+  const examples = [...newExamples, ...otherExamples];
   const chosen = examples.find(({ id }) => id === exampleId);
 
   return (
@@ -275,7 +277,14 @@ function ExamplePicker({
               }
               onClick={() => setExampleId(example.id)}
             >
-              {example.name}
+              <Group gap="sm" wrap="nowrap">
+                {example.name}
+                {newExamples.includes(example) && (
+                  <Badge size="sm" flex="none">
+                    New
+                  </Badge>
+                )}
+              </Group>
             </Menu.Item>
           </Tooltip>
         ))}
