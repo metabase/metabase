@@ -142,7 +142,42 @@ function getReplySteps(
       step.llmCallIds.add(toolCall.llm_call_id);
     }
   }
+  setStepIterationsByPosition(steps, timing.llm_calls);
   return steps;
+}
+
+/**
+ * Gives an iteration to each step with tool calls and none, as a step whose
+ * tool calls have no timing record: the first iteration of `llmCalls` that no
+ * step has and that lies between the iterations of the steps around it.
+ */
+function setStepIterationsByPosition(
+  steps: ReplyStep[],
+  llmCalls: LlmCallTiming[],
+): void {
+  const taken = new Set(steps.map(({ iteration }) => iteration));
+  const free = [...new Set(llmCalls.map(({ iteration }) => iteration))]
+    .filter(
+      (iteration): iteration is number =>
+        iteration != null && !taken.has(iteration),
+    )
+    .sort((a, b) => a - b);
+  let previous = -Infinity;
+
+  steps.forEach((step, index) => {
+    if (step.iteration == null && step.toolCallIds.length > 0) {
+      const next =
+        steps.slice(index + 1).find(({ iteration }) => iteration != null)
+          ?.iteration ?? Infinity;
+      const freeIndex = free.findIndex(
+        (iteration) => iteration > previous && iteration < next,
+      );
+      if (freeIndex >= 0) {
+        [step.iteration] = free.splice(freeIndex, 1);
+      }
+    }
+    previous = step.iteration ?? previous;
+  });
 }
 
 /**

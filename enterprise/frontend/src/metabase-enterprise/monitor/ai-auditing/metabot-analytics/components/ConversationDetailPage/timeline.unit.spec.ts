@@ -653,6 +653,91 @@ describe("LLM call rows", () => {
     ]);
   });
 
+  it("puts an attempt before its tool call when the tool call has no timing record", () => {
+    const { keys, getCallIds } = setupReply({
+      parts: [toolCall("call-1")],
+      status: { type: "done" },
+      timing: { llm_calls: [llmCallTiming(1, 1)], tool_calls: [] },
+    });
+
+    expect(keys).toEqual(["u1", llmKey(1), partKey("call-1"), partKey()]);
+    expect(getCallIds(endKey)).toBeUndefined();
+  });
+
+  it("puts a failed attempt before the text and the cut-off tool call it wrote, which has no timing record", () => {
+    const { keys } = setupReply({
+      parts: [toolCall("call-1"), text("text-1"), toolCall("cut-off")],
+      status: { type: "done" },
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2, { status: "error" }),
+        ],
+        tool_calls: [toolCallTiming("call-1", FIRST_CALL_TIME, 1)],
+      },
+    });
+
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("text-1"),
+      partKey("cut-off"),
+      partKey(),
+    ]);
+  });
+
+  it("gives a step with no timing record the iteration between the iterations of the steps around it", () => {
+    const { keys } = setupReply({
+      parts: [
+        toolCall("call-1"),
+        text("text-1"),
+        toolCall("call-2"),
+        text("text-2"),
+      ],
+      timing: {
+        llm_calls: [
+          llmCallTiming(1, 1),
+          llmCallTiming(2, 2),
+          llmCallTiming(3, 3),
+        ],
+        tool_calls: [toolCallTiming("call-2", SECOND_CALL_TIME, 2)],
+      },
+    });
+
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("text-1"),
+      partKey("call-2"),
+      llmKey(3),
+      partKey("text-2"),
+      partKey(),
+    ]);
+  });
+
+  it("keeps the attempt that wrote the final text before it when a tool call has no timing record", () => {
+    const { keys } = setupReply({
+      parts: [toolCall("call-1"), text("text-1")],
+      timing: {
+        llm_calls: [llmCallTiming(1, 1), llmCallTiming(2, 2)],
+        tool_calls: [],
+      },
+    });
+
+    expect(keys).toEqual([
+      "u1",
+      llmKey(1),
+      partKey("call-1"),
+      llmKey(2),
+      partKey("text-1"),
+      partKey(),
+    ]);
+  });
+
   it("joins the LLM call rows to the line", () => {
     const { rows } = setupReply({
       parts: [text("text-1")],
