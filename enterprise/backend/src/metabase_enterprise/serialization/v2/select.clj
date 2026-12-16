@@ -149,7 +149,7 @@
   (if (= model :model/Setting)
     (setting/exportable-settings)
     (eduction (map t2.realize/realize)
-              (serialization.db/rows-for-export (into [model] (serialization/select-columns model)) (where-clause model opts) (order-columns model)))))
+              (serialization.db/rows-for-export (into [model] (serialization/columns model)) (where-clause model opts) (order-columns model)))))
 
 (defn select-ids
   "The primary keys of the rows of `model` an export of `opts` takes (see [[select-rows]])."

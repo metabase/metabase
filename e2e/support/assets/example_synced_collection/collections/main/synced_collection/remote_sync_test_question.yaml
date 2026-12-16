@@ -15,6 +15,7 @@ dataset_query:
     lib/type: mbql.stage/mbql
   lib/type: mbql/query
 visualization_settings: {}
+card_schema: 24
 serdes/meta:
 - model: Card
 type: question

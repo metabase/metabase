@@ -58,8 +58,6 @@
     ;; instance-specific build version, no longer serialized (GHY-4013). Legacy baseline fixtures still
     ;; carry it, which exercises that such exports still import cleanly now that it's skipped.
     :metabase_version
-    ;; version of the stored format of a Card, no longer serialized; legacy baseline fixtures still carry it
-    :card_schema
     ;; sync state, no longer serialized; legacy baseline fixtures still carry it
     :dbms_version
     :initial_sync_status

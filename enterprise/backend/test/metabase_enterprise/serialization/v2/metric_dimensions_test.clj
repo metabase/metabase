@@ -278,7 +278,6 @@
             (testing metric-name
               (let [metric (m/find-first #(= metric-name (:name %)) cards)]
                 (is (=? {:name               metric-name
-                         :card_schema        (symbol "nil #_\"key is not present.\"")
                          :curated_dimensions (symbol "nil #_\"key is not present.\"")
                          :dimensions         (symbol "nil #_\"key is not present.\"")
                          :dimension_mappings (symbol "nil #_\"key is not present.\"")}
@@ -403,3 +402,29 @@
                     (prepare-metric!)))
                 (serdes.load/load-metabase! (ingestion-in-memory (conj without-metric older-entity)))
                 (check-curated-metric curated-dimensions-of-earlier-format)))))))))
+
+(deftest card-schema-is-exported-and-not-imported-test
+  (ts/with-dbs [source-db dest-db]
+    (let [serialized (ts/with-db source-db
+                       (create-source-metrics-without-dimensions!)
+                       (extract-all))
+          names      ["Old Metric" "New Metric"]
+          latest     (zipmap names (repeat 24))
+          stored     #(t2/select-fn->fn :name :card_schema [:model/Card :name :card_schema] :name [:in names])
+          card?      #(= "Card" (-> % :serdes/meta last :model))]
+      (testing "an export holds the latest card_schema, also for a Card stored at an older one"
+        (is (= latest (into {} (map (juxt :name :card_schema)) (by-model serialized "Card")))))
+      (ts/with-db dest-db
+        (doseq [[label edit] {"without a card_schema"     #(dissoc % :card_schema)
+                              "with an older card_schema" #(assoc % :card_schema 23)
+                              "with a newer card_schema"  #(assoc % :card_schema 25)}
+                :let         [entities (mapv #(cond-> % (card? %) edit) serialized)]]
+          (t2/delete! :model/Card :name [:in names])
+          (testing (str "a file " label " creates Cards at the latest card_schema")
+            (serdes.load/load-metabase! (ingestion-in-memory entities))
+            (is (= latest (stored))))
+          (testing (str "a file " label " updates Cards and keeps their card_schema")
+            (serdes.load/load-metabase!
+             (ingestion-in-memory (mapv #(cond-> % (card? %) (assoc :description label)) entities)))
+            (is (= latest (stored)))
+            (is (= #{label} (t2/select-fn-set :description :model/Card :name [:in names])))))))))

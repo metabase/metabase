@@ -3037,10 +3037,9 @@
                          :embedding_params :enable_embedding :embedding_type :entity_id :public_uuid :type :name]
    :skip                [:metabase_version :cache_invalidated_at :view_count :last_used_at :initially_published_at
                          :dataset_query_metrics_v2_migration_backup :cache_ttl :legacy_query :query_type :table_id
-                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix
-                         :card_schema]
-   :select              [:card_schema]
-   :transform           {:database_id            queries.serialization/database-id-transform
+                         :source_card_id :metabot_conversation_id :metabot_chart_id :public_uuid_prefix]
+   :transform           {:card_schema            queries.serialization/card-schema-transform
+                         :database_id            queries.serialization/database-id-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :dashboard_id           (serialization/fk-transform :model/Dashboard)
                          :document_id            (serialization/fk-transform :model/Document)

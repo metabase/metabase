@@ -6,7 +6,6 @@
   - `:schema`, the schema of an exported entity; dev and test check every export against it.
   - `:copy`, the columns exported and imported as they are.
   - `:skip`, the columns that are not serialized (`:id`, `:created_at` and `:updated_at` never are).
-  - `:select`, the `:skip` columns an export still selects, since the model can't read its rows without them.
   - `:transform`, a map from a column to its transform, `{:export f :import g}`, where `f` and `g` are fns of the
     store, the batch (rows on export, entities on import), the column's values in that batch, and the import options
     (empty on export), returning the transformed values in the same order. An `:as` key exports the column under
@@ -99,7 +98,6 @@
    [:schema              some?]
    [:copy                {:optional true} [:sequential :keyword]]
    [:skip                {:optional true} [:sequential :keyword]]
-   [:select              {:optional true} [:sequential :keyword]]
    [:transform           {:optional true} [:map-of :keyword ::transform]]
    [:defaults            {:optional true} [:map-of :keyword :boolean]]
    [:identity            {:optional true} [:sequential {:min 1} :keyword]]
@@ -260,13 +258,8 @@
   (:children (spec model)))
 
 (defn columns
-  "The columns an export of `model` takes: its primary key and the columns its spec copies or exports."
+  "The columns an export of `model` selects: its primary key and the columns its spec copies or exports."
   [model]
   (into [] (distinct) (concat [(primary-key model)]
                               (copy-columns model)
                               (keep (fn [[k t]] (when (:export t) k)) (transforms model)))))
-
-(defn select-columns
-  "The columns to select to export `model`: its [[columns]], and the `:select` columns of its spec."
-  [model]
-  (into (columns model) (:select (spec-of model))))

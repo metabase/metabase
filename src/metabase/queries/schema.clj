@@ -523,4 +523,4 @@
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
                 :result_metadata :collection_position :dashboard_id :document_id :embedding_type
-                :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])
+                :card_schema :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])

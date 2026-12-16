@@ -137,6 +137,11 @@
   {:export export-result-metadata
    :import import-result-metadata})
 
+(def card-schema-transform
+  "The transform of the `card_schema` of Cards. An import ignores it, and it is exported only for v66.1 and earlier,
+  which fail to update a Card from a file without it."
+  {:export serialization/export-unchanged})
+
 (mr/def ::transform-options
   "The options that the serialization framework passes to a transform; the transforms here use none of them."
   [:maybe :map])

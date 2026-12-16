@@ -56,7 +56,7 @@
                                         (:as t k))
                                       (keys (:children spec))))]
           (testing "selects only its own columns"
-            (is (empty? (set/difference (set (serialization/select-columns model))
+            (is (empty? (set/difference (set (serialization/columns model))
                                         (set (map (comp keyword u/lower-case-en) (keys columns)))))))
           (testing "transforms with fns"
             (doseq [[k transform] (:transform spec)]
@@ -201,7 +201,7 @@
 
 (def ^:private derived-or-kept-columns
   "The columns without a null by model that a file can leave out, since an import computes them or keeps the local ones."
-  {"Card"                     #{:database_id}
+  {"Card"                     #{:card_schema :database_id}
    "Collection"               #{:slug :parent_id}
    "CustomVizPlugin"          #{:display_name}
    "DashboardCard"            #{:entity_id}
