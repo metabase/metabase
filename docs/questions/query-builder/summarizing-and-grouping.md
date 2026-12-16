@@ -10,9 +10,9 @@ When you ask "how many people are downloading our app every day", you're asking 
 - [**Aggregations**](#aggregations): The calculations you run on your data, like the count of downloads. Aggregations are often called metrics.
 - [**Groupings**](#groupings-breakouts): How you break those aggregations out, like "each day." Groupings are also called breakouts or dimensions.
 
-So to answer the question "how many people are downloading our app each day", you'd aggregate by counting the people - rows in the People table - and then group (or break out) the counts by day.
+So to answer the question "how many people are downloading our app each day", you'd aggregate by counting the people – rows in the People table – and then group (or break out) the counts by day.
 
-Most aggregations count rows, or add up or average a number column. Most groupings are by time, place, or category.
+Most aggregations count rows, or calculate a sum or average of a number column. Most groupings are by time, place, or category.
 
 You can summarize in two places:
 
@@ -23,9 +23,9 @@ In either case, Metabase will summarize after filters and joins specified in the
 
 You can add several aggregations at once, like the count of orders and the average order total.
 
-You can also aggregate the results of the aggregation further, like find average of counts.
+You can also aggregate the results of the aggregation further, like find an average of counts.
 
-By default, Metabase limits results of summaries to 10,000 rows. This affects only display of results, not what goes into the summary itself - Metabase always aggregates all the data. You can change this limit with the environment variable [`MB_AGGREGATED_QUERY_ROW_LIMIT`](../../configuring-metabase/environment-variables.md#mb_aggregated_query_row_limit).
+By default, Metabase limits results of summaries to 10,000 rows. This affects only display of results, not what goes into the summary itself; Metabase always aggregates all the data. You can change this limit with the environment variable [`MB_AGGREGATED_QUERY_ROW_LIMIT`](../../configuring-metabase/environment-variables.md#mb_aggregated_query_row_limit).
 
 ## Aggregations
 
@@ -36,9 +36,9 @@ Aggregations are often called metrics. Metabase also has a feature called [metri
 Metabase has four options for aggregations:
 
 - [Basic functions](#basic-aggregation-functions) - your usual counts and sums and averages and things of that nature;
-- [Custom aggregations](#custom-aggregations) - advanced aggregations like conditional counts and sums, or custom formulas like `Average([Total])/Max([Total]) * 100`;
-- [Saved measures](../../data-modeling/semantic-layer/measures.md) - named aggregation on a table. For example, formula `Sum([Discount]) / Sum([Subtotal])` can be saved as "Average discount rate" measure, and people can reuse it whenever they're working with the table; See [Measures](../../data-modeling/semantic-layer/measures.md).
-- [Saved metrics](../../data-modeling/semantic-layer/metrics.md) - your team's official numbers. For example, "Net revenue", `Sum([Subtotal]) - Sum([Discount])`, displayed by month, which people can break out by product category or other columns.
+- [Custom aggregations](#custom-aggregations): advanced aggregations like conditional counts and sums, or custom formulas like `Average([Total])/Max([Total]) * 100`;
+- [Saved measures](../../data-modeling/semantic-layer/measures.md): named aggregations on a table. For example, the formula `Sum([Discount]) / Sum([Subtotal])` can be saved as an "Average discount rate" measure, and people can reuse it whenever they're working with the table; See [Measures](../../data-modeling/semantic-layer/measures.md).
+- [Saved metrics](../../data-modeling/semantic-layer/metrics.md): your team's official numbers. For example, "Net revenue", `Sum([Subtotal]) - Sum([Discount])`, displayed by month, which people can break out by product category or other columns.
 
 ### Basic aggregation functions
 
@@ -46,19 +46,19 @@ Metabase has four options for aggregations:
 
   You don't need to pass a column to Count - Metabase has no equivalent of SQL's `COUNT(ID)`. **Count** will just count all rows in the results.
 
-  Metabase has a conditional version of Count - like if you want to count only the rows the ID column is not null, you could create a custom aggregation `CountIf(notNull([ID]))`. See [custom expressions](expressions.md).
+  Metabase has a conditional version of Count, CountIf. For example, if you want to count only the rows where the ID column is not null, you could create a custom aggregation `CountIf(notNull([ID]))`. See [custom expressions](expressions.md).
 
 - **Sum** will sum all the values in the column you specify (ignoring any null values).
 
-  Metabase has a conditional version of Sum - like if you want to sum only the rows for one category, you could create a custom aggregation `SumIf([Category] = 'Doohickey')`. See [custom expressions](expressions.md).
+  Metabase has a conditional version of Sum called SumIf. For example, if you want to sum only the rows for one category, you could create a custom aggregation `SumIf([Category] = 'Doohickey')`. See [custom expressions](expressions.md).
 
-- **Average**, **Standard Deviation**, **Median**, **Max**, **Min** - exactly what you think they are.
+- **Average**, **Standard Deviation**, **Median**, **Max**, **Min** are exactly what you think they are.
 
   Standard deviation and Median are not supported on some databases, see [Database features](../../databases/feature-support.md).
 
 - **Number of distinct values...** counts, well, the number of distinct values. This is useful when trying to find out things like how many different _types_ of products were sold last month (not how many were sold in total).
 
-  "Number of distinct values" function will not give you the distinct values themselves - meaning it will tell you that there are 3 categories but won't tell you that they are "Widget", "Gadget", and "Gizmo". In SQL terms, it does `COUNT(DISTINCT([Column]))`, not `DISTINCT([Column])`.
+  "Number of distinct values" will not give you the distinct values themselves, meaning it will tell you that there are 3 categories but not that they are "Widget", "Gadget", and "Gizmo". In SQL terms, it does `COUNT(DISTINCT([Column]))`, not `DISTINCT([Column])`.
 
   To get just the distinct values from a column (not their number), add a grouping by that column but don't specify any aggregation.
 
@@ -72,7 +72,7 @@ Metabase has four options for aggregations:
 
 ### Custom aggregations
 
-Metabase comes with more built-in aggregations beyond the basic ones - like conditional aggregations, [Variance](./expressions-list.md#variance), or [Offset](expressions/offset.md). You can also write your own formulas combining aggregations and other expressions, like `Sum([Subtotal]) / Count()`. See [custom expressions](./expressions.md) and the list of [aggregation functions](./expressions-list.md#aggregations).
+Metabase comes with more built-in aggregations beyond the basic ones, like conditional aggregations, [Variance](./expressions-list.md#variance), or [Offset](expressions/offset.md). You can also write your own formulas combining aggregations and other expressions, like `Sum([Subtotal]) / Count()`. See [custom expressions](./expressions.md) and the list of [aggregation functions](./expressions-list.md#aggregations).
 
 To write a formula for custom aggregation, see [Write a summary formula in the query builder](#write-a-summary-formula-in-the-query-builder), or [Write a formula](#write-a-formula) on the results page.
 
@@ -120,7 +120,7 @@ For example, to compare large and small orders, you could make a custom column w
 
 ![A Custom column step that adds an Order size column, followed by a Summarize step that counts orders by Order size](https://cdn.metabase.com/docs/361b5e23de4bb5c99da5657a38c5402845daf4c17bd920b47635482d747628e7/summarize-custom-column.png)
 
-A custom column is different from a [custom aggregation](#custom-aggregations) - you can think of a custom column as just a new column in your raw data, where you add another value to each row separately (like adding a "Large" or "Small" label to each order).
+A custom column is different from a [custom aggregation](#custom-aggregations). You can think of a custom column as just a new column in your raw data, where you add another value to each row separately (like adding a "Large" or "Small" label to each order).
 
 For more on custom columns, see [custom columns](./editor.md#custom-columns).
 
