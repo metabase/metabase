@@ -32,7 +32,8 @@
                            (ee.serialization/file-writer dir)))
 
 (defn- import! [dir]
-  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir)))
+  ;; A search reindex runs on a `future` that shares the test's `with-temp` connection and outlives it.
+  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir) :reindex? false))
 
 (defn- bundle-text [app]
   (String. ^bytes (t2/select-one-fn :bundle [:model/DataApp :bundle] :id (:id app)) "UTF-8"))
@@ -137,7 +138,7 @@
                   (import! dump-dir)
                   nil
                   (catch clojure.lang.ExceptionInfo e
-                    (some #(when (serialization/target-not-found? %) (ex-data %))
+                    (some #(when (serialization/missing-entity-error? %) (ex-data %))
                           (take-while some? (iterate ex-cause e)))))))
         (is (not (t2/exists? :model/DataApp :entity_id "pZrj7PDuz3vSWYYi0QFhd")))))))
 
@@ -162,14 +163,29 @@
           (is (= "console.log(2)" (bundle-text updated)))
           (is (not= (:bundle_hash app) (:bundle_hash updated))))))))
 
+(deftest import-without-bundle-file-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/DataApp :model/Collection]
+      (testing "a new app whose bundle file is missing has no bundle"
+        (ts/with-random-dump-dir [dump-dir "data-app-missing-"]
+          (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x") {})
+          (import! dump-dir)
+          (is (=? {:bundle nil :bundle_hash nil}
+                  (t2/select-one [:model/DataApp :bundle :bundle_hash] :entity_id "pZrj7PDuz3vSWYYi0QFhd")))))
+      (testing "an app whose bundle file is gone loses its bundle"
+        (ts/with-random-dump-dir [dump-dir "data-app-gone-"]
+          (mt/with-temp [:model/Collection {coll-id :id} {:namespace :data-apps}
+                         :model/DataApp    app           {:slug "sales-ops" :bundle app-bundle :resource_collection_id coll-id}]
+            (write-app-files! dump-dir "sales-ops"
+                              (app-yaml (:entity_id app) "sales-ops" :collection (resource-collection-entity-id app))
+                              {})
+            (import! dump-dir)
+            (is (=? {:bundle nil :bundle_hash nil}
+                    (t2/select-one [:model/DataApp :bundle :bundle_hash] :id (:id app))))))))))
+
 (deftest import-rejects-invalid-apps-test
   (mt/with-premium-features #{:data-apps}
     (mt/with-model-cleanup [:model/DataApp :model/Collection]
-      (testing "a missing bundle file"
-        (ts/with-random-dump-dir [dump-dir "data-app-missing-"]
-          (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x") {})
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to load"
-                                (import! dump-dir)))))
       (testing "a manifest field that fails validation"
         (ts/with-random-dump-dir [dump-dir "data-app-invalid-"]
           (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "Not A Slug")

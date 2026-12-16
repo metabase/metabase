@@ -17,7 +17,6 @@
     Future
     FutureTask
     RejectedExecutionException
-    ThreadFactory
     ThreadPoolExecutor
     TimeoutException
     TimeUnit)))
@@ -52,11 +51,7 @@
          (int executor-pool-size)
          (long idle-timeout-ms) TimeUnit/MILLISECONDS
          (ArrayBlockingQueue. (int executor-queue-capacity))
-         (reify ThreadFactory
-           (newThread [_ r]
-             (doto (Thread. r)
-               (.setName thread-name)
-               (.setDaemon true)))))
+         (u/thread-factory thread-name))
     (.allowCoreThreadTimeOut true)))
 
 (defonce ^:private title-worker-executor

@@ -26,6 +26,7 @@ import { Route, type RouteComponent, redirect } from "metabase/router";
 import type { MetabotAdminLayout } from "./ai/MetabotAdminLayout";
 import { getSettingsRoutes } from "./settingsRoutes";
 import {
+  CanAccessSecurityCenter,
   RedirectToAllowedSettings,
   createAdminRouteGuard,
   createTenantsRouteGuard,
@@ -413,7 +414,7 @@ export const getRoutes = (
         </Route>
 
         {PLUGIN_SECURITY_CENTER.isEnabled && (
-          <Route element={<IsAdmin />}>
+          <Route element={<CanAccessSecurityCenter />}>
             <Route
               path="security-center"
               lazy={PLUGIN_SECURITY_CENTER.securityCenterPage}

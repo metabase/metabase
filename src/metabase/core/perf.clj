@@ -5,13 +5,14 @@
   (:require
    [clojure.string :as str]
    [metabase.config.core :as config]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    (java.nio.file Files Path)
    (java.nio.file.attribute FileAttribute)
    (java.time LocalDateTime)
    (java.time.format DateTimeFormatter)
-   (java.util.concurrent ScheduledThreadPoolExecutor ThreadFactory TimeUnit)
+   (java.util.concurrent ScheduledThreadPoolExecutor TimeUnit)
    (jdk.jfr Configuration Recording)))
 
 (set! *warn-on-reflection* true)
@@ -73,11 +74,7 @@
   "Starts a background thread that periodically dumps the JFR recording to disk.
    This ensures data survives hard kills (SIGKILL, OOM) where shutdown hooks don't run."
   [^Recording recording ^Path output-path interval-minutes]
-  (let [executor (ScheduledThreadPoolExecutor. 1
-                                               (reify ThreadFactory
-                                                 (newThread [_ r]
-                                                   (doto (Thread. r "jfr-periodic-dump")
-                                                     (.setDaemon true)))))]
+  (let [executor (ScheduledThreadPoolExecutor. 1 (u/thread-factory "jfr-periodic-dump"))]
     (.scheduleAtFixedRate executor
                           ^Runnable (fn [] (.dump recording output-path))
                           interval-minutes
@@ -106,11 +103,7 @@
   (let [recording (create-recording!)
         _         (reset! recording-atom recording)
         _         (reset! rolling-dir-atom dir-path)
-        executor  (ScheduledThreadPoolExecutor. 1
-                                                (reify ThreadFactory
-                                                  (newThread [_ r]
-                                                    (doto (Thread. r "jfr-rolling-dump")
-                                                      (.setDaemon true)))))]
+        executor  (ScheduledThreadPoolExecutor. 1 (u/thread-factory "jfr-rolling-dump"))]
     (.scheduleAtFixedRate
      executor
      ^Runnable (fn []

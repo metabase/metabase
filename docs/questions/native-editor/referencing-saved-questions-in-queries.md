@@ -19,7 +19,7 @@ To reference that question or model in a SQL query, use typeahead search in a va
 
 Type `{% raw %}{{#{% endraw %}` followed by part of the name or ID of a model or question, like `{% raw %}{{#orders{% endraw %}`, and Metabase will display a list of matching models and questions. Metabase won't display the list until you type at least one character after the `#`. When you select an item from the list, Metabase adds the closing `{% raw %}}}{% endraw %}` if it's missing.
 
-![Typeahead search dropdown for referencing questions and models in SQL queries](../images/search-dropdown.png)
+![Typeahead search dropdown for referencing questions and models in SQL queries](https://cdn.metabase.com/docs/c90afbdf6a92dbb234a7b6912823870cbac3397651fdc4ad21e1eb3771c47181/search-dropdown.png)
 
 If you're not seeing the results you expect, make sure you've selected the correct database. Search will only show items relevant to the selected database.
 

@@ -215,7 +215,7 @@ You can define whether a group can [edit table metadata](../data-modeling/metada
 
 People in the [Data Analysts](../people-and-groups/managing.md#data-analysts) group can always edit table metadata for all tables, and you can't change that permission for the Data Analysts group.
 
-If your Metabase uses [remote sync](../data-modeling/semantic-layer/remote-sync.md) in Read-only mode, no one (not even admins) can edit the metadata of tables published to a synced collection.
+If your Metabase [publishes from Git](../data-modeling/semantic-layer/git-integration.md), no one (not even admins) can edit the metadata of tables published to a synced collection.
 
 ## Manage database permissions
 
@@ -244,7 +244,7 @@ See [Upload permissions](../databases/uploads.md#add-people-to-a-group-with-data
 
 {% include plans-blockquote.html feature="Transform permissions" is_plural=true %}
 
-Transform permissions control who can manage and run [transforms](../data-modeling/transforms/transforms-overview.md) on a database. Transform permissions can only be set on a database level, not on a table level.
+Transform permissions control who can create and edit [transforms](../data-modeling/transforms/transforms-overview.md) on a database. People can run a transform without transform permissions. See [Permissions for transforms](../data-modeling/transforms/transforms-overview.md#permissions-for-transforms). Transform permissions can only be set on a database level, not on a table level.
 
 A group can only have transform permissions for a database if they also have "View data" and "Query builder and native" permissions for _all_ the tables in a database.
 

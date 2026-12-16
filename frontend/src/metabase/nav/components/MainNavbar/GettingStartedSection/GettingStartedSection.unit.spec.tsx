@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
 import {
-  setupCollectionTreeItemsEndpoints,
   setupDatabaseListEndpoint,
   setupEnginesEndpoint,
 } from "__support__/server-mocks";
@@ -10,7 +9,7 @@ import { renderWithProviders, screen } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
 import { Route } from "metabase/router";
 import {
-  createMockCollection,
+  createMockCollectionItem,
   createMockDatabase,
   createMockEngines,
   createMockUser,
@@ -18,33 +17,46 @@ import {
 
 import { GettingStartedSection } from "./GettingStartedSection";
 
-const EXAMPLES_COLLECTION = createMockCollection({
+const EXAMPLES_COLLECTION = createMockCollectionItem({
   id: 5,
   name: "Examples",
+  model: "collection",
   is_sample: true,
 });
 
 type SetupOpts = {
   hasChildren?: boolean;
-  isAdmin?: boolean;
+  canAddData?: boolean;
 };
 
 const setup = async ({
   hasChildren = true,
-  isAdmin = true,
+  canAddData = true,
 }: SetupOpts = {}) => {
   const mockDbs = [createMockDatabase({ id: 1 })];
   setupDatabaseListEndpoint(mockDbs);
   setupEnginesEndpoint(createMockEngines());
-  setupCollectionTreeItemsEndpoints(hasChildren ? [EXAMPLES_COLLECTION] : []);
 
-  renderWithProviders(<Route path="/" element={<GettingStartedSection />} />, {
-    storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: isAdmin }),
-    }),
-    withRouter: true,
-    withDND: true,
-  });
+  renderWithProviders(
+    <Route
+      path="/"
+      element={
+        <GettingStartedSection
+          rootCollections={hasChildren ? [EXAMPLES_COLLECTION] : []}
+          canAddData={canAddData}
+          navbarSelection={{}}
+          treeSelection={{ selectedId: undefined, ancestorIds: [] }}
+        />
+      }
+    />,
+    {
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+      }),
+      withRouter: true,
+      withDND: true,
+    },
+  );
 
   await waitForRequestsToSettle();
 };
@@ -79,8 +91,8 @@ describe("GettingStartedSection", () => {
     expect(screen.getByLabelText("Add your data")).toBeInTheDocument();
   });
 
-  it("should not render the 'Add data' button if the user is not an admin", async () => {
-    await setup({ isAdmin: false });
+  it("should not render 'Add data' button when user cannot add data", async () => {
+    await setup({ canAddData: false });
     expect(screen.queryByLabelText("Add your data")).not.toBeInTheDocument();
   });
 

@@ -46,6 +46,16 @@
   [entity-type]
   (some-> (entity-model entity-type) dependencies.spec/spec))
 
+(defn use-types
+  "The entity types whose edges to an entity of `entity-type` count as uses of it: those whose spec has no
+  `:counts-as-use-of`, or names `entity-type` in it."
+  [entity-type]
+  (into #{}
+        (filter (fn [from-type]
+                  (let [counted (:counts-as-use-of (entity-spec from-type))]
+                    (or (nil? counted) (contains? counted (keyword entity-type))))))
+        (entity-types)))
+
 (defn model-type
   "The entity type of `model`, or nil when its rows are not entities."
   [model]
