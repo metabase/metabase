@@ -412,7 +412,9 @@ export const formatSubscriptionSchedule = (
 ): string | null => {
   const { cron_schedule, ui_display_type } = subscription;
   const value =
-    ui_display_type === "cron/raw" ? null : safeCronToBuilderValue(cron_schedule);
+    ui_display_type === "cron/raw"
+      ? null
+      : safeCronToBuilderValue(cron_schedule);
 
   return (
     (value && formatSubscriptionBuilderSchedule(value)) ||

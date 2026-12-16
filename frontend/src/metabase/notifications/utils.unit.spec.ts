@@ -11,9 +11,18 @@ describe("formatSubscriptionSchedule", () => {
     { cron: "0 0 * * * ? *", expected: "hourly" },
     { cron: "0 0 8 * * ? *", expected: "daily at 8:00 AM" },
     { cron: "0 0 17 ? * 6 *", expected: "Friday at 5:00 PM" },
-    { cron: "0 0 8 ? * 2#1 *", expected: "monthly on the first Monday at 8:00 AM" },
-    { cron: "0 0 8 ? * 6L *", expected: "monthly on the last Friday at 8:00 AM" },
-    { cron: "0 0 8 15 * ? *", expected: "monthly on the 15th (Midpoint) day at 8:00 AM" },
+    {
+      cron: "0 0 8 ? * 2#1 *",
+      expected: "monthly on the first Monday at 8:00 AM",
+    },
+    {
+      cron: "0 0 8 ? * 6L *",
+      expected: "monthly on the last Friday at 8:00 AM",
+    },
+    {
+      cron: "0 0 8 15 * ? *",
+      expected: "monthly on the 15th (Midpoint) day at 8:00 AM",
+    },
   ])("formats $cron as $expected", ({ cron, expected }) => {
     expect(
       formatSubscriptionSchedule(

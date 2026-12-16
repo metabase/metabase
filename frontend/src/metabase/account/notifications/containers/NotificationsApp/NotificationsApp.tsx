@@ -11,7 +11,10 @@ import { useSelector } from "metabase/redux";
 import { Outlet, useNavigate } from "metabase/router";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
 import type { Notification, User } from "metabase-types/api";
-import { isCardNotification, isDashboardNotification } from "metabase-types/guards";
+import {
+  isCardNotification,
+  isDashboardNotification,
+} from "metabase-types/guards";
 
 import { getArchiveUrl, getHelpUrl, getUnsubscribeUrl } from "../../actions";
 import { NotificationList } from "../../components/NotificationList";

@@ -26,7 +26,9 @@ const ADMIN = createMockUser({ id: 1, common_name: "Admin User" });
 const CURRENT_USER = createMockUser({ id: 2, common_name: "Robert Tableton" });
 
 const RECIPIENT_HANDLER = createMockNotificationDashboardHandlerEmail({
-  recipients: [createMockNotificationRecipientUser({ user_id: CURRENT_USER.id })],
+  recipients: [
+    createMockNotificationRecipientUser({ user_id: CURRENT_USER.id }),
+  ],
 });
 
 const createSubscription = ({
@@ -158,9 +160,7 @@ describe("NotificationsApp", () => {
 
     const list = await findNotificationsList();
     expect(within(list).getByText("Own digest")).toBeInTheDocument();
-    expect(
-      within(list).queryByText("Archived digest"),
-    ).not.toBeInTheDocument();
+    expect(within(list).queryByText("Archived digest")).not.toBeInTheDocument();
   });
 });
 

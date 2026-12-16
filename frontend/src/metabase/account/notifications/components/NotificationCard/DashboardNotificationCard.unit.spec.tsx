@@ -98,10 +98,9 @@ describe("DashboardNotificationCard", () => {
   it("shows the dashboard name linking to the dashboard, the schedule and the creator", () => {
     setup();
 
-    expect(screen.getByRole("link", { name: "Sales overview" })).toHaveAttribute(
-      "href",
-      "/dashboard/42",
-    );
+    expect(
+      screen.getByRole("link", { name: "Sales overview" }),
+    ).toHaveAttribute("href", "/dashboard/42");
     expect(screen.getByText("Emailed daily at 8:00 AM")).toBeInTheDocument();
     expect(
       screen.getByText("Created by you on May 8, 2021"),
