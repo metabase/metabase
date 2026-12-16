@@ -1,6 +1,6 @@
 (ns metabase.lib.required-filter
-  "A Table's required filter and default segment: finding a query that has no filter on the required field, and adding
-  the defaults to a new query."
+  "A Table's required filter and default segment: finding a query whose first stage has no filter on the required field,
+  and adding the defaults to a new query."
   (:require
    [metabase.lib.fe-util :as lib.fe-util]
    [metabase.lib.filter :as lib.filter]
@@ -67,9 +67,10 @@
 (defn- default-filter-clause
   "The filter clause for the Table's default value on `field`, or nil when there is no default value that fits."
   [{:keys [table field]}]
-  (let [{default-type :type, :keys [value unit offset_value offset_unit include_current]} (:required-filter-default table)]
+  (let [{default-type :type
+         :keys [value unit offset_value offset_unit include_current]} (:required-filter-default table)]
     (when (and (= default-type "relative-date")
-               (isa? (:effective-type field) :type/Temporal))
+               (isa? (:effective-type field) :type/HasDate))
       (lib.fe-util/relative-date-filter-clause
        field
        value

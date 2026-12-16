@@ -63,6 +63,9 @@
      {:desc      "a filter on created_at"
       :query     (lib/filter (orders-query mp) (lib/> created-at "1900-01-01"))
       :violates? false}
+     {:desc      "a filter on another column only"
+      :query     (lib/filter (orders-query mp) (lib/= quantity 1))
+      :violates? true}
      {:desc      "created_at only inside a segment"
       :query     (lib/filter (orders-query mp) (lib.metadata/segment mp segment-id))
       :violates? true}
@@ -143,9 +146,10 @@
     (testing desc
       (is (nil? (lib/required-filter-violation (orders-query mp))))
       (testing "apply-new-query-defaults adds the segment only"
-        (is (=? {:query {:stages [{:filters [[:segment {} segment-id]]}]}}
-                (lib/apply-new-query-defaults (orders-query mp))))
-        (is (not (contains? (lib/apply-new-query-defaults (orders-query mp)) :needs-value)))))))
+        (let [result (lib/apply-new-query-defaults (orders-query mp))]
+          (is (=? {:query {:stages [{:filters [[:segment {} segment-id]]}]}}
+                  result))
+          (is (not (contains? result :needs-value))))))))
 
 (deftest ^:parallel required-filter-violation-error-test
   (let [mp (provider)
@@ -164,6 +168,9 @@
       (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
                                            [:time-interval {} created-at-ref -30 :day]]}]}}
               (lib/apply-new-query-defaults (orders-query (provider))))))
+    (testing "no default segment: only the default filter is added"
+      (is (=? {:query {:stages [{:filters [[:time-interval {} created-at-ref -30 :day]]}]}}
+              (lib/apply-new-query-defaults (orders-query (provider {:default-segment-id nil}))))))
     (testing "an offset passes through"
       (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
                                            [:relative-time-interval {} created-at-ref -3 :month -1 :year]]}]}}
@@ -189,6 +196,11 @@
       (let [mp (provider {:required-filter-field-id (meta/id :orders :quantity)})]
         (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
                  :needs-value {:field {:id (meta/id :orders :quantity)}}}
+                (lib/apply-new-query-defaults (orders-query mp))))))
+    (testing "a default on a time field: the field needs a value"
+      (let [mp (provider {} [{:id (meta/id :orders :created-at), :effective-type :type/Time}])]
+        (is (=? {:query       {:stages [{:filters [[:segment {} segment-id]]}]}
+                 :needs-value {:field {:id (meta/id :orders :created-at)}}}
                 (lib/apply-new-query-defaults (orders-query mp))))))
     (testing "nothing is added to a query that only joins orders in"
       (let [mp    (provider)
