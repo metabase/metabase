@@ -110,10 +110,7 @@
 
 (mr/def ::collection-permission-graph-revision.update
   "What an update of a CollectionPermissionGraphRevision takes: its `:id` and the columns to set."
-  (mu/map-of
-   collection-permission-graph-revision-properties
-   {:required [:id]
-    :optional [:before :after :user_id :created_at :remark]}))
+  ::collection-permission-graph-revision)
 
 (mr/def ::collection-permission-graph-revision.create
   "What creating a CollectionPermissionGraphRevision takes: the columns of an update but the creation time, with the
@@ -244,10 +241,7 @@
 
 (mr/def ::permissions-group-membership.update
   "What an update of a PermissionsGroupMembership takes: its `:id` and the columns to set."
-  (mu/map-of
-   permissions-group-membership-properties
-   {:required [:id]
-    :optional [:user_id :group_id :is_group_manager]}))
+  ::permissions-group-membership)
 
 (mr/def ::data-permissions-graph.schemas
   "An API-style data permission on one database: a level for all of it, or schema name -> a level or table id -> level."

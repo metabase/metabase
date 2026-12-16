@@ -11,6 +11,7 @@
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.writes :as serialization.writes]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log])
   (:import
@@ -242,11 +243,18 @@
                         {:all      (among all)
                          :stripped (some-> stripped among)}))))
 
+(defn- circular
+  "Those of the keys `ks` that depend on themselves through other ones, sorted, by the map `prereqs` from
+  [[prerequisites]], without the keys that an import strips to break a cycle."
+  [ks prereqs]
+  (let [deps (fn [k] (let [{:keys [all stripped]} (prereqs k)] (or stripped all)))]
+    (sort-by str (filter (fn [k] (contains? (u/traverse (deps k) #(zipmap (deps %) (repeat %))) k)) ks))))
+
 (defn load-order
   "The keys `ks` of the entities `read-batch` returns for a batch of them, `[model ref]`, as batches to load in order,
   each `{:model model :keys [...] :strip keys}`: every entity after the entities among them it refers to. A dependency
   cycle is broken by one of its entities, which comes first in a batch without the `:strip` keys that close the cycle,
-  and again later whole."
+  and again later whole. Throws a [[serialization.error/circular-dependency-error]] when none can."
   [ks read-batch]
   (let [prereqs (prerequisites ks read-batch)
         batches (fn [ks strip]
@@ -263,7 +271,7 @@
                                       (every? (some-fn loaded stripped) deps)))
                            (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (serialization.error/load-error "Circular dependency that no stripped keys break" {:keys remaining})))
+                (throw (serialization.error/circular-dependency-error (circular remaining prereqs))))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 

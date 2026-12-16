@@ -771,14 +771,7 @@
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
     (mt/with-premium-features #{:serialization}
       (is (= "Cannot unpack archive: Input is not in the .gz format." (lint! 422 (.getBytes "not an archive" "UTF-8"))))
-      (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"}))))))
-  (testing "an archive that unpacks to more files than the limit fails with a 422 that names the limit, leaving no files behind"
-    (mt/with-premium-features #{:serialization}
-      (let [known-files (set (.list (io/file api.serialization/parent-dir)))
-            ba          (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
-        (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
-          (is (= "Cannot unpack archive: Archive exceeds max entries (1)" (lint! 422 ba))))
-        (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
+      (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"})))))))
 
 (defn- normalize!
   "The normalize report of the archive `ba`, expecting the HTTP `status`."

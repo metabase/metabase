@@ -171,9 +171,7 @@
 
 (mr/def ::query-cache.update
   "What an update (or insert) of a QueryCache accepts: every column of `:query_cache` except `id`, all optional."
-  (mu/map-of
-   query-cache-properties
-   {:optional [:query_hash :updated_at :results :refresh_started_at]}))
+  ::query-cache)
 
 (mr/def ::temporal
   "A `java.time` instant, date, or date-time."

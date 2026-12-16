@@ -5,7 +5,7 @@
 
 (mr/def ::lint-rule-id
   "The rule an entity file breaks."
-  [:enum :read-error :schema-error :missing-entity :missing-database :missing-table :missing-field])
+  [:enum :read-error :schema-error :missing-entity :circular-dependency :missing-database :missing-table :missing-field])
 
 (mr/def ::lint-result
   "An error or warning of the entity file at the path `file`, relative to the export root."

@@ -32,13 +32,13 @@
   `:decode/normalize` of `props` first and then drops the values that don't match their schemas, in the registry the
   map is compiled with."
   [props & entries]
-  (let [enter   (:decode/normalize props)
-        compile (fn [schema _options]
-                  (let [validators (into {} (map (fn [[k _props child]] [k (mr/validator child)])) (mc/children schema))]
-                    (cond-> {:leave (partial drop-invalid-settings validators)}
-                      enter (assoc :enter enter))))]
+  (let [enter       (:decode/normalize props)
+        interceptor (fn [schema _options]
+                      (let [validators (into {} (map (fn [[k _props child]] [k (mr/validator child)])) (mc/children schema))]
+                        (cond-> {:leave (partial drop-invalid-settings validators)}
+                          enter (assoc :enter enter))))]
     (into [:map (-> (merge {:closed false} props)
-                    (assoc :decode/normalize {:compile compile}))]
+                    (assoc :decode/normalize {:compile interceptor}))]
           (map (fn [[k schema]]
                  [k {:optional true} [:maybe schema]]))
           entries)))

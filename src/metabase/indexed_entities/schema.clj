@@ -63,6 +63,4 @@
 
 (mr/def ::model-index-value.update
   "What an update (or insert) of a ModelIndexValue accepts: every column of `:model_index_value` except `id`, all optional."
-  (mu/map-of
-   model-index-value-properties
-   {:optional [:model_index_id :model_pk :name]}))
+  ::model-index-value)

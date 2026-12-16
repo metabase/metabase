@@ -1,6 +1,7 @@
 (ns metabase.serialization.error
   "The errors of serialization, each with a `:metabase.serialization.schema/error-type` as the `:type` of its ex-data."
   (:require
+   [clojure.string :as str]
    [metabase.serialization.schema :as serialization.schema]
    [metabase.util.malli.registry :as mr]))
 
@@ -49,17 +50,24 @@
   [e]
   (= ::serialization.schema/load-error (error-type e)))
 
+(defn circular-dependency-error
+  "The error of the entities with the `[model ref]` keys `ks` being in a dependency cycle that an import cannot break."
+  [ks]
+  (ex-info (format "Circular dependency that an import cannot break: %s"
+                   (str/join ", " (for [[model ref] ks] (str (name model) " " (pr-str ref)))))
+           {:type ::serialization.schema/circular-dependency :keys ks}))
+
+(defn circular-dependency-error?
+  "Whether `e` is a [[circular-dependency-error]]."
+  [e]
+  (= ::serialization.schema/circular-dependency (error-type e)))
+
 (defn extract-error
   "The error of the row of `model` with the database id `id` failing to export with `cause`."
   [model id cause]
   (ex-info (format "Error extracting %s %s" (name model) id)
            {:type ::serialization.schema/extract-error :model model :id id}
            cause))
-
-(defn extract-error?
-  "Whether `e` is an [[extract-error]]."
-  [e]
-  (= ::serialization.schema/extract-error (error-type e)))
 
 (defn missing-entity-error
   "The error of the database id or reference `x` of a row of `model` that does not exist."

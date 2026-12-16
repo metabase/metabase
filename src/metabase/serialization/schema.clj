@@ -8,12 +8,14 @@
 
   - `::read-error`: a file does not read.
   - `::schema-error`: an entity, or a query in it, does not match its schema.
-  - `::load-error`: an entity fails to load, or is in a dependency cycle that no import breaks.
+  - `::load-error`: an entity fails to load.
+  - `::circular-dependency`: entities are in a dependency cycle that an import cannot break.
   - `::extract-error`: a row fails to export.
   - `::missing-entity`: a referenced row does not exist."
   [:enum
    ::read-error
    ::schema-error
    ::load-error
+   ::circular-dependency
    ::extract-error
    ::missing-entity])

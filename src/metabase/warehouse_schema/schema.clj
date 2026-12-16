@@ -282,11 +282,7 @@
   optional; human-readable values, when given with the values, cover each of them."
   [:merge
    [:map {:closed true :decode/normalize {:leave check-human-readable-values-cover-values}}]
-   (mu/map-of
-    field-values-properties
-    {:required [:id]
-     :optional [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
-                :last_used_at]})])
+   ::field-values])
 
 (mr/def ::field-values.create
   "What a caller gives to create a FieldValues: the columns of an update without the `:id`, and its Field."

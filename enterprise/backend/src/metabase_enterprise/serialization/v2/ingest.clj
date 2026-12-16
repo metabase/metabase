@@ -86,7 +86,7 @@
       (reset! cache (:entities result))
       (reset! errors-atom (:errors result)))))
 
-(deftype YamlIngestion [^File root-dir settings cache errors-atom]
+(deftype YamlIngestion [^File root-dir settings settings-error cache errors-atom]
   Ingestable
   (ingest-list [_]
     (populate-cache! cache errors-atom #(ingest-all root-dir))
@@ -113,7 +113,7 @@
           ks))
 
   (ingest-errors [_]
-    (or @errors-atom []))
+    (cond-> (or @errors-atom []) settings-error (conj settings-error)))
 
   (ingest-path [_ k]
     (populate-cache! cache errors-atom #(ingest-all root-dir))
@@ -130,4 +130,10 @@
   "Creates a new Ingestable on a directory of YAML files, as created by
   [[metabase-enterprise.serialization.v2.storage.yaml]]."
   [root-dir]
-  (->YamlIngestion (io/file root-dir) (yaml/from-file (io/file root-dir "settings.yaml")) (atom nil) (atom [])))
+  (let [root-dir         (io/file root-dir)
+        file             (io/file root-dir "settings.yaml")
+        [settings error] (try
+                           [(into {} (yaml/from-file file)) nil]
+                           (catch Exception e
+                             [nil (read-error root-dir file e)]))]
+    (->YamlIngestion root-dir settings error (atom nil) (atom []))))

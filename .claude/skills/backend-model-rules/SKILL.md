@@ -279,7 +279,8 @@ The file holds, per model, only these and schemas shared between files:
 - `map-of` takes three lists of keys: `:required` (not nil), `:optional` (missing or nil) and
   `:optional-not-nil` (missing, but not nil). The schema of a property has no `:maybe`, since the list a key is in says
   whether it can be nil.
-- List the keys of each schema in full. Never derive one schema of a model from another with `malli.util` or `:merge`.
+- List the keys of each schema in full, instead of deriving one schema of a model from another with `malli.util` or
+  `:merge`. When two have the same keys, one is the name of the other: `(mr/def ::comment.update "..." ::comment)`.
 - A property whose schema differs in one variant is replaced there: `(assoc properties :format [:enum :rows "rows"])`.
 - A boolean column with a default in the database has it in its property, `[:boolean {:default false}]`. It must equal
   the `:defaults` of the model's SerDes spec (`specs-match-schema-boolean-defaults-test`).

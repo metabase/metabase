@@ -85,11 +85,7 @@
 
 (mr/def ::comment.update
   "A Comment by its `id` with the columns to change, each optional."
-  (mu/map-of
-   comment-properties
-   {:required [:id]
-    :optional [:target_type :target_id :creator_id :content :child_target_id :parent_comment_id :context
-               :is_resolved :created_at :updated_at :deleted_at :content_html]}))
+  ::comment)
 
 (mr/def ::comment.create
   "What a caller gives to create a Comment: the columns of an update without the `:id`, and the target, creator and
@@ -135,10 +131,7 @@
 
 (mr/def ::comment-reaction.update
   "A CommentReaction by its `id` with the columns to change, each optional."
-  (mu/map-of
-   comment-reaction-properties
-   {:required [:id]
-    :optional [:comment_id :user_id :emoji :created_at]}))
+  ::comment-reaction)
 
 (mr/def ::comment-reaction.create
   "What a caller gives to create a CommentReaction: the columns of an update without the `:id`, and the comment, user and

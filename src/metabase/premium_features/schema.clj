@@ -19,6 +19,4 @@
 
 (mr/def ::premium-features-cache.update
   "What an update (or insert) of a PremiumFeaturesCache accepts: every column of `:premium_features_token_cache` except `id`, all optional."
-  (mu/map-of
-   properties
-   {:optional [:token_hash :token_status_hash :updated_at]}))
+  ::premium-features-cache)

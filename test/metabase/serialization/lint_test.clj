@@ -124,6 +124,42 @@
                               :job_tags    [{:tag_id "wYLcUPbtF7jVPO0duGGHR" :position 0}
                                             {:tag_id missing-id :position 1}]}]))))))
 
+(deftest lint-what-import-takes-test
+  (testing "an entity that an import skips has no error"
+    (is (= [] (lint-entities [{:serdes/meta [{:model "Action"}]
+                               :entity_id   (u/generate-nano-id)
+                               :name        "action"
+                               :type        :http}]))))
+  (testing "a timeline that no entity has is an error, since an import loads the card without it"
+    (is (=? [{:type ::serialization.schema/missing-entity :model :model/Timeline}]
+            (lint-entities [(assoc serialized-card :visualization_settings
+                                   {:timeline.selected_timeline_ids [(u/generate-nano-id)]})]))))
+  (testing "a field reference that names no field is a warning"
+    (let [card (assoc serialized-card :visualization_settings
+                      {:column_settings {"[\"ref\",[\"field\",[\"other\",\"PUBLIC\",\"T\"],null]]" {}}})]
+      (is (contains? (into #{}
+                           (map (comp (juxt :model :id) second))
+                           (:warnings (lint-all {(serialization/key-of card) card})))
+                     [:model/Field ["other" "PUBLIC" "T"]])))))
+
+(deftest lint-circular-dependency-test
+  (let [link-to (fn [id target-id]
+                  (assoc serialized-card
+                         :entity_id              id
+                         :visualization_settings {:click_behavior {:type "link" :linkType "question" :targetId target-id}}))
+        [a b c] (repeatedly 3 u/generate-nano-id)]
+    (testing "every entity of a cycle that an import cannot break is an error, without the ones that depend on it"
+      (is (= #{[:model/Card a] [:model/Card b]}
+             (into #{} (map first) (:errors (lint-all (into {} (map (juxt serialization/key-of identity))
+                                                            [(link-to a b) (link-to b a) (link-to c a)]))))))
+      (is (=? [{:type ::serialization.schema/circular-dependency} {:type ::serialization.schema/circular-dependency}]
+              (lint-entities [(link-to a b) (link-to b a)]))))
+    (testing "a cycle that an import breaks is no error"
+      (let [dashboard (assoc serialized-dashboard :dashcards [{:entity_id (u/generate-nano-id) :card_id a}])]
+        (is (= [] (filter #(= ::serialization.schema/circular-dependency (:type %))
+                          (lint-entities [(assoc serialized-card :entity_id a :dashboard_id (:entity_id dashboard))
+                                          dashboard]))))))))
+
 (deftest lint-data-model-test
   (testing "references to databases, tables and fields that no entity has are warnings"
     (let [card-key  (serialization/key-of serialized-card)
