@@ -204,7 +204,7 @@
              "reset link")])
      (when (contains? reset-ids id)
        [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set "
-             "a new one from a reset link")])
+             "a new one from a reset link. `notification_channels` shows whether Metabase can email that link")])
      [(two-factor-line identities)])))
 
 (defn- user-status
@@ -379,16 +379,18 @@
 
 (defn- certificate-line
   "The expiry of the SAML certificate. SAML sign-in does not check the validity dates of the certificate, so the line
-  does not say that an expired certificate stops sign-in."
+  ties an expired certificate to a failed sign-in only through a new certificate of the identity provider."
   []
   (let [expiry (certificate-expiry (setting/read-setting :saml-identity-provider-certificate))]
     (str "SAML identity provider certificate: "
          (if expiry
            (str "valid until " (doctor.common/format-time expiry)
                 (when (t/before? expiry (t/offset-date-time))
-                  (str ", so it expired. Metabase does not check the dates of this certificate: it still accepts a "
-                       "signature made with the key of this certificate, so the expiry alone does not stop sign-in. "
-                       "When the logs show a refused SAML signature, the identity provider signs with another key")))
+                  (str ", so it expired. Metabase does not check this date, but an identity provider usually signs "
+                       "with a new certificate when its old one expires. So when SAML sign-in fails since about "
+                       "that date, that new certificate is the most likely cause, and the admin saves the current "
+                       "certificate of the identity provider in Metabase. A refused signature shows as \"SAML "
+                       "response validation failed\" in the logs and on the sign-in page")))
            "set, but Metabase cannot read it as an X.509 certificate"))))
 
 (defn- synced-group-mappings
