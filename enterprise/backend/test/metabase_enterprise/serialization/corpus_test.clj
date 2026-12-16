@@ -6,10 +6,13 @@
   - `lint/files`, files with every mistake that the lint reports, next to those of `import_export`, and
     `lint/findings.edn`, what it reports.
   - `normalize/input`, files in every form that normalization changes, and `normalize/output`, the normalized ones.
+  - `export.edn`, the files of `import_export` that an export with each of its parameters takes, or its error.
+  - `refused/files`, files that the import refuses with other checks than those of the lint, and `refused/errors.edn`,
+    what it logs about them.
   - `older/input`, files in formats that only older releases export, written by hand, and `older/output`, what an export
     adds after importing them next to those of `import_export`.
 
-  [[regenerate!]] makes all but `older/input` again from the schemas of the models."
+  [[regenerate!]] makes all but `older/input` and `refused` again from the schemas of the models."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -19,6 +22,7 @@
    [metabase-enterprise.serialization.test-util.corpus :as corpus]
    [metabase-enterprise.serialization.test-util.entities :as entities]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
+   [metabase.lib-be.json-schema :as json-schema]
    [metabase.search.test-util :as search.tu]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
@@ -28,6 +32,7 @@
    [metabase.util.compress :as u.compress]
    [metabase.util.json :as json])
   (:import
+   (com.github.erosb.jsonsKema FormatValidationPolicy JsonParser SchemaLoader Validator ValidatorConfig)
    (java.io File)))
 
 (set! *warn-on-reflection* true)
@@ -45,13 +50,19 @@
                 :when      (.isFile file)]
             [(str/replace (str (.relativize (.toPath root) (.toPath file))) "\\" "/") (slurp file)]))))
 
+(defn- post-bytes
+  "The response to the bytes `archive` that `user` sends to the SerDes `endpoint`."
+  [user status endpoint archive]
+  (mt/user-http-request user :post status (str "ee/serialization/" endpoint)
+                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                        {:file archive}))
+
 (defn- post-archive
   "The response to `files` sent to the SerDes `endpoint` as an archive."
   [status endpoint files]
-  (mt/user-http-request :crowberto :post status (str "ee/serialization/" endpoint)
-                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                        {:file (u.compress/tgz-bytes
-                                (into {} (map (fn [[path text]] [(str "corpus/" path) (.getBytes ^String text "UTF-8")])) files))}))
+  (post-bytes :crowberto status endpoint
+              (u.compress/tgz-bytes
+               (into {} (map (fn [[path text]] [(str "corpus/" path) (.getBytes ^String text "UTF-8")])) files))))
 
 (defn- unpacked
   "The text of each file of the `archive` of a response, but its log, by path under its one directory."
@@ -69,14 +80,31 @@
                                :custom-viz :data-testing :library :snippet-collections :database-routing}
      ~@body))
 
+(defmacro ^:private do-in-empty-app-db
+  "Evaluates `body` in an empty app DB, with the features that every exported model needs."
+  [& body]
+  `(do-with-features
+    (search.tu/with-index-disabled
+      (mt/with-empty-h2-app-db!
+        ~@body))))
+
+(defn- import-files!
+  "The log of the import of `files`, which leaves out those that fail with `params`."
+  [files & [params]]
+  (slurp (io/input-stream (post-archive 200 (str "import?reindex=false" params) files))))
+
+(defn- export-files
+  "The files of an export with `params`."
+  [params]
+  (unpacked (apply mt/user-http-request :crowberto :post 200 "ee/serialization/export" {}
+                   (mapcat identity (merge {:field_values true} params)))))
+
 (defn- round-trip!
   "The files of the export of an empty app DB that `files` were imported into."
   [files]
-  (do-with-features
-   (search.tu/with-index-disabled
-     (mt/with-empty-h2-app-db!
-       (post-archive 200 "import?reindex=false" files)
-       (unpacked (mt/user-http-request :crowberto :post 200 "ee/serialization/export" {} :field_values true))))))
+  (do-in-empty-app-db
+   (import-files! files)
+   (export-files {})))
 
 (defn- findings
   "What the lint reports for `files`, by the path of the file, with the detail of a schema error parsed."
@@ -106,17 +134,93 @@
     (testing path
       (is (= text (get actual path))))))
 
+(defn- export-results
+  "For each of `params`, the parameters of an export, the paths of the files it takes, or the message of its error."
+  [params]
+  (into {}
+        (for [params params]
+          [params (let [response (apply mt/user-http-request-full-response :crowberto :post "ee/serialization/export" {}
+                                        (mapcat identity (merge {:settings false} params)))]
+                    (if (= 200 (:status response))
+                      (into (sorted-set) (keys (unpacked (:body response))))
+                      (let [body (:body response)]
+                        (or (:errors body) (:message body) body))))])))
+
+(defn- read-edn [file]
+  (edn/read-string (slurp (io/file corpus-dir file))))
+
 (deftest import-export-corpus-test
-  (testing "importing the corpus into an empty app DB and exporting it gives the same files"
-    (let [files (read-files "import_export")]
-      (check-files files (round-trip! files)))))
+  (let [files (read-files "import_export")]
+    (do-in-empty-app-db
+     (import-files! files)
+     (testing "importing the corpus into an empty app DB and exporting it gives the same files"
+       (check-files files (export-files {})))
+     (testing "an export takes the files that its parameters select, as a full export writes them"
+       (let [expected (read-edn "export.edn")]
+         (doseq [[params result] (export-results (keys expected))]
+           (testing params
+             (is (= (get expected params) result)))))
+       (let [params {:collection "library_0000000000000"}]
+         (is (= {} (into {} (remove (set files)) (export-files params)))))))))
+
+(deftest import-over-other-files-test
+  (let [files (read-files "import_export")]
+    (doseq [[message earlier] {"files with only the keys that the schemas require" (corpus/minimal-files files)
+                               "files with the values of other entities"           (corpus/swapped-files files)}]
+      (testing (str "importing the corpus over " message " gives the same files")
+        (check-files files (do-in-empty-app-db
+                            (import-files! earlier)
+                            (import-files! files)
+                            (export-files {})))))))
+
+(deftest import-with-broken-files-test
+  (testing "an import with `continue_on_error` leaves out the files that it refuses, and takes the rest"
+    (let [files   (read-files "import_export")
+          errors  (read-edn "refused/errors.edn")
+          broken  (into {}
+                        (remove (fn [[path]]
+                                  (or (str/includes? path "/cyclic/")
+                                      (str/includes? path "/dimension_"))))
+                        (read-files "lint/files"))
+          refused (read-files "refused/files")]
+      (is (= (set (keys errors)) (set (keys refused))))
+      (do-in-empty-app-db
+       (let [log (import-files! (merge files refused) "&continue_on_error=true")]
+         (doseq [[path error] errors]
+           (testing path
+             (is (str/includes? log error)))))
+       (check-files files (export-files {}))
+       (testing "those that the lint reports too"
+         (import-files! (merge files broken) "&continue_on_error=true")
+         (is (= #{} (set/difference (set (vals files)) (set (vals (export-files {}))))))))))
+  (testing "an import without it takes nothing"
+    (do-in-empty-app-db
+     (let [before (export-files {})]
+       (post-archive 500 "import?reindex=false" (merge (read-files "import_export") (read-files "refused/files")))
+       (is (= before (export-files {})))))))
+
+(deftest refused-requests-test
+  (let [endpoints ["export" "import" "lint" "normalize"]]
+    (testing "only an admin can use the endpoints"
+      (do-with-features
+       (doseq [endpoint endpoints]
+         (is (= "You don't have permissions to do that."
+                (post-bytes :rasta 403 endpoint (byte-array 0)))))))
+    (testing "the endpoints need the feature"
+      (mt/with-premium-features #{}
+        (doseq [endpoint endpoints]
+          (post-bytes :crowberto 402 endpoint (byte-array 0)))))
+    (testing "a file that is not an archive is refused"
+      (do-with-features
+       (doseq [endpoint (rest endpoints)]
+         (post-bytes :crowberto 422 endpoint (.getBytes "text" "UTF-8")))))))
 
 (deftest lint-corpus-test
   (let [valid (read-files "import_export")]
     (testing "an export has no findings"
       (is (= {} (findings valid))))
     (testing "every mistake is reported"
-      (let [expected (edn/read-string (slurp (io/file corpus-dir "lint/findings.edn")))
+      (let [expected (read-edn "lint/findings.edn")
             actual   (findings (merge valid (read-files "lint/files")))]
         (is (= (set (keys expected)) (set (keys actual))))
         (doseq [[file results] expected]
@@ -141,7 +245,38 @@
     (testing "files of older releases are imported, and exported in the current format"
       (check-files output (round-trip-older! valid older)))
     (testing "files of older releases import the same once normalized"
-      (check-files output (round-trip-older! valid (normalized older))))))
+      (check-files output (round-trip-older! valid (normalized older))))
+    (testing "a Database file with connection details is imported without their low-level keys"
+      (is (=? {:details                     {:host "localhost" :port 5432 :dbname "older" :let-user-control-scheduling true}
+               :metadata_sync_schedule      "0 10 * * * ? *"
+               :cache_field_values_schedule "0 0 16 * * ? *"}
+              (do-in-empty-app-db
+               (import-files! (merge valid older))
+               (some #(when (= "Older Database" (:name %))
+                        (update % :details select-keys [:host :port :dbname :let-user-control-scheduling :subname :classname
+                                                        :connection-uri :INIT]))
+                     (:data (mt/user-http-request :crowberto :get 200 "database")))))))))
+
+(defn- json-schema-validator
+  "A function of an entity that returns the error of `json-schema` for it, or nil."
+  [json-schema]
+  (let [validator (Validator/create (.load (SchemaLoader. ^String (json/encode json-schema)))
+                                    (ValidatorConfig. FormatValidationPolicy/ALWAYS))]
+    (fn [entity]
+      (some-> (.validate validator (.parse (JsonParser. ^String (json/encode entity)))) str))))
+
+(deftest ^:parallel json-schema-corpus-test
+  (testing "the JSON Schema of each model accepts its exported files, and no undeclared key"
+    (let [entities (group-by serialization.entity/model-of
+                             (for [[path text] (read-files "import_export")
+                                   :when       (serialization/entity-file-path? path)]
+                               (serialization/parse-entity-yaml text)))]
+      (doseq [[model entities] entities
+              :let             [error-of (json-schema-validator (json-schema/make-schema (serialization.spec/schema model)))]]
+        (testing model
+          (doseq [entity entities]
+            (is (nil? (error-of entity))))
+          (is (some? (error-of (assoc (first entities) :undeclared 1)))))))))
 
 (defn- keys-by-model
   "The set of the keys of the entities in `files`, nested ones included, by model."
@@ -207,6 +342,16 @@
                                  (str (pr-str file) "\n [" (str/join "\n  " (map pr-str results)) "]")))
              "}\n")))
 
+(defn- write-results! [results]
+  (spit (io/file corpus-dir "export.edn")
+        (str "{"
+             (str/join "\n\n " (for [[params result] (sort-by (comp pr-str key) results)]
+                                 (str (pr-str params) "\n "
+                                      (if (set? result)
+                                        (str "#{" (str/join "\n   " (map pr-str result)) "}")
+                                        (pr-str result)))))
+             "}\n")))
+
 (defn- write-corpus!
   "Writes the files of the corpus made of the files `imported`, `broken` and `input`, and returns the paths of those of
   `broken` that the lint reports nothing for, which it leaves out."
@@ -224,6 +369,9 @@
     (write-files! "normalize/input" input)
     (write-files! "normalize/output" (normalized input))
     (write-files! "older/output" (round-trip-older! valid (read-files "older/input")))
+    (write-results! (do-in-empty-app-db
+                     (import-files! valid)
+                     (export-results (keys (read-edn "export.edn")))))
     unreported))
 
 (defn regenerate!

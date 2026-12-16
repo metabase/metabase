@@ -82,6 +82,12 @@ every change above:
 | `lint/files/`, `lint/findings.edn` | a file for every mistake, and the findings | generated |
 | `normalize/input/`, `normalize/output/` | files that normalization changes, and the result | generated |
 | `older/input/`, `older/output/` | files in formats that an export no longer writes, and the export after importing them | by hand: a file in `input/`, named after the change |
+| `refused/files/`, `refused/errors.edn` | files that only an import refuses, and what its log says | by hand |
+| `export.edn` | for the parameters of an export, the files it takes or its error | the parameters by hand, the rest generated |
+
+The tests also import the corpus over files with only the required keys, over files with swapped values, and next to every
+broken file. `test-util.corpus` lists the keys that an import cannot change (`fixed-keys`, `unswapped-keys`). These are the
+only tests of the EE module: cover a change with a file, not with a test of a function.
 
 1. Add the file to `older/input/` when an old format exists. Export it on the previous release rather than writing it.
 2. Run `(metabase-enterprise.serialization.corpus-test/regenerate!)` in a REPL (about 15 minutes). It writes all the rest.
@@ -91,5 +97,4 @@ every change above:
    function. Only tell the generator (`serialization.test-util.{rules,entities}`) about limits a schema cannot state, such
    as which entity a reference points at.
 
-Then run `corpus-test`, `metabase.serialization.spec-test` (every column, default and key is declared) and
-`metabase-enterprise.serialization.v2.schema-test`.
+Then run `corpus-test` and `metabase.serialization.spec-test` (every column, default and key is declared).

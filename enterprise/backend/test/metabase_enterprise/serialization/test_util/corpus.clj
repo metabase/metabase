@@ -7,6 +7,7 @@
    [metabase-enterprise.serialization.test-util.rules :as rules :refer [entity-id]]
    [metabase-enterprise.serialization.test-util.variations :as variations]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]))
 
@@ -172,3 +173,88 @@
                          (map-indexed (fn [n [model [entity]]]
                                         [model (earlier-form model (identified model "earlier" n [] entity))])
                                       entities)))))
+
+(defn- identity-keys
+  "The keys of the identity of the entities of `model`, with those that no version of an entity can do without."
+  [model]
+  (let [transforms (serialization.spec/transforms model)]
+    (into #{:serdes/meta :serdes/resources :entity_id}
+          (map #(get-in transforms [% :as] %))
+          (serialization.spec/identity-columns model))))
+
+(defn- update-entities
+  "`files` with each entity that `f`, a function of a model and all its entities, returns in place of theirs."
+  [files f]
+  (let [entities (for [[path text] files
+                       :when       (serialization/entity-file-path? path)
+                       :let        [entity (serialization/parse-entity-yaml text)]]
+                   [path (serialization.entity/model-of entity) entity])]
+    (into files
+          (mapcat (fn [[model entities]]
+                    (map (fn [[path] entity] [path (serialization/yaml-content entity)])
+                         entities
+                         (f model (mapv peek entities)))))
+          (group-by second entities))))
+
+(def ^:private fixed-keys
+  "The optional keys that an import needs, or whose value it cannot change later."
+  {:model/Channel    #{:active}
+   :model/Collection #{:namespace :type :parent_id}
+   :model/DataApp    #{:collection :version}
+   :model/Database   #{:engine}
+   :model/Dimension  #{:human_readable_field_id}})
+
+(defn minimal-files
+  "`files` with only the keys that the schemas of their entities require."
+  [files]
+  (letfn [(missing-keys [model entity]
+            (try
+              (serialization.entity/check-entity model entity)
+              nil
+              (catch Exception e
+                (keys (:error (ex-data e))))))
+          (minimal [model entity]
+            (loop [ks (into (identity-keys model) (fixed-keys model))]
+              (let [smaller (select-keys entity ks)
+                    missing (remove ks (missing-keys model smaller))]
+                (if (seq missing)
+                  (recur (into ks missing))
+                  smaller))))]
+    (update-entities files (fn [model entities] (map #(minimal model %) entities)))))
+
+(def ^:private unswapped-keys
+  "The keys that [[swapped-files]] leaves alone besides [[fixed-keys]]: names, the places of entities, references that
+  would make a cycle, and columns that a model sets from others."
+  {:model/Action            #{:type :model_id :query :http :implicit}
+   :model/Card              #{:type :dashboard_id :document_id :source_card_id :dataset_query :parameters
+                              :visualization_settings :result_metadata :archived :archived_directly}
+   :model/Collection        #{:slug :is_remote_synced}
+   :model/Dashboard         #{:archived :archived_directly}
+   :model/Document          #{:archived :archived_directly}
+   :model/FieldUserSettings #{:description :semantic_type :fk_target_field_id}
+   :model/Table             #{:active :deactivated_at :archived_at :data_authority :data_source :field_order}
+   :model/TableUserSettings #{:data_authority :data_source :data_source_set :data_layer :data_layer_set :description}})
+
+(defn- rename-children
+  "`entity`, an entity of `model`, with other entity ids for its children."
+  [model entity]
+  (let [ids (into [] (comp (mapcat #(get entity %)) (keep :entity_id)) (keys (serialization.spec/children model)))]
+    (serialization/parse-entity-yaml
+     (reduce (fn [text id] (str/replace text id (str "other" (subs id 5))))
+             (serialization/yaml-content entity)
+             ids))))
+
+(defn swapped-files
+  "`files` with each entity but the first of its model holding the values of the next one: an earlier version of the same
+  entities, with other values, other children, and values where there are none."
+  [files]
+  (update-entities files
+                   (fn [model [entity & entities]]
+                     (let [fixed (-> (identity-keys model)
+                                     (into [:name :slug :path :collection_id :parent_id])
+                                     (into (fixed-keys model))
+                                     (into (unswapped-keys model)))]
+                       (cons entity
+                             (map (fn [entity other] (merge (select-keys entity fixed) (apply dissoc (rename-children model other) fixed)))
+                                  entities
+                                  (concat (rest entities) (take 1 entities))))))))
