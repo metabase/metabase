@@ -1137,7 +1137,8 @@ describe("Notebook > step preview > recovery", () => {
         "step-preview-button",
       ),
     );
-    await waitFor(() => expect(getPreviewQueries()).toHaveLength(1));
+    // the matching rows and the excluded rows
+    await waitFor(() => expect(getPreviewQueries()).toHaveLength(2));
     await userEvent.dblClick(
       within(screen.getByRole("group", { name: "Tax plus one" })).getByText(
         "Tax plus one",
@@ -1150,12 +1151,12 @@ describe("Notebook > step preview > recovery", () => {
     const refreshButton = await within(
       screen.getByTestId("preview-root"),
     ).findByRole("button", { name: "Refresh" });
-    expect(getPreviewQueries()).toHaveLength(1);
+    expect(getPreviewQueries()).toHaveLength(2);
 
     await userEvent.click(refreshButton);
 
-    await waitFor(() => expect(getPreviewQueries()).toHaveLength(2));
-    const refreshedQuery = getPreviewQueries()[1];
+    await waitFor(() => expect(getPreviewQueries()).toHaveLength(4));
+    const refreshedQuery = getPreviewQueries()[3];
     expect(
       Lib.expressions(refreshedQuery, 0).map(
         (clause) => Lib.displayInfo(refreshedQuery, 0, clause).displayName,

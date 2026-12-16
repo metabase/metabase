@@ -8,7 +8,9 @@ import type { NotebookStep } from "../../../types";
 
 import {
   type ColumnPreviewSpec,
+  type FilterPreviewSpec,
   getCustomColumnPreview,
+  getFilterPreview,
   getSummaryPreview,
 } from "./CustomColumnPreview";
 import { PREVIEW_ROWS_LIMIT } from "./constants";
@@ -16,6 +18,7 @@ import { PREVIEW_ROWS_LIMIT } from "./constants";
 export type StepPreviewRun = {
   question: Question;
   columnPreview: ColumnPreviewSpec | null;
+  filterPreview: FilterPreviewSpec | null;
 };
 
 /**
@@ -28,9 +31,15 @@ export const getStepPreviewRun = (
   summaryPrinter: ExpressionPartsPrinter | null,
 ): StepPreviewRun => {
   const columnPreview = getColumnPreviewForStep(step, summaryPrinter);
+  const filterPreview = getFilterPreviewForStep(step);
   return {
-    question: getPreviewQuestion(step, columnPreview, buildQuestion),
+    question: getPreviewQuestion(
+      step,
+      filterPreview ?? columnPreview,
+      buildQuestion,
+    ),
     columnPreview,
+    filterPreview,
   };
 };
 
@@ -60,6 +69,19 @@ const buildTableQuestion = (
   buildQuestion({ dataset_query: Lib.toJsQuery(query) })
     .setDisplay("table")
     .setSettings({ "table.pivot": false });
+
+const getFilterPreviewForStep = (step: NotebookStep) => {
+  const { previewQuery, stageIndex } = step;
+  if (step.type !== "filter" || !isNotNull(previewQuery)) {
+    return null;
+  }
+  try {
+    return getFilterPreview(previewQuery, stageIndex);
+  } catch {
+    // as for custom columns, the standard preview still shows the step's rows
+    return null;
+  }
+};
 
 const getColumnPreviewForStep = (
   step: NotebookStep,

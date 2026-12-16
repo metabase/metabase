@@ -10,7 +10,7 @@ import type { RawSeries } from "metabase-types/api";
  * their remapped values.
  */
 export type ColumnPreviewSpec = {
-  type: "custom-column" | "summary";
+  type: "custom-column" | "summary" | "filter";
   query: Lib.Query;
   stageIndex: number;
   inputColumns: Lib.ColumnMetadata[];
@@ -18,9 +18,28 @@ export type ColumnPreviewSpec = {
   columnTitles?: ReadonlyMap<Lib.ColumnMetadata, string>;
 };
 
+/**
+ * Previews the filters of a stage as calculated columns: `query` returns the rows that the
+ * filters keep, and `excludedQuery` the rows that they remove.
+ */
+export type FilterPreviewSpec = ColumnPreviewSpec & {
+  type: "filter";
+  excludedQuery: Lib.Query;
+};
+
+/** The calculated columns show filter outcomes. */
+export type FilterOutcomes = {
+  inResultIndex: number | null;
+};
+
 export type PreviewResult =
   | { type: "empty" }
-  | { type: "table"; series: RawSeries; calculatedStart: number };
+  | {
+      type: "table";
+      series: RawSeries;
+      calculatedStart: number;
+      filterOutcomes?: FilterOutcomes;
+    };
 
 export type LoadedContent =
   | PreviewResult

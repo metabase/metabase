@@ -1,0 +1,145 @@
+import { t } from "ttag";
+
+import { extractRemappedColumns } from "metabase/viz-core";
+import type {
+  DatasetColumn,
+  DatasetData,
+  RowValue,
+  RowValues,
+} from "metabase-types/api";
+
+import { PREVIEW_ROWS_LIMIT } from "../constants";
+
+import {
+  type ColumnPreviewData,
+  getPreviewCols,
+  getPreviewColumnLayout,
+  getPreviewRows,
+} from "./column-preview-data";
+import { sampleRowIndexes } from "./sample-rows";
+import type { FilterOutcomes, FilterPreviewSpec } from "./types";
+
+const ROWS_PER_OUTCOME_LIMIT = PREVIEW_ROWS_LIMIT / 2;
+
+const IN_RESULT_COLUMN_NAME = "__in_result";
+
+export type FilterPreviewData = ColumnPreviewData & {
+  filterOutcomes: FilterOutcomes;
+};
+
+/**
+ * Up to 5 matching rows, then up to 5 excluded rows, or up to 10 rows when the other
+ * outcome has none. Each outcome cell becomes true or false, under its filter's name.
+ *
+ * Every filter is true on a matching row. On an excluded row, a filter matches only when
+ * its value is true, or 1 for databases without a boolean type; false, 0 and empty values
+ * don't match. With several filters, an In result column tells which request the row
+ * came from.
+ *
+ * Null when an outcome column is missing from a result, or a row is incomplete.
+ */
+export function getFilterPreviewData(
+  preview: FilterPreviewSpec,
+  matchesData: DatasetData,
+  excludedData: DatasetData,
+): FilterPreviewData | null {
+  const matches = extractRemappedColumns(matchesData);
+  const excluded = extractRemappedColumns(excludedData);
+  const matchesLayout = getPreviewColumnLayout(preview, matches.cols);
+  const excludedLayout = getPreviewColumnLayout(preview, excluded.cols);
+  const hasSameLayout =
+    matchesLayout !== null &&
+    excludedLayout !== null &&
+    matchesLayout.calculatedStart === excludedLayout.calculatedStart &&
+    matchesLayout.colIndexes.length === excludedLayout.colIndexes.length;
+  const hasCompleteRows = [matches, excluded].every(({ cols, rows }) =>
+    rows.every((row) => row.length === cols.length),
+  );
+  if (!hasSameLayout || !hasCompleteRows) {
+    return null;
+  }
+
+  const { calculatedStart } = matchesLayout;
+  const matchesRows = getPreviewRows(matches.rows, matchesLayout.colIndexes);
+  const excludedRows = getPreviewRows(excluded.rows, excludedLayout.colIndexes);
+  const [matchesCount, excludedCount] = getShownRowCounts(
+    matchesRows.length,
+    excludedRows.length,
+  );
+  const hasInResult = preview.calculatedColumns.length > 1;
+  const toOutcomeRow = (row: RowValues, isMatchingRow: boolean): RowValues => [
+    ...row.slice(0, calculatedStart),
+    ...row
+      .slice(calculatedStart)
+      .map((value) => isMatchingRow || isTrueOutcome(value)),
+    ...(hasInResult ? [isMatchingRow] : []),
+  ];
+  const rows = [
+    ...sampleRowIndexes(matchesRows, calculatedStart, matchesCount).map(
+      (index) => toOutcomeRow(matchesRows[index], true),
+    ),
+    ...sampleRowIndexes(excludedRows, calculatedStart, excludedCount).map(
+      (index) => toOutcomeRow(excludedRows[index], false),
+    ),
+  ];
+
+  const cols = getPreviewCols(preview, matches.cols, matchesLayout).map(
+    (col, position) =>
+      withMergedRemapping(
+        col,
+        excluded.cols[excludedLayout.colIndexes[position]],
+      ),
+  );
+  return {
+    cols: hasInResult ? [...cols, getInResultColumn()] : cols,
+    rows,
+    calculatedStart,
+    filterOutcomes: { inResultIndex: hasInResult ? cols.length : null },
+  };
+}
+
+function getShownRowCounts(matchesCount: number, excludedCount: number) {
+  if (matchesCount === 0 || excludedCount === 0) {
+    return [
+      Math.min(matchesCount, PREVIEW_ROWS_LIMIT),
+      Math.min(excludedCount, PREVIEW_ROWS_LIMIT),
+    ];
+  }
+  return [
+    Math.min(matchesCount, ROWS_PER_OUTCOME_LIMIT),
+    Math.min(excludedCount, ROWS_PER_OUTCOME_LIMIT),
+  ];
+}
+
+/** The remapped values of both results, because each result has its own rows. */
+function withMergedRemapping(
+  matchesCol: DatasetColumn,
+  excludedCol: DatasetColumn,
+): DatasetColumn {
+  if (matchesCol.remapping === undefined) {
+    return matchesCol;
+  }
+  return {
+    ...matchesCol,
+    remapping: new Map([
+      ...matchesCol.remapping,
+      ...(excludedCol.remapping ?? []),
+    ]),
+    remapped_to_column:
+      matchesCol.remapped_to_column ?? excludedCol.remapped_to_column,
+  };
+}
+
+function isTrueOutcome(value: RowValue) {
+  return value === true || value === 1;
+}
+
+function getInResultColumn(): DatasetColumn {
+  return {
+    name: IN_RESULT_COLUMN_NAME,
+    display_name: t`In result`,
+    source: "fields",
+    base_type: "type/Boolean",
+    effective_type: "type/Boolean",
+  };
+}

@@ -111,6 +111,34 @@ export const datasetApi = Api.injectEndpoints({
       // in Lib UUIDs (see `serializeQueryArgs`).
       keepUnusedDataFor: 0,
     }),
+    /**
+     * Runs the queries in parallel as one cache entry, so their results always come from
+     * the same run. Fails with the first request that fails.
+     */
+    getAdhocQueries: builder.query<Dataset[], DatasetQuery[]>({
+      queryFn: async (queries, _api, _extraOptions, baseQuery) => {
+        const responses = await Promise.all(
+          queries.map((body) =>
+            baseQuery({ method: "POST", url: "/api/dataset", body }),
+          ),
+        );
+        const failedResponse = responses.find(
+          (response) => response.error !== undefined,
+        );
+        if (failedResponse !== undefined) {
+          return { error: failedResponse.error };
+        }
+        return {
+          // POST /api/dataset responds with a dataset, which `getAdhocQuery` types the same way
+          data: responses.map((response) => response.data as Dataset),
+        };
+      },
+      serializeQueryArgs: ({ queryArgs }) => ({
+        queries: queryArgs.map((query) => Lib.canonicalizeLibUuids(query)),
+      }),
+      providesTags: () => provideAdhocDatasetTags(),
+      keepUnusedDataFor: 0,
+    }),
     getAdhocPivotQuery: builder.query<
       Dataset,
       JsonQuery & {
@@ -167,6 +195,7 @@ export const {
   useDownloadDatasetMutation,
   useGetAdhocQueryQuery,
   useLazyGetAdhocQueryQuery,
+  useGetAdhocQueriesQuery,
   useGetAdhocPivotQueryQuery,
   useGetAdhocQueryMetadataQuery,
   useLazyGetAdhocQueryMetadataQuery,

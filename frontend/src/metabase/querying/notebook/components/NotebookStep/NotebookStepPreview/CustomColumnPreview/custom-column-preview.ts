@@ -89,7 +89,7 @@ function getColumnsReadByExpressions(
 }
 
 /** All the primary key columns, because a key can span several columns. */
-function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
+export function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
   return Lib.fieldableColumns(query, stageIndex).filter((column) =>
     Lib.isPrimaryKey(column),
   );
@@ -99,7 +99,7 @@ function getPrimaryKeyColumns(query: Lib.Query, stageIndex: number) {
  * Projects only the input columns and the custom columns. Explicit joins list their own
  * fields, so each join keeps only the inputs that come from it.
  */
-function withInputFields(
+export function withInputFields(
   query: Lib.Query,
   stageIndex: number,
   inputColumns: Lib.ColumnMetadata[],

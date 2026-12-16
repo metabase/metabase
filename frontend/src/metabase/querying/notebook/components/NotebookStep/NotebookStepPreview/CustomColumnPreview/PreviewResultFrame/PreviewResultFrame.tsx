@@ -78,6 +78,7 @@ function PreviewResultView({
     <PreviewGrid
       series={result.series}
       calculatedStart={result.calculatedStart}
+      filterOutcomes={result.filterOutcomes}
       labelId={labelId}
       isInert={isInert}
     />
