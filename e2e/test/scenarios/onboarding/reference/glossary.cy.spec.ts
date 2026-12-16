@@ -3,7 +3,10 @@ const { H } = cy;
 function executeCreateGlossaryTermFlow() {
   cy.intercept("POST", "/api/glossary").as("createGlossary");
 
-  cy.findByRole("button", { name: /new term/i }).click();
+  // An empty glossary offers the button in its empty state too
+  cy.findAllByRole("button", { name: /new term/i })
+    .first()
+    .click();
 
   cy.findByPlaceholderText(/boat/i).type("  Boat  ");
   cy.findByPlaceholderText(/a small vessel.*/i).type(

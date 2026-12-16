@@ -22,6 +22,7 @@ import {
 import type { GlossaryItem, SortDirection } from "metabase-types/api";
 
 import { EmptyState } from "../EmptyState";
+import { EntityEmptyState } from "../EntityEmptyState";
 
 import S from "./Glossary.module.css";
 import { GlossaryNewRow } from "./GlossaryNewRow";
@@ -69,6 +70,8 @@ export function GlossaryTable({
     [glossary, trimmedSearchQuery, sort],
   );
 
+  const isEmpty = glossary.length === 0 && newRowDraft == null;
+
   const handleSort = (field: GlossaryField) => {
     setSort((sort) => getNextSort(sort, field));
   };
@@ -109,76 +112,85 @@ export function GlossaryTable({
           </Button>
         )}
       </Flex>
-      <Card withBorder shadow="none" p={0} mih={0}>
-        <Box className={S.scrollArea}>
-          <table className={S.table}>
-            <colgroup>
-              <col style={{ width: TERM_COLUMN_WIDTH }} />
-              <col />
-              <col style={{ width: ACTIONS_COLUMN_WIDTH }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <SortableHeaderCell
-                  name={t`Term`}
-                  field="term"
-                  sort={sort}
-                  onSort={handleSort}
-                />
-                <SortableHeaderCell
-                  name={t`Definition`}
-                  field="definition"
-                  sort={sort}
-                  onSort={handleSort}
-                />
-                <th aria-label={readOnly ? undefined : t`Actions`} />
-              </tr>
-            </thead>
-            <tbody>
-              {newRowDraft != null && (
-                <GlossaryNewRow
-                  initialDraft={newRowDraft}
-                  isTermTaken={(term) => isDuplicateTerm(glossary, term)}
-                  onSave={handleCreate}
-                  onCancel={() => setNewRowDraft(null)}
-                />
-              )}
-              {visibleItems.map((item) => {
-                // The API gives an entry a negative id until the server confirms it
-                const isPending = item.id < 0;
-                return (
-                  <GlossaryRow
-                    key={item.id}
-                    item={item}
-                    readOnly={readOnly || isPending}
-                    isTermTaken={(term) =>
-                      isDuplicateTerm(glossary, term, item.id)
-                    }
-                    onEdit={onEdit}
-                    onDeleteClick={setDeletingItem}
-                  />
-                );
-              })}
-              {newRowDraft == null && visibleItems.length === 0 && (
+      {isEmpty && (
+        <Card withBorder shadow="none" p={0}>
+          <EntityEmptyState
+            icon="glossary"
+            title={t`No terms yet`}
+            description={t`Definitions of the words your team uses to talk about its data`}
+            actionLabel={readOnly ? undefined : t`New term`}
+            onActionClick={() => setNewRowDraft(EMPTY_DRAFT)}
+          />
+        </Card>
+      )}
+      {!isEmpty && (
+        <Card withBorder shadow="none" p={0} mih={0}>
+          <Box className={S.scrollArea}>
+            <table className={S.table}>
+              <colgroup>
+                <col style={{ width: TERM_COLUMN_WIDTH }} />
+                <col />
+                <col style={{ width: ACTIONS_COLUMN_WIDTH }} />
+              </colgroup>
+              <thead>
                 <tr>
-                  <td colSpan={COLUMN_COUNT}>
-                    <Center mb="lg">
-                      <EmptyState
-                        message={
-                          trimmedSearchQuery
-                            ? t`No results for "${trimmedSearchQuery}"`
-                            : t`No terms yet`
-                        }
-                        illustrationElement={<NoObjectError mb="-1.5rem" />}
-                      />
-                    </Center>
-                  </td>
+                  <SortableHeaderCell
+                    name={t`Term`}
+                    field="term"
+                    sort={sort}
+                    onSort={handleSort}
+                  />
+                  <SortableHeaderCell
+                    name={t`Definition`}
+                    field="definition"
+                    sort={sort}
+                    onSort={handleSort}
+                  />
+                  <th aria-label={readOnly ? undefined : t`Actions`} />
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </Box>
-      </Card>
+              </thead>
+              <tbody>
+                {newRowDraft != null && (
+                  <GlossaryNewRow
+                    initialDraft={newRowDraft}
+                    isTermTaken={(term) => isDuplicateTerm(glossary, term)}
+                    onSave={handleCreate}
+                    onCancel={() => setNewRowDraft(null)}
+                  />
+                )}
+                {visibleItems.map((item) => {
+                  // The API gives an entry a negative id until the server confirms it
+                  const isPending = item.id < 0;
+                  return (
+                    <GlossaryRow
+                      key={item.id}
+                      item={item}
+                      readOnly={readOnly || isPending}
+                      isTermTaken={(term) =>
+                        isDuplicateTerm(glossary, term, item.id)
+                      }
+                      onEdit={onEdit}
+                      onDeleteClick={setDeletingItem}
+                    />
+                  );
+                })}
+                {newRowDraft == null && visibleItems.length === 0 && (
+                  <tr>
+                    <td colSpan={COLUMN_COUNT}>
+                      <Center mb="lg">
+                        <EmptyState
+                          message={t`No results for "${trimmedSearchQuery}"`}
+                          illustrationElement={<NoObjectError mb="-1.5rem" />}
+                        />
+                      </Center>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </Box>
+        </Card>
+      )}
       <ConfirmModal
         opened={deletingItem != null}
         title={t`Delete “${deletingItem?.term}”?`}
