@@ -289,10 +289,7 @@
                                   (not= :hidden (:data_layer new-table))
                                   (dissoc :data_layer)
 
-                                  ;; keep the stored row count estimate when the driver's table map has no
-                                  ;; `:estimated_row_count` key, for example when it could not read the estimates; an
-                                  ;; explicit nil clears it. A driver without estimates clears it at every sync, since
-                                  ;; no sync of that driver can correct a value that another source stored.
+                                  ;; a driver with estimates leaves out the key when it could not read them
                                   (and (not (contains? table-metadata :estimated_row_count))
                                        (driver.u/supports? (:engine metabase-database)
                                                            :metadata/table-row-count-estimates

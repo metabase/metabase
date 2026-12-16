@@ -35,16 +35,13 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
-- New driver feature `:metadata/table-row-count-estimates`. A driver declares it when its `describe-database` gives
-  each table an `:estimated_row_count` from the database's catalog. For a driver that declares it, sync keeps a
-  table's stored estimate when the table comes without the key, as when the driver could not read the estimates in
-  that sync; an explicit nil clears the estimate. For any other driver, a table without the key clears it. Sync may
-  call `database-supports?` for this feature with a nil database. Postgres, MotherDuck, MySQL, SQL Server, Oracle,
-  ClickHouse and Snowflake declare it for themselves only (`(= driver :mysql)` and so on). MySQL, SQL Server, Oracle,
-  ClickHouse and Snowflake read the estimates only when the driver declares the feature, so a child of one of them
-  gets no estimates until it declares the feature. The new helpers
-  `metabase.driver.sql-jdbc.sync/with-row-count-estimates` and `metabase.driver.sql-jdbc.sync/row-count-estimates`
-  add the estimates of a catalog query to a driver's tables.
+- New driver feature `:metadata/table-row-count-estimates`: declare it when `describe-database` gives each table an
+  `:estimated_row_count` from the database's catalog. Sync then keeps a table's stored estimate when the table comes
+  without the key, and an explicit nil clears it. Sync may call `database-supports?` for this feature with a nil
+  database. The helpers `metabase.driver.sql-jdbc.sync/with-row-count-estimates` and
+  `metabase.driver.sql-jdbc.sync/row-count-estimates` add the estimates of a catalog query to a driver's tables.
+  MySQL, SQL Server, Oracle, ClickHouse and Snowflake declare it, so their children inherit it; a child whose database
+  has no such catalog must declare it false.
 
 - `metabase.driver/current-user-table-privileges` and `metabase.driver.sql-jdbc.sync/current-user-table-privileges`
   take an option `:timeout-seconds`: the longest that each statement the method sends may run. Data tests pass 30 when

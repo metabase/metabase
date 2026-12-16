@@ -114,7 +114,8 @@
                               :describe-default-expr                  true
                               :describe-is-nullable                   true
                               :describe-is-generated                  true
-                              :workspace                              true}]
+                              :workspace                              true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:mysql feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :mysql
@@ -140,9 +141,7 @@
   ;; Details with both keys connect to `:dbname`, which is the one the admin form stores.
   ((some-fn (comp not-empty :dbname) (comp not-empty :db)) (:details database)))
 
-(doseq [feature [:actions :actions/custom :actions/data-editing
-                 ;; a child driver's engine may have no such catalog, or fill it with something else
-                 :metadata/table-row-count-estimates]]
+(doseq [feature [:actions :actions/custom :actions/data-editing]]
   (defmethod driver/database-supports? [:mysql feature]
     [driver _feat _db]
     ;; Only supported for MySQL right now. Revise when a child driver is added.
