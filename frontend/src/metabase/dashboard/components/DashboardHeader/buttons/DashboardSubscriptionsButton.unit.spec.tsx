@@ -3,10 +3,8 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
-import {
-  setupNotificationChannelsEndpoints,
-  setupSubscriptionsEndpoint,
-} from "__support__/server-mocks/pulse";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
@@ -60,7 +58,7 @@ const setup = ({
     is_superuser: isAdmin,
   });
 
-  setupSubscriptionsEndpoint([]);
+  setupListDashboardNotificationsEndpoint({ dashboard_id: dashboard.id }, []);
   setupUserRecipientsEndpoint({ users: [] });
   setupNotificationChannelsEndpoints({
     email: { configured: hasEmailSetup },
