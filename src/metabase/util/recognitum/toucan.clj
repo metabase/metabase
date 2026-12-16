@@ -1,6 +1,6 @@
 (ns metabase.util.recognitum.toucan
-  "The guard of proven models: an insert or update of a model that [[u.rec/proven-model!]] made a proven model fails
-  unless the thread opened the model, through [[u.rec/write!]] or [[u.rec/with-unproven-write]]. It runs before
+  "The guard of proven models: an insert or update of a model that [[proven-model!]] made a proven model fails unless
+  the thread opened the model, through [[u.rec/with-proven-write]] or [[u.rec/with-unproven-write]]. It runs before
   Toucan builds the statement, whatever spelling named the model, and runs no statement. A delete is not guarded."
   (:require
    [metabase.util.recognitum :as u.rec]

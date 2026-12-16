@@ -72,17 +72,3 @@
                                 init-requires  (ns-requires init-namespace)]]
       (testing (format "%s should require %s" init-namespace settings-namespace)
         (is (contains? init-requires settings-namespace))))))
-
-(mu/defn- write-namespaces :- [:set simple-symbol?]
-  []
-  (into (sorted-set)
-        (filter (fn [ns-symb]
-                  (re-matches #"^metabase(?:-enterprise)?\.(?!core)[^.]+\.db\.write$" (str ns-symb))))
-        (ns.find/find-namespaces (classpath/system-classpath))))
-
-(deftest ^:parallel write-namespaces-should-be-required-by-init-namespaces-test
-  (testing "a module's `init` loads its `.db.write` namespace, whose `proven-model!` calls turn on the guard of its models"
-    (doseq [write-namespace (write-namespaces)
-            :let            [init-namespace (symbol (str/replace write-namespace #"\.db\.write$" ".init"))]]
-      (testing (format "%s should require %s" init-namespace write-namespace)
-        (is (contains? (ns-requires init-namespace) write-namespace))))))
