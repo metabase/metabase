@@ -150,12 +150,12 @@
     [(into (vec (drop-last resolved)) (serialization.storage/resource-path-segments path)) content]))
 
 (defn- read-timestamps
-  "The parsed `entity` with its `:last_analyzed` and `*_at` values parsed as timestamps."
+  "The parsed `entity` with the strings of its `:last_analyzed` and `*_at` keys parsed as timestamps."
   [entity]
   (->> (keys entity)
        (filter #(or (#{:last_analyzed} %)
                     (.endsWith (name %) "_at")))
-       (reduce #(update %1 %2 u.date/parse) entity)))
+       (reduce (fn [entity k] (update entity k #(cond-> % (string? %) u.date/parse))) entity)))
 
 (defn- parse-key
   "Convert suitable string keys to clojure keywords, ignoring keys with whitespace, etc."

@@ -34,18 +34,27 @@
    "question"   :model/Card
    "table"      :model/Table})
 
+(defn- update-map
+  "`m` with the map under `k` replaced by what `f` returns for it. Anything else, as in a file that holds a value of
+  another type, stays as it is, for the schema of the settings to drop."
+  [m k f]
+  (cond-> m
+    (and (map? m) (map? (get m k))) (update k f)))
+
 (defn- walk-viz-link-card
   "`settings` with the id of the entity a link card links to, or the reference to it, replaced by what `visit` returns."
   [visit settings]
-  (m/update-existing-in
+  (update-map
    settings
-   [:link :entity]
-   (fn [{:keys [model] :as entity}]
-     (m/update-existing entity :id
-                        (fn [id]
-                          (if-let [model (link-card-model->toucan-model model)]
-                            (resolve/visit-some model id visit)
-                            id))))))
+   :link
+   (fn [link]
+     (update-map link :entity
+                 (fn [{:keys [model] :as entity}]
+                   (m/update-existing entity :id
+                                      (fn [id]
+                                        (if-let [model (link-card-model->toucan-model model)]
+                                          (resolve/visit-some model id visit)
+                                          id))))))))
 
 (defn- walk-dimension-key
   "`json-key`, the JSON of the dimension a click behavior maps to, with the dimension replaced by what `walk` returns."
@@ -125,31 +134,43 @@
                 (walk-import-viz-click-behavior-mapping visit mapping)]
                [json-key mapping]))))
 
+(defn- walk-click-behavior
+  "`settings` with the click behavior in them replaced by `walk-link`, without it when that returns nil, and its
+  parameter mappings replaced by `walk-mappings`."
+  [walk-link walk-mappings settings]
+  (cond-> settings
+    (and (map? settings) (map? (:click_behavior settings)))
+    (u/update-some :click_behavior #(some-> (walk-link %) (update-map :parameterMapping walk-mappings)))))
+
 (defn- walk-export-viz-click-behavior [visit settings]
-  (some-> settings
-          (u/update-some :click_behavior #(walk-export-viz-click-behavior-link visit %))
-          (m/update-existing-in [:click_behavior :parameterMapping]
-                                #(walk-export-viz-click-behavior-mappings visit %))))
+  (walk-click-behavior (partial walk-export-viz-click-behavior-link visit)
+                       (partial walk-export-viz-click-behavior-mappings visit)
+                       settings))
 
 (defn- walk-import-viz-click-behavior [visit settings]
-  (some-> settings
-          (m/update-existing    :click_behavior #(walk-import-viz-click-behavior-link visit %))
-          (m/update-existing-in [:click_behavior :parameterMapping]
-                                #(walk-import-viz-click-behavior-mappings visit %))))
+  (walk-click-behavior (partial walk-import-viz-click-behavior-link visit)
+                       (partial walk-import-viz-click-behavior-mappings visit)
+                       settings))
 
 (defn- update-each
   "The value of `k` in `m`, a list, with `f` applied to each of its items; anything else stays as it is."
   [m k f]
-  (m/update-existing m k #(cond->> % (sequential? %) (mapv f))))
+  (cond-> m
+    (and (map? m) (sequential? (get m k))) (update k (partial mapv f))))
 
 (defn- walk-column-settings-key
   "`column-key`, the JSON `[\"ref\", <reference>]`, `[\"name\", <name>]` or bare reference that a column's settings are
   stored under, with the reference replaced by what `walk-column` returns for it."
   [walk-column column-key]
-  (let [[tag column :as decoded] (json/decode+kw (u/qualified-name column-key))]
-    (json/encode (if (and (= tag "ref") (= 2 (count decoded)))
-                   [tag (walk-column column)]
-                   (walk-column decoded)))))
+  (let [decoded (try
+                  (json/decode+kw (u/qualified-name column-key))
+                  (catch Exception _))]
+    (if (sequential? decoded)
+      (let [[tag column] decoded]
+        (json/encode (if (and (= tag "ref") (= 2 (count decoded)))
+                       [tag (walk-column column)]
+                       (walk-column decoded))))
+      column-key)))
 
 (defn- walk-columns
   "`settings`, those of a chart, with everything that refers to a column in them replaced by what `walk-column` returns
@@ -158,18 +179,21 @@
   [walk-column settings]
   (-> settings
       (update-each :table.columns (fn [column]
-                                    (reduce #(m/update-existing %1 %2 walk-column) column [:fieldRef :field_ref :fieldref])))
+                                    (cond-> column
+                                      (map? column)
+                                      (as-> $ (reduce #(m/update-existing %1 %2 walk-column) $
+                                                      [:fieldRef :field_ref :fieldref])))))
       (update-each :table.column_formatting #(update-each % :columns walk-column))
       (m/update-existing :pivot_table.column_split
                          #(reduce (fn [split k] (update-each split k walk-column)) % [:rows :columns :values]))
       (m/update-existing :pivot_table.collapsed_rows #(update-each % :rows walk-column))
-      (u/update-some :column_settings update-keys (partial walk-column-settings-key walk-column))))
+      (update-map :column_settings #(update-keys % (partial walk-column-settings-key walk-column)))))
 
 (defn- walk-click-behaviors
   "`settings` with the click behavior of the chart and of each of its columns replaced by `walk-click-behavior`."
   [walk-click-behavior settings]
   (-> (walk-click-behavior settings)
-      (u/update-some :column_settings update-vals walk-click-behavior)))
+      (update-map :column_settings #(update-vals % walk-click-behavior))))
 
 (defn- update-chart-settings
   "`settings` with `f` applied to them and to the settings of the chart that a visualizer dashcard nests in them."

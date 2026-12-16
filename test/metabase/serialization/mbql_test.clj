@@ -369,3 +369,10 @@
     (doseq [column ["field" "date" ["segment" 5] ["name" "field"]]]
       (is (= column (mbql/walk-export-column-ref (constantly ::ref) column))))
     (is (= [:field ::ref nil] (mbql/walk-export-column-ref (constantly ::ref) ["field" 5 nil])))))
+
+(deftest ^:parallel legacy-expression-ref-options-test
+  (testing "the options of a legacy :expression ref, which are its last argument, can refer to Fields"
+    (is (= [:dimension [:expression "X" {:source-field ::field-id}] {:stage-number 0}]
+           (export-clause-with-field-stub [:dimension [:expression "X" {:source-field 5}] {:stage-number 0}])
+           (mbql/walk-import-clause field-visitor
+                                    [:dimension [:expression "X" {:source-field ["DB" nil "T" "F"]}] {:stage-number 0}])))))

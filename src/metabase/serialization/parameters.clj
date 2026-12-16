@@ -40,12 +40,14 @@
   "`parameter` with its references replaced: the Card of its values source by `walk-card`, its `:mappings` by
   `walk-mapping`, and its target and the columns of its values source by `walk-clause`."
   [{:keys [walk-card walk-clause walk-mapping]} parameter]
-  (-> parameter
-      (m/update-existing :target walk-clause)
-      (u/update-some :mappings (partial mapv walk-mapping))
-      (m/update-existing-in [:values_source_config :card_id] walk-card)
-      (m/update-existing-in [:values_source_config :value_field] walk-clause)
-      (m/update-existing-in [:values_source_config :label_field] walk-clause)))
+  (cond-> (-> parameter
+              (m/update-existing :target walk-clause)
+              (u/update-some :mappings (partial mapv walk-mapping)))
+    (map? (:values_source_config parameter))
+    (update :values_source_config #(-> %
+                                       (m/update-existing :card_id walk-card)
+                                       (m/update-existing :value_field walk-clause)
+                                       (m/update-existing :label_field walk-clause)))))
 
 (defn- walk-export-parameter
   "A single parameter with its ids replaced by what `visit` returns for their references. A values source pointing at
