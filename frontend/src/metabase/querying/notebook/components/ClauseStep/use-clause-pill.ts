@@ -10,7 +10,7 @@ import {
 import { useClickOrDoubleClick } from "metabase/querying/common/hooks/use-click-or-double-click";
 import * as Lib from "metabase-lib";
 
-import { type RenamedItem, getPillDescription } from "./pill-description";
+import { type PillKind, getPillDescription } from "./pill-description";
 import { useFocusAfterClose } from "./use-focus-after-close";
 
 export type PillRename = {
@@ -25,8 +25,7 @@ type UseClausePillOptions = {
   isSelected: boolean;
   clause?: Lib.Clause;
   rename: PillRename | undefined;
-  renamedItem: RenamedItem;
-  renameKeyTarget: "pill" | "pill-and-controls";
+  kind: PillKind;
   onOpen: (() => void) | undefined;
 };
 
@@ -42,8 +41,7 @@ export function useClausePill({
   isSelected,
   clause,
   rename,
-  renamedItem,
-  renameKeyTarget,
+  kind,
   onOpen,
 }: UseClausePillOptions) {
   const pillRef = useFocusAfterClose<HTMLDivElement>(isSelected);
@@ -56,7 +54,7 @@ export function useClausePill({
   const description = getPillDescription({
     canOpen: onOpen !== undefined,
     canRename,
-    renamedItem,
+    kind,
   });
 
   useLayoutEffect(() => {
@@ -116,8 +114,8 @@ export function useClausePill({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const isPillFocused = event.target === event.currentTarget;
-    const isRenameKeyTarget =
-      isPillFocused || renameKeyTarget === "pill-and-controls";
+    // a column also renames on F2 from a control inside it, such as its Remove button
+    const isRenameKeyTarget = isPillFocused || kind === "column";
     if (canRename && event.key === "F2" && isRenameKeyTarget) {
       event.preventDefault();
       startRename();

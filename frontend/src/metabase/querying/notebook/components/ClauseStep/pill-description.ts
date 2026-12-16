@@ -1,18 +1,18 @@
 import { t } from "ttag";
 
-export type RenamedItem = "column" | "clause";
+export type PillKind = "column" | "clause";
 
 export function getPillDescription({
   canOpen,
   canRename,
-  renamedItem,
+  kind,
 }: {
   canOpen: boolean;
   canRename: boolean;
-  renamedItem: RenamedItem;
+  kind: PillKind;
 }): string | undefined {
   if (canOpen && canRename) {
-    return renamedItem === "column"
+    return kind === "column"
       ? t`Press Enter or Space to edit the formula, or F2 to rename the column`
       : t`Press Enter or Space to edit the formula, or F2 to rename it`;
   }
@@ -20,7 +20,7 @@ export function getPillDescription({
     return t`Press Enter or Space to edit the formula`;
   }
   if (canRename) {
-    return renamedItem === "column"
+    return kind === "column"
       ? t`Press F2 to rename the column`
       : t`Press F2 to rename it`;
   }

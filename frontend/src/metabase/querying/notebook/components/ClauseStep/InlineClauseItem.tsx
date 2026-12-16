@@ -61,8 +61,7 @@ export function InlineClauseItem({
     isSelected: isActive,
     clause,
     rename,
-    renamedItem: "clause",
-    renameKeyTarget: "pill",
+    kind: "clause",
     onOpen,
   });
 

@@ -62,8 +62,7 @@ export const ExpressionPill = forwardRef(function ExpressionPill(
   } = useClausePill({
     isSelected,
     rename,
-    renamedItem: "column",
-    renameKeyTarget: "pill-and-controls",
+    kind: "column",
     onOpen,
   });
   const mergedRef = useMergedRef(pillRef, ref);
