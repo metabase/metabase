@@ -2032,6 +2032,7 @@
                                                                               (:dataset_query before))))
                                  violation))
                              (map vector (required-filter-violations (mapv first queries)) (map second queries)))]
+    (analytics/inc! :metabase-required-filter/rejections {:source "question-save"})
     (throw (lib/required-filter-violation-error violation))))
 
 (defn- insert-cards!

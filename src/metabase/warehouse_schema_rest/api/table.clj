@@ -3,6 +3,7 @@
   (:require
    [clojure.java.io :as io]
    [java-time.api :as t]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
@@ -184,6 +185,7 @@
             {query       :query
              needs-value :needs-value} (lib/apply-new-query-defaults (lib/query mp (lib.metadata/table mp table-id)))
             _        (when needs-value
+                       (analytics/inc! :metabase-required-filter/rejections {:source "table-data"})
                        (throw (lib/required-filter-violation-error needs-value)))
             query    (-> query
                          (update-in [:middleware :js-int-to-string?] (fnil identity true))

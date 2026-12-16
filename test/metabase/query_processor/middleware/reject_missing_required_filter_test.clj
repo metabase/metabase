@@ -7,6 +7,7 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.analytics.prometheus :as prometheus]
    [metabase.driver.common.table-rows-sample :as table-rows-sample]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -14,6 +15,7 @@
    [metabase.query-processor :as qp]
    [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
+   [metabase.query-processor.pivot.test-util :as pivot.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -313,3 +315,62 @@
                                                      (lib/query (mt/metadata-provider) (unfiltered-orders-query)))))]
            (is (=? (missing-filter-response "Orders")
                    (http-error :rasta "agent/v1/execute" {:query handle})))))))))
+
+(defn- rejections
+  "The value of the rejections counter for each source in `system`."
+  [system]
+  (into {}
+        (map (fn [source]
+               [source (mt/metric-value system :metabase-required-filter/rejections {:source source})]))
+        ["query-run" "question-save" "table-data"]))
+
+(defn- counts?
+  "Whether `system`'s rejections counter has the counts of `expected`, and 0 for every other source."
+  [system expected]
+  (= (merge {"query-run" 0.0, "question-save" 0.0, "table-data" 0.0} (update-vals expected double))
+     (rejections system)))
+
+(deftest ^:synchronized rejections-counter-test
+  (mt/with-prometheus-system! [_ system]
+    (do-with-orders-rule!
+     (fn []
+       (testing "a query that has the required filter counts no rejection"
+         (prometheus/clear! :metabase-required-filter/rejections)
+         (mt/user-http-request :crowberto :post 202 "dataset"
+                               (mt/mbql-query orders {:aggregation [[:count]]
+                                                      :filter      [:time-interval $created_at -30 :day]}))
+         (is (counts? system {})))
+       (testing "POST /api/dataset with an unfiltered query counts one query-run rejection"
+         (prometheus/clear! :metabase-required-filter/rejections)
+         (http-error :crowberto "dataset" (unfiltered-orders-query))
+         (is (counts? system {"query-run" 1})))
+       (testing "POST /api/dataset/pivot with an unfiltered query counts one query-run rejection"
+         ;; the parity check, on only in tests, runs every pivot flow, and each flow counts its own rejection
+         (pivot.tu/without-pivot-parity-check
+          (doseq [native? [false true]]
+            (testing (str "with use-native-pivot-tables " native?)
+              (mt/with-temporary-setting-values [use-native-pivot-tables native?]
+                (prometheus/clear! :metabase-required-filter/rejections)
+                (is (=? {:status 400}
+                        (http-error :crowberto "dataset/pivot"
+                                    (assoc (unfiltered-orders-query) :pivot_rows [0] :pivot_cols []))))
+                (is (counts? system {"query-run" 1})))))))
+       (testing "POST /api/card with an unfiltered query counts one question-save rejection and no query-run rejection"
+         (prometheus/clear! :metabase-required-filter/rejections)
+         (mt/user-http-request :crowberto :post 400 "card" {:name                   (mt/random-name)
+                                                            :type                   "question"
+                                                            :display                "table"
+                                                            :visualization_settings {}
+                                                            :dataset_query          (unfiltered-orders-query)})
+         (is (counts? system {"question-save" 1})))
+       (testing "GET /api/table/:id/data on a Table whose required filter has no default counts one table-data rejection"
+         (prometheus/clear! :metabase-required-filter/rejections)
+         (mt/user-http-request :crowberto :get 400 (format "table/%d/data" (mt/id :orders)))
+         (is (counts? system {"table-data" 1})))
+       (testing "GET /api/table/:id/data that gets the default value counts no rejection"
+         (prometheus/clear! :metabase-required-filter/rejections)
+         (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_default {:type "relative-date"
+                                                                                          :value -30
+                                                                                          :unit "day"}}
+           (mt/user-http-request :crowberto :get 202 (format "table/%d/data" (mt/id :orders))))
+         (is (counts? system {})))))))

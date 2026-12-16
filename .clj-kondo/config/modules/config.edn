@@ -3877,6 +3877,7 @@
    :ns-prefix "metabase.warehouse-schema-rest"
    :api #{metabase.warehouse-schema-rest.api}
    :uses #{analytics
+           analytics.interface
            api
            api-scope
            app-db

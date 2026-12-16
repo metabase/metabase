@@ -1,5 +1,6 @@
 (ns metabase.query-processor.middleware.reject-missing-required-filter
   (:require
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -53,5 +54,6 @@
                      (not (edited-pre-existing-question? query violation)))
             ;; a curated message reaches the user, sandboxed users included, so they can add the filter
             (let [e (lib/required-filter-violation-error violation)]
+              (analytics/inc! :metabase-required-filter/rejections {:source "query-run"})
               (throw (ex-info (ex-message e) (assoc (ex-data e) :is-curated true))))))))
     (qp query rff)))
