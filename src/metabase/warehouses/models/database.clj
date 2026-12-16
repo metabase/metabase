@@ -1160,37 +1160,38 @@
    :skip  []})
 
 (defmethod serialization/spec :model/Database [_]
-  {:schema        ::warehouses.schema/external-database
-   :identity      [:name]
-   :copy          [:auto_run_queries :caveats
-                   :description :engine :is_attached_dwh :is_full_sync :is_on_demand
-                   :default_schema :name :points_of_interest :refingerprint :timezone :uploads_enabled
-                   :uploads_schema_name :uploads_table_prefix]
-   :skip          [:cache_ttl :initial_sync_error :dbms_version :provider_name]
-   :transform     {:details                     serialization/import-only-transform
-                   :write_data_details          serialization/import-only-transform
-                   :admin_details               serialization/import-only-transform
-                   :cache_field_values_schedule serialization/import-only-transform
-                   :metadata_sync_schedule      serialization/import-only-transform
-                   :initial_sync_status         {:import warehouses.serialization/import-complete}
-                   :is_audit                    {:export serialization/export-unchanged :import warehouses.serialization/import-false}
-                   :is_sample                   {:import warehouses.serialization/import-false}
-                   :is_stub                     {:import warehouses.serialization/import-false}
-                   :creator_id                  serialization/user-transform
-                   :router_database_id          serialization/database-transform
-                   :settings                    warehouses.serialization/settings-transform}
-   :defaults      {:auto_run_queries true
-                   :is_attached_dwh  false
-                   :is_audit         false
-                   :is_full_sync     true
-                   :is_on_demand     false
-                   :uploads_enabled  false}
-   :storage-paths warehouses.serialization/storage-paths
-   :before-load   warehouses.serialization/before-load
-   :insert!       #(create-databases! % {:writer :import})
-   :update!       #(do (update-databases! % {:writer :import}) %)
-   :delete!       delete-databases!
-   :rows-by-refs  serialization/database-rows-by-refs})
+  {:schema              ::warehouses.schema/external-database
+   :identity            [:name]
+   :copy                [:auto_run_queries :caveats
+                         :description :engine :is_attached_dwh :is_full_sync :is_on_demand
+                         :default_schema :name :points_of_interest :refingerprint :timezone :uploads_enabled
+                         :uploads_schema_name :uploads_table_prefix]
+   :skip                [:cache_ttl :initial_sync_error :dbms_version :provider_name]
+   :transform           {:details                     serialization/import-only-transform
+                         :write_data_details          serialization/import-only-transform
+                         :admin_details               serialization/import-only-transform
+                         :cache_field_values_schedule serialization/import-only-transform
+                         :metadata_sync_schedule      serialization/import-only-transform
+                         :initial_sync_status         {:import warehouses.serialization/import-complete}
+                         :is_audit                    {:export serialization/export-unchanged :import warehouses.serialization/import-false}
+                         :is_sample                   {:import warehouses.serialization/import-false}
+                         :is_stub                     {:import warehouses.serialization/import-false}
+                         :creator_id                  serialization/user-transform
+                         :router_database_id          serialization/database-transform
+                         :settings                    warehouses.serialization/settings-transform}
+   :defaults            {:auto_run_queries true
+                         :is_attached_dwh  false
+                         :is_audit         false
+                         :is_full_sync     true
+                         :is_on_demand     false
+                         :uploads_enabled  false}
+   :storage-paths       warehouses.serialization/storage-paths
+   :import-dependencies warehouses.serialization/import-dependencies
+   :before-load         warehouses.serialization/before-load
+   :insert!             #(create-databases! % {:writer :import})
+   :update!             #(do (update-databases! % {:writer :import}) %)
+   :delete!             delete-databases!
+   :rows-by-refs        serialization/database-rows-by-refs})
 
 (defmethod audit/spec :model/Database [_model]
   {:track            [:id :name :engine]

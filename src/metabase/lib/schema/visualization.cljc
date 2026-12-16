@@ -6,10 +6,10 @@
   setting the frontend wrote wrong never makes the others unreadable."
   (:require
    #?(:clj [metabase.util.i18n :as i18n])
-   #?@(:clj ([malli.core :as mc]
-             [malli.transform :as mtx]
+   #?@(:clj ([malli.transform :as mtx]
              [metabase.util.json :as json]
              [metabase.util.memoize :as u.memo]))
+   [malli.core :as mc]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
@@ -17,25 +17,28 @@
    [metabase.util.performance :as perf]))
 
 (defn- drop-invalid-settings
-  "The settings `m` without the values of the keys of `schemas` that don't match their schemas."
-  [schemas m]
+  "The settings `m` without the values of the keys of `validators` that don't pass their validators."
+  [validators m]
   (if (map? m)
-    (reduce-kv (fn [m k schema]
+    (reduce-kv (fn [m k valid?]
                  (cond-> m
-                   (and (contains? m k) (not (mr/validate [:maybe schema] (get m k)))) (dissoc k)))
+                   (and (contains? m k) (not (valid? (get m k)))) (dissoc k)))
                m
-               schemas)
+               validators)
     m))
 
 (defn- settings-map
   "An open map schema with the optional, nullable `entries`, given as `[k schema]` pairs, whose normalization runs the
-  `:decode/normalize` of `props` first and then drops the values that don't match their schemas."
+  `:decode/normalize` of `props` first and then drops the values that don't match their schemas, in the registry the
+  map is compiled with."
   [props & entries]
-  (let [schemas (into {} entries)
-        enter   (:decode/normalize props)]
+  (let [enter   (:decode/normalize props)
+        compile (fn [schema _options]
+                  (let [validators (into {} (map (fn [[k _props child]] [k (mr/validator child)])) (mc/children schema))]
+                    (cond-> {:leave (partial drop-invalid-settings validators)}
+                      enter (assoc :enter enter))))]
     (into [:map (-> (merge {:closed false} props)
-                    (assoc :decode/normalize (cond-> {:leave (partial drop-invalid-settings schemas)}
-                                               enter (assoc :enter enter))))]
+                    (assoc :decode/normalize {:compile compile}))]
           (map (fn [[k schema]]
                  [k {:optional true} [:maybe schema]]))
           entries)))

@@ -103,7 +103,7 @@
    :serdes/meta            ::models.schema/external-meta
    :collection             ::lib.schema.id/collection
    :path                   ::bundle-path
-   :serdes/resources       [:map-of :string :string]})
+   :serdes/resources       [:map-of :string [:maybe :string]]})
 
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."

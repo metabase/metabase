@@ -9,7 +9,6 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
@@ -212,8 +211,14 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [card]
-  (card-dependencies card import-walkers))
+  [{:keys [database_id result_metadata] :as card}]
+  (cond-> (into (card-dependencies card import-walkers)
+                (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
+                          (concat (when (vector? table_id) [[:model/Table table_id]])
+                                  (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]
+                                    [:model/Field field-ref]))))
+                result_metadata)
+    database_id (conj [:model/Database database_id])))
 
 (defn import-dependencies
   "The `[model ref]` dependencies of each of the Card `entities`."
@@ -260,8 +265,7 @@
                    metadata))))))
 
 (defn- keep-local-metadata
-  "The imported `row` of an existing Card without a `:result_metadata` or `:database_id` to import keeping the local
-  ones, which export leaves out of the cards whose query derives them."
+  "The imported `row` of an existing Card, keeping the local `:result_metadata` and `:database_id` when it has none."
   [row]
   (cond-> row
     (nil? (:result_metadata row)) (dissoc :result_metadata)
@@ -308,11 +312,3 @@
             (update item :row #(cond-> (dissoc % :dimensions_for_downgrade :dimension_mappings_for_downgrade)
                                  (some? curated-dimensions) (assoc :curated_dimensions curated-dimensions))))
           items converted)))
-
-(defn check-dimensions-format
-  "Throws when the Card `row` has only a dimension list of an export made before `curated_dimensions`, which
-  [[before-load]] converts with the columns the app DB has for its query."
-  [{:keys [dimensions_for_downgrade curated_dimensions]}]
-  (when (and (seq dimensions_for_downgrade) (nil? curated_dimensions))
-    (throw (ex-info (tru "The dimensions of this metric are in the format of an earlier version. Import the metric and export it again.")
-                    {:status-code 400}))))

@@ -9,6 +9,7 @@
    [metabase-enterprise.serialization.v2.load :as v2.load]
    [metabase-enterprise.serialization.v2.normalize :as v2.normalize]
    [metabase-enterprise.serialization.v2.protocols :as v2.protocols]
+   [metabase-enterprise.serialization.v2.schema :as v2.schema]
    [metabase-enterprise.serialization.v2.storage :as v2.storage]
    [metabase-enterprise.serialization.v2.storage.tar :as v2.storage.tar]
    [metabase.analytics.core :as analytics]
@@ -18,7 +19,6 @@
    [metabase.appearance.core :as appearance]
    [metabase.logger.core :as logger]
    [metabase.serialization.core :as serialization]
-   [metabase.serialization.schema :as serialization.schema]
    [metabase.server.streaming-response :as sr]
    [metabase.util :as u]
    [metabase.util.compress :as u.compress]
@@ -30,7 +30,6 @@
    [metabase.util.random :as u.random]
    [ring.core.protocols :as ring.protocols])
   (:import
-   (clojure.lang ExceptionInfo)
    (java.io ByteArrayOutputStream File)))
 
 (set! *warn-on-reflection* true)
@@ -152,28 +151,26 @@
     (run! io/delete-file (reverse (file-seq dir)))))
 
 (def ^:private unpack-limits
-  "The [[u.compress/untgz]] limits of an uploaded archive, which refuse one that unpacks to too many files or bytes,
-  before it fills the disk."
+  "The [[u.compress/untgz]] limits of an uploaded archive."
   {:max-entries            100000
    :max-uncompressed-bytes (* 1024 1024 1024)})
 
 (defn- unpack!
-  "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
-  with the HTTP `:status` of the client error when the archive does not unpack, unpacks beyond the [[unpack-limits]],
-  or holds no such directory."
+  "Unpacks the archive `file` into `dst` and returns the directory of serialization data in it, or throws a client
+  error."
   ^File [file ^File dst]
   (let [cnt  (try (u.compress/untgz file dst unpack-limits)
                   (catch Exception e
                     (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
-                                    {:status 422}
+                                    {:status-code 422}
                                     e))))
         path (find-serialization-dir dst)]
     (when-not path
       (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
-                      {:status 400
-                       :dst    (.getPath dst)
-                       :count  cnt
-                       :files  (.listFiles dst)})))
+                      {:status-code 400
+                       :dst         (.getPath dst)
+                       :count       cnt
+                       :files       (.listFiles dst)})))
     (log/infof "In total %s entries unpacked, source dir detected" cnt)
     path))
 
@@ -198,7 +195,7 @@
                          (log/error e "Error during serialization import")
                          (log/error (u/strip-error e "Error during serialization import"))))))]
     {:log-file      log-file
-     :status        (:status (ex-data @err))
+     :status        (:status-code (ex-data @err))
      :error-message (when @err
                       (u/strip-error @err nil))
      :report        report
@@ -361,27 +358,30 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
-(defn- do-with-unpacked-archive
-  "What `f` returns for the directory of serialization data in the uploaded archive `file`, unpacked to a temporary
-  directory. The directory and the upload are deleted when `f` returns or throws, or when the archive does not unpack."
-  [file f]
+(defn- archive-report
+  "What `report-fn` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
+  a temporary directory that it deletes afterwards with the upload."
+  [file report-fn]
   (let [dst (io/file parent-dir (u.random/random-name))]
     (try
-      (f (try
-           (unpack! (:tempfile file) dst)
-           (catch ExceptionInfo e
-             (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e)))))
+      (report-fn (unpack! (:tempfile file) dst))
       (finally
         (delete-dir! dst)
         (io/delete-file (:tempfile file) true)))))
 
-(api.macros/defendpoint :post "/lint" :- ::serialization.schema/lint-report
-  "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one file: it does not read as an entity of a model that serialization supports (`read-error-type`), or its
-  entity does not match the schema of its model (`schema-error-type`). The check is the one every export passes: it
-  includes queries and references, and rejects unknown keys. /lint reads the files as /import does, so of several
-  files that hold the same entity it checks one, and it does not check `settings.yaml`.
-  `summary.files` counts the entity files checked.
+(api.macros/defendpoint :post "/lint" :- ::v2.schema/lint-report
+  "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.
+
+  Errors:
+
+  - `read-error`: the file does not read as an entity of a model that serialization supports.
+  - `schema-error`: the entity does not match the schema of its model.
+  - `missing-entity`: the entity refers to an entity id that no file in the archive has.
+
+  Warnings:
+
+  - `missing-database`, `missing-table`, `missing-field`: the entity refers to a database, table or field that no file
+    in the archive has.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -391,14 +391,12 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (do-with-unpacked-archive file v2.lint/lint-dir))
+  (archive-report file v2.lint/lint-dir))
 
-(api.macros/defendpoint :post "/normalize" :- ::serialization.schema/normalize-report
-  "The files /export writes for the entities of an archive, from /export or written by hand, once /import imports it.
-  It works from the archive alone: it imports nothing, and an entity can refer to content that is not in the archive.
-  Each entry of `files` is a file at its `path` in an export, with its `content`, for the
-  entity of the entity file at `source` in the archive. When /lint finds errors, `results` holds them and `files` is
-  empty. Otherwise `results` holds the error of each entity that fails to load (`load-error-type`), which has no file.
+(api.macros/defendpoint :post "/normalize" :- ::v2.schema/normalize-report
+  "The /lint report of a serialization archive, and each file of the archive as /export writes it. An entity file is
+  decoded by the schema of its model, which drops the keys the schema does not declare and normalizes queries, and
+  written without the values an export leaves out. When /lint finds errors, `files` is empty.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."
@@ -408,7 +406,7 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (do-with-unpacked-archive file v2.normalize/normalize-dir))
+  (archive-report file v2.normalize/normalize-dir))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/serialization` routes."

@@ -4,6 +4,7 @@
        ([metabase.lib.core :as lib]
         [metabase.models.interface :as mi]
         [metabase.util.json :as json]))
+   [malli.util :as mut]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.literal :as lib.schema.literal]
@@ -182,15 +183,22 @@
     [:map {:closed true}
      [:value {:optional true} [:ref ::lib.schema.parameter/parameter.value]]]]])
 
+(defn- normalize-parameter-mapping
+  "The `:decode/normalize` of `schema`, a parameter mapping, which drops a `:card_id` that is not one in the registry
+  the schema is compiled with."
+  [schema _options]
+  (let [card-id? (mr/validator (mut/get schema :card_id))]
+    (fn [mapping]
+      (when (map? mapping)
+        (let [{:keys [card_id] :as mapping} (lib.schema.common/normalize-map-no-kebab-case mapping)]
+          (cond-> mapping
+            (not (and (some? card_id) (card-id? card_id))) (dissoc :card_id)))))))
+
 (mr/def ::parameter-mapping
   "Schema for a valid Parameter Mapping"
   [:map
    {:closed true
-    :decode/normalize (fn [mapping]
-                        (when (map? mapping)
-                          (let [mapping (lib.schema.common/normalize-map-no-kebab-case mapping)]
-                            (cond-> mapping
-                              (not (pos-int? (:card_id mapping))) (dissoc :card_id)))))
+    :decode/normalize {:compile normalize-parameter-mapping}
     :description "parameter_mapping must be a map with :parameter_id and :target keys"}
    [:parameter_id ::lib.schema.parameter/id]
    [:target       ::lib.schema.parameter/target]

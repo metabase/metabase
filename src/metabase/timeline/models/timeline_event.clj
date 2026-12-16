@@ -197,24 +197,17 @@
 (defmethod app-db-copy/spec :model/TimelineEvent [_model]
   {:skip? false})
 
-(defn- derived-row
-  "The TimelineEvent `row` with the icon of its Timeline in the `store` when it has none."
-  [{:keys [icon timeline_id] :as row} {:keys [store]}]
-  (cond-> row
-    (nil? icon) (assoc :icon (:icon (first (serialization/select-by-pks store :model/Timeline [timeline_id] [:icon]))))))
-
 (defmethod serialization/spec :model/TimelineEvent [_]
-  {:schema      ::timeline.schema/external-timeline-event
-   :copy        [:archived :description :entity_id :icon :name :time_matters :timezone]
-   :parent      {:model :model/Timeline :key :timeline_id :order (juxt :name :entity_id)}
-   :transform   {:timeline_id serialization/import-only-transform
-                 :creator_id serialization/user-transform
-                 :timestamp  serialization/date-transform}
-   :defaults    {:archived false}
-   :derived-row derived-row
-   :insert!     create-timeline-events!
-   :update!     #(do (update-timeline-events! % {:writer :import}) %)
-   :delete!     delete-timeline-events!})
+  {:schema    ::timeline.schema/external-timeline-event
+   :copy      [:archived :description :entity_id :icon :name :time_matters :timezone]
+   :parent    {:model :model/Timeline :key :timeline_id :order (juxt :name :entity_id)}
+   :transform {:timeline_id serialization/import-only-transform
+               :creator_id serialization/user-transform
+               :timestamp  serialization/date-transform}
+   :defaults  {:archived false}
+   :insert!   create-timeline-events!
+   :update!   #(do (update-timeline-events! % {:writer :import}) %)
+   :delete!   delete-timeline-events!})
 
 (defmethod remote-sync/spec :model/TimelineEvent
   [_model]

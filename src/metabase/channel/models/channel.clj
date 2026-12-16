@@ -106,8 +106,7 @@
 ;;; ------------------------------------------------------- Hooks --------------------------------------------------------
 
 (defn check-type-and-details
-  "Throws a 400 unless the `:type` and `:details` of `channel` fit together as
-  [[channel.schema/channel-type->details-schema]] says."
+  "Throws a 400 unless the `:details` of `channel` match the schema of its `:type`."
   [{:keys [type details]}]
   (let [channel-type (some-> type keyword)
         schema       (channel.schema/channel-type->details-schema channel-type)
@@ -225,9 +224,7 @@
   (mdb/check-default-worktree (tru "Webhooks can only be changed in the default worktree.")))
 
 (mu/defn create-channels! :- [:sequential ::channel.schema/channel]
-  "Insert the Channel `rows` in one transaction, publishing their create event, and return the inserted channels in
-  order. Throws a 400 for details that do not fit the type of their Channel, and outside the default remote sync
-  worktree."
+  "Insert the Channel `rows` in one transaction, publish their create event, and return them in order."
   [rows :- [:sequential ::channel.schema/channel.create]]
   (check-default-worktree)
   (run! check-type-and-details rows)

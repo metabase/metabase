@@ -35,15 +35,15 @@
 
 (mr/def ::query-source
   "The `:source` of a query transform: its MBQL 5 query, normalized from legacy MBQL where a client or a serdes export
-  still writes it."
-  [:map {:closed true}
+  still writes it, without the keys of a Python source."
+  [:map {:closed true, :decode/normalize #(cond-> % (map? %) (dissoc :body :source-database :source-tables))}
    [:type {:decode/normalize lib.schema.common/normalize-keyword} [:= :query]]
    [:query ::lib-be.schema/maybe-legacy-query]
    [:source-incremental-strategy {:optional true} ::source-incremental-strategy]])
 
 (mr/def ::python-source
-  "The `:source` of a Python transform: its script and the tables it reads."
-  [:map {:closed true}
+  "The `:source` of a Python transform: its script and the tables it reads, without the `:query` of a query source."
+  [:map {:closed true, :decode/normalize #(cond-> % (map? %) (dissoc :query))}
    [:source-database {:optional true} [:maybe ::lib.schema.id/database-or-older-export-id]]
    ;; NB: if source is checkpoint, only one table allowed
    [:source-tables   {:decode/normalize #(cond-> % (map? %) (-> (update-keys name) transforms-base.u/source-tables-map->vec))}
@@ -240,7 +240,7 @@
   "The schema of each property of a TransformDagRun."
   {:source_transform_id        ::lib.schema.id/transform
    :source_transform_name      :string
-   :source_transform_entity_id :string
+   :source_transform_entity_id ms/NanoIdString
    :direction                  [:or :keyword :string]
    :transform_count            :int
    :status                     [:or :keyword :string]
@@ -334,7 +334,7 @@
    :updated_at     ms/TemporalInstant
    :last_heartbeat ms/TemporalInstant
    :job_name       :string
-   :job_entity_id  :string
+   :job_entity_id  ms/NanoIdString
    :id             ms/PositiveInt})
 
 (mr/def ::transform-job-run
@@ -392,7 +392,7 @@
    :message                    :string
    :user_id                    ::lib.schema.id/user
    :transform_name             :string
-   :transform_entity_id        :string
+   :transform_entity_id        ms/NanoIdString
    :checkpoint_filter_field_id ::lib.schema.id/field
    :checkpoint_lo_value        :string
    :checkpoint_hi_value        :string

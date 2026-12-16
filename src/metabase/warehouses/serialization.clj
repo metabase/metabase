@@ -4,10 +4,17 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.premium-features.core :as premium-features]
-   [metabase.serialization.core :as serialization]
+   [metabase.warehouses.db :as warehouses.db]
    [metabase.warehouses.schema :as warehouses.schema]))
 
 (set! *warn-on-reflection* true)
+
+(defn import-dependencies
+  "The router Database each of the Database `entities` depends on, if any."
+  [entities]
+  (mapv (fn [{:keys [router_database_id]}]
+          (cond-> #{} router_database_id (conj [:model/Database router_database_id])))
+        entities))
 
 (defn import-complete
   "A transform fn importing every value as `\"complete\"`."
@@ -33,11 +40,11 @@
 (defn- import-settings
   "Imports the `:settings` of Databases normalized by their schema, keeping the [[instance-local-settings]] of the
   Databases they update, and the raw ciphertext of settings the model could not decrypt as it is."
-  [store entities values _opts]
-  (let [targets (serialization/select-by-refs store :model/Database (into #{} (keep :name) entities) [:settings])]
+  [_store entities values _opts]
+  (let [name->target (warehouses.db/database-settings-by-name (into [] (keep :name) entities))]
     (mapv (fn [{db-name :name} settings]
             (let [settings (lib/normalize [:maybe ::warehouses.schema/database.settings] settings)
-                  target   (:settings (get targets db-name))
+                  target   (name->target db-name)
                   kept     (when (map? target) (select-keys target instance-local-settings))]
               (if (map? settings)
                 (not-empty (merge (apply dissoc settings instance-local-settings) kept))

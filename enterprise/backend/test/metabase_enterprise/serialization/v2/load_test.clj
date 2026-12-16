@@ -1054,7 +1054,9 @@
           (let [derived-measure (first (filter #(= "Double Sales" (:name %)) (by-model @serialized "Measure")))]
             (is (=? {:definition {:stages [{:aggregation [[:* {} [:measure {} (:entity_id @msr1s)] 2]]}]}}
                     derived-measure))
-            (is (= #{[:model/Measure (:entity_id @msr1s)]}
+            (is (= #{[:model/Measure (:entity_id @msr1s)]
+                     [:model/Database "my-db"]
+                     [:model/Table ["my-db" nil "sales"]]}
                    (set (serialization/import-mbql-dependencies (:definition derived-measure)))))))
         (testing "deserializing adjusts the measure IDs properly"
           (ts/with-db dest-db
@@ -1715,7 +1717,7 @@
                                nil
                                (catch clojure.lang.ExceptionInfo e e))]
           (is (=? {:id collection-eid}
-                  (some #(when (serialization/target-not-found-error? %) (ex-data %))
+                  (some #(when (serialization/missing-entity-error? %) (ex-data %))
                         (take-while some? (iterate ex-cause e)))))
           (is (not (t2/exists? :model/Card :entity_id card-eid))))))))
 
@@ -1789,7 +1791,7 @@
                       (ex-data e))))
             (testing "cause chain names missing target"
               (is (=? {:model :model/Collection :id "missingcollection0001"}
-                      (some #(when (serialization/target-not-found-error? %) (ex-data %))
+                      (some #(when (serialization/missing-entity-error? %) (ex-data %))
                             (take-while some? (iterate ex-cause e))))))))
         (testing "a result_metadata table_id naming an absent database creates a stub database"
           (let [ingestion (ts/ingestion-in-memory [{:serdes/meta     [{:model "Card" :id "0123456789abcdef_0125"}]
@@ -2788,6 +2790,24 @@
                     db        (t2/select-one :model/Database :name "my-db")]
                 (is (some? transform))
                 (is (= (:id db) (:source_database_id transform)))))))))))
+
+(deftest transform-source-other-type-keys-test
+  (testing "keys of other source type are dropped on import"
+    (mt/with-premium-features #{:transforms-basic :transforms-python}
+      (doseq [[source other-keys] [[{:type            :python
+                                     :source-database (mt/id)
+                                     :source-tables   []
+                                     :body            "pass"}
+                                    {:query {}}]
+                                   [{:type  :query
+                                     :query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}
+                                    {:source-database nil :source-tables [] :body ""}]]]
+        (mt/with-temp [:model/Transform {id :id} {:source source}]
+          (let [transform #(t2/select-one :model/Transform :id id)
+                before    (:source (transform))
+                entity    (u/rfirst (serialization/export :model/Transform [(transform)]))]
+            (serdes.load/load-metabase! (ts/ingestion-in-memory [(update entity :source merge other-keys)]))
+            (is (= before (:source (transform))))))))))
 
 (deftest transform-unresolved-source-skipped-test
   (testing "Transform exported without its deleted source database is skipped on load"

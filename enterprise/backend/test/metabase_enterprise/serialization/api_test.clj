@@ -3,17 +3,14 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase-enterprise.serialization.api :as api.serialization]
    [metabase-enterprise.serialization.v2.extract :as v2.extract]
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
-   [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.compress :as u.compress]
    [metabase.util.random :as u.random]
@@ -25,8 +22,6 @@
    (org.apache.commons.compress.compressors.gzip GzipCompressorInputStream)))
 
 (set! *warn-on-reflection* true)
-
-(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- open-tar ^TarArchiveInputStream [f]
   (-> (io/input-stream f)
@@ -594,6 +589,16 @@
          {:file ba}
          params))
 
+(deftest import-archive-limits-test
+  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit"
+    (mt/with-premium-features #{:serialization}
+      (let [ba        (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})
+            error-log #(slurp (io/input-stream (post-archive "import" 422 ba)))]
+        (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
+          (is (re-find #"Archive exceeds max entries \(1\)" (error-log))))
+        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
+          (is (re-find #"Archive expands beyond max uncompressed bytes \(6\)" (error-log))))))))
+
 (defn- database-archive!
   "Byte array of an import archive holding a single hand-written Database YAML."
   [db-name engine extra]
@@ -665,14 +670,14 @@
   (post-archive "lint" status ba))
 
 (deftest lint-export-test
-  (testing "an export lints clean without importing anything or leaving files behind"
+  (testing "an export has no lint errors, only warning about database it leaves out, and nothing is imported or left behind"
     (with-serialization-test-data! [coll dash _card]
       (let [ba          (do-export (:id coll))
             known-files (set (.list (io/file api.serialization/parent-dir)))]
         (t2/update! :model/Dashboard :id (:id dash) {:name "urquan"})
         (let [report (lint! 200 ba)]
-          (is (= {:status "passed" :summary {:errors 0 :warnings 0} :rules {} :results []}
-                 (update report :summary dissoc :files)))
+          (is (=? {:status "passed" :summary {:errors 0 :warnings 1} :results [{:rule_id "missing-database"}]}
+                  report))
           (is (pos-int? (get-in report [:summary :files]))))
         (is (= "urquan" (t2/select-one-fn :name :model/Dashboard :id (:id dash))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
@@ -691,12 +696,12 @@
     (mt/with-premium-features #{:serialization}
       (is (=? {:status  "failed"
                :summary {:errors 2 :warnings 0 :files 3}
-               :rules   {:read-error-type {:severity "error"}}
-               :results [{:rule_id "read-error-type"
+               :rules   {:read-error {:severity "error"}}
+               :results [{:rule_id "read-error"
                           :file    "collections/broken.yaml"
                           :message "Failed to read file: collections/broken.yaml"
                           :detail  #"(?s)while parsing a flow sequence.*"}
-                         {:rule_id "read-error-type"
+                         {:rule_id "read-error"
                           :file    "collections/unknown.yaml"
                           :message "Failed to read file: collections/unknown.yaml"
                           :detail  #".*NoSuchModel.*"}]}
@@ -710,12 +715,12 @@
     (mt/with-premium-features #{:serialization}
       (is (=? {:status  "failed"
                :summary {:errors 2 :warnings 0 :files 3}
-               :rules   {:schema-error-type {:severity "error"}}
-               :results [{:rule_id "schema-error-type"
+               :rules   {:schema-error {:severity "error"}}
+               :results [{:rule_id "schema-error"
                           :file    "collections/invalid.yaml"
                           :message #"Invalid Collection .*"
                           :detail  #".*\"name\".*"}
-                         {:rule_id "schema-error-type"
+                         {:rule_id "schema-error"
                           :file    "collections/short_id.yaml"
                           :message #"Invalid Collection \"short\": .*"
                           :detail  #".*\"entity_id\".*"}]}
@@ -724,19 +729,55 @@
                            "collections/invalid.yaml"  (linted-collection-yaml {"name" 42})
                            "collections/short_id.yaml" (linted-collection-yaml {"entity_id" "short"})})))))))
 
+(deftest lint-missing-entity-test
+  (testing "a file that refers to an entity id no file in the archive has gets an error, even if the instance has the entity"
+    (mt/with-premium-features #{:serialization}
+      (mt/with-temp [:model/Collection {missing-id :entity_id} {}]
+        (let [parent-id (u/generate-nano-id)]
+          (is (=? {:status  "failed"
+                   :summary {:errors 1 :warnings 0 :files 3}
+                   :rules   {:missing-entity {:severity "error"}}
+                   :results [{:rule_id "missing-entity"
+                              :file    "collections/orphan.yaml"
+                              :message (format "Collection \"%s\" was not found" missing-id)
+                              :detail  nil}]}
+                  (lint! 200 (archive-bytes
+                              {"collections/parent.yaml" (linted-collection-yaml {"entity_id" parent-id})
+                               "collections/child.yaml"  (linted-collection-yaml {"parent_id" parent-id})
+                               "collections/orphan.yaml" (linted-collection-yaml {"parent_id" missing-id})})))))))))
+
+(deftest lint-missing-data-model-test
+  (testing "a file that refers to a database no file in the archive has gets a warning, and the lint passes"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status  "passed"
+               :summary {:errors 0 :warnings 1 :files 1}
+               :rules   {:missing-database {:severity "warning"}}
+               :results [{:rule_id "missing-database"
+                          :file    "databases/db/schemas/public/tables/t/t.yaml"
+                          :message "Database \"db\" was not found"
+                          :detail  nil}]}
+              (lint! 200 (archive-bytes
+                          {"databases/db/schemas/public/tables/t/t.yaml"
+                           (u.yaml/generate-string {"name"         "t"
+                                                    "display_name" "T"
+                                                    "schema"       "public"
+                                                    "db_id"        "db"
+                                                    "active"       true
+                                                    "serdes/meta"  [{"model" "Database" "id" "db"}
+                                                                    {"model" "Schema" "id" "public"}
+                                                                    {"model" "Table" "id" "t"}]})})))))))
+
 (deftest lint-invalid-archive-test
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
     (mt/with-premium-features #{:serialization}
       (is (= "Cannot unpack archive: Input is not in the .gz format." (lint! 422 (.getBytes "not an archive" "UTF-8"))))
       (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"}))))))
-  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit, leaving no files behind"
+  (testing "an archive that unpacks to more files than the limit fails with a 422 that names the limit, leaving no files behind"
     (mt/with-premium-features #{:serialization}
       (let [known-files (set (.list (io/file api.serialization/parent-dir)))
             ba          (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
         (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
           (is (= "Cannot unpack archive: Archive exceeds max entries (1)" (lint! 422 ba))))
-        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
-          (is (= "Cannot unpack archive: Archive expands beyond max uncompressed bytes (6)" (lint! 422 ba))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
 
 (defn- normalize!
@@ -744,199 +785,74 @@
   [status ba]
   (post-archive "normalize" status ba))
 
-(defn- archive-files
-  "The `{path content}` of the files of the export archive `ba`, by their path under its top directory."
-  [ba]
-  (into {}
-        (map (fn [[path ^bytes content]] [(str/replace-first path #"^[^/]+/" "") (String. content "UTF-8")]))
-        (u.compress/untgz-files ba)))
+(defn- normalized-files
+  "The `{path content}` of the `files` of a normalize report."
+  [files]
+  (into {} (map (juxt :path :content)) files))
 
-(defn- collection-yaml
-  "The YAML of a hand-written Collection, without what an import derives."
-  [entity-id coll-name & [parent-id]]
-  (u.yaml/generate-string (cond-> {"name"        coll-name
-                                   "entity_id"   entity-id
-                                   "serdes/meta" [{"model" "Collection" "id" entity-id}]}
-                            parent-id (assoc "parent_id" parent-id))))
-
-(deftest normalize-test
-  (testing "the files /export writes for the entities of an archive once /import imports it, without importing it"
-    (search.tu/with-temp-index-table
-      (mt/with-premium-features #{:serialization}
-        (let [parent    (u/generate-nano-id)
-              child     (u/generate-nano-id)
-              dashboard (u/generate-nano-id)
-              ba        (archive-bytes {"collections/parent.yaml"    (collection-yaml parent "Normalized parent")
-                                        "collections/child.yaml"     (collection-yaml child "Normalized child" parent)
-                                        "collections/dashboard.yaml" (u.yaml/generate-string
-                                                                      {"name"          "Normalized dashboard"
-                                                                       "entity_id"     dashboard
-                                                                       "collection_id" child
-                                                                       "creator_id"    "crowberto@metabase.com"
-                                                                       "serdes/meta"   [{"model" "Dashboard"
-                                                                                         "id"    dashboard}]})})
-              report    (normalize! 200 ba)]
-          (is (=? {:status  "passed"
-                   :summary {:errors 0 :warnings 0 :files 3}
-                   :rules   {}
-                   :results []}
+(deftest normalize-export-test
+  (testing "the files of an export come back as they are, with the lint report, and nothing is imported or left behind"
+    (with-serialization-test-data! [coll dash _card]
+      (let [ba          (do-export (:id coll))
+            known-files (set (.list (io/file api.serialization/parent-dir)))]
+        (t2/update! :model/Dashboard :id (:id dash) {:name "urquan"})
+        (let [{:keys [files] :as report} (normalize! 200 ba)]
+          (is (=? {:status "passed" :summary {:errors 0 :warnings 1} :results [{:rule_id "missing-database"}]}
                   report))
-          (is (=? {"collections/parent.yaml"    {:path    "collections/main/normalized_parent.yaml"
-                                                 :content #"(?ms).*^slug: normalized_parent$.*"}
-                   "collections/child.yaml"     {:path    "collections/main/normalized_parent/normalized_child.yaml"
-                                                 :content #"(?ms).*^slug: normalized_child$.*"}
-                   "collections/dashboard.yaml" {:path    (str "collections/main/normalized_parent/normalized_child/"
-                                                               "normalized_dashboard.yaml")
-                                                 :content #"(?ms).*^width: fixed$.*"}}
-                  (into {} (map (juxt :source identity)) (:files report))))
-          (is (not (t2/exists? :model/Collection :entity_id [:in [parent child]])))
-          (is (not (t2/exists? :model/Dashboard :entity_id dashboard)))
-          (try
-            (import-archive! ba)
-            (let [normalized (into {} (map (juxt :path :content)) (:files report))]
-              (is (= normalized
-                     (select-keys (archive-files (do-export (t2/select-one-pk :model/Collection :entity_id parent)))
-                                  (keys normalized)))))
-            (finally
-              (t2/delete! :model/Dashboard :entity_id dashboard)
-              (t2/delete! :model/Collection :entity_id [:in [child parent]]))))))))
+          (is (= (dissoc (into {}
+                               (map (fn [[path ^bytes content]]
+                                      [(str/replace-first path #"^[^/]+/" "") (String. content "UTF-8")]))
+                               (u.compress/untgz-files ba))
+                         "export.log")
+                 (normalized-files files))))
+        (is (= "urquan" (t2/select-one-fn :name :model/Dashboard :id (:id dash))))
+        (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
+
+(deftest normalize-hand-written-file-test
+  (testing "a hand-written file comes back as an export writes it: undeclared keys, nils and defaults left out, keys in order"
+    (mt/with-premium-features #{:serialization}
+      (is (= {"collections/test.yaml" (str "name: Test collection\n"
+                                           "entity_id: CollectionAAAAAAAAAAA\n"
+                                           "slug: test_collection\n"
+                                           "serdes/meta:\n"
+                                           "- model: Collection\n")}
+             (normalized-files
+              (:files (normalize! 200 (archive-bytes
+                                       {"collections/test.yaml"
+                                        (u.yaml/generate-string {"serdes/meta" [{"model" "Collection"}]
+                                                                 "undeclared"  "dropped"
+                                                                 "description" nil
+                                                                 "archived"    false
+                                                                 "slug"        "test_collection"
+                                                                 "entity_id"   "CollectionAAAAAAAAAAA"
+                                                                 "name"        "Test collection"})})))))))))
 
 (deftest normalize-lint-errors-test
   (testing "an archive with lint errors returns them and no files"
     (mt/with-premium-features #{:serialization}
       (is (=? {:status  "failed"
                :summary {:errors 1 :warnings 0 :files 2}
-               :results [{:rule_id "read-error-type" :file "collections/broken.yaml"}]
+               :results [{:rule_id "read-error" :file "collections/broken.yaml"}]
                :files   []}
               (normalize! 200 (archive-bytes {"collections/broken.yaml" "name: [unclosed\n"
-                                              "collections/valid.yaml"  (collection-yaml (u/generate-nano-id) "valid")})))))))
-
-(deftest normalize-load-error-test
-  (testing "an entity that fails to load has a load error, and the entities that load have their files"
-    (mt/with-premium-features #{:serialization}
-      (let [metric (u/generate-nano-id)
-            valid  (u/generate-nano-id)]
-        (is (=? {:status  "failed"
-                 :summary {:errors 1 :warnings 0 :files 2}
-                 :rules   {:load-error-type {:severity "error"}}
-                 :results [{:rule_id "load-error-type"
-                            :file    "collections/metric.yaml"
-                            :message (str "Failed to load Card \"" metric "\"")
-                            :detail  #"The dimensions of this metric are in the format of an earlier version.*"}]
-                 :files   [{:source "collections/valid.yaml" :path "collections/main/valid.yaml"}]}
-                (normalize! 200 (archive-bytes
-                                 {"collections/metric.yaml" (u.yaml/generate-string
-                                                             {"name"          "metric"
-                                                              "entity_id"     metric
-                                                              "type"          "metric"
-                                                              "creator_id"    "user@example.com"
-                                                              "database_id"   "db"
-                                                              "dimensions"    [{"id" (str (random-uuid))}]
-                                                              "dataset_query" {"lib/type" "mbql/query"
-                                                                               "database" "db"
-                                                                               "stages"   [{"lib/type"     "mbql.stage/mbql"
-                                                                                            "source-table" ["db" nil "orders"]
-                                                                                            "aggregation"  [["count" {}]]}]}
-                                                              "serdes/meta"   [{"model" "Card" "id" metric}]})
-                                  "collections/valid.yaml"  (collection-yaml valid "valid")}))))
-        (is (not (t2/exists? :model/Collection :entity_id valid)))))))
+                                              "collections/valid.yaml"  (linted-collection-yaml {})})))))))
 
 (deftest normalize-permissions-test
-  (testing "only admins can normalize"
+  (testing "only superusers can normalize"
     (mt/with-premium-features #{:serialization}
       (is (= "You don't have permissions to do that."
              (mt/user-http-request :rasta :post 403 "ee/serialization/normalize"
                                    {:request-options {:headers {"content-type" "multipart/form-data"}}}
                                    {:file (byte-array 0)}))))))
 
-(defn- paths-by-entity-id
-  "The path of each YAML file of `files`, `{path content}`, by the `entity_id` of its entity."
-  [files]
-  (into {}
-        (keep (fn [[path content]]
-                (when-let [entity-id (and (str/ends-with? path ".yaml") (:entity_id (u.yaml/parse-string content)))]
-                  [entity-id path])))
-        files))
-
-(deftest normalize-names-same-named-entities-as-remote-sync-test
-  (testing (str "entities of different models that share a name in one collection get the paths remote sync gives "
-                "them, also in an archive of more than 8 models")
-    (search.tu/with-temp-index-table
-      (mt/with-premium-features #{:serialization}
-        (let [{:keys [files remote-sync-paths]}
-              (mt/with-temp [:model/Collection {coll :id :as parent} {:name "Shared names"}
-                             :model/Collection child     {:name "Same" :location (format "/%d/" coll)}
-                             :model/Card       card      {:name "Same" :collection_id coll}
-                             :model/Dashboard  dashboard {:name "Same" :collection_id coll}
-                             :model/Document   document  {:name "Same" :collection_id coll}
-                             :model/Timeline   timeline  {:name "Same" :collection_id coll}]
-                (let [docs (into {}
-                                 (for [[model row] [[:model/Collection parent] [:model/Collection child]
-                                                    [:model/Card card] [:model/Dashboard dashboard]
-                                                    [:model/Document document] [:model/Timeline timeline]]
-                                       :let        [[entity] (into [] (serialization/export model [row]))]]
-                                   [(serialization/key-of entity) {:row [model (:id row)] :entity entity}]))]
-                  {:files             (into {}
-                                            (filter #(str/starts-with? (key %) "collections/"))
-                                            (archive-files (do-export coll)))
-                   :remote-sync-paths (update-vals (update-keys (remote-sync.content/assoc-paths docs) second) :path)}))
-              other-models {"glossary/normalized_term.yaml"
-                            (u.yaml/generate-string {"term"        "Normalized term"
-                                                     "definition"  "A term"
-                                                     "creator_id"  "crowberto@metabase.com"
-                                                     "entity_id"   (u/generate-nano-id)
-                                                     "serdes/meta" [{"model" "Glossary"}]})
-                            "snippets/normalized_snippet.yaml"
-                            (u.yaml/generate-string {"name"        "Normalized snippet"
-                                                     "content"     "1 = 1"
-                                                     "creator_id"  "crowberto@metabase.com"
-                                                     "entity_id"   (u/generate-nano-id)
-                                                     "serdes/meta" [{"model" "NativeQuerySnippet"}]})
-                            "transforms/transform_tags/normalized_tag.yaml"
-                            (u.yaml/generate-string {"name"        "Normalized tag"
-                                                     "entity_id"   (u/generate-nano-id)
-                                                     "serdes/meta" [{"model" "TransformTag"}]})
-                            "embedding_themes/normalized_theme.yaml"
-                            (u.yaml/generate-string {"name"        "Normalized theme"
-                                                     "settings"    {}
-                                                     "entity_id"   (u/generate-nano-id)
-                                                     "serdes/meta" [{"model" "EmbeddingTheme"}]})}
-              report       (normalize! 200 (archive-bytes (merge files other-models)))]
-          (is (= "passed" (:status report)))
-          (is (= remote-sync-paths
-                 (select-keys (paths-by-entity-id (into {} (map (juxt :path :content)) (:files report)))
-                              (keys remote-sync-paths)))))))))
-
-(deftest normalize-returns-data-app-bundle-test
-  (testing "a data app's bundle is among the files, at the path and with the content /export gives it"
-    (search.tu/with-temp-index-table
-      (mt/with-premium-features #{:serialization :data-apps}
-        (let [coll      (u/generate-nano-id)
-              app       (u/generate-nano-id)
-              ba        (archive-bytes {"collections/data_apps/app.yaml"
-                                        (u.yaml/generate-string {"name"        "Normalized app collection"
-                                                                 "entity_id"   coll
-                                                                 "namespace"   "data-apps"
-                                                                 "serdes/meta" [{"model" "Collection" "id" coll}]})
-                                        "data_apps/normalized-app/data_app.yaml"
-                                        (u.yaml/generate-string {"name"        "Normalized app"
-                                                                 "slug"        "normalized-app"
-                                                                 "entity_id"   app
-                                                                 "collection"  coll
-                                                                 "path"        "dist/index.js"
-                                                                 "serdes/meta" [{"model" "DataApp" "id" app}]})
-                                        "data_apps/normalized-app/dist/index.js"
-                                        "console.log('normalized');"})
-              app-files #(into {} (filter (fn [[path]] (str/starts-with? path "data_apps/normalized-app/"))) %)
-              report    (normalize! 200 ba)]
-          (testing "each file has the file it comes from as its source"
-            (is (= {"data_apps/normalized-app/data_app.yaml"  "data_apps/normalized-app/data_app.yaml"
-                    "data_apps/normalized-app/dist/index.js" "data_apps/normalized-app/dist/index.js"}
-                   (app-files (into {} (map (juxt :source :path)) (:files report))))))
-          (try
-            (import-archive! ba)
-            (is (= (app-files (archive-files (do-export (t2/select-one-pk :model/Collection :entity_id coll))))
-                   (app-files (into {} (map (juxt :path :content)) (:files report)))))
-            (finally
-              (t2/delete! :model/DataApp :entity_id app)
-              (t2/delete! :model/Collection :entity_id coll))))))))
+(deftest normalize-skipped-entity-test
+  (testing "an entity that an import skips has no file, and the others come back"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status "passed"
+               :files  [{:path "collections/valid.yaml" :content string?}]}
+              (normalize! 200 (archive-bytes
+                               {"collections/http.yaml"  (u.yaml/generate-string {"name"        "Test action"
+                                                                                  "type"        "http"
+                                                                                  "entity_id"   "ActionAAAAAAAAAAAAAAA"
+                                                                                  "serdes/meta" [{"model" "Action"}]})
+                                "collections/valid.yaml" (linted-collection-yaml {})})))))))

@@ -752,8 +752,7 @@
   nil)
 
 (def ^:private detail-columns
-  "The columns of an Action's QueryAction or ImplicitAction, by the type of the Action, that a row of the Action carries
-  with it."
+  "The columns of the QueryAction or ImplicitAction that an Action row includes, by the type of the Action."
   {:query    [:dataset_query :database_id :legacy_query]
    :implicit [:kind :table_id]})
 

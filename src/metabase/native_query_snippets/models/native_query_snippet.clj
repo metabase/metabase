@@ -342,12 +342,6 @@
            :archived_directly]
    :skip  []})
 
-(defn- derived-row
-  "The NativeQuerySnippet `row` with the template tags of its content, which refer to the snippets among `rows`."
-  [row {:keys [rows]}]
-  (assoc row :template_tags (lib/normalize :metabase.lib.schema.template-tag/template-tag-map
-                                           (snippet-template-tags row (into {} (map (juxt :name :id)) rows)))))
-
 (defmethod serialization/spec :model/NativeQuerySnippet [_]
   {:schema              ::native-query-snippets.schema/external-native-query-snippet
    :copy                [:archived :archived_directly :description :entity_id :name]
@@ -359,7 +353,6 @@
    :storage-paths       native-query-snippets.serialization/storage-paths
    :import-dependencies native-query-snippets.serialization/import-dependencies
    :export-dependencies native-query-snippets.serialization/export-dependencies
-   :derived-row         derived-row
    :insert!             #(create-snippets! % {:writer :import})
    :update!             #(do (update-snippets! % {:writer :import}) %)
    :delete!             delete-snippets!})

@@ -1,66 +1,81 @@
 (ns metabase.serialization.lint
-  "Lint: the entities an import would load, checked against the schemas of their models without loading them."
+  "Finds the errors of entities without loading them."
   (:require
+   [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.error :as serialization.error]
-   [metabase.serialization.schema :as serialization.schema]
-   [metabase.util.json :as json]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.serialization.mbql :as mbql]
+   [metabase.serialization.protocol.util :as protocol.util]
+   [metabase.serialization.spec :as serialization.spec]))
 
 (set! *warn-on-reflection* true)
 
 (defn- lint-entity
-  "The error of the entity with the `[model ref]` key `k` failing to read by `read-batch` or not matching the schema of
-  `model`, or nil."
+  "The read or schema error of the entity with the key `k`, or nil."
   [[model :as k] read-batch]
   (try
     (let [[entity] (read-batch [k])]
-      (serialization.entity/check-entity model entity)
+      (serialization.entity/check-entity model (serialization.entity/external-entity model entity))
       nil)
     (catch Exception e
       (if (or (serialization.error/read-error? e) (serialization.error/schema-error? e))
         e
         (throw e)))))
 
-(defn lint-all
-  "Checks the entities with the `[model ref]` keys `ks` without loading them. `read-batch` is a fn of a batch of keys
-  returning their entities, as for [[metabase.serialization.load/load-all]], which throws a
-  [[serialization.error/read-error]] for an entity that does not read. Returns that error, or the
-  [[serialization.error/schema-error]] of each entity that does not match the whole schema of its model, as every
-  export is checked: its queries and references included, and with no other keys."
+(defn- missing-entity?
+  "Whether the missing `[model ref]` is an error: an entity id that is not built in."
+  [[model ref]]
+  (and (mbql/entity-id? ref)
+       (= [:entity_id] (protocol.util/ref-columns model))
+       (not (contains? (serialization.spec/built-in-refs model) ref))))
+
+(defn- containing-keys
+  "The keys of the parent Fields, Table and Database of the Field or Table with the key `k`."
+  [k]
+  (rest (take-while some? (iterate (fn [[model row-ref]]
+                                     (case model
+                                       :model/Field [(if (= 4 (count row-ref)) :model/Table :model/Field) (pop row-ref)]
+                                       :model/Table [:model/Database (first row-ref)]
+                                       nil))
+                                   k))))
+
+(defn- missing-data?
+  "Whether `k`, a key of `missing`, is a warning: a Database, Table or Field with no parent in `missing`."
+  [missing [model :as k]]
+  (and (contains? serialization.dependencies/data-models model)
+       (not-any? #(contains? missing %) (containing-keys k))))
+
+(defn- missing-references
+  "The map from each missing `[model ref]` to the set of those of `ks` whose entities refer to it."
   [ks read-batch]
-  (into [] (keep #(lint-entity % read-batch)) ks))
+  (serialization.dependencies/import-escapes
+   (update-vals (group-by first ks) (fn [ks] (eduction (mapcat #(read-batch [%])) ks)))
+   {:data-model? true}))
 
-(def ^:private lint-rules
-  "The rule of each `::serialization.schema/lint-rule-id`."
-  {"read-error-type"   {:severity    :error
-                        :description "The file does not read as an entity of a model that serialization supports."}
-   "schema-error-type" {:severity    :error
-                        :description "The entity does not match the schema of its model."}
-   "load-error-type"   {:severity    :error
-                        :description "The entity fails to load."}})
+(defn lint-all
+  "Checks the entities with the `[model ref]` keys `ks`, which `read-batch` reads as for
+  [[metabase.serialization.load/load-all]], without loading them. Returns `{:errors [[k e] ...] :warnings [[k e] ...]}`.
 
-(defn- lint-result
-  "The result of the entity file at `file` with the serialization error `e`, with what the schema rejects, or why the
-  file does not read, as its `:detail`."
-  [[file e]]
-  {:rule_id (name (serialization.error/error-type e))
-   :file    file
-   :message (ex-message e)
-   :detail  (if-let [schema-errors (:error (ex-data e))]
-              (json/encode schema-errors)
-              (some-> (ex-cause e) ex-message))})
+  Errors:
 
-(mu/defn lint-report :- ::serialization.schema/lint-report
-  "The report of a lint of `file-count` entity files with the `errors`, each the `[file e]` of the `/`-separated path
-  of an entity file and its serialization error, as [[lint-all]] returns them. The results are sorted by file."
-  [file-count :- nat-int?
-   errors     :- [:sequential [:tuple :string (ms/InstanceOfClass Exception)]]]
-  (let [results (mapv lint-result (sort-by first errors))]
-    {:status  (if (seq results) :failed :passed)
-     :summary {:errors   (count results)
-               :warnings 0
-               :files    file-count}
-     :rules   (select-keys lint-rules (map :rule_id results))
-     :results results}))
+  - [[serialization.error/read-error]]: the entity does not read.
+  - [[serialization.error/schema-error]]: the entity does not match the schema of its model. The keys that an import drops
+    are not checked.
+  - [[serialization.error/missing-entity-error]]: the entity refers to an entity id that is neither among the entities
+    nor built in.
+
+  Warnings:
+
+  - [[serialization.error/missing-entity-error]]: the entity refers to a Database, Table or Field that is not among the
+    entities. Only the outermost missing one is reported."
+  [ks read-batch]
+  (let [invalid (into [] (keep (fn [k] (some->> (lint-entity k read-batch) (vector k)))) ks)
+        exists? (into #{} (map first) invalid)
+        missing (into {} (remove (comp exists? key)) (missing-references (remove exists? ks) read-batch))
+        lint    (fn [reported?]
+                  (for [[[model ref :as reference] referrers] missing
+                        :when                                 (reported? reference)
+                        k                                     referrers]
+                    [k (serialization.error/missing-entity-error model ref)]))]
+    {:errors   (into invalid (lint missing-entity?))
+     :warnings (vec (lint (partial missing-data? missing)))}))

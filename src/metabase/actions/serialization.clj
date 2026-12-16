@@ -18,15 +18,19 @@
         entities))
 
 (defn import-dependencies
-  "The `[model ref]` of the Collection, model and query references of each of the Action `entities`."
+  "The `[model ref]` of the Collection, model, Database, Table and query references of each of the Action `entities`."
   [entities]
   (mapv (fn [action]
           (set (concat (when-let [collection-id (:collection_id action)]
                          [[:model/Collection collection-id]])
                        (when-let [model-id (:model_id action)]
                          [[:model/Card model-id]])
+                       (for [{:keys [table_id]} (:implicit action) :when table_id]
+                         [:model/Table table_id])
                        (when (= (keyword (:type action)) :query)
-                         (serialization/import-mbql-dependencies (:dataset_query (first (:query action))))))))
+                         (let [{:keys [database_id dataset_query]} (first (:query action))]
+                           (cond-> (serialization/import-mbql-dependencies dataset_query)
+                             database_id (conj [:model/Database database_id])))))))
         entities))
 
 (defn export-dependencies

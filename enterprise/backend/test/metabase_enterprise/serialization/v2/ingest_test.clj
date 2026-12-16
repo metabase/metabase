@@ -78,7 +78,7 @@
     (let [ingestable (ingest/ingest-yaml dump-dir)]
       (is (= [[:model/Collection "1234567890abcdefABCDE"]]
              (vec (ingest/ingest-list ingestable))))
-      (is (=? [{:type ::serialization.schema/read-error-type :file "collections/broken.yaml"}]
+      (is (=? [{:type ::serialization.schema/read-error :file "collections/broken.yaml"}]
               (map ex-data (ingest/ingest-errors ingestable))))
       (is (= "collections/fine.yaml"
              (ingest/ingest-path ingestable [:model/Collection "1234567890abcdefABCDE"]))))))

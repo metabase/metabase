@@ -75,19 +75,18 @@
                                     (fn [entities ctx] (mapv #(storage-default-collection-path % ctx) entities))))
 
 (defn- by-entity-ids
-  "The `columns` of the `model` rows of `store` with the entity ids `eids`."
-  [store model eids columns]
-  (vals (protocol/select-by-refs store model (set eids) columns)))
+  "The `columns` of the `model` rows of the app DB with the entity ids `eids`."
+  [model eids columns]
+  (vals (protocol/select-by-refs protocol.app-db/store model (set eids) columns)))
 
 (defn- collection-paths
-  "The map from entity id to the `{:label :key}` path of each Collection of `store` with an entity id in `eids`, root
-  first."
-  [store eids]
-  (let [colls     (by-entity-ids store :model/Collection eids [:id :entity_id :location :name])
+  "The map from entity id to the `{:label :key}` path of each Collection with an entity id in `eids`, root first."
+  [eids]
+  (let [colls     (by-entity-ids :model/Collection eids [:id :entity_id :location :name])
         ancestors (into {}
                         (map (juxt :id identity))
                         (protocol/select-by-pks
-                         store
+                         protocol.app-db/store
                          :model/Collection
                          (into #{} (comp (mapcat #(rest (str/split (:location %) #"/"))) (map parse-long)) colls)
                          [:id :entity_id :name]))
@@ -98,11 +97,11 @@
                              (segment coll))]))))
 
 (defn- storage-context
-  "The context [[storage-paths]] stores `entities` in, for what they name in `:store`, `store`: `:collections` maps the entity id of each
+  "The context [[storage-paths]] stores `entities` in, for what they name: `:collections` maps the entity id of each
   of their Collections to the `{:label :key}` path of its hierarchy, `:collection-namespace-folders` to the folder
   of its namespace (see [[collection-namespace-folder]]), and `:dashboards` and `:documents` map the entity id of
   each of their Dashboards and Documents to its `{:label :key}`, for the cards they hold."
-  [store entities]
+  [entities]
   (let [coll-eids (into [] (comp (mapcat (fn [{:keys [collection_id entity_id] :as entity}]
                                            [collection_id
                                             (when (= "Collection" (-> entity :serdes/meta last :model)) entity_id)]))
@@ -112,30 +111,27 @@
         eids-of   (fn [k] (into [] (comp (keep k) (filter string?) (distinct)) entities))
         labels    (fn [rows]
                     (into {} (map (fn [{:keys [entity_id name]}] [entity_id {:label name :key entity_id}])) rows))]
-    {:store                        store
-     :collections                  (if (seq coll-eids) (collection-paths store coll-eids) {})
+    {:collections                  (if (seq coll-eids) (collection-paths coll-eids) {})
      :collection-namespace-folders (into {}
                                          (map (juxt :entity_id (comp collection-namespace-folder :namespace)))
-                                         (by-entity-ids store :model/Collection coll-eids [:entity_id :namespace]))
-     :dashboards                   (labels (by-entity-ids store :model/Dashboard (eids-of :dashboard_id) [:entity_id :name]))
-     :documents                    (labels (by-entity-ids store :model/Document (eids-of :document_id) [:entity_id :name]))}))
+                                         (by-entity-ids :model/Collection coll-eids [:entity_id :namespace]))
+     :dashboards                   (labels (by-entity-ids :model/Dashboard (eids-of :dashboard_id) [:entity_id :name]))
+     :documents                    (labels (by-entity-ids :model/Document (eids-of :document_id) [:entity_id :name]))}))
 
 (defn batch-storage-paths
   "The storage path of each of `entities`, entities of any models (see [[storage-paths]]), with what they
-  name loaded in bulk from `store`, the app DB by default."
-  ([entities]
-   (batch-storage-paths protocol.app-db/store entities))
-  ([store entities]
-   (let [ctx     (storage-context store entities)
-         model   #(some->> % :serdes/meta last :model (keyword "model"))
-         indexed (map-indexed vector entities)
-         paths   (into {}
-                       (mapcat (fn [[m group]]
-                                 (map (fn [[i _] path] [i path])
-                                      group
-                                      (storage-paths m (mapv second group) ctx))))
-                       (group-by (comp model second) indexed))]
-     (mapv paths (range (count entities))))))
+  name loaded in bulk."
+  [entities]
+  (let [ctx     (storage-context entities)
+        model   #(some->> % :serdes/meta last :model (keyword "model"))
+        indexed (map-indexed vector entities)
+        paths   (into {}
+                      (mapcat (fn [[m group]]
+                                (map (fn [[i _] path] [i path])
+                                     group
+                                     (storage-paths m (mapv second group) ctx))))
+                      (group-by (comp model second) indexed))]
+    (mapv paths (range (count entities)))))
 
 (defn storage-path-prefixes
   "The directories of the Table or Field with the `[db-name schema table-name & field-names]` reference `ref`, for

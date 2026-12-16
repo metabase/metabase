@@ -18,6 +18,7 @@
     to nil.
   - `:identity`, the columns whose values make the ref of a row, which finds the row an imported row updates,
     `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
+  - `:built-in-refs`, the set of the refs of the rows that every instance has, none by default.
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
     under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the
     children of a batch, it calls the `:update!` of the model once with the rows `{pk id}` of the parents whose
@@ -37,10 +38,6 @@
     exports it no longer loads, by default all of them.
   - `:before-load`, `(fn [items])`, the load items to load (see [[metabase.serialization.load/before-load]]), by
     default all of them as they are.
-  - `:derived-row`, `(fn [row ctx])`, `row`, one to insert and so without nil columns, with the columns the write
-    functions of the model derive from other rows, for [[metabase.serialization.normalize]], which runs the insert
-    hook of the model but not its write functions. `ctx` has the `:store` that holds the rows and the `:rows` of the
-    model. By default, `row`.
   - `:after-load`, `(fn [items])`, the side effects of loading `items`, by default none.
   - `:entity-ref`, `(fn [entity])`, the ref of `entity`, by default made of the exported values of its `:identity`.
   - `:rows-by-refs`, `(fn [refs columns])`, the map from each of the set `refs` to the oldest row of the app DB with
@@ -112,12 +109,12 @@
    [:import-dependencies {:optional true} fn?]
    [:loaded-entities     {:optional true} fn?]
    [:before-load         {:optional true} fn?]
-   [:derived-row         {:optional true} fn?]
    [:after-load          {:optional true} fn?]
    [:insert!             fn?]
    [:update!             fn?]
    [:delete!             fn?]
    [:entity-ref          {:optional true} fn?]
+   [:built-in-refs       {:optional true} [:set :string]]
    [:rows-by-refs        {:optional true} fn?]
    [:rows-by-parent-pks  {:optional true} fn?]])
 
@@ -192,12 +189,6 @@
   [model items]
   (call model :before-load identity items))
 
-(defn derived-row
-  "`row` of `model` with the columns it derives from the other rows of `ctx`, by the `:derived-row` of its spec, as it
-  is by default."
-  [model row ctx]
-  (call model :derived-row (fn [row _ctx] row) row ctx))
-
 (defn after-load
   "Runs the side effects of loading `items` of `model` by the `:after-load` of its spec, none by default."
   [model items]
@@ -208,6 +199,11 @@
   "The ref of `entity`, an entity of `model`, by the `:entity-ref` of its spec, or by `default`, a fn of the entity."
   [model entity default]
   (call model :entity-ref default entity))
+
+(defn built-in-refs
+  "The refs of the rows of `model` that every instance has, by the `:built-in-refs` of its spec, none by default."
+  [model]
+  (:built-in-refs (spec model) #{}))
 
 (defn rows-by-refs
   "The map from each of `refs` to the row of `model` with that ref, with only `columns` unless nil, by the

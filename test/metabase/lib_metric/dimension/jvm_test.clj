@@ -399,20 +399,20 @@
 (deftest curated-dimension-list-reads-only-the-tables-behind-its-foreign-keys-test
   (testing "resolving a curated list reads the tables behind the foreign keys its entries name, and no other"
     (let [query        (orders-metric-query)
-          metric       {:lib/type :metadata/metric, :entity-id "entity", :dataset-query query}
+          metric       {:lib/type :metadata/metric, :entity-id "metricmetricmetricmet", :dataset-query query}
           tables-read' #(tables-read [:products :people] %)]
       (testing "control: with every column reachable through a foreign key, both tables are read"
         (is (= #{:products :people}
-               (tables-read' #(dimension.jvm/compute-dimension-pairs % "entity" query)))))
+               (tables-read' #(dimension.jvm/compute-dimension-pairs % "metricmetricmetricmet" query)))))
       (testing "control: with no column reachable through a foreign key, neither is read"
         (is (= #{}
-               (tables-read' #(dimension.jvm/compute-dimension-pairs % "entity" query
+               (tables-read' #(dimension.jvm/compute-dimension-pairs % "metricmetricmetricmet" query
                                                                      {:include-implicitly-joinable? false})))))
       (testing "compute-dimension-pairs with :column-keys reads only the table behind the foreign key they name"
         (let [pairs (atom nil)]
           (is (= #{:products}
                  (tables-read' #(reset! pairs (dimension.jvm/compute-dimension-pairs
-                                               % "entity" query
+                                               % "metricmetricmetricmet" query
                                                {:column-keys #{{:column "CATEGORY", :fk "PRODUCT_ID"}
                                                                {:column "TOTAL"}}})))))
           (testing "and gives a pair to the named columns only"
@@ -434,9 +434,9 @@
       (testing label
         (let [mp      (lib-metric.metadata.jvm/metadata-provider)
               query   (query-thunk)
-              pairs   (dimension.jvm/compute-dimension-pairs mp "entity" query)
+              pairs   (dimension.jvm/compute-dimension-pairs mp "metricmetricmetricmet" query)
               curated (mapv lib-metric/pair->curated-dimension pairs)
-              metric  {:lib/type :metadata/metric, :entity-id "entity", :dataset-query query}
+              metric  {:lib/type :metadata/metric, :entity-id "metricmetricmetricmet", :dataset-query query}
               {:keys [dimensions dimension-mappings]} (dimension.jvm/curated-dimension-list mp metric curated)]
           (is (seq (filter :fk curated)))
           (is (= (mapv #(assoc (:dimension %) :status :status/active) pairs)
@@ -450,7 +450,7 @@
 (deftest metric-dimensions-test
   (let [mp     (lib-metric.metadata.jvm/metadata-provider)
         query  (orders-joined-to-products-query)
-        metric {:lib/type :metadata/metric, :entity-id "entity", :dataset-query query}
+        metric {:lib/type :metadata/metric, :entity-id "metricmetricmetricmet", :dataset-query query}
         names  (fn [dimension-list] (mapv :name (:dimensions dimension-list)))]
     (testing "a metric with no curated dimensions has its default list, and no curated list"
       (let [dimension-list (dimension.jvm/metric-dimensions mp metric)
@@ -474,7 +474,7 @@
             (is (= curated (:curated-dimensions dimension-list)))))))
     (testing "a list in the earlier format, as an export made before curated dimensions holds it, converts to the
               curated list with the same dimensions, which resolves to them"
-      (let [{:keys [dimensions dimension-mappings], :as stored} (metrics.tu/every-reachable-dimension-list "entity"
+      (let [{:keys [dimensions dimension-mappings], :as stored} (metrics.tu/every-reachable-dimension-list (:entity-id metric)
                                                                                                            query)
             curated (dimension.jvm/earlier-format-curated-dimensions mp metric dimensions dimension-mappings)]
         (is (= (mapv :id (:dimensions stored)) (mapv :id curated)))

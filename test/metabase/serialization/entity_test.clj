@@ -27,3 +27,21 @@
   (testing "file whose `serdes/meta` names only its model is unchanged"
     (let [entity {:serdes/meta [{:model "FieldValues"}] :type "full"}]
       (is (= entity (serialization/restore-identity entity))))))
+
+(deftest without-defaults-test
+  (testing "keys that are nil or at their default are left out, in children too, and missing children are an empty list"
+    (is (= {:serdes/meta [{:model "Dashboard"}]
+            :name        "Test dashboard"
+            :tabs        []
+            :dashcards   [{:row 0 :series []}]}
+           (serialization/without-defaults
+            :model/Dashboard
+            {:serdes/meta        [{:model "Dashboard"}]
+             :name               "Test dashboard"
+             :description        nil
+             :archived           false
+             :auto_apply_filters true
+             :dashcards          [{:row 0 :col nil}]}))))
+  (testing "the keys only an import reads are kept"
+    (let [database {:serdes/meta [{:model "Database"}] :name "Test database" :engine "h2" :details {:db "mem:test"}}]
+      (is (= database (serialization/without-defaults :model/Database database))))))

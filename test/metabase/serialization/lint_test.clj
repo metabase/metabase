@@ -8,17 +8,22 @@
 
 (use-fixtures :once (fixtures/initialize :db))
 
-(defn- lint
-  "The ex-data of the errors [[serialization/lint-all]] finds in `entities`, a map from key to entity, or to the error of
-  reading it."
+(defn- lint-all
+  "What [[serialization/lint-all]] returns for `entities`, a map from key to entity, or to the error of reading it, with
+  the ex-data of each error in its place."
   [entities]
-  (map ex-data
-       (serialization/lint-all (keys entities)
-                               (partial mapv (fn [k]
-                                               (let [entity (entities k)]
-                                                 (if (instance? Exception entity)
-                                                   (throw entity)
-                                                   entity)))))))
+  (update-vals (serialization/lint-all (keys entities)
+                                       (partial mapv (fn [k]
+                                                       (let [entity (entities k)]
+                                                         (if (instance? Exception entity)
+                                                           (throw entity)
+                                                           entity)))))
+               (partial mapv (fn [[k e]] [k (ex-data e)]))))
+
+(defn- lint
+  "The ex-data of the errors, without the warnings, that [[lint-all]] finds in `entities`."
+  [entities]
+  (map second (:errors (lint-all entities))))
 
 (def ^:private serialized-collection
   {:serdes/meta [{:model "Collection"}] :entity_id (u/generate-nano-id) :name "coll" :slug "coll"})
@@ -35,6 +40,12 @@
                             :database "db"
                             :stages   [{:lib/type "mbql.stage/mbql" :source-table ["db" "PUBLIC" "ORDERS"]}]}})
 
+(def ^:private serialized-dashboard
+  {:serdes/meta [{:model "Dashboard"}]
+   :entity_id   (u/generate-nano-id)
+   :name        "dashboard"
+   :creator_id  "user@example.com"})
+
 (defn- lint-entities
   "The [[lint]] of `entities`, each by its key."
   [entities]
@@ -42,11 +53,13 @@
 
 (deftest lint-valid-entities-test
   (testing "returns no error for entities that match the schemas of their models"
-    (is (= [] (lint-entities [serialized-collection serialized-card])))))
+    (is (= [] (lint-entities [serialized-collection serialized-card]))))
+  (testing "ignores keys that import drops"
+    (is (= [] (lint-entities [(assoc serialized-collection :created_at "2020-01-01T00:00:00Z" :descriptoin "typo")])))))
 
 (deftest lint-read-error-test
   (testing "returns the error of an entity that fails to read"
-    (is (=? [{:type ::serialization.schema/read-error-type :file "broken.yaml"}]
+    (is (=? [{:type ::serialization.schema/read-error :file "broken.yaml"}]
             (lint {(serialization/key-of serialized-collection) serialized-collection
                    [:model/Collection (u/generate-nano-id)]     (serialization/read-error "broken" "broken.yaml")}))))
   (testing "any other error of reading throws"
@@ -54,14 +67,69 @@
 
 (deftest lint-schema-error-test
   (testing "returns the error of an entity that does not match the schema of its model"
-    (are [entity error] (=? [{:type  ::serialization.schema/schema-error-type
+    (are [entity error] (=? [{:type  ::serialization.schema/schema-error
                               :model (serialization/model-of entity)
                               :error error}]
                             (lint {[(serialization/model-of entity) (:entity_id entity)] entity}))
       (assoc serialized-collection :name 42)                                       {:name some?}
-      (assoc serialized-collection :descriptoin "typo")                            {:descriptoin some?}
       (assoc serialized-collection :entity_id (apply str (repeat 21 \!)))          {:entity_id some?}
       (assoc serialized-collection :entity_id "short")                             {:entity_id some?}
       (assoc serialized-card :collection_id "short")                               {:collection_id some?}
       (assoc-in serialized-card [:dataset_query :stages] [{:lib/type "nonsense"}]) some?
+      (assoc serialized-dashboard :dashcards ["not a map"])                        {:dashcards some?}
       (assoc-in serialized-card [:dataset_query :stages 0 :source-card] "short")   some?)))
+
+(deftest lint-missing-entity-test
+  (let [card-id      (u/generate-nano-id)
+        tab-id       (u/generate-nano-id)
+        missing-id   (u/generate-nano-id)
+        source-card  (assoc serialized-card :entity_id card-id)
+        card         (assoc-in serialized-card [:dataset_query :stages 0]
+                               {:lib/type "mbql.stage/mbql" :source-card card-id})
+        dashboard    {:serdes/meta [{:model "Dashboard"}]
+                      :entity_id   (u/generate-nano-id)
+                      :name        "dashboard"
+                      :creator_id  "user@example.com"
+                      :tabs        [{:entity_id tab-id :name "tab" :position 0}]
+                      :dashcards   []}
+        link-to-tab  (assoc serialized-card :visualization_settings
+                            {:click_behavior {:type     "link"
+                                              :linkType "dashboard"
+                                              :targetId (:entity_id dashboard)
+                                              :tabId    tab-id}})
+        not-found    (fn [model id] {:type ::serialization.schema/missing-entity :model model :id id})]
+    (testing "returns no error for references to the other entities and their child entities"
+      (is (= [] (lint-entities [source-card card])))
+      (is (= [] (lint-entities [dashboard link-to-tab]))))
+    (testing "returns an error for each entity id that none of the entities has, with the key of the entity naming it"
+      (is (= [(not-found :model/Card card-id)] (lint-entities [card])))
+      (is (= #{(not-found :model/Card card-id) (not-found :model/Collection missing-id)}
+             (set (lint-entities [(assoc card :collection_id missing-id)]))))
+      (is (= [(not-found :model/DashboardTab tab-id)] (lint-entities [(assoc dashboard :tabs []) link-to-tab])))
+      (is (= [(serialization/key-of card)]
+             (map first (:errors (lint-all {(serialization/key-of card) card}))))))
+    (testing "an entity whose child entities are malformed has only a schema error"
+      (doseq [tabs [42 [42]]]
+        (is (=? [{:type ::serialization.schema/schema-error}]
+                (lint-entities [(assoc dashboard :tabs tabs)])))))
+    (testing "an entity that does not match its schema is found"
+      (is (=? [{:type ::serialization.schema/schema-error}]
+              (lint-entities [card (assoc source-card :name 42)]))))
+    (testing "returns no error for entities that every instance has"
+      (is (= [(not-found :model/TransformTag missing-id)]
+             (lint-entities [{:serdes/meta [{:model "TransformJob"}]
+                              :entity_id   (u/generate-nano-id)
+                              :name        "job"
+                              :schedule    "0 0 0 * * ? *"
+                              :job_tags    [{:tag_id "wYLcUPbtF7jVPO0duGGHR" :position 0}
+                                            {:tag_id missing-id :position 1}]}]))))))
+
+(deftest lint-data-model-test
+  (testing "references to databases, tables and fields that no entity has are warnings"
+    (let [card-key  (serialization/key-of serialized-card)
+          database  {:serdes/meta [{:model "Database" :id "db"}] :name "db" :engine :h2}
+          not-found (fn [model ref] [card-key {:type ::serialization.schema/missing-entity :model model :id ref}])]
+      (is (= {:errors [] :warnings [(not-found :model/Database "db")]}
+             (lint-all {card-key serialized-card})))
+      (is (= [(not-found :model/Table ["db" "PUBLIC" "ORDERS"])]
+             (:warnings (lint-all {card-key serialized-card, [:model/Database "db"] database})))))))

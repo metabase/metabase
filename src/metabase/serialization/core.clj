@@ -31,7 +31,6 @@
    [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
-   [metabase.serialization.normalize :as serialization.normalize]
    [metabase.serialization.parameters :as serialization.parameters]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
@@ -69,7 +68,8 @@
   key-of
   log-str
   model-of
-  restore-identity]
+  restore-identity
+  without-defaults]
  [serialization.export
   export
   export-batch
@@ -86,10 +86,7 @@
   local-rows
   with-import-transaction]
  [serialization.lint
-  lint-all
-  lint-report]
- [serialization.normalize
-  normalize-all]
+  lint-all]
  [serialization.error
   error-type
   extract-error
@@ -100,8 +97,8 @@
   read-error?
   schema-error
   schema-error?
-  target-not-found-error
-  target-not-found-error?]
+  missing-entity-error
+  missing-entity-error?]
  [serialization.writes
   delete!
   insert!
@@ -139,6 +136,7 @@
   card-template-tag-import-rename
   card-template-tag-renames
   export-mbql
+  exported-queries
   import-mbql
   mbql-transform
   recording-card-entity-ids
@@ -153,9 +151,6 @@
   found-or-nil
   import-in-bulk
   visit-some]
- [protocol
-  select-by-pks
-  select-by-refs]
  [protocol.app-db
   channel-rows-by-refs
   database-rows-by-refs
@@ -164,6 +159,7 @@
   field-user-settings-rows-by-refs
   field-values-rows-by-refs
   osi-ai-context-rows-by-refs
+  rows-by-refs
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
@@ -187,6 +183,7 @@
   copy-columns
   identity-columns
   parent
+  schema
   spec
   spec-of
   transforms]

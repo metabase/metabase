@@ -463,7 +463,7 @@
       (is (not (t2/exists? :model/Action :entity_id entity-id))))))
 
 (deftest load-table-action-without-its-table-test
-  (testing "table action doesn't depend on its table for serdes, and loading it makes stub of table that isn't there"
+  (testing "table action depends on its table, and loading it makes stub of table that isn't there"
     (mt/with-model-cleanup [:model/Action :model/Table]
       (let [action-id (:id (first (action/create-actions! [{:type :implicit :name "On categories" :kind :row/create
                                                             :table_id (mt/id :categories) :creator_id (mt/user->id :crowberto)}])))
@@ -471,7 +471,8 @@
             exported  (-> (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id action-id)))
                           (assoc :entity_id entity-id)
                           (assoc-in [:implicit 0 :table_id] [(:name (mt/db)) "PUBLIC" "NOT_SYNCED_YET"]))]
-        (is (= #{} (set (filter #(= :model/Table (first %)) (first (serialization/import-dependencies :model/Action [exported]))))))
+        (is (contains? (first (serialization/import-dependencies :model/Action [exported]))
+                       [:model/Table [(:name (mt/db)) "PUBLIC" "NOT_SYNCED_YET"]]))
         (serialization/load :model/Action [exported])
         (let [table-id (t2/select-one-fn :table_id :model/ImplicitAction
                                          :action_id (t2/select-one-pk :model/Action :entity_id entity-id))]
