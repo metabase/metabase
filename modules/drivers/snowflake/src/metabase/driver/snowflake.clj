@@ -146,7 +146,8 @@
                               :transforms/table                       true
                               :transforms/testing                     false
                               :stage-ctes                             true
-                              :workspace                              false}]
+                              :workspace                              false
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:snowflake feature] [_driver _feature _db] supported?))
 
 (mu/defn- quote-schema ^String [s :- :string] (sql.u/quote-name :snowflake :schema s))
@@ -1040,10 +1041,6 @@
                       " no row count estimate.")
                  db show-tables-max-rows))
     (sql-jdbc.sync/row-count-estimates (juxt :schema_name :name) :rows rows)))
-
-(defmethod driver/database-supports? [:snowflake :metadata/table-row-count-estimates]
-  [driver _feature _db]
-  (= driver :snowflake))
 
 (defmethod driver/describe-database* :snowflake
   [driver database]
