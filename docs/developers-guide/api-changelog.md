@@ -29,6 +29,13 @@ summary: Breaking changes to the Metabase API, listed by release.
   checked: `POST /api/card/:id/copy`, the MCP duplicate tool, dashboard and document copies, and a saved question that
   a document embeds.
 
+- Endpoints that run a query return `400 Bad Request` when an ad-hoc query starts from a table with a required field
+  and has no first-stage filter on that field. The error message names the table and the field. This applies to
+  `POST /api/dataset`, `POST /api/dataset/pivot`, `POST /api/dataset/:export-format`, the agent API, and the Metabot
+  and MCP query tools. These three dataset endpoints take an optional `question-id` query parameter, the id of the
+  question being edited. The query is not checked when the user can read that question, and the question was created
+  before the table's `required_filter_set_at` with a stored query that starts from that table.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
