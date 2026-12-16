@@ -2,6 +2,8 @@
 ## distinct schedule of a pulse's channels, with the pulse id as notification_dashboard.legacy_pulse_id. The pulse rows
 ## stay as they are, and running it again migrates nothing twice. It deletes the SendPulse triggers of the schedules it
 ## migrated, so it ships in the same release as the cutover that removes the job that recreates them at startup.
+## Its rollback rebuilds the pulse rows from the dashboard notifications, so edits, deletions and new subscriptions
+## survive a downgrade, and deletes the dashboard notifications and their triggers.
 
 databaseChangeLog:
   - changeSet:
@@ -11,4 +13,3 @@ databaseChangeLog:
       changes:
         - customChange:
             class: metabase.app_db.custom_migrations.MigrateDashboardSubscriptionsToNotifications
-      rollback:
