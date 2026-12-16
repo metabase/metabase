@@ -9,7 +9,7 @@ summary: Unit test React components that use the modular embedding SDK without c
 
 To unit test your React components without connecting to a Metabase, wrap them in `MetabaseTestProvider`. The provider swaps the SDK for a mock, so your tests check your own code: which question you show, what you pass to it, and what happens when someone interacts with it.
 
-`MetabaseTestProvider` is in `@metabase/embedding-sdk-react/testing`, starting with the SDK for Metabase 65.
+`MetabaseTestProvider` is in `@metabase/embedding-sdk-react/testing`, starting with version 0.65.3 of the SDK.
 
 ## Wrap your component in MetabaseTestProvider
 
@@ -57,22 +57,45 @@ it("shows the sales question to the signed-in person", async () => {
 });
 ```
 
+To run this test, tell Vitest to use [jsdom](https://github.com/jsdom/jsdom) and a setup file. In `vitest.config.ts`:
+
+```ts
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+  },
+});
+```
+
+The setup file, `src/test/setup.ts`, adds the jest-dom matchers, and removes the rendered components after each test:
+
+```ts
+import "@testing-library/jest-dom/vitest";
+import { cleanup } from "@testing-library/react";
+import { afterEach } from "vitest";
+
+afterEach(cleanup);
+```
+
 Use `MetabaseTestProvider` in place of `MetabaseProvider`, not around it. If the component that you're testing renders `MetabaseProvider` itself, the test fails with `No mock for useInitData`. Move `MetabaseProvider` up to a parent component, and test the component below it.
 
-Render only one `MetabaseTestProvider` at a time.
+Render only one `MetabaseTestProvider` at a time. If a test fails with `An SDK bundle is already installed`, either the test renders two providers, or the provider from an earlier test is still there because the setup file doesn't call `cleanup`.
 
 ## MetabaseTestProvider props
 
 All props are optional.
 
-| Prop                                                                     | What it sets                                                                                                                               | Default                                                                                                             |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| An SDK component's name, like `StaticQuestion` or `InteractiveDashboard` | The component to render in place of the SDK component. Your component gets the same props, so it can also call callbacks, like `onCreate`. | Renders nothing, except that `StaticQuestion`, `InteractiveQuestion`, and `DateRangePopover` render their children. |
-| `user`                                                                   | The person that `useCurrentUser` returns.                                                                                                  | `null`                                                                                                              |
-| `loginStatus`                                                            | The status that `useMetabaseAuthStatus` returns, like `{ status: "loading" }`.                                                             | `{ status: "success" }`                                                                                             |
-| `applicationName`                                                        | The name that `useApplicationName` returns.                                                                                                | `"Metabase"`                                                                                                        |
-| `availableFonts`                                                         | The fonts that `useAvailableFonts` returns.                                                                                                | `[]`                                                                                                                |
-| `dataAppQueries`, `dataAppActions`                                       | Results for the questions and actions in a [data app](../../data-apps/build.md#test-the-app).                                              | `[]`                                                                                                                |
+| Prop                                                                     | What it sets                                                                                                                                                                                                          | Default                                                                                                             |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| An SDK component's name, like `StaticQuestion` or `InteractiveDashboard` | The component to render in place of the SDK component. Your component gets the same props, so it can also call callbacks, like `onCreate`.                                                                            | Renders nothing, except that `StaticQuestion`, `InteractiveQuestion`, and `DateRangePopover` render their children. |
+| `user`                                                                   | The person that `useCurrentUser` returns.                                                                                                                                                                             | `null`                                                                                                              |
+| `loginStatus`                                                            | The status that `useMetabaseAuthStatus` returns, like `{ status: "loading" }`.                                                                                                                                        | `{ status: "success" }`                                                                                             |
+| `applicationName`                                                        | The name that `useApplicationName` returns.                                                                                                                                                                           | `"Metabase"`                                                                                                        |
+| `availableFonts`                                                         | The fonts that `useAvailableFonts` returns.                                                                                                                                                                           | `[]`                                                                                                                |
+| `dataAppQueries`, `dataAppActions`                                       | Results for the questions and actions in a [data app](../../data-apps/build.md#test-the-app), which you create with `mockDataAppQuery` and `mockDataAppAction`. Your agent writes these mocks when it builds the app. | `[]`                                                                                                                |
 
 You can replace these components: `CollectionBrowser`, `CreateDashboardModal`, `CreateQuestion`, `DateRangeCalendar`, `DateRangePopover`, `EditableDashboard`, `InteractiveDashboard`, `InteractiveQuestion`, `MetabotQuestion`, `StaticDashboard`, and `StaticQuestion`.
 
@@ -89,6 +112,11 @@ These functions return an object with made-up values. Pass an object to override
 ## What these tests don't cover
 
 The mock doesn't load your questions or dashboards, check permissions, or sign anyone in. To check those, test your app against a Metabase.
+
+`MetabaseTestProvider` also can't mock what these hooks return:
+
+- `useMetabot` returns `null`.
+- `useCreateDashboardApi` returns a `createDashboard` function that throws `No mock for createDashboard`.
 
 ## Further reading
 

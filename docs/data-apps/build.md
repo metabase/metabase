@@ -23,7 +23,7 @@ This page is the reference for data apps. To set up your tools and build your fi
 - An admin account. Only admins can build and manage apps.
 - An AI coding agent, like Claude Code or Codex.
 - The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.14 or later. To update the CLI, run `mb upgrade`.
-- Node.js 22.12 or later on your computer.
+- Node.js on your computer: version 22 (22.22.2 or later), version 24 (24.15 or later), or version 26 or later.
 - A Git repository that your Metabases connect to with [Git integration](../data-modeling/semantic-layer/git-integration.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
 - A Metabase where your agent builds each app. See [Choose where to build apps](#choose-where-to-build-apps).
 - A [semantic layer](../data-modeling/semantic-layer/library.md) with the [published tables](../data-modeling/semantic-layer/published-tables.md) and metrics that your apps read. Your agent can publish tables and create metrics on a Metabase that's set to **Use git-backed version control** while it builds an app. See [Publish tables to your semantic layer](#publish-tables-to-your-semantic-layer).
@@ -131,24 +131,29 @@ Your agent writes tests for the app while it builds the app, and runs them befor
 
 Tests can't tell you whether a number is right, so check the app's numbers yourself.
 
-To run the tests yourself, go to the app's directory, `data_apps/<slug>/`, and run:
+If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app.
+
+To run the tests yourself, go to the app's directory, `data_apps/<slug>/`. The first time that you run the tests on a computer, install the app's packages, and the browser that the end-to-end tests use:
+
+```sh
+npm ci
+npx playwright install chromium
+```
+
+The end-to-end tests start the preview if it isn't already running, so they need the preview's API key. Your agent deletes that key when it's done. To run the end-to-end tests after that, [create a key and put it in `.env.local`](#preview-the-app-on-your-computer) again.
+
+Then run the tests:
 
 ```sh
 npm run test:unit
 npm run test:e2e
 ```
 
-The end-to-end tests start the preview if it isn't already running. The first time that you run them on a computer, install the browser that they use:
-
-```sh
-npx playwright install chromium
-```
-
 > **End-to-end tests can change real data:** Like the preview, end-to-end tests run against the database that your development Metabase connects to. Your agent should check an action's form without submitting it, unless you say that the tests can write to the database. Say so only if you can afford to change the data in that database.
 
 ### Run the tests in CI
 
-To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need no setup beyond Node.js. End-to-end tests also need to connect to a Metabase:
+To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need only a [version of Node.js that data apps support](#requirements-for-data-apps). End-to-end tests also need to connect to a Metabase:
 
 1. On your development Metabase, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI, because your agent deletes the preview's key when it's done.
 2. In your CI provider, save the key as a secret.
