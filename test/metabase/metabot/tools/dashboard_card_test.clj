@@ -792,6 +792,127 @@
              (is (=? {:error {:code ::dashboard-card/no-permission}}
                      (run-card! [{:type "dashboard", :id dashboard-id}] (assoc args :dashcard_id dashcard-id)))))))))))
 
+(deftest stages-with-nested-queries-disabled-test
+  (testing "stages run with nested queries disabled, since the run adds them to the card's own query"
+    (do-with-venues-dashboard
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" "false"]
+         (let [result (run-card! [{:type "dashboard", :id dashboard-id}]
+                                 {:dashcard_id dashcard-id
+                                  :stages      [{"aggregation" [["count" {}]]}]})]
+           (is (nil? (:error result)))
+           (is (= 1 (count-shown (:output result))))))))))
+
+(deftest stages-on-blocked-data-refused-before-repair-test
+  (testing "stages with a misspelled column on a card whose data the user cannot view are refused for permission"
+    (do-with-venues-dashboard
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (doseq [[what grant!] [["the database is blocked"
+                               #(perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data
+                                                                :blocked)]
+                              ;; passes the dashboard's own check of the database, so the query processor refuses it
+                              ["only another table of the database can be viewed"
+                               #(perms/set-table-permission! (perms-group/all-users) (mt/id :categories)
+                                                             :perms/view-data :unrestricted)]]
+               nested?        ["true" "false"]]
+         (testing (str what ", nested queries enabled: " nested?)
+           (mt/with-no-data-perms-for-all-users!
+             (grant!)
+             (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" nested?]
+               (let [result (run-card! [{:type "dashboard", :id dashboard-id}]
+                                       {:dashcard_id dashcard-id
+                                        :stages      [{"filters" [["=" {} ["field" {} "PRICEE"] 1]]}]})]
+                 (is (=? {:error {:code ::dashboard-card/no-permission}} result))
+                 (is (not (str/includes? (pr-str result) "PRICE"))))))))))))
+
+(deftest stages-without-create-queries-test
+  (testing "a user who can view the data but not query it runs stages on a card, as the dashboard runs the card"
+    (do-with-venues-dashboard
+     (fn [{:keys [dashboard-id dashcard-id]}]
+       (mt/with-no-data-perms-for-all-users!
+         (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+         (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
+         (doseq [nested? ["true" "false"]]
+           (testing (str "nested queries enabled: " nested?)
+             (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" nested?]
+               (let [result (run-card! [{:type "dashboard", :id dashboard-id}]
+                                       {:dashcard_id dashcard-id
+                                        :stages      [{"aggregation" [["count" {}]]}]})]
+                 (is (nil? (:error result)))
+                 (is (= 1 (count-shown (:output result)))))))))))))
+
+(deftest stages-on-a-card-with-a-required-variable-test
+  (testing "stages run on a SQL card whose required variable has no default, with the value of the dashboard filter"
+    (let [query (lib/native-query (mt/metadata-provider) "SELECT count(*) AS n FROM venues WHERE price = {{price}}")
+          query (lib/with-template-tags query (mapv #(assoc % :type :number :required true)
+                                                    (lib/template-tags query)))
+          price {:id "price", :name "Price", :slug "price", :type "number/="}]
+      (mt/with-temp [:model/Card          {card-id :id}      {:dataset_query query}
+                     :model/Dashboard     {dashboard-id :id} {:parameters [price]}
+                     :model/DashboardCard {dashcard-id :id}  {:dashboard_id       dashboard-id
+                                                              :card_id            card-id
+                                                              :parameter_mappings
+                                                              [{:parameter_id "price"
+                                                                :card_id      card-id
+                                                                :target       [:variable [:template-tag "price"]]}]}]
+        (let [viewing [{:type "dashboard", :id dashboard-id, :parameters [{:id "price", :value [1]}]}]]
+          (testing "the card alone"
+            (is (= 22 (count-shown (:output (run-card! viewing {:dashcard_id dashcard-id}))))))
+          (testing "with stages"
+            (let [result (run-card! viewing {:dashcard_id dashcard-id
+                                             :stages      [{"aggregation" [["count" {}]]}]})]
+              (is (nil? (:error result)))
+              (is (= 1 (count-shown (:output result)))))))
+        (testing "with no filter value, stages are refused with advice to run the card alone, which names the reason"
+          (let [viewing [{:type "dashboard", :id dashboard-id, :parameters []}]]
+            (is (=? {:error {:code ::dashboard-card/card-not-prepared}}
+                    (run-card! viewing {:dashcard_id dashcard-id
+                                        :stages      [{"aggregation" [["count" {}]]}]})))
+            (is (=? {:error {:code :metabase.metabot.tools.sql.common/query-failed}}
+                    (run-card! viewing {:dashcard_id dashcard-id})))))))))
+
+(deftest stages-on-a-nested-card-with-nested-queries-disabled-test
+  (testing "with nested queries disabled, stages on a card that reads another card get advice to run the card alone"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card          {question-id :id}  {:dataset_query (lib/query mp (lib.metadata/table
+                                                                                            mp (mt/id :venues)))}
+                     :model/Card          {card-id :id}      {:dataset_query (lib/aggregate
+                                                                              (lib/query mp (lib.metadata/card
+                                                                                             mp question-id))
+                                                                              (lib/count))}
+                     :model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+        (mt/with-temp-env-var-value! ["MB_ENABLE_NESTED_QUERIES" "false"]
+          (let [result (run-card! [{:type "dashboard", :id dashboard-id}]
+                                  {:dashcard_id dashcard-id
+                                   :stages      [{"aggregation" [["count" {}]]}]})]
+            (is (=? {:error {:code ::dashboard-card/card-not-prepared}}
+                    result))
+            (testing "the refusal names no cause, since the filter values are not the cause here"
+              (is (not (str/includes? (:output result) "filter values"))))))))))
+
+(deftest stages-reading-a-metric-the-user-cannot-run-test
+  (testing "stages that read a metric the user can open but not run are refused as reading outside the card"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection    {open-id :id}      {}
+                     :model/Collection    {closed-id :id}    {}
+                     :model/Card          {question-id :id}  {:collection_id closed-id, :dataset_query (venues-count)}
+                     :model/Card          {metric-eid :entity_id}
+                     {:collection_id open-id
+                      :type          :metric
+                      :dataset_query (let [mp (mt/metadata-provider)]
+                                       (lib/aggregate (lib/query mp (lib.metadata/card mp question-id)) (lib/count)))}
+                     :model/Card          {card-id :id}      {:collection_id open-id, :dataset_query (venues-count)}
+                     :model/Dashboard     {dashboard-id :id} {:collection_id open-id}
+                     :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id, :card_id card-id}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) open-id)
+        (doseq [[what stages] [["in an aggregation" [{"aggregation" [["metric" {} metric-eid]]}]]
+                               ["in an expression"  [{"expressions" {"x" ["+" {} ["metric" {} metric-eid] 1]}}]]]]
+          (testing what
+            (is (=? {:error {:code ::dashboard-card/stages-outside-card}}
+                    (run-card! [{:type "dashboard", :id dashboard-id}]
+                               {:dashcard_id dashcard-id, :stages stages})))))))))
+
 (deftest metabot-sql-card-refused-test
   (testing "a question holding SQL that Metabot saved doesn't run with filter values"
     (mt/with-temp [:model/MetabotConversation {conversation-id :id} {:user_id (mt/user->id :rasta)}

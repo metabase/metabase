@@ -19,10 +19,13 @@
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.run-query :as run-query]
    [metabase.metabot.tools.shared :as shared]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.models.interface :as mi]
    [metabase.parameters.params :as params]
+   [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.util :as u]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.performance :as perf]
    [toucan2.core :as t2]))
@@ -111,6 +114,15 @@
                   " only on the last stage, or sort the rows before limiting them.")
    :recovery [{:uses #{"run_dashboard_card"}
                :text "Run it again without that `limit`, or with an `order-by` that picks the rows you mean."}]})
+
+(tools/defrecoverable card-not-prepared!
+  "The query of the dashcard's question can't be prepared, so `stages` can't run on it."
+  ;; The causes include a missing required filter value and nested queries being disabled, so the message names none.
+  {:payload [:map {:closed true} [:dashcard-id :int]]}
+  [{:keys [dashcard-id]}]
+  {:message  (str "The question of dashcard " dashcard-id " can't be prepared, so `stages` can't run on it.")
+   :recovery [{:uses #{"run_dashboard_card"}
+               :text "Run the dashcard without `stages` to read why its question can't run."}]})
 
 (tools/defrecoverable no-permission!
   "The current user may not run the dashcard's question."
@@ -299,27 +311,72 @@
   [card]
   (= :metric (keyword (:type card))))
 
+(defn- card-runnable?
+  "Whether the query processor lets the current user run the card of `runnable` as the dashboard runs it, with the
+   filter values `values`."
+  [{:keys [dashboard dashcard card]} values]
+  (try
+    (qp.dashboard/process-query-for-dashcard
+     :dashboard                  dashboard
+     :dashcard                   dashcard
+     :card                       card
+     :parameters                 values
+     :context                    :metabot
+     :save-last-used-parameters? false
+     ;; The dashboard prepares the query as for the run, and checks it as a run of the card, not as an ad hoc query.
+     ;; This checks the prepared query instead of running it.
+     :make-run                   (fn [_qp _export-format]
+                                   (fn [query _info]
+                                     (shared.content-store/card-sources-accessible?
+                                      (lib/update-query-stage query -1 dissoc :pivot)))))
+    (catch clojure.lang.ExceptionInfo e
+      ;; the dashboard's own read and data checks throw a 403 before the query is prepared
+      (if (= 403 (:status-code (ex-data e)))
+        false
+        (throw e)))))
+
+(def ^:private card-source-refusals
+  "The pipeline's refusals of a card that a query reads."
+  #{:card-source-not-runnable :card-source-preprocessing-failed :card-source-nested-queries-disabled})
+
 (defn- card-stages
-  "The MBQL 5 stages the model wrote as `stages`, over the columns of the card on dashcard `dashcard-id`, repaired and
-   checked as `construct_notebook_query` checks a query built on a saved question.
+  "The MBQL 5 stages the model wrote as `stages`, over the columns of the card of `runnable`, repaired and checked as
+   `construct_notebook_query` checks a query built on a saved question.
+   The card itself is checked as the dashboard runs it with the filter values `values`.
    Refuses stages on a metric card, stages that limit unsorted rows before the last, and stages that read anything
    but the card's own columns."
-  [dashcard-id card stages]
-  (when (metric-card? card)
-    (metric-card-stages! {:dashcard-id dashcard-id}))
-  (let [[first-stage & more :as stages] (string-keys stages)]
+  [{:keys [dashcard card] :as runnable} values stages]
+  (let [dashcard-id                     (:id dashcard)
+        [first-stage & more :as stages] (string-keys stages)]
+    (when (metric-card? card)
+      (metric-card-stages! {:dashcard-id dashcard-id}))
     ;; The first stage gets the card as its source, which would replace a source the model gave it
     (when (some #(or (contains? % "source-table") (contains? % "source-card")) stages)
       (stages-outside-card! {:dashcard-id dashcard-id}))
     (when (unordered-limit-before-last? stages)
       (unordered-limit-stages! {:dashcard-id dashcard-id}))
+    ;; Before the build, since repair's errors name the card's columns
+    (when-not (try
+                (card-runnable? runnable values)
+                (catch Exception e
+                  ;; The run without `stages` fails the same way, and gives the reason as the dashboard does
+                  (log/warn e "Could not check the dashcard's question before its stages")
+                  (card-not-prepared! {:dashcard-id dashcard-id})))
+      (no-permission! {:dashcard-id dashcard-id}))
     (let [query                      {"lib/type" "mbql/query"
                                       "stages"   (into [(assoc first-stage
                                                                "lib/type" "mbql.stage/mbql"
                                                                "source-card" (:entity_id card))]
                                                        more)}
           built                      (:structured-output (tools/with-pipeline-errors
-                                                           (construct/execute-representations-query query)))
+                                                           (try
+                                                             (construct/execute-representations-query
+                                                              query {:checked-card-id (:id card)})
+                                                             (catch clojure.lang.ExceptionInfo e
+                                                               ;; The refused card is another one that the stages read
+                                                               (if (card-source-refusals (:error (ex-data e)))
+                                                                 (stages-outside-card! {:dashcard-id dashcard-id})
+                                                                 (throw e))))))
           [built-first & built-more] (get-in built [:query :stages])]
       ;; Checked on the built query, since repair can add a column reached through a foreign key
       (when (reads-outside-card? (:query built) (:id card))
@@ -348,7 +405,7 @@
                                                                      (invalid-pivot-request! {}))
           values                                                   (filter-values item dashboard)
           built-stages                                             (when (seq stages)
-                                                                     (card-stages dashcard_id card stages))
+                                                                     (card-stages runnable values stages))
           page                                                     (run-query/do-with-run-errors
                                                                     #(no-permission! {:dashcard-id dashcard_id})
                                                                     #(query-execution/execute-dashcard-page!
