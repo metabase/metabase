@@ -92,6 +92,7 @@ Most viewed dashboards, questions, and tables in your Metabase.
 Cards:
 
 - Most viewed dashboards
+- Most viewed documents
 - Most viewed models
 - Most viewed questions
 - Most viewed tables
@@ -553,6 +554,8 @@ Some columns in the models above hold one of a fixed set of values.
 
 The Topic column on the [Activity log](#activity-log) model takes one of:
 
+- action-test-run-start
+- action-test-run-timeout
 - action-v2-execute
 - alert-send
 - alert-unsubscribe
@@ -567,6 +570,8 @@ The Topic column on the [Activity log](#activity-log) model takes one of:
 - database-manual-sync
 - install
 - mcp-jwt-token-issued
+- measure-test-run-start
+- measure-test-run-timeout
 - mfa-disabled
 - mfa-enrolled
 - mfa-required-enrollment-failed

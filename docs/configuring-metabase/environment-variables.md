@@ -87,13 +87,15 @@ Whether AI features are enabled.
 - [Exported as](../installation-and-operation/serialization.md): `ai-usage-max-retention-days`.
 - Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
 
-Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
+Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, metabot_llm_call, metabot_tool_call, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
 
 Sets the maximum number of days Metabase preserves rows for the following application database tables:
 
 - `ai_usage_log`
 - `metabot_conversation`
 - `metabot_message`
+- `metabot_llm_call`
+- `metabot_tool_call` (with the inputs and outputs of the tool calls)
 - `agent_api_call_log`
 - `api_key_usage_log`
 
@@ -453,6 +455,22 @@ When true, the analyze phase of sync labels every unlabeled field with a data_se
 
 Scans run with the scheduled analyze pass and with Sync database schema now on a database's admin
   page. Fields that already carry a label, including PUBLIC, are not rescanned.
+
+### `MB_DATA_TEST_RUN_RESULT_RETENTION_DAYS`
+
+- Type: integer
+- Default: `30`
+
+How many days a test run keeps its stored result. Older results are cleared daily; the runs stay in the history
+  until `data-test-run-retention-days` removes them. Set to 0 to keep every result.
+
+### `MB_DATA_TEST_RUN_RETENTION_DAYS`
+
+- Type: integer
+- Default: `180`
+
+How many days finished test runs and suite runs stay in the history. Older ones are deleted daily, except the
+  newest run of each test that still exists. Set to 0 to keep every run.
 
 ### `MB_DB_CONNECTION_TIMEOUT_MS`
 
@@ -899,7 +917,7 @@ How often, in minutes, a read-only instance that pulls automatically checks the 
 - Default: `null`
 - [Configuration file name](./config-file.md): `git-sync-branch`
 
-The branch of the repository to sync with, such as `main`.
+The branch of the repository to sync with, such as `main`. The `folder` mode ignores it.
 
 ### `MB_GIT_SYNC_BRANCH_READ_ONLY`
 
@@ -910,6 +928,28 @@ The branch of the repository to sync with, such as `main`.
 - [Configuration file name](./config-file.md): `git-sync-branch-read-only`
 
 Whether a read-write instance keeps the synced branch read-only: synced content is edited in worktrees, which push other branches, and changes reach the synced branch only through a reviewed pull request.
+
+### `MB_GIT_SYNC_MARK_OFFICIAL`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: boolean
+- Default: `true`
+- [Configuration file name](./config-file.md): `git-sync-mark-official`
+
+Whether git integration marks synced content as official. While it does, Official collections show as regular collections, search and Metabot count only synced content as official, and the app hides content moderation.
+
+### `MB_GIT_SYNC_MODE`
+
+> Only available on Metabase [Pro](https://www.metabase.com/product/pro) and [Enterprise](https://www.metabase.com/product/enterprise) plans.
+
+- Type: keyword
+- Default: `git`
+- Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
+
+Where git integration keeps the synced content. With `git`, the default, it syncs with a git repository. With `folder`, it never pushes, and pulls from the folder at the file URL in `git-sync-url`; that folder must exist. Any other value means `git`.
+
+Only this environment variable sets it: the admin settings and the API can't change it.
 
 ### `MB_GIT_SYNC_TASK_TIME_LIMIT_MS`
 
@@ -949,7 +989,7 @@ An access token for the git repository, such as a personal access token.
 - Default: `read-only`
 - [Configuration file name](./config-file.md): `git-sync-type`
 
-Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only).
+Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.
 
 ### `MB_GIT_SYNC_URL`
 
@@ -959,7 +999,7 @@ Whether this instance pushes synced content to the repository (read-write) or on
 - Default: `null`
 - [Configuration file name](./config-file.md): `git-sync-url`
 
-The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`.
+The URL of the git repository to sync with, such as `https://github.com/acme-inco/metabase.git`. In the `folder` mode, the file URL of a folder on the server, such as `file:///srv/metabase`.
 
 ### `MB_GOOGLE_AUTH_AUTO_CREATE_ACCOUNTS_DOMAIN`
 
