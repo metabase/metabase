@@ -1,0 +1,9 @@
+name: TABLE_3
+db_id: Fixture Database
+active: false
+field_order: custom
+serdes/meta:
+- model: Table
+data_authority: ingested
+data_layer: hidden
+data_source: unknown

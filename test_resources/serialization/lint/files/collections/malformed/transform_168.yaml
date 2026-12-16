@@ -1,0 +1,9 @@
+entity_id: malformed_00000000168
+name: Transform 12
+source:
+  type: python
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

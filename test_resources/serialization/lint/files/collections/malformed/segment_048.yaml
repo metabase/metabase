@@ -1,0 +1,125 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - exp
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+    - - exp
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+    - - exp
+      - {}
+      - - abs
+        - {}
+        - unexpected: true
+    - - expression
+      - unexpected: true
+      - Expression 1
+    - - expression
+      - unexpected: true
+      - Expression 1
+    - - expression
+      - {}
+      - unexpected: true
+    - - field
+      - unexpected: true
+      - text
+    - - field
+      - base-type: type/DateTime
+        unexpected: true
+      - text
+    - - field
+      - {}
+      - unexpected: true
+    - - float
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - float
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - float
+      - {}
+      - unexpected: true
+    - - float
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - float
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - float
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+    - - float
+      - {}
+      - - upper
+        - unexpected: true
+        - text
+    - - float
+      - {}
+      - - upper
+        - unexpected: true
+        - text
+    - - float
+      - {}
+      - - upper
+        - {}
+        - unexpected: true
+    - - floor
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - floor
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    source-card: card_0000000000000000
+entity_id: malformed_00000000048
+name: Segment 6
+serdes/meta:
+- model: Segment

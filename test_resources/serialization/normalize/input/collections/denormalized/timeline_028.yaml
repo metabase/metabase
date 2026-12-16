@@ -1,0 +1,9 @@
+collection_id: null
+creator_id: user@example.com
+description: null
+entity_id: denormalized_00000028
+events: null
+icon: null
+name: Timeline 1
+serdes/meta:
+- model: Timeline

@@ -1,0 +1,166 @@
+name: Dashboard 1
+entity_id: denormalized_00000044
+creator_id: user@example.com
+parameters:
+- id: text
+  values_source_config:
+    card_id: null
+    label_field: null
+    unexpected: true
+    value_field: null
+    values: null
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+  values_source_config:
+    label_field:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - unexpected: true
+    value_field:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - unexpected: true
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  visualization_settings:
+    click_behavior: null
+    link:
+      entity:
+        id: null
+        model: null
+        unexpected: true
+    pivot_table.column_split:
+      columns: null
+      rows: null
+      unexpected: true
+      values: null
+    scalar.segments: null
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 8
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 12
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 16
+  col: 0
+  size_x: 1
+  size_y: 1
+  visualization_settings:
+    click_behavior:
+      field: null
+      source-table: null
+- row: 20
+  col: 0
+  size_x: 1
+  size_y: 1
+  visualization_settings:
+    pivot_table.column_split:
+      card_id: null
+      database: null
+- row: 24
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 28
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 32
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 36
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 40
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1

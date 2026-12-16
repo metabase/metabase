@@ -1,0 +1,30 @@
+entity_id: malformed_00000000166
+name: Transform 12
+source:
+  body: text
+  source-tables:
+  - alias: text
+  - unexpected: true
+  - alias: text
+    unexpected: true
+  - alias:
+      unexpected: true
+  - {}
+  - alias: text
+    database_id:
+      unexpected: true
+  - alias: text
+    schema:
+      unexpected: true
+  - alias: text
+    table:
+      unexpected: true
+  - alias: text
+    table_id:
+      unexpected: true
+  type: python
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

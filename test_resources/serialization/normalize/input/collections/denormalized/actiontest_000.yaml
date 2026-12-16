@@ -1,0 +1,43 @@
+action_id: action_00000000000000
+creator_id: user@example.com
+description: null
+entity_id: denormalized_00000000
+expectations:
+- format: sql
+  name: text
+  sql: text
+  type: equals
+  unexpected: true
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    unexpected: true
+  unexpected: true
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+    unexpected: true
+  format: rows
+  rows: []
+  table:
+    name: text
+name: ActionTest 1
+parameters:
+  text: null
+  unexpected: true
+serdes/meta:
+- model: ActionTest

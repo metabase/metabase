@@ -1,0 +1,4 @@
+name: Denormalized 87
+engine: null
+serdes/meta:
+- model: Database

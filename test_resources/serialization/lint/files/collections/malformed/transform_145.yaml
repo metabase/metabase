@@ -1,0 +1,18 @@
+creator_id:
+  unexpected: true
+entity_id:
+  unexpected: true
+indexes:
+  unexpected: true
+name:
+  unexpected: true
+source:
+  unexpected: true
+source_database_id:
+  unexpected: true
+tags:
+  unexpected: true
+target:
+  unexpected: true
+serdes/meta:
+- model: Transform

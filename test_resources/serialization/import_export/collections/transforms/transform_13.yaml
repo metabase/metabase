@@ -1,0 +1,28 @@
+creator_id: user@example.com
+entity_id: transform_00000000013
+indexes: []
+name: Transform 13
+source:
+  body: text
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+    lookback:
+      unit: hour
+      value: 1
+    type: checkpoint
+  source-tables: []
+  type: python
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_13
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

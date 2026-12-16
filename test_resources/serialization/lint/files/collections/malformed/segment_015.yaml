@@ -1,0 +1,6 @@
+creator_id: user@example.com
+definition: {}
+entity_id: malformed_00000000015
+name: Segment 0
+serdes/meta:
+- model: Segment

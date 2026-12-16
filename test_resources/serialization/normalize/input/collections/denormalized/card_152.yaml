@@ -1,0 +1,13 @@
+name: Legacy card 3
+entity_id: denormalized_00000152
+creator_id: user@example.com
+dataset_query:
+  query:
+    fields: null
+    joins: null
+    limit: null
+    source-query:
+      native: text
+  type: query
+serdes/meta:
+- model: Card

@@ -1,0 +1,3 @@
+schema: PUBLIC
+serdes/meta:
+- model: Table

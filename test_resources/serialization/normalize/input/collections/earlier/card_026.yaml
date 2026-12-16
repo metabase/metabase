@@ -1,0 +1,24 @@
+name: Card 0
+entity_id: earlier_0000000000026
+creator_id: user@example.com
+display: table
+archived: false
+enable_embedding: false
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings: {}
+serdes/meta:
+- id: earlier_0000000000026
+  label: text
+  model: Card
+archived_directly: false
+type: question

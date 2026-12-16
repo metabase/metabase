@@ -1,0 +1,10 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - lib/type: mbql.stage/native
+  - lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: denormalized_00000026
+name: Segment 8
+serdes/meta:
+- model: Segment

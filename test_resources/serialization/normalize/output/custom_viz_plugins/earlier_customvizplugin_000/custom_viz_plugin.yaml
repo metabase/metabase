@@ -1,0 +1,5 @@
+files:
+- text
+identifier: earlier-0
+serdes/meta:
+- model: CustomVizPlugin

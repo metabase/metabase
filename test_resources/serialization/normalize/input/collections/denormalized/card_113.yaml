@@ -1,0 +1,147 @@
+name: Card 1
+entity_id: denormalized_00000113
+creator_id: user@example.com
+embedding_params:
+  unexpected: true
+dataset_query: {}
+result_metadata:
+- name: text
+  settings:
+    unexpected: true
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+serdes/meta:
+- model: Card
+curated_dimensions:
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+  unexpected: true
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+dimension_mappings:
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - base-type: type/DateTime
+    unexpected: true
+  - text
+  type: table
+  unexpected: true
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - {}
+  - - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - ID
+  type: table
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - {}
+  - - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+  type: table
+dimensions:
+- description: null
+  display-name: null
+  effective-type: null
+  group: null
+  id: 00000000-0000-4000-8000-000000000001
+  sources: null
+  status: null
+  status-message: null
+  lib/source: null
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001
+- id: 00000000-0000-4000-8000-000000000001

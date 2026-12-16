@@ -1,0 +1,10 @@
+entity_id: malformed_00000000274
+name: Action 1
+parameters:
+- id: text
+- id: text
+  is-auto-increment:
+    unexpected: true
+type: implicit
+serdes/meta:
+- model: Action

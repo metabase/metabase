@@ -1,0 +1,45 @@
+creator_id: user@example.com
+entity_id: transform_00000000012
+indexes: []
+name: Transform 12
+source:
+  body: text
+  source-database: Fixture Database
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - ID
+    lookback:
+      unit: day
+      value: 1
+    type: checkpoint
+  source-tables:
+  - alias: text
+    database_id: Fixture Database
+    schema: PUBLIC
+    table: ORDERS
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - alias: text
+    database_id: Fixture Database
+    schema: null
+    table: EVENTS
+    table_id:
+    - Fixture Database
+    - null
+    - EVENTS
+  - alias: text
+  type: python
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_12
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

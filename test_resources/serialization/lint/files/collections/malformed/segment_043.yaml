@@ -1,0 +1,204 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - datetime
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - mode: simple
+        unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - case-sensitive:
+          unexpected: true
+        mode: simple
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - include-current:
+          unexpected: true
+        mode: simple
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - mode:
+          unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - {}
+      - - upper
+        - unexpected: true
+        - text
+    - - datetime
+      - {}
+      - - upper
+        - unexpected: true
+        - text
+    - - datetime
+      - {}
+      - - upper
+        - {}
+        - unexpected: true
+    - - datetime-add
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+    - - datetime-add
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+    - - datetime-add
+      - {}
+      - unexpected: true
+      - 0
+      - day
+    - - datetime-add
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+    - - datetime-add
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+      - 0
+      - day
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - unexpected: true
+      - day
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - unexpected: true
+    - - datetime-add
+      - {}
+      - - now
+        - unexpected: true
+      - 0
+      - millisecond
+    - - datetime-add
+      - {}
+      - - now
+        - unexpected: true
+      - 0
+      - millisecond
+    - - datetime-diff
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - day
+    - - datetime-diff
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - day
+    source-card: card_0000000000000000
+entity_id: malformed_00000000043
+name: Segment 6
+serdes/meta:
+- model: Segment

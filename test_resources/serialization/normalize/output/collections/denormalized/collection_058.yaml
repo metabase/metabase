@@ -1,0 +1,4 @@
+name: Library 0
+entity_id: denormalized_00000058
+serdes/meta:
+- model: Collection

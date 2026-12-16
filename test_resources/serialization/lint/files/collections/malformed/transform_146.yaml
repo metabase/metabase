@@ -1,0 +1,21 @@
+entity_id: malformed_00000000146
+name: Transform 0
+source:
+  query:
+    database:
+      unexpected: true
+    stages:
+      unexpected: true
+    unexpected: true
+    lib/type:
+      unexpected: true
+  type: query
+target:
+  name:
+    unexpected: true
+  schema:
+    unexpected: true
+  type: table
+  unexpected: true
+serdes/meta:
+- model: Transform

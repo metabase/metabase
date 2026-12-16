@@ -1,0 +1,9 @@
+name: Database 2
+engine: mysql
+refingerprint: true
+is_on_demand: true
+is_attached_dwh: true
+settings: text
+serdes/meta:
+- model: Database
+uploads_enabled: true

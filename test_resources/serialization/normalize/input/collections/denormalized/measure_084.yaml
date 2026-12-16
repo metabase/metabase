@@ -1,0 +1,12 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  unexpected: true
+entity_id: denormalized_00000084
+name: Measure 0
+serdes/meta:
+- model: Measure

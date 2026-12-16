@@ -31,6 +31,7 @@
    [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
+   [metabase.serialization.normalize :as serialization.normalize]
    [metabase.serialization.parameters :as serialization.parameters]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
@@ -94,6 +95,7 @@
   load-error?
   missing-entity-error?
   read-error
+  read-error?
   schema-error?]
  [serialization.writes
   delete!
@@ -162,6 +164,8 @@
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
+ [serialization.normalize
+  normalize-all]
  [serialization.parameters
   export-parameter-mappings
   export-parameters

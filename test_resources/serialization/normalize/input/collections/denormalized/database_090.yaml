@@ -1,0 +1,4 @@
+name: Denormalized 90
+serdes/meta:
+- model: Database
+write_data_details: null

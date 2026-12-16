@@ -1,0 +1,9 @@
+active: null
+description: null
+details:
+  channel: null
+  unexpected: true
+name: Denormalized 93
+type: channel/slack
+serdes/meta:
+- model: Channel

@@ -1,0 +1,248 @@
+name: Dashboard 1
+entity_id: malformed_00000000107
+creator_id: user@example.com
+parameters:
+- id: text
+  mappings:
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+      - {}
+    - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          strategy: default
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          strategy: default
+          unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - base-type: type/DateTime
+        binning:
+          strategy: default
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        original-temporal-unit: day
+        temporal-unit: day
+        lib/original-binning:
+          strategy: default
+        lib/source-name:
+          unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - unexpected: true
+      - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - unexpected: true
+      - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - unexpected: true
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - id: text
+        unexpected: true
+  - parameter_id: text
+    target:
+    - unexpected: true
+    - text
+  - parameter_id: text
+    target:
+    - text-tag
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - unexpected: true
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - {}
+  - parameter_id: text
+    target:
+    - field
+    - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - unexpected: true
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - base-type: type/DateTime
+      binning:
+        strategy: default
+      default:
+      - field
+      - base-type: type/Integer
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      effective-type: type/DateTime
+      inherited-temporal-unit: day
+      original-temporal-unit: day
+      temporal-unit: day
+      unexpected: true
+      lib/original-binning:
+        strategy: default
+  - parameter_id: text
+    target:
+      unexpected: true
+  - parameter_id: text
+  - parameter_id: text
+    target:
+    - unexpected: true
+    - - expression
+      - text
+      - {}
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - unexpected: true
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - unexpected: true
+      - text
+      - base-type: type/DateTime
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - unexpected: true
+      - lib/source-name: text
+    - {}
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+  values_source_config:
+    values:
+    - - field
+      - Field
+    - unexpected: true
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+- id: text
+serdes/meta:
+- model: Dashboard

@@ -1,0 +1,161 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    - - percentile
+      - {}
+      - unexpected: true
+      - 1
+    - - percentile
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - percentile
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - percentile
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+      - 1
+    - - percentile
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - unexpected: true
+    - - percentile
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+      - 1
+    - - percentile
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+      - 1
+    - - percentile
+      - {}
+      - - abs
+        - {}
+        - unexpected: true
+      - 1
+    - - unexpected: true
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - {}
+      - unexpected: true
+    - - share
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+    - - share
+      - {}
+      - - not-null
+        - unexpected: true
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - share
+      - {}
+      - - not-null
+        - unexpected: true
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - share
+      - {}
+      - - not-null
+        - {}
+        - unexpected: true
+    - - unexpected: true
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - stddev
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    source-card: card_0000000000000000
+entity_id: malformed_00000000026
+name: Segment 6
+serdes/meta:
+- model: Segment

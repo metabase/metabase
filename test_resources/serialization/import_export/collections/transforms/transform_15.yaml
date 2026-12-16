@@ -1,0 +1,39 @@
+creator_id: user@example.com
+entity_id: transform_00000000015
+indexes: []
+name: Transform 15
+source:
+  body: text
+  source-incremental-strategy:
+    lookback:
+      unit: minute
+      value: 1
+    type: checkpoint
+  source-tables:
+  - alias: text
+    database_id: Fixture Database
+    schema: PUBLIC
+    table: ORDERS
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  - alias: text
+    database_id: Fixture Database
+    schema: null
+    table: EVENTS
+    table_id:
+    - Fixture Database
+    - null
+    - EVENTS
+  - alias: text
+  type: python
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_15
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

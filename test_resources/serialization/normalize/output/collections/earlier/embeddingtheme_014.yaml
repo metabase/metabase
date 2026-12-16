@@ -1,0 +1,5 @@
+entity_id: earlier_0000000000014
+name: EmbeddingTheme 1
+settings: {}
+serdes/meta:
+- model: EmbeddingTheme

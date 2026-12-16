@@ -1,0 +1,87 @@
+collection_id: collection_0000000000
+creator_id: user@example.com
+description: text
+entity_id: earlier_0000000000003
+events:
+- creator_id: user@example.com
+  description: text
+  entity_id: timelineevent_0000100
+  icon: star
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- archived: true
+  creator_id: user@example.com
+  entity_id: timelineevent_0000101
+  icon: cake
+  name: text
+  time_matters: true
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000102
+  icon: mail
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000103
+  icon: mail_at
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000104
+  icon: warning
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000105
+  icon: bell
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000106
+  icon: cloud
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000107
+  icon: info
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000108
+  icon: note
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000109
+  icon: event
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  entity_id: timelineevent_0000110
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+icon: star
+name: Timeline 1
+serdes/meta:
+- model: Timeline

@@ -1,0 +1,33 @@
+name: FIELD_5
+display_name: Field 5
+active: false
+visibility_type: retired
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: text
+base_type: type/Integer
+preview_display: false
+position: 0
+database_position: 0
+settings:
+  pivot_table.collapsed_rows:
+    rows:
+    - metric
+    - 1
+    value:
+    - metric
+    - 1
+  pivot_table.column_split:
+    columns:
+    - metric
+    - 1
+    rows:
+    - metric
+    - 1
+    values:
+    - metric
+    - 1
+serdes/meta:
+- model: Field

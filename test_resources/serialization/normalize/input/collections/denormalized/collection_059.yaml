@@ -1,0 +1,5 @@
+name: Data 0
+entity_id: denormalized_00000059
+parent_id: null
+serdes/meta:
+- model: Collection

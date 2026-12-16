@@ -1,0 +1,37 @@
+name: Card 1
+description: null
+entity_id: denormalized_00000112
+creator_id: user@example.com
+collection_id: null
+collection_position: null
+database_id: null
+embedding_params: null
+made_public_by_id: null
+public_uuid: null
+dataset_query: {}
+result_metadata:
+- description: null
+  fk_target_field_id: null
+  id: null
+  name: text
+  settings: null
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+serdes/meta:
+- model: Card
+curated_dimensions: null
+dashboard_id: null
+dimension_mappings: null
+dimensions: null
+document_id: null
+embedding_type: null

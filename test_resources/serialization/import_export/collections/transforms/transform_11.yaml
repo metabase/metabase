@@ -1,0 +1,28 @@
+creator_id: user@example.com
+entity_id: transform_00000000011
+indexes: []
+name: Transform 11
+source:
+  query:
+    database: Fixture Database
+    stages:
+    - native:
+      - $limit: 1
+      params:
+      - segment
+      - a/b
+      projections:
+      - segment
+      - a/b
+      lib/type: mbql.stage/native
+    lib/type: mbql/query
+  type: query
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_11
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

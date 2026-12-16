@@ -1,0 +1,7 @@
+name: Snippet 0
+entity_id: snippet_0000000000000
+content: 1 = 1
+creator_id: user@example.com
+template_tags: {}
+serdes/meta:
+- model: NativeQuerySnippet

@@ -1,0 +1,9 @@
+field_id:
+- Fixture Database
+- null
+- EVENTS
+- unexpected: true
+- FIELD_1
+type: full
+serdes/meta:
+- model: FieldValues

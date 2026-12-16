@@ -1,0 +1,7 @@
+entity_id: denormalized_00000165
+implicit:
+- kind: row/create
+name: Action 0
+type: implicit
+serdes/meta:
+- model: Action

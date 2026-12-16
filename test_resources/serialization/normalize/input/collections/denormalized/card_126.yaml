@@ -1,0 +1,74 @@
+name: Card 3
+entity_id: denormalized_00000126
+creator_id: user@example.com
+dataset_query:
+  stages:
+  - lib/type: mbql.stage/native
+result_metadata:
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- target:
+    table-id: null
+    target: null
+    updated-at: null
+    visibility-type: null
+    lib/binning: null
+    lib/card-id: null
+    lib/deduplicated-name: null
+    lib/desired-column-alias: null
+    lib/expression-name: null
+    lib/external-remap: null
+    lib/internal-remap: null
+    lib/join-alias: null
+    lib/options: null
+    lib/original-binning: null
+    lib/original-display-name: null
+    lib/original-effective-type: null
+    lib/original-expression-name: null
+    lib/original-fk-field-id: null
+    lib/original-fk-field-name: null
+    lib/original-fk-join-alias: null
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- base_type: type/DateTime
+serdes/meta:
+- model: Card

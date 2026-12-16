@@ -1,0 +1,20 @@
+name: Legacy card 1
+entity_id: malformed_00000000240
+creator_id: user@example.com
+dataset_query:
+  query:
+    filter:
+    - unexpected: true
+    - unexpected: true
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - day
+    source-query:
+      unexpected: true
+  type: query
+serdes/meta:
+- model: Card

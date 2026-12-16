@@ -1,0 +1,12 @@
+creator_id: user@example.com
+definition:
+  show-column-totals: null
+  show-row-totals: null
+  stages:
+  - lib/type: mbql.stage/native
+  was-pivot: null
+  lib/type: mbql/query
+entity_id: denormalized_00000004
+name: Segment 2
+serdes/meta:
+- model: Segment

@@ -1,0 +1,16 @@
+name:
+  unexpected: true
+visibility_type:
+  unexpected: true
+table_id:
+  unexpected: true
+database_type:
+  unexpected: true
+base_type:
+  unexpected: true
+position:
+  unexpected: true
+database_position:
+  unexpected: true
+serdes/meta:
+- model: Field

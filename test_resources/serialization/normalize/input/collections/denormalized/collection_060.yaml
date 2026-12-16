@@ -1,0 +1,8 @@
+name: Collection 1
+description: null
+entity_id: denormalized_00000060
+personal_owner_id: null
+authority_level: null
+serdes/meta:
+- model: Collection
+archived_directly: null

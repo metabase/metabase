@@ -1,0 +1,10 @@
+data_authority: ingested
+data_layer: hidden
+data_source: unknown
+field_order: custom
+table_id:
+- Fixture Database
+- null
+- TABLE_3
+serdes/meta:
+- model: TableUserSettings

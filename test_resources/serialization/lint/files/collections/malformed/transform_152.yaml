@@ -1,0 +1,115 @@
+entity_id: malformed_00000000152
+indexes:
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+- index_name: index_02
+  structured:
+    columns:
+    - name: text
+    include:
+    - unexpected: true
+    - date
+    kind: gin
+    name: text
+- index_name: index_02
+  structured:
+    columns:
+    - name: text
+    include:
+    - field
+    - unexpected: true
+    kind: gin
+    name: text
+- index_name: index_03
+  structured:
+    columns:
+    - name: text
+    include:
+    - unexpected: true
+    - a/b
+    kind: gist
+    name: text
+- index_name: index_03
+  structured:
+    columns:
+    - name: text
+    include:
+    - segment
+    - unexpected: true
+    kind: gist
+    name: text
+- index_name: index_11
+  structured:
+    columns:
+    - name: text
+    kind: sortkey
+    style:
+      unexpected: true
+- index_name: index_11
+  structured:
+    columns:
+    - name: text
+    kind: sortkey
+- index_name: index_16
+  structured:
+    columns:
+    - name: text
+    granularity:
+      unexpected: true
+    kind: skip-index
+    name: text
+    type: minmax
+- index_name: index_16
+  structured:
+    columns:
+    - name: text
+    kind: skip-index
+    name: text
+    type:
+      unexpected: true
+- index_name: index_16
+  structured:
+    columns:
+    - name: text
+    kind: skip-index
+    name: text
+name: Transform 1
+source:
+  query:
+    stages:
+    - lib/type: mbql.stage/native
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+      unexpected: true
+    lookback:
+      unexpected: true
+      unit:
+        unexpected: true
+    type: checkpoint
+    unexpected: true
+  type: query
+tags:
+- position: 0
+  tag_id: tag_00000000000000000
+- unexpected: true
+- entity_id:
+    unexpected: true
+  position: 0
+  tag_id: tag_00000000000000000
+- position:
+    unexpected: true
+  tag_id: tag_00000000000000000
+- tag_id: tag_00000000000000000
+- position: 0
+  tag_id:
+    unexpected: true
+- position: 0
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

@@ -1,0 +1,7 @@
+name: Snippet 2
+entity_id: denormalized_00000102
+content: text
+creator_id: user@example.com
+template_tags: {}
+serdes/meta:
+- model: NativeQuerySnippet

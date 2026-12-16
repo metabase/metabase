@@ -1,0 +1,10 @@
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content: null
+  type: doc
+  unexpected: true
+entity_id: denormalized_00000063
+name: Document 0
+serdes/meta:
+- model: Document

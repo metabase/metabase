@@ -1,0 +1,157 @@
+name: Legacy card 3
+entity_id: denormalized_00000147
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  query:
+    joins:
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table: card_0000000000000000
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-metadata:
+      - base_type: type/*
+        binning_info: null
+        caveats: null
+        converted_timezone: null
+        custom_position: null
+        display_name: text
+        name: text
+        remapping:
+          unexpected: true
+        table_id: null
+        target: null
+        unit: null
+        lib/binning: null
+        lib/card-id: null
+        lib/deduplicated-name: null
+        lib/desired-column-alias: null
+        lib/expression-name: null
+        lib/join-alias: null
+        lib/options: null
+        lib/original-binning: null
+        lib/original-display-name: null
+        lib/original-expression-name: null
+        lib/original-fk-field-id: null
+        lib/original-fk-field-name: null
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      source-query:
+        source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - null
+      - EVENTS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-query:
+        native: SELECT 1
+    source-query:
+      native: text
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

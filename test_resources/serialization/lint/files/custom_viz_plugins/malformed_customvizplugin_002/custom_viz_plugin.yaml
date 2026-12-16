@@ -1,0 +1,6 @@
+files:
+- unexpected: true
+- unexpected: true
+identifier: malformed-2
+serdes/meta:
+- model: CustomVizPlugin

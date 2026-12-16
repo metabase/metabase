@@ -1,0 +1,240 @@
+collection_id: transforms_0000000000
+creator_id: user@example.com
+description: text
+entity_id: transform_00000000001
+indexes:
+- index_name: index_00
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    include:
+    - text
+    kind: btree
+    name: text
+    unique: false
+- index_name: index_01
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    include: []
+    kind: hash
+    name: text
+    unique: true
+- index_name: index_02
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    include:
+    - field
+    - date
+    kind: gin
+    name: text
+- index_name: index_03
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    include:
+    - segment
+    - a/b
+    kind: gist
+    name: text
+- index_name: index_04
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: brin
+    name: text
+- index_name: index_05
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: spgist
+    name: text
+- index_name: index_06
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: fulltext
+    name: text
+- index_name: index_07
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: spatial
+    name: text
+- index_name: index_08
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: clustered
+    name: text
+- index_name: index_09
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: nonclustered
+    name: text
+- index_name: index_10
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: columnstore
+    name: text
+- index_name: index_11
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: sortkey
+    style: compound
+- index_name: index_12
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: sortkey
+    style: interleaved
+- index_name: index_13
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: clustering
+    name: text
+- index_name: index_14
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: clustering
+- index_name: index_15
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: order-by
+- index_name: index_16
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    granularity: 1
+    kind: skip-index
+    name: text
+    type: minmax
+- index_name: index_17
+  structured:
+    columns:
+    - direction: asc
+      name: text
+    - direction: desc
+      name: text
+    - name: text
+    kind: skip-index
+    name: text
+    type: bloom_filter
+name: Transform 1
+owner_email: text
+owner_user_id: user@example.com
+source:
+  query:
+    database: Fixture Database
+    stages:
+    - native:
+      - $limit: 1
+      params:
+      - segment
+      - a/b
+      projections:
+      - segment
+      - a/b
+      lib/type: mbql.stage/native
+    lib/type: mbql/query
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - ID
+    lookback:
+      unit: day
+      value: 1
+    type: checkpoint
+  type: query
+source_database_id: Fixture Database
+tags:
+- entity_id: transformtransfo_0100
+  position: 0
+  tag_id: tag_00000000000000000
+- entity_id: transformtransfo_0101
+  position: 1
+  tag_id: tag_00000000000000001
+target:
+  database: Fixture Database
+  name: transform_1
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

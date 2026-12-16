@@ -1,0 +1,13 @@
+name: Legacy card 0
+entity_id: denormalized_00000145
+creator_id: user@example.com
+dataset_query:
+  query:
+    filter: null
+    source-table:
+    - Fixture Database
+    - null
+    - EVENTS
+  type: query
+serdes/meta:
+- model: Card

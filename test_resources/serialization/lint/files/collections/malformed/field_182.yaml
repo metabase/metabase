@@ -1,0 +1,19 @@
+name: MALFORMED_182
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Integer
+fk_target_field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- unexpected: true
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+serdes/meta:
+- model: Field

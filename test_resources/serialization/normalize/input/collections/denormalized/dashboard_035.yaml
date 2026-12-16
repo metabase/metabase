@@ -1,0 +1,119 @@
+name: Dashboard 1
+entity_id: denormalized_00000035
+creator_id: user@example.com
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 8
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 12
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 16
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 20
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 24
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 28
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 32
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 36
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 40
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  visualization_settings:
+    column_settings:
+      '["name","field"]':
+        click_behavior:
+          unexpected: true
+      '["ref",["field",["Fixture Database","PUBLIC","ORDERS","ID"],null]]':
+        suffix: null
+        time_style: null
+        view_as: null
+    funnel.dimension: null
+    funnel.metric: null
+    funnel.rows:
+    - color: null
+      enabled: null
+      key: null
+      name: null
+      unexpected: true
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - card_id: null
+      database: null
+      field: null
+      source-table: null
+    link:
+      url: null
+    map.latitude_column: null
+    map.longitude_column: null
+    map.region: null
+    pivot_table.collapsed_rows:
+      rows:
+      - text
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - Field
+        - unexpected: true
+      - - expression
+        - Expression 1
+      - - aggregation
+        - 0
+      - false
+      - true
+      - keyword
+      - 1
+      - 1.5
+      - []
+      - - segment
+        - a/b
+      - - metric
+        - 1
+      - - dimension
+        - - field
+          - 1
+          - null
+      - - - field
+          - Field
+      - {}
+      - {}

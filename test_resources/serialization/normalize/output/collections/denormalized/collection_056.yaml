@@ -1,0 +1,4 @@
+name: Collection 0
+entity_id: denormalized_00000056
+serdes/meta:
+- model: Collection

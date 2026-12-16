@@ -1,0 +1,3 @@
+name: Denormalized 88
+serdes/meta:
+- model: Database

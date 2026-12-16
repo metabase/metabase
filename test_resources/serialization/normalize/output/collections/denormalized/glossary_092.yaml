@@ -1,0 +1,6 @@
+creator_id: internal@metabase.com
+definition: text
+entity_id: denormalized_00000092
+term: Term 1
+serdes/meta:
+- model: Glossary

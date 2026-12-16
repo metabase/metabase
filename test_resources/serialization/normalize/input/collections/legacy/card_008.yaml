@@ -1,0 +1,37 @@
+name: Legacy card 8
+entity_id: legacycard_0000000008
+creator_id: user@example.com
+display: table
+dataset_query:
+  query:
+    filter:
+    - +
+    - - interval
+      - 1
+      - day
+    - - interval
+      - 1
+      - day
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - 1
+    - - interval
+      - 1
+      - day
+    source-query:
+      collection: text
+      native: text
+      params:
+      - field
+      - date
+      projections:
+      - field
+      - date
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card

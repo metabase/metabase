@@ -1,0 +1,19 @@
+name:
+  unexpected: true
+entity_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+display:
+  unexpected: true
+parameters:
+  unexpected: true
+parameter_mappings:
+  unexpected: true
+dataset_query:
+  unexpected: true
+visualization_settings: unexpected
+serdes/meta:
+- model: Card
+type:
+  unexpected: true

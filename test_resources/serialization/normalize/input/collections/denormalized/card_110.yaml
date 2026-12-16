@@ -1,0 +1,15 @@
+name: Model 0
+entity_id: denormalized_00000110
+creator_id: user@example.com
+dataset_query:
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+result_metadata:
+- display_name: null
+  name: ID
+  unexpected: true
+serdes/meta:
+- model: Card

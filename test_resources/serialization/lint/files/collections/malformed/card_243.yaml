@@ -1,0 +1,16 @@
+name: Legacy card 1
+entity_id: malformed_00000000243
+creator_id: user@example.com
+dataset_query:
+  query:
+    source-query:
+      native: null
+      params:
+      - segment
+      - a/b
+      projections:
+      - segment
+      - a/b
+  type: query
+serdes/meta:
+- model: Card

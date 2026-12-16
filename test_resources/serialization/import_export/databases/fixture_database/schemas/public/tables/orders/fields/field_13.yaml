@@ -1,0 +1,15 @@
+name: FIELD_13
+display_name: Field 13
+active: false
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: text
+base_type: type/Integer
+preview_display: false
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

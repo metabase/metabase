@@ -1,0 +1,17 @@
+name: FIELD_8
+display_name: Field 8
+active: false
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: text
+base_type: type/Integer
+preview_display: false
+position: 0
+database_position: 0
+settings:
+  pivot_table.collapsed_rows: {}
+serdes/meta:
+- model: Field

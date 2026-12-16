@@ -1,0 +1,16 @@
+creator_id: user@example.com
+entity_id: denormalized_00000107
+expectations:
+- format: sql
+  name: text
+  sql: text
+  type: equals
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+measure_id: measure_0000000000000
+name: MeasureTest 1
+serdes/meta:
+- model: MeasureTest

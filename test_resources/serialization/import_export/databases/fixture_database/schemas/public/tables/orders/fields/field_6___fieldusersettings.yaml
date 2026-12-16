@@ -1,0 +1,15 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_6
+settings:
+  pivot_table.collapsed_rows:
+    value:
+    - dimension
+    - - field
+      - 1
+      - null
+  pivot_table.column_split: {}
+serdes/meta:
+- model: FieldUserSettings

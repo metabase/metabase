@@ -7,6 +7,7 @@
   (:require
    [clojure.string :as str]
    [malli.util :as mut]
+   [medley.core :as m]
    [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.serialization.error :as serialization.error]
@@ -135,6 +136,16 @@
                                (assoc :serdes/meta (meta-of model)))
                            columns))]
     (vec (map-indexed exported rows))))
+
+(defn without-defaults
+  "`entity`, an entity of `model`, and its nested children without the keys that are nil or at their default, which an
+  export leaves out."
+  [model entity]
+  (let [defaults (serialization.spec/defaults model)]
+    (reduce-kv (fn [entity k child-model]
+                 (m/update-existing entity k (partial mapv (partial without-defaults child-model))))
+               (m/filter-kv (partial exported? defaults) entity)
+               (serialization.spec/children model))))
 
 (defn deserialize-entities
   "The `entities` of `model` as the rows to insert, each cut to its [[external-entity]] and passed through

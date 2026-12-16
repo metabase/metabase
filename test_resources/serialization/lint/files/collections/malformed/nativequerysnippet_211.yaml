@@ -1,0 +1,10 @@
+name: Snippet 2
+entity_id: malformed_00000000211
+archived:
+  unexpected: true
+archived_directly:
+  unexpected: true
+content: text
+creator_id: user@example.com
+serdes/meta:
+- model: NativeQuerySnippet

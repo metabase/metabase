@@ -1,0 +1,5 @@
+details: {}
+name: Denormalized 94
+type: channel/http
+serdes/meta:
+- model: Channel

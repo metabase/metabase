@@ -1,0 +1,9 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_8
+settings:
+  pivot_table.collapsed_rows: {}
+serdes/meta:
+- model: FieldUserSettings

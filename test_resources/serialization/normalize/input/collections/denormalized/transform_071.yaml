@@ -1,0 +1,23 @@
+creator_id: null
+entity_id: denormalized_00000071
+indexes: null
+name: Transform 0
+source:
+  query:
+    stages:
+    - source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+    unexpected: true
+    lib/type: null
+  type: query
+  unexpected: true
+source_database_id: null
+tags: null
+target:
+  name: transform_0
+  type: table
+  unexpected: true
+serdes/meta:
+- model: Transform

@@ -1,0 +1,9 @@
+name: Snippet 2
+entity_id: snippet_0000000000002
+archived: true
+archived_directly: true
+content: text
+creator_id: user@example.com
+template_tags: {}
+serdes/meta:
+- model: NativeQuerySnippet

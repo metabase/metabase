@@ -1,0 +1,9 @@
+name: DENORMALIZED_159
+db_id: Fixture Database
+schema: null
+active: true
+field_order: null
+serdes/meta:
+- model: Table
+data_authority: null
+data_layer: null

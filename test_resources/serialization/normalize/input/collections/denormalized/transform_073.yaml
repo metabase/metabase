@@ -1,0 +1,15 @@
+entity_id: denormalized_00000073
+name: Transform 2
+source:
+  query:
+    show-column-totals: null
+    show-row-totals: null
+    stages:
+    - lib/type: mbql.stage/native
+    was-pivot: null
+  type: query
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

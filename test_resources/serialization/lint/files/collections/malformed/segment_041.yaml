@@ -1,0 +1,214 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - concat
+      - {}
+      - - field
+        - base-type: type/Integer
+        - unexpected: true
+      - 1
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - case-sensitive:
+          unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - include-current:
+          unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - unexpected: true
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - - field
+        - base-type: type/Text
+          unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - - field
+        - base-type: type/Text
+        - unexpected: true
+      - text
+      - - upper
+        - {}
+        - text
+    - - convert-timezone
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - UTC
+      - UTC
+    - - convert-timezone
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - unexpected: true
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - - field
+        - base-type: type/DateTime
+          unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - - field
+        - base-type: type/DateTime
+        - unexpected: true
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - - now
+        - unexpected: true
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - - now
+        - unexpected: true
+      - UTC
+      - UTC
+    - - count
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count
+      - {}
+      - unexpected: true
+    source-card: card_0000000000000000
+entity_id: malformed_00000000041
+name: Segment 6
+serdes/meta:
+- model: Segment

@@ -1,0 +1,38 @@
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content:
+  - content:
+    - marks:
+      - type: bold
+      type: text
+    type: paragraph
+  - attrs:
+      _id: null
+      chart_href: null
+      child_target_id: null
+      id: null
+      label: null
+      unexpected: true
+    type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - attrs:
+      entityId:
+      - id: null
+        model: Card
+    type: smartLink
+  - type: smartLink
+  - type: smartLink
+  - type: smartLink
+  type: doc
+entity_id: denormalized_00000066
+name: Document 1
+serdes/meta:
+- model: Document

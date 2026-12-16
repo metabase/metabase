@@ -1,0 +1,98 @@
+name: Card 1
+entity_id: malformed_00000000227
+creator_id: user@example.com
+dataset_query: {}
+serdes/meta:
+- model: Card
+curated_dimensions:
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  fk:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  id:
+    unexpected: true
+  name: text
+- column: text
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  join-alias:
+    unexpected: true
+  name: text
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name:
+    unexpected: true
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+- column: text
+  default-temporal-unit:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  description:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- column: text
+  display-name:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+dimension_mappings:
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - base-type: type/DateTime
+  - text
+  type: table
+- dimension-id:
+    unexpected: true
+  target:
+  - field
+  - base-type: type/DateTime
+  - text
+  type: table
+- target:
+  - field
+  - base-type: type/DateTime
+  - text
+  type: table
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  table-id:
+    unexpected: true
+  target:
+  - field
+  - base-type: type/DateTime
+  - text
+  type: table
+dimensions:
+- id: 00000000-0000-4000-8000-000000000001
+- {}
+- id: 00000000-0000-4000-8000-000000000001
+  sources:
+    unexpected: true
+- id: 00000000-0000-4000-8000-000000000001
+  status:
+    unexpected: true
+- id: 00000000-0000-4000-8000-000000000001
+  status-message:
+    unexpected: true
+- id: 00000000-0000-4000-8000-000000000001
+  lib/source:
+    unexpected: true
+- display-name:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+- effective-type:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+- group:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001

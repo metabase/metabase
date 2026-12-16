@@ -1,0 +1,7 @@
+creator_id: user@example.com
+description: null
+entity_id: denormalized_00000053
+members: null
+name: TestSuite 1
+serdes/meta:
+- model: TestSuite

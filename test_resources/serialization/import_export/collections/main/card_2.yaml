@@ -1,0 +1,61 @@
+name: Card 2
+entity_id: card_0000000000000002
+creator_id: user@example.com
+display: bar
+archived: true
+collection_position: 2
+enable_embedding: true
+embedding_params: {}
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - native:
+    - $limit: 1
+    params:
+    - segment
+    - a/b
+    projections:
+    - segment
+    - a/b
+    lib/type: mbql.stage/native
+  lib/type: mbql/query
+visualization_settings:
+  click_behavior:
+    actionType: update
+    linkType: dashboard
+    parameterMapping: {}
+    tableId:
+    - Fixture Database
+    - null
+    - EVENTS
+    type: actionMenu
+  column_settings: {}
+  funnel.rows: []
+  link:
+    entity:
+      id: collection_0000000000
+      model: collection
+  pie.percent_visibility: legend
+  pivot.condense_duplicate_totals: true
+  pivot.show_column_totals: true
+  pivot.show_row_totals: true
+  pivot_table.collapsed_rows:
+    rows: []
+    value: []
+  pivot_table.column_split:
+    columns: []
+    rows: []
+    values: []
+  scalar.segments: []
+  table.column_formatting: []
+  table.column_widths: []
+  table.columns: []
+  table.pivot: true
+serdes/meta:
+- model: Card
+archived_directly: true
+curated_dimensions: []
+embedding_type: guest-embed
+type: metric

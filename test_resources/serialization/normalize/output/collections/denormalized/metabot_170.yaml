@@ -1,0 +1,4 @@
+name: Metabot 2
+entity_id: denormalized_00000170
+serdes/meta:
+- model: Metabot

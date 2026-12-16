@@ -1,0 +1,30 @@
+creator_id: user@example.com
+entity_id: transform_00000000007
+indexes: []
+name: Transform 7
+source:
+  query:
+    database: Fixture Database
+    stages:
+    - limit: 0
+      source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+      lib/type: mbql.stage/mbql
+    lib/type: mbql/query
+  source-incremental-strategy:
+    lookback:
+      unit: second
+      value: 1
+    type: checkpoint
+  type: query
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_7
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

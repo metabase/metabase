@@ -1,0 +1,12 @@
+entity_id: denormalized_00000166
+implicit:
+- kind: row/create
+- kind: row/update
+- kind: row/delete
+name: Action 1
+query:
+- database_id: Fixture Database
+  dataset_query: {}
+type: implicit
+serdes/meta:
+- model: Action
