@@ -1401,8 +1401,9 @@
   "What a caller is told `read_resource` is."
   []
   (str "Read detailed information about Metabase resources. Copy URIs from `search` or navigation results.\n"
-       "Copy URIs as they are. Entity IDs are numeric, never a `portable_entity_id`. Use `collection/root` for the\n"
-       "root collection. Schema names are case-sensitive and URI path segments must be URL-encoded.\n\n"
+       "Copy URIs as they are. For the columns of a table, model or question, add `/fields` to its URI.\n"
+       "Entity IDs are numeric, never a `portable_entity_id`. Use `collection/root` for the root collection.\n"
+       "Schema names are case-sensitive and URI path segments must be URL-encoded.\n\n"
        "Shortened URI echoes and error text end with ...[truncated]. Reuse the original URI for another read.\n\n"
        instructions/field-values-sample-rule "\n\n"
        "SUPPORTED URI FORMS:\n"
