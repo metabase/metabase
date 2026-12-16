@@ -11,7 +11,6 @@
    [clojure.set :as set]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.mbql :as mbql]
-   [metabase.serialization.protocol.memory :as protocol.memory]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.visualization-settings :as viz]
@@ -129,13 +128,15 @@
       #{[(viz/link-card-model->toucan-model model) id]})))
 
 (defn- viz-click-behavior-deps
+  "The `[model id]` of what the click behavior in `settings` links to. A dashboard tab is one only in an entity, since
+  an export of its dashboard contains it."
   [settings]
-  (let [{:keys [linkType targetId type]} (:click_behavior settings)
-        model (when linkType (viz/link-card-model->toucan-model linkType))]
-    (case type
-      "link" (when model
-               #{[model targetId]})
-      nil)))
+  (let [{:keys [linkType targetId tabId type]} (:click_behavior settings)
+        model  (when linkType (viz/link-card-model->toucan-model linkType))
+        tab-id (viz/owned-entity-id tabId)]
+    (when (and (= type "link") model)
+      (cond-> #{[model targetId]}
+        (mbql/entity-id? tab-id) (conj [:model/DashboardTab tab-id])))))
 
 (defn- timeline-events-deps
   [settings {:keys [id-ref? event-ref? event-id]}]
@@ -224,12 +225,10 @@
 
 (defn child-entities
   "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see
-  [[metabase.serialization.spec]]), with its `:serdes/meta`, leaving out what is not an entity."
+  [[metabase.serialization.spec]]), with its `:serdes/meta`."
   [model entity]
   (for [[k child-model] (serialization.spec/children model)
-        :let            [xs (get entity k)]
-        :when           (sequential? xs)
-        x               (filter map? xs)]
+        x (get entity k)]
     [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))]))
 
 (defn child-keys
@@ -250,59 +249,47 @@
           (import-dependencies model entities)
           children)))
 
+(defn- escapes
+  "The map from each dependency of the entities of `by-model`, a map of model to a reducible of them, that is not among
+  them to the set of their keys depending on it. `batch-info` is a fn of a model and a batch of its entities, returning
+  `{:seen keys :deps [[key dependencies] ...]}`."
+  [by-model batch-info]
+  (let [{:keys [seen deps]}
+        (reduce-kv (fn [acc model entities]
+                     (transduce (partition-all serialization.util/batch-size)
+                                (completing
+                                 (fn [acc batch]
+                                   (let [{batch-seen :seen batch-deps :deps} (batch-info model batch)]
+                                     (-> acc
+                                         (update :seen into batch-seen)
+                                         (update :deps (fn [m]
+                                                         (reduce (fn [m [k ds]]
+                                                                   (reduce #(update %1 %2 (fnil conj #{}) k) m ds))
+                                                                 m
+                                                                 batch-deps)))))))
+                                acc
+                                entities))
+                   {:seen #{} :deps {}}
+                   by-model)]
+    (into {} (remove (comp seen key)) deps)))
+
 (defn export-escapes
   "The map from each `[model id]` dependency of the rows of `rows-by-model`, a map of model to a reducible of its rows,
   that is not among them to the set of the `[model id]` of the rows depending on it."
   [rows-by-model]
-  (let [keyed (fn [model rows]
-                (let [pk (serialization.spec/primary-key model)]
-                  (map #(vector [model (get %1 pk)] %2) rows (export-dependencies model rows))))
-        add-row   (fn [acc [k dependencies]]
-                    (reduce #(update-in %1 [:dependents %2] (fnil conj #{}) k)
-                            (update acc :seen conj k)
-                            dependencies))
-        {:keys [seen dependents]}
-        (transduce (mapcat (fn [[model rows]]
-                             (eduction (partition-all serialization.util/batch-size) (mapcat #(keyed model %)) rows)))
-                   (completing add-row)
-                   {:seen #{} :dependents {}}
-                   rows-by-model)]
-    (into {} (remove (comp seen key)) dependents)))
-
-(defn confirm-entity!
-  "Confirms in the memory `store` that `entity`, an entity of `model`, and its child entities exist, as an import that
-  writes them would."
-  [store model entity]
-  (protocol.memory/confirm! store [model (serialization.entity/entity-ref model entity)])
-  (doseq [[child-model child] (child-entities model entity)]
-    (confirm-entity! store child-model child)))
-
-(defn- resolve-entity!
-  "Resolves in the memory `store` what `entity`, an entity of `model`, and its child entities refer to, as an import
-  would. What an import fails to convert refers to what it resolved before it failed, since the import reports that."
-  [store model entity]
-  (try
-    (serialization.entity/deserialize-entities model store [entity] {:skip-schema-validation? true})
-    (catch Exception _ nil))
-  (doseq [[child-model child] (child-entities model entity)]
-    (resolve-entity! store child-model child)))
-
-(defn resolve-references!
-  "Resolves in the memory `store` the references of `entity`, an entity of `model`, and its child entities, as those of
-  the entity with its key. An entity that an import leaves out refers to nothing."
-  [store model entity]
-  (let [store (protocol.memory/referring-from store [model (serialization.entity/entity-ref model entity)])]
-    (run! #(resolve-entity! store model %) (serialization.spec/loaded-entities model [entity]))))
+  (escapes rows-by-model
+           (fn [model rows]
+             (let [pk  (serialization.spec/primary-key model)
+                   ks  (mapv #(vector model (get % pk)) rows)]
+               {:seen ks
+                :deps (map vector ks (export-dependencies model rows))}))))
 
 (defn import-escapes
-  "The map from the `[model ref]` of each row that an import of the entities of `entities-by-model`, a map of model to
-  a reducible of them, resolves and that is not among them or their child entities, to the set of the keys of the
-  entities that refer to it. That includes the Databases, Tables, Fields and Users they name."
+  "The map from each `[model ref]` dependency of the entities of `entities-by-model`, a map of model to a reducible of
+  them, and of their child entities, that is not among them to the set of the keys of the entities depending on it."
   [entities-by-model]
-  (let [store (protocol.memory/store)]
-    (doseq [[model entities] entities-by-model]
-      (run! (fn [entity]
-              (confirm-entity! store model entity)
-              (resolve-references! store model entity))
-            entities))
-    (protocol.memory/unconfirmed store)))
+  (escapes entities-by-model
+           (fn [model entities]
+             (let [ks (mapv #(vector model (serialization.entity/entity-ref model %)) entities)]
+               {:seen (into ks (mapcat #(child-keys model %)) entities)
+                :deps (map vector ks (import-dependencies-with-children model entities))}))))

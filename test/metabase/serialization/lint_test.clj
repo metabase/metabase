@@ -92,6 +92,7 @@
       (is (= [(not-found :model/Card card-id)] (lint-entities [card])))
       (is (= #{(not-found :model/Card card-id) (not-found :model/Collection missing-id)}
              (set (lint-entities [(assoc card :collection_id missing-id)]))))
+      (is (= [(not-found :model/DashboardTab tab-id)] (lint-entities [(assoc dashboard :tabs []) link-to-tab])))
       (is (= [(serialization/key-of card)]
              (map first (serialization/lint-all [(serialization/key-of card)] (constantly [card]))))))
     (testing "an entity whose child entities are malformed has only a schema error"
