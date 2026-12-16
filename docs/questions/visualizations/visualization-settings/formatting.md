@@ -57,7 +57,7 @@ On a chart, the formatting you set for a column applies everywhere the chart sho
 
 ### Some charts apply formatting in their own way
 
-A [gauge](../gauge.md#gauge-chart-settings) applies formatting to its range boundaries, a [progress bar](../progress-bar.md#progress-bar-options) to its goal, and a [pie chart](../pie-or-donut-chart.md#data-settings) only to the total in the middle of the chart.
+A [gauge](../gauge.md#gauge-chart-formatting) applies formatting to its range boundaries, a [progress bar](../progress-bar.md#progress-bar-options) to its goal, and a [pie chart](../pie-or-donut-chart.md#data-settings) only to the total in the middle of the chart.
 
 ### Metabase doesn't format the percentages it calculates
 
