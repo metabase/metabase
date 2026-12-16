@@ -5,6 +5,7 @@ import { findErrorMessage } from "metabase/api/utils";
 import type {
   IconName,
   TestSuiteLastRun,
+  TestSuiteMember,
   TestSuiteMemberStatus,
   TestSuiteRunMemberStatus,
   TestSuiteRunStoredMember,
@@ -24,6 +25,23 @@ export function getTestTypeLabel(testType: string): string {
   return isDataTestType(testType)
     ? getDataTestTypeDefinition(testType).getTypeLabel()
     : t`Test`;
+}
+
+export function getSuiteTestKey(testType: string, testEntityId: string) {
+  return `${testType}:${testEntityId}`;
+}
+
+export function getSuiteMemberName(member: TestSuiteMember | undefined) {
+  return member?.status === "readable"
+    ? member.name
+    : getUnavailableTestName(member?.status);
+}
+
+export function getSuiteMemberUrl(member: TestSuiteMember | undefined) {
+  if (member?.status !== "readable" || !isDataTestType(member.test_type)) {
+    return undefined;
+  }
+  return getDataTestTypeDefinition(member.test_type).getSuiteMemberUrl(member);
 }
 
 export function getUnavailableTestName(
@@ -86,16 +104,16 @@ function findServerErrorMessage(error: unknown) {
 
 export function getSuiteRunErrorMessage(error: unknown) {
   if (isNetworkError(error)) {
-    return t`The suite run failed because the server couldn't be reached. Check that the server is running, and look at the suite's runs before you try again.`;
+    return t`The suite run couldn't be confirmed because the connection to the server was lost. The suite may still have run: check the suite's runs before you try again.`;
   }
   const serverMessage = findServerErrorMessage(error);
   if (serverMessage !== undefined) {
-    return t`The suite run failed: ${serverMessage}`;
+    return t`Couldn't run the suite: ${serverMessage}`;
   }
   const status = getErrorStatus(error);
   return status !== undefined
-    ? t`The suite run failed with a server error (${status}). Check the suite's runs before you try again.`
-    : t`The suite run failed. Check the suite's runs before you try again.`;
+    ? t`The server returned an error (${status}), so the suite run couldn't be confirmed. Check the suite's runs before you try again.`
+    : t`The suite run couldn't be confirmed. Check the suite's runs before you try again.`;
 }
 
 export function getSuiteSaveErrorMessage(error: unknown) {

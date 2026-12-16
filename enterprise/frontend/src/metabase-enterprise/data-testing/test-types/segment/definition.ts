@@ -7,7 +7,11 @@ import {
   useListSegmentTestsQuery,
   useRunSegmentTestMutation,
 } from "metabase-enterprise/api";
-import type { SegmentId, SegmentTest } from "metabase-types/api";
+import type {
+  ReadableTestSuiteMember,
+  SegmentId,
+  SegmentTest,
+} from "metabase-types/api";
 
 import type { DataTestTypeDefinition } from "../../types";
 import {
@@ -38,21 +42,21 @@ function useSegmentTestUrlsByTest() {
   return useTableItemTestUrlsByTest("segment", getSegmentId);
 }
 
-function useListAllSegmentTestsQuery() {
-  return useListSegmentTestsQuery({ "include-archived": true });
-}
-
-function getSegmentTestUrlOutsideSubject(test: SegmentTest) {
+function getSegmentSuiteMemberUrl(member: ReadableTestSuiteMember) {
   return getTableItemTestUrlOutsideSubject(
     "segment",
-    test.table,
-    test.segment_id,
-    test.id,
+    member.table ?? null,
+    member.subject_id,
+    member.test_id,
   );
 }
 
-function useSegmentName(test: SegmentTest) {
-  return useTableItemName("segment", test.segment_id);
+function useSegmentName(segmentId: SegmentId) {
+  return useTableItemName("segment", segmentId);
+}
+
+function useListAllSegmentTestsQuery() {
+  return useListSegmentTestsQuery({ "include-archived": true });
 }
 
 export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
@@ -63,7 +67,7 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   getSubjectId: getSegmentId,
   useTestUrls: useSegmentTestUrlsByTest,
   useListAllTestsQuery: useListAllSegmentTestsQuery,
-  getTestUrlOutsideSubject: getSegmentTestUrlOutsideSubject,
+  getSuiteMemberUrl: getSegmentSuiteMemberUrl,
   useSubjectName: useSegmentName,
   testType: "segment",
   icon: modelIconMap.segment,

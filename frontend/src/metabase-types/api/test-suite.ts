@@ -1,3 +1,4 @@
+import type { DataTestSubjectTable } from "./data-test";
 import type {
   DataTestId,
   DataTestRunId,
@@ -11,16 +12,29 @@ import type { UserId } from "./user";
 export type TestSuiteId = number;
 export type TestSuiteRunId = number;
 
-export type TestSuiteMemberStatus = "readable" | "unreadable" | "missing";
-
-export type TestSuiteMember = {
+type TestSuiteMemberRef = {
   test_type: string;
   test_entity_id: string;
   position: number;
-  status: TestSuiteMemberStatus;
-  test_id?: DataTestId;
-  name?: string;
 };
+
+export type ReadableTestSuiteMember = TestSuiteMemberRef & {
+  status: "readable";
+  test_id: DataTestId;
+  name: string;
+  subject_id: number;
+  table?: DataTestSubjectTable | null;
+};
+
+export type UnavailableTestSuiteMember = TestSuiteMemberRef & {
+  status: "unreadable" | "missing";
+};
+
+export type TestSuiteMember =
+  | ReadableTestSuiteMember
+  | UnavailableTestSuiteMember;
+
+export type TestSuiteMemberStatus = TestSuiteMember["status"];
 
 export type TestSuite = {
   id: TestSuiteId;

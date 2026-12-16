@@ -18,29 +18,23 @@ import {
   useRouteTestSuite,
   useTestSuiteRunWithPolling,
 } from "./use-route-test-suite";
-import { getSuiteTestKey, useSuiteTestCatalog } from "./use-suite-test-catalog";
+import { getSuiteTestKey } from "./utils";
 
 export function TestSuiteOverviewPage() {
   const { suite, isLoading, error } = useRouteTestSuite();
-  const catalog = useSuiteTestCatalog();
   const lastRunId = suite?.last_run?.id;
-  const {
-    data: lastRun,
-    isLoading: isLoadingLastRun,
-    error: lastRunError,
-  } = useTestSuiteRunWithPolling(
+  const { data: lastRun, error: lastRunError } = useTestSuiteRunWithPolling(
     suite !== undefined && lastRunId !== undefined
       ? { id: suite.id, runId: lastRunId }
       : skipToken,
   );
   usePageTitle(suite?.name ?? t`Test suite`);
 
-  const isPageLoading = isLoading || catalog.isLoading || isLoadingLastRun;
-  const pageError = error ?? catalog.error ?? lastRunError;
-  if (suite === undefined || isPageLoading || pageError != null) {
+  const pageError = error ?? lastRunError;
+  if (suite === undefined || isLoading || pageError != null) {
     return (
       <Center h="100%">
-        <LoadingAndErrorWrapper loading={isPageLoading} error={pageError} />
+        <LoadingAndErrorWrapper loading={isLoading} error={pageError} />
       </Center>
     );
   }
@@ -55,7 +49,7 @@ export function TestSuiteOverviewPage() {
       <DataTestRunSection
         lastRun={suite.last_run}
         label={t`Run this suite`}
-        description={t`Runs each test in the suite, in order, on its own test data. Action tests are rolled back, but SQL that a rollback can't undo can still change real data.`}
+        description={t`Runs each test in the suite that you can run, in order, on its own test data. Tests you can't run, and tests that no longer exist, are skipped and count as not passed. Action test runs are rolled back, but SQL that a rollback can't undo can still change real data.`}
         neverRunMessage={t`This suite hasn't been run before.`}
         runsUrl={Urls.dataStudioTestSuiteRuns(suite.id)}
         runButton={
@@ -70,7 +64,6 @@ export function TestSuiteOverviewPage() {
       >
         <SuiteMemberTable
           rows={getSuiteMemberRows(suite, lastRun)}
-          catalog={catalog}
           resultLabel={t`Last result`}
           emptyMessage={t`This suite has no tests`}
         />
@@ -89,14 +82,14 @@ function getSuiteMemberRows(
       outcome,
     ]),
   );
-  return suite.members.map((member) => ({
-    id: getSuiteTestKey(member.test_type, member.test_entity_id),
-    testType: member.test_type,
-    testEntityId: member.test_entity_id,
-    name: member.name,
-    memberStatus: member.status,
-    outcome: outcomes.get(
-      getSuiteTestKey(member.test_type, member.test_entity_id),
-    ),
-  }));
+  return suite.members.map((member) => {
+    const key = getSuiteTestKey(member.test_type, member.test_entity_id);
+    return {
+      id: key,
+      testType: member.test_type,
+      testEntityId: member.test_entity_id,
+      member,
+      outcome: outcomes.get(key),
+    };
+  });
 }

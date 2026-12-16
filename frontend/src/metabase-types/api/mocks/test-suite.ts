@@ -1,17 +1,18 @@
 import type {
   ListTestSuiteRunsResponse,
+  ReadableTestSuiteMember,
   TestSuite,
   TestSuiteLastRun,
-  TestSuiteMember,
   TestSuiteRun,
   TestSuiteRunStoredMember,
+  UnavailableTestSuiteMember,
 } from "metabase-types/api";
 
 import { createMockDataTestRunUser } from "./data-test-run";
 
 export function createMockTestSuiteMember(
-  opts?: Partial<TestSuiteMember>,
-): TestSuiteMember {
+  opts?: Partial<ReadableTestSuiteMember>,
+): ReadableTestSuiteMember {
   return {
     test_type: "transform",
     test_entity_id: "transform-test-1",
@@ -19,6 +20,19 @@ export function createMockTestSuiteMember(
     status: "readable",
     test_id: 1,
     name: "Test",
+    subject_id: 1,
+    ...opts,
+  };
+}
+
+export function createMockUnavailableTestSuiteMember(
+  opts?: Partial<UnavailableTestSuiteMember>,
+): UnavailableTestSuiteMember {
+  return {
+    test_type: "transform",
+    test_entity_id: "transform-test-1",
+    position: 0,
+    status: "missing",
     ...opts,
   };
 }

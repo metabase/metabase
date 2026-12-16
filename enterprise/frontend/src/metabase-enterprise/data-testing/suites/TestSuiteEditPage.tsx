@@ -51,16 +51,16 @@ import {
 import { getDataTestTypeDefinition } from "../test-types";
 
 import S from "./TestSuiteEditPage.module.css";
-import { SuiteTestSubject } from "./components";
+import { CatalogTestSubject } from "./components";
 import { useRouteTestSuite } from "./use-route-test-suite";
 import {
   type SuiteCatalogTest,
   type SuiteTestCatalog,
-  getSuiteTestKey,
   useSuiteTestCatalog,
 } from "./use-suite-test-catalog";
 import {
   getSuiteSaveErrorMessage,
+  getSuiteTestKey,
   getTestTypeIcon,
   getTestTypeLabel,
   getUnavailableTestName,
@@ -88,7 +88,7 @@ function getInitialDraft(suite: TestSuite | undefined): SuiteDraft {
       key: getSuiteTestKey(member.test_type, member.test_entity_id),
       test_type: member.test_type,
       test_entity_id: member.test_entity_id,
-      name: member.name,
+      name: member.status === "readable" ? member.name : undefined,
       status: member.status,
     })),
   };
@@ -375,7 +375,7 @@ function MemberRow({
         </Text>
         {catalogTest !== undefined ? (
           <Box c="text-secondary" fz="sm">
-            <SuiteTestSubject catalogTest={catalogTest} />
+            <CatalogTestSubject catalogTest={catalogTest} />
           </Box>
         ) : (
           <Text fz="sm" c="text-secondary">
@@ -499,7 +499,7 @@ function TestTypeOptions({
                   {catalogTest.test.name}
                 </Text>
                 <Box c="text-secondary" fz="sm">
-                  <SuiteTestSubject catalogTest={catalogTest} />
+                  <CatalogTestSubject catalogTest={catalogTest} />
                 </Box>
               </Stack>
             }

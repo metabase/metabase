@@ -1,44 +1,69 @@
+import fetchMock from "fetch-mock";
+
 import {
   setupGetTestSuiteEndpoint,
   setupGetTestSuiteRunEndpoint,
+  setupSegmentEndpoint,
 } from "__support__/server-mocks";
 import {
   act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
+import { defer } from "metabase/utils/promise";
 import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 import {
+  createMockSegment,
   createMockTestSuite,
   createMockTestSuiteMember,
   createMockTestSuiteRun,
   createMockTestSuiteRunStoredMember,
+  createMockUnavailableTestSuiteMember,
 } from "metabase-types/api/mocks";
 
 import { TestSuiteRunPage } from "./TestSuiteRunPage";
 import {
   PAID_ORDERS_TEST,
+  PAID_ORDERS_TRANSFORM_ID,
   REFUNDS_TEST,
-  setupSuiteTestCatalog,
+  setupSuiteSubjects,
 } from "./test-utils";
 
-const SUITE = createMockTestSuite({ id: 1, name: "Nightly smoke" });
+const SUITE = createMockTestSuite({
+  id: 1,
+  name: "Nightly smoke",
+  members: [
+    { ...PAID_ORDERS_TEST, position: 0 },
+    { ...REFUNDS_TEST, position: 1 },
+  ],
+});
 
 type SetupOpts = {
   run: TestSuiteRun;
   suite?: TestSuite;
+  runResponse?: Promise<TestSuiteRun>;
 };
 
-function setup({ run, suite = SUITE }: SetupOpts) {
+function getRunPath(run: TestSuiteRun) {
+  return `path:/api/ee/test-suite/${run.suite_id}/runs/${run.id}`;
+}
+
+function setup({ run, suite = SUITE, runResponse }: SetupOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupSuiteTestCatalog();
+  setupSuiteSubjects();
   setupGetTestSuiteEndpoint(suite);
   setupGetTestSuiteRunEndpoint(run);
+  if (runResponse) {
+    fetchMock.modifyRoute(`get-test-suite-run-${run.id}`, {
+      response: () => runResponse,
+    });
+  }
   renderWithProviders(
     <Route
       path="/data-studio/test-suites/:suiteId/runs/:runId"
@@ -56,7 +81,7 @@ describe("TestSuiteRunPage", () => {
     jest.useRealTimers();
   });
 
-  it("lists each test's result and links it to its run, or to the test when it has none", async () => {
+  it("shows a test's result, and links each test to its run, or to the test when it has none", async () => {
     setup({
       run: createMockTestSuiteRun({
         id: 9,
@@ -64,12 +89,12 @@ describe("TestSuiteRunPage", () => {
         status: "failed",
         members: [
           createMockTestSuiteRunStoredMember({
-            test_entity_id: PAID_ORDERS_TEST.entity_id,
+            test_entity_id: PAID_ORDERS_TEST.test_entity_id,
             status: "passed",
             data_test_run_id: 90,
           }),
           createMockTestSuiteRunStoredMember({
-            test_entity_id: REFUNDS_TEST.entity_id,
+            test_entity_id: REFUNDS_TEST.test_entity_id,
             status: "refused",
             data_test_run_id: undefined,
             error: { message: "The transform's database isn't supported." },
@@ -84,35 +109,37 @@ describe("TestSuiteRunPage", () => {
     expect(within(failedRow).getByText("Couldn't run")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /Counts refunds as revenue/ }),
-    ).toHaveAttribute("href", Urls.transformTest(10, REFUNDS_TEST.id));
+    ).toHaveAttribute(
+      "href",
+      Urls.transformTest(PAID_ORDERS_TRANSFORM_ID, REFUNDS_TEST.test_id),
+    );
     expect(
       screen.getByRole("link", { name: /Keeps only paid orders/ }),
     ).toHaveAttribute(
       "href",
-      Urls.dataTestRun(Urls.transformTest(10, PAID_ORDERS_TEST.id), 90),
+      Urls.dataTestRun(
+        Urls.transformTest(PAID_ORDERS_TRANSFORM_ID, PAID_ORDERS_TEST.test_id),
+        90,
+      ),
     );
     expect(screen.getByRole("region", { name: "Info" })).toHaveTextContent(
       "Test User",
     );
   });
 
-  it("names a test the reader can't read apart from a test that is gone or left the suite", async () => {
+  it("gives different names to a test the reader can't read, a missing test, and a test no longer in the suite", async () => {
     setup({
       suite: {
         ...SUITE,
         members: [
-          createMockTestSuiteMember({
+          createMockUnavailableTestSuiteMember({
             test_entity_id: "hidden-test",
             status: "unreadable",
-            test_id: undefined,
-            name: undefined,
             position: 0,
           }),
-          createMockTestSuiteMember({
+          createMockUnavailableTestSuiteMember({
             test_entity_id: "deleted-test",
             status: "missing",
-            test_id: undefined,
-            name: undefined,
             position: 1,
           }),
         ],
@@ -174,7 +201,7 @@ describe("TestSuiteRunPage", () => {
       status: "passed",
       members: [
         createMockTestSuiteRunStoredMember({
-          test_entity_id: PAID_ORDERS_TEST.entity_id,
+          test_entity_id: PAID_ORDERS_TEST.test_entity_id,
           status: "passed",
           data_test_run_id: 90,
         }),
@@ -191,7 +218,7 @@ describe("TestSuiteRunPage", () => {
   });
 
   it("says a run with an id that isn't a number is not found", async () => {
-    setupSuiteTestCatalog();
+    setupSuiteSubjects();
     setupGetTestSuiteEndpoint(SUITE);
     renderWithProviders(
       <Route
@@ -239,5 +266,115 @@ describe("TestSuiteRunPage", () => {
         "This run timed out before its tests finished, so it has no results.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("names a segment test and links it to its run on its table's segment", async () => {
+    const segment = createMockSegment({
+      id: 40,
+      table_id: 50,
+      name: "Active customers",
+    });
+    setupSegmentEndpoint(segment);
+    setup({
+      suite: {
+        ...SUITE,
+        members: [
+          createMockTestSuiteMember({
+            test_type: "segment",
+            test_entity_id: "active-segment-test",
+            name: "Excludes test accounts",
+            test_id: 30,
+            subject_id: segment.id,
+            table: { id: segment.table_id, db_id: 2, schema: "PUBLIC" },
+          }),
+        ],
+      },
+      run: createMockTestSuiteRun({
+        id: 9,
+        suite_id: SUITE.id,
+        status: "failed",
+        members: [
+          createMockTestSuiteRunStoredMember({
+            test_type: "segment",
+            test_entity_id: "active-segment-test",
+            status: "failed",
+            data_test_run_id: 91,
+          }),
+        ],
+      }),
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Excludes test accounts/ }),
+    ).toHaveAttribute(
+      "href",
+      Urls.dataTestRun(
+        Urls.dataTest(
+          Urls.dataStudioDataModelSegment({
+            databaseId: 2,
+            schemaName: "PUBLIC",
+            tableId: segment.table_id,
+            segmentId: segment.id,
+          }),
+          30,
+        ),
+        91,
+      ),
+    );
+    expect(
+      await screen.findByRole("row", { name: /Active customers/ }),
+    ).toHaveTextContent("Failed");
+  });
+
+  it("stops polling the run once it has ended", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    const run = createMockTestSuiteRun({
+      id: 9,
+      suite_id: SUITE.id,
+      status: "started",
+      members: null,
+    });
+    setup({ run });
+    expect(
+      await screen.findByText("This run is still in progress."),
+    ).toBeInTheDocument();
+
+    setupGetTestSuiteRunEndpoint({ ...run, status: "passed", members: [] });
+    act(() => jest.advanceTimersByTime(POLLING_INTERVAL));
+    expect(
+      await screen.findByText("This run had no tests"),
+    ).toBeInTheDocument();
+
+    const runCallCount = fetchMock.callHistory.calls(getRunPath(run)).length;
+    act(() => jest.advanceTimersByTime(POLLING_INTERVAL * 3));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchMock.callHistory.calls(getRunPath(run))).toHaveLength(
+      runCallCount,
+    );
+  });
+
+  it("shows that the page is loading until the run has loaded", async () => {
+    const run = createMockTestSuiteRun({ id: 9, suite_id: SUITE.id });
+    const runResponse = defer<TestSuiteRun>();
+    setup({ run, runResponse: runResponse.promise });
+
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(getRunPath(run))).toHaveLength(1),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Tests" }),
+    ).not.toBeInTheDocument();
+
+    runResponse.resolve(run);
+    expect(
+      await screen.findByRole("region", { name: "Tests" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("loading-indicator")).not.toBeInTheDocument();
   });
 });

@@ -51,9 +51,9 @@
                      :description "abc"
                      :creator_id  (mt/user->id :crowberto)
                      :members     [{:test_type "card" :test_entity_id eid-b :test_id test-b :name "B"
-                                    :position 0 :status "readable"}
+                                    :subject_id card-id :position 0 :status "readable"}
                                    {:test_type "card" :test_entity_id eid-a :test_id test-a :name "A"
-                                    :position 1 :status "readable"}]}
+                                    :subject_id card-id :position 1 :status "readable"}]}
                     created)))
           (testing "GET returns the suite"
             (is (= created (mt/user-http-request :crowberto :get 200 path))))
@@ -122,6 +122,32 @@
                                         {:members [{:test_type "card" :test_entity_id missing-eid}
                                                    {:test_type "card" :test_id test-id}]}))))))))
 
+(deftest member-subjects-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Card        {card-id :id}         {}
+                   :model/CardTest    {card-eid :entity_id} {:card_id card-id :name "Card"}
+                   :model/Segment     {segment-id :id}      (data-testing.test-util/segment-on (mt/id :people) "A segment")
+                   :model/SegmentTest {segment-eid :entity_id} {:segment_id segment-id :name "Segment"}
+                   :model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :venues) "A measure")
+                   :model/MeasureTest {measure-eid :entity_id} {:measure_id measure-id :name "Measure"}
+                   :model/TestSuite   {suite-id :id}        {:name "Suite"}]
+      (t2/insert! :model/TestSuiteMember [{:suite_id suite-id :test_type :card :test_entity_id card-eid :position 0}
+                                          {:suite_id suite-id :test_type :segment :test_entity_id segment-eid :position 1}
+                                          {:suite_id suite-id :test_type :measure :test_entity_id measure-eid :position 2}])
+      (let [table   (fn [table-id] (into {} (t2/select-one [:model/Table :id :db_id :schema] :id table-id)))
+            members [{:test_entity_id card-eid :subject_id card-id}
+                     {:test_entity_id segment-eid :subject_id segment-id :table (table (mt/id :people))}
+                     {:test_entity_id measure-eid :subject_id measure-id :table (table (mt/id :venues))}]]
+        (testing "GET gives each readable member the id of what its test checks, and a Segment or Measure test's Table"
+          (is (= members
+                 (map #(select-keys % [:test_entity_id :subject_id :table])
+                      (:members (mt/user-http-request :crowberto :get 200 (str "ee/test-suite/" suite-id)))))))
+        (testing "GET / gives the same"
+          (is (= members
+                 (->> (mt/user-http-request :crowberto :get 200 "ee/test-suite")
+                      (filter #(= suite-id (:id %)))
+                      first :members (map #(select-keys % [:test_entity_id :subject_id :table]))))))))))
+
 (deftest permissions-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
@@ -148,7 +174,7 @@
           (mt/with-data-analyst-role! (mt/user->id :lucky)
             (testing "a member the user cannot read is shown by type and entity id only"
               (is (= [{:test_type "card" :test_entity_id eid :test_id test-id :name "Readable"
-                       :position 0 :status "readable"}
+                       :subject_id card-id :position 0 :status "readable"}
                       {:test_type "card" :test_entity_id hidden-eid :position 1 :status "unreadable"}]
                      (:members (mt/user-http-request :lucky :get 200 path)))))
             (testing "the list shows the same"

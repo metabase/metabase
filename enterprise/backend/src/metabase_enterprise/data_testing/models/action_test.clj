@@ -150,12 +150,13 @@
   (data-testing.runner/validate-test :action (api/check-404 (data-testing.db/action action-id)) definition))
 
 (defmethod data-testing.test-type/spec :action [_test-type]
-  {:model      :model/ActionTest
-   :run-topics {:start   :event/action-test-run-start
-                :timeout :event/action-test-run-timeout}
-   :subject    #(data-testing.db/action (:action_id %))
+  {:model       :model/ActionTest
+   :subject-key :action_id
+   :run-topics  {:start   :event/action-test-run-start
+                 :timeout :event/action-test-run-timeout}
+   :subject     #(data-testing.db/action (:action_id %))
    ;; The lint does not report actions with no test.
-   :untested   (constantly [])})
+   :untested    (constantly [])})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 

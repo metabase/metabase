@@ -485,11 +485,12 @@
   (delete-transform-tests! (data-testing.db/saved-test-ids-of-subjects :model/TransformTest :transform_id (vec transform-ids))))
 
 (defmethod data-testing.test-type/spec :transform [_test-type]
-  {:model      :model/TransformTest
-   :run-topics {:start   :event/transform-test-run-start
-                :timeout :event/transform-test-run-timeout}
-   :subject    #(data-testing.db/transform (:transform_id %))
-   :untested   data-testing.db/untested-transforms})
+  {:model       :model/TransformTest
+   :subject-key :transform_id
+   :run-topics  {:start   :event/transform-test-run-start
+                 :timeout :event/transform-test-run-timeout}
+   :subject     #(data-testing.db/transform (:transform_id %))
+   :untested    data-testing.db/untested-transforms})
 
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 

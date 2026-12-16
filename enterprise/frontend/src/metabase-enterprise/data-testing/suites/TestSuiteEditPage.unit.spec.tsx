@@ -17,6 +17,7 @@ import type { TestSuite } from "metabase-types/api";
 import {
   createMockTestSuite,
   createMockTestSuiteMember,
+  createMockUnavailableTestSuiteMember,
 } from "metabase-types/api/mocks";
 
 import { TestSuiteEditPage } from "./TestSuiteEditPage";
@@ -78,14 +79,14 @@ const SUITE = createMockTestSuite({
   name: "Nightly smoke",
   members: [
     createMockTestSuiteMember({
-      test_entity_id: PAID_ORDERS_TEST.entity_id,
-      test_id: PAID_ORDERS_TEST.id,
+      test_entity_id: PAID_ORDERS_TEST.test_entity_id,
+      test_id: PAID_ORDERS_TEST.test_id,
       name: PAID_ORDERS_TEST.name,
       position: 0,
     }),
     createMockTestSuiteMember({
-      test_entity_id: REFUNDS_TEST.entity_id,
-      test_id: REFUNDS_TEST.id,
+      test_entity_id: REFUNDS_TEST.test_entity_id,
+      test_id: REFUNDS_TEST.test_id,
       name: REFUNDS_TEST.name,
       position: 1,
     }),
@@ -111,8 +112,11 @@ describe("TestSuiteEditPage", () => {
       name: "Nightly smoke",
       description: null,
       members: [
-        { test_type: "transform", test_entity_id: REFUNDS_TEST.entity_id },
-        { test_type: "transform", test_entity_id: PAID_ORDERS_TEST.entity_id },
+        { test_type: "transform", test_entity_id: REFUNDS_TEST.test_entity_id },
+        {
+          test_type: "transform",
+          test_entity_id: PAID_ORDERS_TEST.test_entity_id,
+        },
       ],
     });
 
@@ -158,7 +162,7 @@ describe("TestSuiteEditPage", () => {
       name: SUITE.name,
       description: null,
       members: [
-        { test_type: "transform", test_entity_id: REFUNDS_TEST.entity_id },
+        { test_type: "transform", test_entity_id: REFUNDS_TEST.test_entity_id },
       ],
     });
 
@@ -183,7 +187,7 @@ describe("TestSuiteEditPage", () => {
   it("says why the suite wasn't saved and stays on the editor", async () => {
     setup();
     setupCreateTestSuiteEndpointError(400, {
-      message: `There is no transform test "${REFUNDS_TEST.entity_id}" that you can read.`,
+      message: `There is no transform test "${REFUNDS_TEST.test_entity_id}" that you can read.`,
     });
 
     await userEvent.type(await screen.findByLabelText("Name"), "Nightly");
@@ -192,7 +196,7 @@ describe("TestSuiteEditPage", () => {
 
     expect(
       await screen.findByText(
-        `The suite wasn't saved: There is no transform test "${REFUNDS_TEST.entity_id}" that you can read.`,
+        `The suite wasn't saved: There is no transform test "${REFUNDS_TEST.test_entity_id}" that you can read.`,
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Suite page")).not.toBeInTheDocument();
@@ -210,8 +214,11 @@ describe("TestSuiteEditPage", () => {
       name: SUITE.name,
       description: "Runs every night",
       members: [
-        { test_type: "transform", test_entity_id: PAID_ORDERS_TEST.entity_id },
-        { test_type: "transform", test_entity_id: REFUNDS_TEST.entity_id },
+        {
+          test_type: "transform",
+          test_entity_id: PAID_ORDERS_TEST.test_entity_id,
+        },
+        { test_type: "transform", test_entity_id: REFUNDS_TEST.test_entity_id },
       ],
     });
 
@@ -242,18 +249,14 @@ describe("TestSuiteEditPage", () => {
       suite: {
         ...SUITE,
         members: [
-          createMockTestSuiteMember({
+          createMockUnavailableTestSuiteMember({
             test_entity_id: "deleted-test",
             status: "missing",
-            test_id: undefined,
-            name: undefined,
             position: 0,
           }),
-          createMockTestSuiteMember({
+          createMockUnavailableTestSuiteMember({
             test_entity_id: "hidden-test",
             status: "unreadable",
-            test_id: undefined,
-            name: undefined,
             position: 1,
           }),
         ],

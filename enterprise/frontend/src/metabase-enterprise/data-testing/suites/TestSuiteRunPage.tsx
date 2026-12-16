@@ -17,12 +17,11 @@ import {
   useRouteTestSuite,
   useTestSuiteRunWithPolling,
 } from "./use-route-test-suite";
-import { getSuiteTestKey, useSuiteTestCatalog } from "./use-suite-test-catalog";
+import { getSuiteTestKey } from "./utils";
 
 export function TestSuiteRunPage() {
   const runId = parseRouteId(useParams<{ runId: string }>().runId);
   const { suite, isLoading, error } = useRouteTestSuite();
-  const catalog = useSuiteTestCatalog();
   const {
     data: run,
     isLoading: isLoadingRun,
@@ -34,12 +33,9 @@ export function TestSuiteRunPage() {
   );
   usePageTitle(suite?.name ?? t`Test suite`);
 
-  const isPageLoading = isLoading || isLoadingRun || catalog.isLoading;
+  const isPageLoading = isLoading || isLoadingRun;
   const pageError =
-    error ??
-    runError ??
-    catalog.error ??
-    (runId === undefined ? t`Not found.` : undefined);
+    error ?? runError ?? (runId === undefined ? t`Not found.` : undefined);
   if (
     suite === undefined ||
     run === undefined ||
@@ -69,7 +65,6 @@ export function TestSuiteRunPage() {
             <Card withBorder p={0} shadow="none">
               <SuiteMemberTable
                 rows={getRunMemberRows(run, suite)}
-                catalog={catalog}
                 resultLabel={t`Result`}
                 emptyMessage={t`This run had no tests`}
               />
@@ -98,13 +93,11 @@ function getRunMemberRows(
   );
   return (run.members ?? []).map((outcome) => {
     const key = getSuiteTestKey(outcome.test_type, outcome.test_entity_id);
-    const suiteMember = suiteMembers.get(key);
     return {
       id: key,
       testType: outcome.test_type,
       testEntityId: outcome.test_entity_id,
-      name: suiteMember?.name,
-      memberStatus: suiteMember?.status,
+      member: suiteMembers.get(key),
       outcome,
     };
   });

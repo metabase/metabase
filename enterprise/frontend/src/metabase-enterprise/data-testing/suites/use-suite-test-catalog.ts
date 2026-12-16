@@ -5,10 +5,11 @@ import type { DataTestType } from "metabase-types/api";
 import { getDataTestTypeDefinition } from "../test-types";
 import type { DataTestByType, DataTestQueryResult } from "../types";
 
+import { getSuiteTestKey } from "./utils";
+
 export type SuiteCatalogTestOf<K extends DataTestType> = {
   testType: K;
   test: DataTestByType[K];
-  url: string | undefined;
 };
 
 export type SuiteCatalogTest = {
@@ -25,10 +26,6 @@ export type SuiteTestCatalog = {
   error: unknown;
 };
 
-export function getSuiteTestKey(testType: string, testEntityId: string) {
-  return `${testType}:${testEntityId}`;
-}
-
 function useCatalogTestsOfType<K extends DataTestType>(
   testType: K,
 ): DataTestQueryResult<SuiteCatalogTestOf<K>[]> {
@@ -37,13 +34,8 @@ function useCatalogTestsOfType<K extends DataTestType>(
     definition.useListAllTestsQuery();
 
   const catalogTests = useMemo(
-    () =>
-      data?.map((test) => ({
-        testType,
-        test,
-        url: definition.getTestUrlOutsideSubject(test),
-      })),
-    [testType, data, definition],
+    () => data?.map((test) => ({ testType, test })),
+    [testType, data],
   );
 
   return { data: catalogTests, isLoading, isFetching, error };
