@@ -16,8 +16,9 @@ const AGGREGATION_OPERATORS = new Set<string>(
  * groupings and the aggregations that the summaries combine, such as the sum and the count
  * of `Sum([Total]) / Count()`, then the summaries. Null without summaries.
  *
- * The aggregations inside the summaries keep the names that Lib gives them, which every
- * driver accepts, and their headers show their formulas.
+ * The aggregations inside the summaries keep the names that Lib gives them, and only their
+ * headers show their formulas, because a formula such as `Sum([Total] * 1.5)` can be
+ * unsafe as a column alias, for example as a MongoDB group key.
  *
  * `query` must end at the stage's summaries, as the step preview query does, so that
  * earlier stages, joins, filters and groupings apply.
@@ -35,7 +36,8 @@ export function getSummaryPreview(
   const parts = getAggregationParts(query, stageIndex, summaries);
   const previewQuery = Lib.limit(
     parts.reduce(
-      (query, { clause }) => Lib.aggregate(query, stageIndex, clause),
+      (queryWithParts, { clause }) =>
+        Lib.aggregate(queryWithParts, stageIndex, clause),
       query,
     ),
     stageIndex,

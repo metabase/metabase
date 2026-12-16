@@ -843,7 +843,10 @@
     (testing "refs with different temporal units get different keys"
       (let [date (meta/field-metadata :checkins :date)]
         (is (not= (lib.js/clause-distinct-key (lib/ref (lib/with-temporal-bucket date :month)))
-                  (lib.js/clause-distinct-key (lib/ref (lib/with-temporal-bucket date :year)))))))))
+                  (lib.js/clause-distinct-key (lib/ref (lib/with-temporal-bucket date :year)))))))
+    (testing "refs with different join aliases get different keys"
+      (is (not= (lib.js/clause-distinct-key (lib/ref (lib/with-join-alias price "V1")))
+                (lib.js/clause-distinct-key (lib/ref (lib/with-join-alias price "V2"))))))))
 
 (deftest ^:parallel same-clause?-test
   (let [query (-> (lib.tu/venues-query)

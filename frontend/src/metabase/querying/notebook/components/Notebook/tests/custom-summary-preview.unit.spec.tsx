@@ -44,6 +44,13 @@ import { isObject } from "metabase-types/guards";
 
 import { Notebook } from "../Notebook";
 
+import {
+  getSummarizeStep,
+  openClause,
+  run,
+  typeFormula,
+} from "./custom-filter-and-summary-setup";
+
 registerVisualizations();
 
 const AVERAGE_ORDER: TestAggregationSpec = {
@@ -190,10 +197,6 @@ function setup({
   return { updateQuestion, changeHostQuery };
 }
 
-function getSummarizeStep() {
-  return screen.getByTestId("step-summarize-0-0");
-}
-
 async function openStepPreview() {
   await userEvent.click(
     within(getSummarizeStep()).getByTestId("step-preview-button"),
@@ -220,21 +223,19 @@ function getPreviewRows() {
 }
 
 describe("Notebook > custom summary preview", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it("should preview a Run with the groupings, the aggregations inside the summary and the summary, for at most 10 groups", async () => {
     const { updateQuestion } = setup({
       query: createOrdersQuery([AVERAGE_ORDER]),
       rowCount: 10,
     });
 
-    await userEvent.click(
-      within(getSummarizeStep()).getByText("Sum of Total ÷ Count"),
-    );
-    const input = await screen.findByTestId("custom-expression-query-editor");
-    await waitFor(() => expect(input).not.toHaveValue(""));
-    await userEvent.clear(input);
-    await userEvent.click(input);
-    await userEvent.paste("Sum([Subtotal] * 1.5) / Count()");
-    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    const input = await openClause(getSummarizeStep(), "Sum of Total ÷ Count");
+    await typeFormula(input, "Sum([Subtotal] * 1.5) / Count()");
+    await run();
 
     expect(await getPreviewHeaders()).toEqual([
       "Created At: Month",
@@ -382,7 +383,7 @@ describe("Notebook > custom summary preview", () => {
       defer<ExpressionPartsPrinter>(),
       defer<ExpressionPartsPrinter>(),
     ];
-    const loadPrinter = jest
+    jest
       .spyOn(formatterModule, "loadExpressionPartsPrinter")
       .mockReturnValueOnce(printers[0].promise)
       .mockReturnValueOnce(printers[1].promise);
@@ -400,11 +401,10 @@ describe("Notebook > custom summary preview", () => {
     await act(async () => printers[1].resolve(await realLoadPrinter()));
     expect(await getPreviewHeaders()).toHaveLength(4);
     expect(getPreviewQueries()).toHaveLength(1);
-    loadPrinter.mockRestore();
   });
 
   it("should show the standard preview of a summary step when the formula printer fails to load", async () => {
-    const loadPrinter = jest
+    jest
       .spyOn(formatterModule, "loadExpressionPartsPrinter")
       .mockRejectedValue(new Error("Chunk load failed"));
     setup({ query: createOrdersQuery([AVERAGE_ORDER]) });
@@ -417,6 +417,5 @@ describe("Notebook > custom summary preview", () => {
     ).not.toBeInTheDocument();
     const [previewQuery] = getPreviewQueries();
     expect(Lib.aggregations(previewQuery, 0)).toHaveLength(1);
-    loadPrinter.mockRestore();
   });
 });

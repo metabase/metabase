@@ -33,8 +33,8 @@ type CustomColumnPreviewProps = {
 /**
  * Unlike VisualizationPreview, which shows the step's rows as a table question, this shows
  * only the input columns of the preview, such as the inputs of the custom columns or the
- * groupings of a summary, then its calculated columns after a divider, with its own
- * loading, empty and error states.
+ * groupings and inner aggregations of a summary, then its calculated columns after a
+ * divider, with its own loading, empty and error states.
  *
  * The last result stays, dimmed, while the preview is stale or loading. A stale preview
  * keeps its request, so the same query can use it again, but its response doesn't show.

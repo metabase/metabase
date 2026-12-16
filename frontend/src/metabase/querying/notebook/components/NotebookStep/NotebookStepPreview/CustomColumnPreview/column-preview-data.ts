@@ -18,8 +18,8 @@ export type ColumnPreviewData = {
  * preview doesn't list are dropped.
  *
  * Null when a calculated column is missing from the result, because the rows can't
- * explain the calculated columns then. A summary also needs all its groupings and rows
- * with one value per column, because the groupings identify its rows.
+ * explain the calculated columns then. A summary also needs all its listed columns and
+ * rows with one value per column, because the groupings identify its rows.
  */
 export function getColumnPreviewData(
   preview: ColumnPreviewSpec,

@@ -771,8 +771,9 @@
 
 (defn ^:export clause-distinct-key
   "A string that is the same for clauses with the same content: operators, values, refs and the options that tell
-  them apart, such as join aliases and temporal units. UUIDs and type information don't count. Unlike
-  [[same-clause?]], two `Count()` aggregations get the same key.
+  them apart, such as join aliases, temporal units and names. UUIDs don't count. Namespaced keys and type information
+  don't count in the options of the clause and of its argument clauses, but can count inside the branches of `case`
+  and `if`. Unlike [[same-clause?]], two `Count()` aggregations get the same key.
 
   > **Code health:** Healthy"
   [a-clause]

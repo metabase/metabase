@@ -5,8 +5,9 @@ import type { RawSeries } from "metabase-types/api";
  * A query whose result shows the input columns, then the calculated columns after a
  * divider. Its result columns that are not listed don't show.
  *
- * A summary's inputs are its groupings, which identify its rows, so every listed column
- * must be in the result, and groupings show their remapped values.
+ * A summary's inputs are its groupings, which identify its rows, and the aggregations
+ * inside its summaries. Every listed column must be in the result, and groupings show
+ * their remapped values.
  */
 export type ColumnPreviewSpec = {
   type: "custom-column" | "summary";

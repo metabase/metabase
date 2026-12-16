@@ -64,6 +64,14 @@ const BY_YEAR: TestBreakoutSpec = {
   unit: "year",
 };
 
+const PRODUCT_ID_COLUMN = createMockColumn({
+  id: ORDERS.PRODUCT_ID,
+  name: "PRODUCT_ID",
+  display_name: "Product ID",
+  field_ref: ["field", ORDERS.PRODUCT_ID, null],
+  source: "breakout",
+});
+
 let printExpressionParts: ExpressionPartsPrinter;
 
 beforeAll(async () => {
@@ -145,7 +153,7 @@ describe("getSummaryPreview", () => {
     expect(Lib.currentLimit(preview.query, 0)).toBe(PREVIEW_ROWS_LIMIT);
   });
 
-  it("should keep the summary's name and leave the aggregations inside it unnamed, so that Lib names them for the driver", () => {
+  it("should keep the summary's name, leave the aggregations inside it unnamed and title them by their formula", () => {
     const query = createOrdersQuery([
       {
         name: "Rate",
@@ -479,13 +487,6 @@ describe("getColumnPreviewData with a summary preview", () => {
     const preview = getPreview(
       createOrdersQuery([COUNT], [{ type: "column", name: "PRODUCT_ID" }]),
     );
-    const productId = createMockColumn({
-      id: ORDERS.PRODUCT_ID,
-      name: "PRODUCT_ID",
-      display_name: "Product ID",
-      field_ref: ["field", ORDERS.PRODUCT_ID, null],
-      source: "breakout",
-    });
     const count = createAggregationColumn(0, "Count");
     const extra = createMockColumn({
       name: "EXTRA",
@@ -495,12 +496,12 @@ describe("getColumnPreviewData with a summary preview", () => {
 
     expect(getColumnPreviewData(preview, [count], [[31], [40]])).toBeNull();
     expect(
-      getColumnPreviewData(preview, [productId, count], [[12]]),
+      getColumnPreviewData(preview, [PRODUCT_ID_COLUMN, count], [[12]]),
     ).toBeNull();
     expect(
       getColumnPreviewData(
         preview,
-        [productId, count, extra],
+        [PRODUCT_ID_COLUMN, count, extra],
         [[12, null, "x"]],
       )?.rows,
     ).toEqual([[12, null]]);
@@ -508,14 +509,7 @@ describe("getColumnPreviewData with a summary preview", () => {
 });
 
 describe("getLoadedContent with a summary preview", () => {
-  const productId = createMockColumn({
-    id: ORDERS.PRODUCT_ID,
-    name: "PRODUCT_ID",
-    display_name: "Product ID",
-    field_ref: ["field", ORDERS.PRODUCT_ID, null],
-    source: "breakout",
-    remapped_to: "TITLE",
-  });
+  const productId = { ...PRODUCT_ID_COLUMN, remapped_to: "TITLE" };
   const count = createMockColumn({
     name: "count",
     display_name: "Count",
@@ -527,6 +521,10 @@ describe("getLoadedContent with a summary preview", () => {
     display_name: "Product → Title",
     field_ref: ["field", "TITLE", { "base-type": "type/Text" }],
     remapped_from: "PRODUCT_ID",
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   function getContent(cols: DatasetColumn[], rows: RowValues[]) {
@@ -541,7 +539,7 @@ describe("getLoadedContent with a summary preview", () => {
     );
   }
 
-  it("should not shift the values of a summary when a remapped value is orphaned or missing", () => {
+  it("should not shift the values of a summary when a remapped value is orphaned, missing or extra", () => {
     // the remapping helper warns about the orphaned value
     jest.spyOn(console, "warn").mockImplementation(() => undefined);
     const orphan = { ...title, remapped_from: "ABSENT" };
@@ -554,7 +552,22 @@ describe("getLoadedContent with a summary preview", () => {
       isRetryable: false,
     });
     expect(
-      getContent([title, count, productId], [["Blue widget", 31, 12]]),
-    ).toMatchObject({ type: "table" });
+      getContent([productId, count, title], [[12, 31, "Blue widget", "x"]]),
+    ).toMatchObject({ type: "error", isRetryable: false });
+
+    const content = getContent(
+      [title, count, productId],
+      [["Blue widget", 31, 12]],
+    );
+    expect(content?.type).toBe("table");
+    const data = content?.type === "table" ? content.series[0].data : null;
+    expect(data?.rows).toEqual([[12, 31]]);
+    expect(data?.cols.map((col) => col.name)).toEqual(["PRODUCT_ID", "count"]);
+    const [productIdCol] = data?.cols ?? [];
+    expect(
+      productIdCol && "remapping" in productIdCol
+        ? productIdCol.remapping?.get(12)
+        : undefined,
+    ).toBe("Blue widget");
   });
 });

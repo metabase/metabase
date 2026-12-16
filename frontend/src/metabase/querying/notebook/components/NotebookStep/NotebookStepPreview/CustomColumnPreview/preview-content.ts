@@ -54,21 +54,17 @@ export function getLoadedContent(
     return null;
   }
   const isSummary = preview.type === "summary";
-  // the extraction drops the remapped values, which can hide a row that misses one
-  const isMalformedSummary =
-    isSummary && !hasOneValuePerColumn(result.data.cols, result.data.rows);
+  // the extraction pairs values with columns by position, so it can hide a missing value
+  // and fails on an extra one
+  if (isSummary && !hasOneValuePerColumn(result.data.cols, result.data.rows)) {
+    return getUnmappableResultError();
+  }
   const resultData = isSummary
     ? extractRemappedColumns(result.data)
     : result.data;
-  const data = isMalformedSummary
-    ? null
-    : getColumnPreviewData(preview, resultData.cols, resultData.rows);
+  const data = getColumnPreviewData(preview, resultData.cols, resultData.rows);
   if (data === null) {
-    return {
-      type: "error",
-      message: t`Could not fetch preview`,
-      isRetryable: false,
-    };
+    return getUnmappableResultError();
   }
   if (data.rows.length === 0) {
     return { type: "empty" };
@@ -88,5 +84,13 @@ export function getLoadedContent(
       },
     ],
     calculatedStart,
+  };
+}
+
+function getUnmappableResultError(): LoadedContent {
+  return {
+    type: "error",
+    message: t`Could not fetch preview`,
+    isRetryable: false,
   };
 }
