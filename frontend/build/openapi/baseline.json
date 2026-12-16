@@ -304,6 +304,7 @@
   "notificationApi:bulkNotificationAction",
   "notificationApi:createNotification",
   "notificationApi:getNotification",
+  "notificationApi:listDashboardNotifications",
   "notificationApi:listNotifications",
   "notificationApi:sendUnsavedNotification",
   "notificationApi:undoUnsubscribeFromNotificationByEmail",

@@ -177,12 +177,12 @@ export type ListNotificationsRequest = PaginationRequest & {
   creator_or_recipient_id?: UserId;
   card_id?: CardId;
   permission_group_id?: number;
-  dashboard_id?: DashboardId;
+  dashboard_id?: number;
   payload_type?: Notification["payload_type"];
 };
 
 export type ListDashboardNotificationsRequest = {
-  dashboard_id: DashboardId;
+  dashboard_id: number;
   include_inactive?: boolean;
 };
 
