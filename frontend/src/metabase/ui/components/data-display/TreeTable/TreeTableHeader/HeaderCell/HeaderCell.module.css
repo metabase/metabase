@@ -1,0 +1,33 @@
+/* PROTOTYPE: the "subtle" header pill. */
+.subtlePill {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  height: 1.5rem;
+  padding: 0 var(--mantine-spacing-sm);
+  overflow: hidden;
+  font-size: var(--mantine-font-size-sm);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--mb-color-text-primary);
+  white-space: nowrap;
+  border-radius: var(--mantine-radius-xxs);
+  background-color: var(--mb-color-button-subtle-neutral-default);
+  cursor: pointer;
+
+  /* The pill's padding sticks out to the left, so its label lines up with the text in the cells below. */
+  transform: translateX(calc(-1 * var(--mantine-spacing-sm)));
+}
+
+.subtlePill:hover {
+  background-color: var(--mb-color-button-subtle-neutral-hover);
+}
+
+.subtlePill:active {
+  background-color: var(--mb-color-button-subtle-neutral-pressed);
+}
+
+.sortIcon {
+  flex-shrink: 0;
+}

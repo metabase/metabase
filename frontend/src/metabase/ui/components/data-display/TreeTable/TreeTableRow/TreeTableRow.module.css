@@ -5,7 +5,8 @@
   width: 100%;
 
   &:not(:last-child) {
-    border-bottom: 1px solid var(--mb-color-border-neutral);
+    border-bottom: 1px solid
+      var(--tree-table-row-border-color, var(--mb-color-border-neutral));
   }
 }
 
@@ -29,6 +30,7 @@
 
 .content {
   display: flex;
+  padding-inline: var(--tree-table-row-padding-x, 0);
   user-select: none;
 
   &:hover {

@@ -28,3 +28,11 @@
 .scrollAreaScrollbar {
   z-index: 2;
 }
+
+/* PROTOTYPE: the "spacious" row variant. The rows and the header row read these.
+   The row is 52px tall with its 1px border; the padding matches SPACIOUS_ROW_PADDING_X. */
+.spaciousRows {
+  --tree-table-row-height: 51px;
+  --tree-table-row-padding-x: 12px;
+  --tree-table-row-border-color: var(--mb-color-border-neutral-subtle);
+}

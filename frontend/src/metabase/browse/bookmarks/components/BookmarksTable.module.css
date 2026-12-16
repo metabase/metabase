@@ -1,0 +1,4 @@
+/* PROTOTYPE: Roman's version. Every column after the name is dimmed, so the name stands out. */
+.mutedDetails [role="gridcell"]:not(:first-child) {
+  color: var(--mb-color-text-disabled);
+}

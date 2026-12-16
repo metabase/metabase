@@ -291,6 +291,8 @@ export function QualityCheckListPage() {
                 hierarchical={false}
                 ariaLabel={t`Quality checks`}
                 withScrollArea={isRomansVersion}
+                headerVariant={isRomansVersion ? "subtle" : "pill"}
+                rowVariant={isRomansVersion ? "spacious" : "default"}
                 emptyState={emptyState}
                 onRowClick={handleRowActivate}
               />

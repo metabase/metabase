@@ -201,7 +201,10 @@ export type TreeTableStylesNames =
   | "pinnedTop"
   | "pinnedBottom";
 
-export type TreeTableHeaderVariant = "pill" | "plain";
+/** PROTOTYPE: "subtle" is a 40px header with neutral pills, from the "Unify app layouts" designs. */
+export type TreeTableHeaderVariant = "pill" | "plain" | "subtle";
+
+export type TreeTableRowVariant = "default" | "spacious";
 
 /**
  * Selection state for tri-state checkboxes.
@@ -297,6 +300,12 @@ export interface TreeTableProps<
    * and header sorting keep working.
    */
   static?: boolean;
+
+  /**
+   * PROTOTYPE: "spacious" rows are 52px tall, start and end 24px from the edges of the
+   * table, and have a subtle border. The header gets the same side padding.
+   */
+  rowVariant?: TreeTableRowVariant;
 
   /**
    * PROTOTYPE: scrolls the rows in a `ScrollArea` instead of a natively

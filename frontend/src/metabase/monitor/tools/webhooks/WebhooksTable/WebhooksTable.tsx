@@ -216,6 +216,8 @@ export const WebhooksTable = ({
             headerCheckboxAriaLabel={t`Select all`}
             ariaLabel={t`Webhooks`}
             withScrollArea={isRomansVersion}
+            headerVariant={isRomansVersion ? "subtle" : "pill"}
+            rowVariant={isRomansVersion ? "spacious" : "default"}
             onRowClick={handleRowActivate}
             emptyState={<MonitorEmptyState label={emptyLabel} />}
           />

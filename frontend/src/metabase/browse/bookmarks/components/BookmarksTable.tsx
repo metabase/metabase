@@ -26,6 +26,8 @@ import { getUserName } from "metabase/utils/user";
 import type { BookmarkListItem } from "../types";
 import { getBookmarkedItemModel } from "../utils";
 
+import S from "./BookmarksTable.module.css";
+
 interface BookmarksTableProps {
   bookmarks: BookmarkListItem[];
   searchQuery: string;
@@ -153,6 +155,9 @@ export function BookmarksTable({
       hierarchical={false}
       ariaLabel={t`Bookmarks`}
       withScrollArea={isRomansVersion}
+      headerVariant={isRomansVersion ? "subtle" : "pill"}
+      rowVariant={isRomansVersion ? "spacious" : "default"}
+      classNames={isRomansVersion ? { row: S.mutedDetails } : undefined}
       emptyState={<ListEmptyState label={t`No bookmarks found`} />}
       renderRowLink={renderRowLink}
     />

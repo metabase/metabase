@@ -1,8 +1,10 @@
 import { memo } from "react";
 
-import { Flex, Icon, SortableHeaderPill } from "metabase/ui";
+import { Ellipsified, Flex, Icon, SortableHeaderPill } from "metabase/ui";
 
 import type { TreeTableHeaderVariant } from "../../types";
+
+import S from "./HeaderCell.module.css";
 
 interface HeaderCellProps {
   name: string;
@@ -17,6 +19,22 @@ export const HeaderCell = memo(function HeaderCell({
 }: HeaderCellProps) {
   if (variant === "pill") {
     return <SortableHeaderPill name={name} sort={sort} />;
+  }
+
+  if (variant === "subtle") {
+    return (
+      <div className={S.subtlePill}>
+        <Ellipsified tooltip={name}>{name}</Ellipsified>
+        {sort && (
+          <Icon
+            className={S.sortIcon}
+            name={sort === "asc" ? "chevronup" : "chevrondown"}
+            size={10}
+            data-testid="header-sort-indicator"
+          />
+        )}
+      </div>
+    );
   }
 
   return (

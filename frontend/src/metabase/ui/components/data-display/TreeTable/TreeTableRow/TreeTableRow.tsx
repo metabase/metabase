@@ -144,7 +144,7 @@ const TreeTableRowContent = memo(function TreeTableRowContent<
         [classNames?.rowDisabled ?? ""]: isDisabled && classNames?.rowDisabled,
       })}
       align="stretch"
-      h={DEFAULT_ROW_HEIGHT}
+      h={`var(--tree-table-row-height, ${DEFAULT_ROW_HEIGHT}px)`}
       fz="0.875rem"
       lh="1.25rem"
       c="text-primary"

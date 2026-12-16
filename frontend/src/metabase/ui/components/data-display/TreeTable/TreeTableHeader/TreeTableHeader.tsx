@@ -63,7 +63,9 @@ export function TreeTableHeader<TData extends TreeNodeData>({
       {headerGroups.map((headerGroup) => (
         <Flex
           key={headerGroup.id}
-          className={cx(S.headerRow, classNames?.headerRow)}
+          className={cx(S.headerRow, classNames?.headerRow, {
+            [S.subtle]: headerVariant === "subtle",
+          })}
           w="100%"
           style={styles?.headerRow}
         >
@@ -96,7 +98,8 @@ export function TreeTableHeader<TData extends TreeNodeData>({
             const isFirstColumn = index === 0;
 
             const columnStyle = {
-              padding: "0.75rem",
+              // the "subtle" header row sets its own height
+              padding: headerVariant === "subtle" ? "0 0.75rem" : "0.75rem",
               ...getColumnStyle(columnWidths, column.id, isFirstColumn),
               ...styles?.headerCell,
             };
