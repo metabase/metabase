@@ -356,7 +356,7 @@
 (deftest import-segment-with-inner-query-definition-test
   (testing "a definition that an older export wrote as the inner part of an MBQL 4 query is imported as a query"
     (mt/with-model-cleanup [:model/Segment]
-      (let [table     [(:name (mt/db)) (t2/select-one-fn :schema :model/Table (mt/id :venues)) (mt/format-name "venues")]
+      (let [table     [(:name (mt/db)) (t2/select-one-fn :schema :model/Table :id (mt/id :venues)) (mt/format-name "venues")]
             field     (conj table (mt/format-name "price"))
             entity-id (u/generate-nano-id)]
         (doseq [definition [{:source-table table, :filter [">" ["field" field nil] 2]}
