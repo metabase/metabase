@@ -85,6 +85,8 @@ Metabase checks for new security advisories periodically, but you can also force
 
 You can dismiss security issues by clicking **Dismiss** on an issue. Keep in mind that you can't un-dismiss the issue, so only dismiss an issue once you've gone through remediation steps.
 
+While an advisory is unresolved, admins see a banner at the top of Metabase: "A security update is available. See Security Center for more details." An advisory is unresolved if it affects your Metabase, or if Metabase couldn't check whether it does, and no admin has dismissed it. To see the advisories, click **Security Center** in the banner. The banner doesn't show on the security center pages, and it goes away once an admin dismisses each unresolved advisory. If Metabase has another banner to show admins, like one about your license or payment, Metabase shows that banner instead.
+
 ## Remedy security issues
 
 Every security issue posted in **Admin > Security** will come with remediation steps. These steps will usually just involve upgrading your Metabase.
@@ -98,6 +100,8 @@ If you have questions or need help, you can always [reach out to us](https://www
 _Admin > Security_
 
 To get notified about security issues affecting your instance, you must set up at least one notification channel for your Metabase. See [Set up email](../configuring-metabase/email.md) or [Set up Slack](../configuring-metabase/slack.md).
+
+If your Metabase has neither email nor Slack set up, admins see a banner in the security center: "Configure notifications to be alerted about security vulnerabilities in your Metabase instance". To set up a channel from there, click **Configure** in the banner. The **Notification settings** window opens, with links to **Set up email** and **Set up Slack**.
 
 Once you set up a notification channel for your Metabase:
 
