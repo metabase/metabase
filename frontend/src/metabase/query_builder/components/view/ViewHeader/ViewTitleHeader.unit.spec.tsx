@@ -10,7 +10,6 @@ import {
   createMockMetadataFromState,
 } from "__support__/metadata";
 import {
-  setupDatabaseEndpoints,
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
 } from "__support__/server-mocks";
@@ -1328,7 +1327,6 @@ describe("View Header | Filter bar", () => {
   const FILTER_COUNT = 2;
 
   const setupFilterBar = async ({ card }: Pick<SetupOpts, "card">) => {
-    setupDatabaseEndpoints(createSampleDatabase());
     setupWithKBar({ card, queryBuilderMode: "view" });
     await act(() => Promise.resolve());
   };

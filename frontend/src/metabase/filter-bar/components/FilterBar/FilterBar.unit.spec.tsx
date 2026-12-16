@@ -17,6 +17,7 @@ import {
 } from "__support__/filter-bar";
 import {
   act,
+  getConfig,
   renderWithProviders,
   screen,
   waitFor,
@@ -183,7 +184,10 @@ const setup = async ({
   await act(() => Promise.resolve());
   const sendValue = (next: Trees) =>
     act(async () => ref.current?.setValue(next));
-  const focus = () => act(async () => ref.current?.focus());
+  const focus = () =>
+    getConfig().asyncWrapper(async () =>
+      getConfig().eventWrapper(() => ref.current?.focus()),
+    );
   return { onChange, sendValue, focus, renderValuePicker };
 };
 
