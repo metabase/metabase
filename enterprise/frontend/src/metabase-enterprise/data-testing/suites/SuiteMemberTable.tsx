@@ -21,12 +21,10 @@ import {
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
-import type {
-  TestSuiteMember,
-  TestSuiteRunStoredMember,
-} from "metabase-types/api";
+import type { TestSuiteRunStoredMember } from "metabase-types/api";
 
 import { SuiteTestSubject } from "./components";
+import type { SuiteMemberRow } from "./types";
 import {
   formatSuiteMemberResult,
   getSuiteMemberName,
@@ -35,14 +33,6 @@ import {
   getTestTypeLabel,
   isFailedSuiteMemberResult,
 } from "./utils";
-
-export type SuiteMemberRow = {
-  id: string;
-  testType: string;
-  testEntityId: string;
-  member: TestSuiteMember | undefined;
-  outcome: TestSuiteRunStoredMember | undefined;
-};
 
 type SuiteMemberTableProps = {
   rows: SuiteMemberRow[];
