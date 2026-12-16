@@ -184,7 +184,7 @@ describe("QueryFilterBar", () => {
     await userEvent.click(await screen.findByRole("option", { name: "Gizmo" }));
     await userEvent.keyboard("{Enter}");
 
-    expect(getPillTexts()).toEqual(["Product → CategoryIsGizmo"]);
+    expect(getPillTexts()).toEqual(["Product → CategoryisGizmo"]);
   });
 
   it("does not add a number filter with a text value", async () => {

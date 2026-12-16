@@ -15,6 +15,7 @@ import { getDateOperatorGroups } from "./dates";
 
 type OperatorOption = { operator: Lib.ExpressionOperator; displayName: string };
 type ColumnOperator = OperatorOption & {
+  menuLabel: string;
   symbol?: string;
   valueKind: ValueKind;
 };
@@ -56,7 +57,8 @@ const toColumnOperator = ({
   displayName,
 }: OperatorOption): ColumnOperator => ({
   operator,
-  displayName,
+  displayName: displayName.toLocaleLowerCase(),
+  menuLabel: displayName,
   valueKind: getValueKind(operator),
 });
 
