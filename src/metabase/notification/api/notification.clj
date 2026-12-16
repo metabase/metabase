@@ -316,18 +316,17 @@
              (with-recipients-added handler (get hidden-by-handler (:id handler)))))))
 
 (mu/defn update-draft
-  "A draft of `actor`'s update of notification `id` to `body`. `body` is a whole notification, not a patch: the update
-  deletes the subscription and handler rows it doesn't find there, but keeps the user recipients `actor` may not see.
-  Throws an HTTP error when a check of the stored notification fails."
-  [body  :- ::NotificationApiUpdateInput
-   id    :- ms/PositiveInt
-   actor :- ::models.notification/Viewer]
-  (let [existing-notification (get-notification id)]
-    (notification.write/write-draft actor
-                                    (-> body
-                                        (with-hidden-recipients actor existing-notification)
-                                        (body-with-authoritative-ids existing-notification))
-                                    existing-notification)))
+  "A draft of `actor`'s update of `existing-notification`, as [[get-notification]] gives it, to `body`. `body` is a
+  whole notification, not a patch: the update deletes the subscription and handler rows it doesn't find there, but
+  keeps the user recipients `actor` may not see. Throws an HTTP error when a check of the stored notification fails."
+  [body                  :- ::NotificationApiUpdateInput
+   existing-notification :- ::models.notification/FullyHydratedNotification
+   actor                 :- ::models.notification/Viewer]
+  (notification.write/write-draft actor
+                                  (-> body
+                                      (with-hidden-recipients actor existing-notification)
+                                      (body-with-authoritative-ids existing-notification))
+                                  existing-notification))
 
 (defn update-notification!
   "Write `write`, a sealed [[NotificationWrite]] of an existing notification, with post-update side effects, and
@@ -356,7 +355,7 @@
   (let [actor (models.notification/current-viewer)]
     (first (notification.recipients/visible-notifications
             actor
-            [(-> (update-draft body id actor)
+            [(-> (update-draft body (get-notification id) actor)
                  notification.write/seal!
                  update-notification!)]))))
 

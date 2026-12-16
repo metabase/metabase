@@ -1934,16 +1934,17 @@
             called directly (e.g. from the agent API), not only through the PUT endpoint whose schema coerces
             :cards, so it must reject a bad ref with a :status-code before `card->ref`'s u/the-id throws a
             status-less error that surfaces as a 500."
-    (mt/with-current-user (mt/user->id :crowberto)
-      (doseq [bad [["not-a-card-ref"] [{:not "a card"}] [42.5]]]
-        (let [ex (try (pulse.api/update-draft Integer/MAX_VALUE {:cards bad} (models.notification/current-viewer))
-                      nil
-                      (catch clojure.lang.ExceptionInfo e e)
-                      (catch Throwable e e))]
-          (is (instance? clojure.lang.ExceptionInfo ex)
-              (str "expected an ExceptionInfo (status-carrying), got " (some-> ex type) " for " (pr-str bad)))
-          (is (= 400 (:status-code (ex-data ex)))
-              (str "expected a 400 for a bad :cards ref " (pr-str bad))))))))
+    (mt/with-temp [:model/Pulse {pulse-id :id} {}]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (doseq [bad [["not-a-card-ref"] [{:not "a card"}] [42.5]]]
+          (let [ex (try (pulse.api/update-draft (models.pulse/retrieve-pulse pulse-id) {:cards bad} (models.notification/current-viewer))
+                        nil
+                        (catch clojure.lang.ExceptionInfo e e)
+                        (catch Throwable e e))]
+            (is (instance? clojure.lang.ExceptionInfo ex)
+                (str "expected an ExceptionInfo (status-carrying), got " (some-> ex type) " for " (pr-str bad)))
+            (is (= 400 (:status-code (ex-data ex)))
+                (str "expected a 400 for a bad :cards ref " (pr-str bad)))))))))
 
 (def ^:private update-attempts
   "What a user tries when updating a pulse: a name for the attempt and the request body, built from the ids of the
@@ -2116,7 +2117,7 @@
                    (testing "the read filter hides the other-tenant and tenantless recipients"
                      (is (= #{same-id} visible)))
                    (testing "submitting what was read back preserves the hidden recipients"
-                     (-> (pulse.api/update-draft pulse-id (select-keys read-back [:channels]) actor)
+                     (-> (pulse.api/update-draft (models.pulse/retrieve-pulse pulse-id) (select-keys read-back [:channels]) actor)
                          pulse.write/seal!
                          pulse.api/update-pulse!)
                      (is (= #{same-id other-id internal-id} (recipient-ids))

@@ -369,6 +369,30 @@
           (is (= 0 @n))
           (is (= dash-id (:dashboard_id result))))))))
 
+(deftest update-reads-the-stored-subscription-once-before-the-write-test
+  (testing "update reads the stored subscription once before the write, for the tool's not-found check and the draft
+            alike, and once after it, for the answer"
+    (mt/with-temp [:model/Card {card-id :id} {}
+                   :model/Dashboard {dash-id :id} {}
+                   :model/DashboardCard _ {:dashboard_id dash-id :card_id card-id}
+                   :model/Pulse {pulse-id :id} {:name "weekly" :dashboard_id dash-id
+                                                :creator_id (mt/user->id :crowberto)}
+                   :model/PulseCard _ {:pulse_id pulse-id :card_id card-id}
+                   :model/PulseChannel _ {:pulse_id pulse-id :channel_type :email
+                                          :schedule_type :daily :schedule_hour 15}]
+      (let [n       (atom 0)
+            counted (fn [var-ref]
+                      (let [original (mt/original-fn var-ref)]
+                        (fn [& args] (swap! n inc) (apply original args))))
+            result  (mt/with-dynamic-fn-redefs [pulse/retrieve-pulse        (counted #'pulse/retrieve-pulse)
+                                                models.pulse/retrieve-pulse (counted #'models.pulse/retrieve-pulse)]
+                      (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                                               (wire {:method        "update"
+                                                      :id            pulse-id
+                                                      :skip_if_empty true}))))]
+        (is (= 2 @n))
+        (is (true? (:skip_if_empty result)))))))
+
 ;;; ------------------------------------------------ schedules -----------------------------------------------------
 
 (deftest incomplete-schedules-are-teaching-errors-test

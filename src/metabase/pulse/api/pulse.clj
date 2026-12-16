@@ -248,15 +248,14 @@
                :channels (or (:channels updates) (:channels existing))))))
 
 (defn update-draft
-  "A draft of `actor`'s update of subscription `id` with `updates`, a map of the columns to change and the new `:cards`
-  and `:channels`, which replace the existing ones but keep the recipients `actor` may not see. A
-  dashboard subscription stays in the collection of its dashboard, and it has no pin position: an update with another
-  `:collection_id` or `:collection_position` fails the draft's checks. Values equal to the stored ones are accepted.
-  Throws an HTTP error when a check of the stored subscription fails, or when there is no subscription."
-  [id updates actor]
+  "A draft of `actor`'s update of `existing`, a subscription as [[models.pulse/retrieve-pulse]] gives it, with
+  `updates`, a map of the columns to change and the new `:cards` and `:channels`, which replace the existing ones but
+  keep the recipients `actor` may not see. A dashboard subscription stays in the collection of its dashboard, and it
+  has no pin position: an update with another `:collection_id` or `:collection_position` fails the draft's checks.
+  Values equal to the stored ones are accepted. Throws an HTTP error when a check of the stored subscription fails."
+  [existing updates actor]
   (check-card-refs! (:cards updates))
-  (let [existing (api/check-404 (models.pulse/retrieve-pulse id))]
-    (pulse.write/write-draft actor (updated-pulse existing updates actor) existing (:channels updates))))
+  (pulse.write/write-draft actor (updated-pulse existing updates actor) existing (:channels updates)))
 
 (defn update-pulse!
   "Write the update of `write`, a sealed [[SubscriptionWrite]] with an existing subscription, and return the updated
@@ -302,7 +301,7 @@
                      [:archived      {:default false} [:maybe :boolean]]
                      [:parameters    {:optional true} [:maybe [:sequential ::parameters.schema/parameter]]]]]
   (let [actor (models.notification/current-viewer)]
-    (->> (-> (update-draft id pulse-updates actor)
+    (->> (-> (update-draft (api/check-404 (models.pulse/retrieve-pulse id)) pulse-updates actor)
              pulse.write/seal!
              update-pulse!)
          (models.pulse/maybe-filter-pulse-recipients actor))))

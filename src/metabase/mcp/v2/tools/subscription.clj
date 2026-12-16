@@ -323,7 +323,7 @@
       (common/throw-teaching-error
        (message/msg [(str "Nothing to update — pass at least one of schedule, channel, "
                           "slack_channel, recipients, parameters, skip_if_empty, or archived.")])))
-    (-> (pulse.api/update-draft (:id subscription) updates actor)
+    (-> (pulse.api/update-draft subscription updates actor)
         (u.rec/seal-or-throw #(mcp-error % id-or-eid))
         pulse.api/update-pulse!)))
 

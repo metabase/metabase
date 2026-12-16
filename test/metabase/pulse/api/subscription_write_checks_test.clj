@@ -428,7 +428,7 @@
                                    :creator_id (mt/user->id :rasta))
               create-draft  (pulse.api/create-draft body actor)
               create        (pulse.write/seal! create-draft)
-              update        (pulse.write/seal! (pulse.api/update-draft pulse-id {:name "renamed"} actor))
+              update        (pulse.write/seal! (pulse.api/update-draft (models.pulse/retrieve-pulse pulse-id) {:name "renamed"} actor))
               stored-pulse  (pulse.write/stored create)
               status        (pulse.write/status-changes [{:id pulse-id :archived true}] nil)
               channel-id    (t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)
@@ -502,7 +502,7 @@
           (is (zero? (stored)))
           (testing "control: the sealed write of a new subscription is created"
             (let [pulse  (pulse.api/create-pulse! create)
-                  update (pulse.write/seal! (pulse.api/update-draft (:id pulse) {:name "renamed"} actor))]
+                  update (pulse.write/seal! (pulse.api/update-draft (models.pulse/retrieve-pulse (:id pulse)) {:name "renamed"} actor))]
               (is (= 1 (stored)))
               (testing "a write of an existing subscription is refused as a create"
                 (is (= [500 "Expected a write of a new subscription, not of an existing one"]
@@ -530,7 +530,7 @@
         (mt/with-current-user (mt/user->id :crowberto)
           (let [actor   (models.notification/current-viewer)
                 ;; `:archived` as the PUT endpoint's schema adds it to a request that does not name it
-                draft   #(pulse.api/update-draft pulse-id {:skip_if_empty % :archived false} actor)
+                draft   #(pulse.api/update-draft (models.pulse/retrieve-pulse pulse-id) {:skip_if_empty % :archived false} actor)
                 columns #(select-keys (t2/select-one :model/Pulse :id pulse-id) [:name :collection_id :archived :skip_if_empty])]
             (testing "the dashboard sync renames the subscription and moves it with its dashboard"
               (let [update (draft true)]

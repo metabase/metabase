@@ -128,7 +128,7 @@
           (let [created (testing "control: the sealed write is created"
                           (u/prog1 (api.notification/create-notification! create)
                             (is (= card-id (-> <> :payload :card_id)))))
-                update  (u.rec/seal! (api.notification/update-draft body (:id created) actor) notification.write/messages)]
+                update  (u.rec/seal! (api.notification/update-draft body (api.notification/get-notification (:id created)) actor) notification.write/messages)]
             (testing "a write of an existing notification is refused as a create and as an unsaved send"
               (is (= [500 "Expected a write of a new notification, not of an existing one"]
                      (refusal #(api.notification/create-notification! update))))
@@ -156,14 +156,14 @@
                 columns #(t2/select-one-fn (juxt :active :creator_id) :model/Notification :id %)]
             (testing "a status write deactivates the notification while an update gives it another creator"
               (let [id     (create!)
-                    update (api.notification/update-draft (assoc body :creator_id (mt/user->id :rasta)) id actor)]
+                    update (api.notification/update-draft (assoc body :creator_id (mt/user->id :rasta)) (api.notification/get-notification id) actor)]
                 (models.notification/update-notifications! (notification.write/status-changes [{:id id :active false}]))
                 (is (= [false (mt/user->id :crowberto)] (columns id)))
                 (api.notification/update-notification! (notification.write/seal! update))
                 (is (= [false (mt/user->id :rasta)] (columns id)))))
             (testing "a creator change gives the notification another creator while an update deactivates it"
               (let [id     (create!)
-                    update (api.notification/update-draft (assoc body :active false) id actor)]
+                    update (api.notification/update-draft (assoc body :active false) (api.notification/get-notification id) actor)]
                 (models.notification/update-notifications!
                  (notification.write/creator-changes actor
                                                      [(models.notification/hydrate-notification

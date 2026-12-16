@@ -15,6 +15,7 @@
    ;; Registers the tool the assertions below drive.
    [metabase.mcp.v2.tools.alert :as tools.alert]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.notification.db :as notification.db]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -394,6 +395,23 @@
           (is (= ["0 0 9 * * ? *"] (mapv :cron_schedule (:subscriptions updated))))
           (is (= [(mt/user->id :rasta)]
                  (map :user_id (-> updated :handlers first :recipients)))))))))
+
+(deftest update-reads-the-stored-alert-once-before-the-write-test
+  (testing "update reads the stored alert once before the write, for the tool's not-found check and the draft alike;
+            the write reads it before and after its change, and the answer once more"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [created  (create-alert! card-id {:recipients [(mt/user->id :rasta)]})
+              reads    (atom 0)
+              original (mt/original-fn #'notification.db/notification)
+              updated  (mt/with-dynamic-fn-redefs [notification.db/notification (fn [& args]
+                                                                                  (swap! reads inc)
+                                                                                  (apply original args))]
+                         (tool-result (call-tool! :crowberto v2.tu/all-scopes
+                                                  (wire {:method "update" :id (:id created)
+                                                         :condition {:send_once true}}))))]
+          (is (= 4 @reads))
+          (is (true? (get-in updated [:payload :send_once]))))))))
 
 (deftest update-schedule-and-recipients-test
   (mt/with-model-cleanup [:model/Notification]

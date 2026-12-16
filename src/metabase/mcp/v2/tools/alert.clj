@@ -309,7 +309,7 @@
                         (some? active) (assoc :active (boolean active))
                         schedule       (assoc :subscriptions (cron-subscription schedule))
                         delivery?      (assoc :handlers [(build-handler args (first (:handlers existing)))]))
-                      (notification.api/update-draft id actor)
+                      (notification.api/update-draft existing actor)
                       (u.rec/seal-or-throw #(mcp-error % id))
                       notification.api/update-notification!)]
       (when delivery?
