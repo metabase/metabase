@@ -112,6 +112,15 @@
               "metric that does not expand"
               (#'construct/preprocessing-rejection-message (ex-info "Failed to replace metric" {}))
 
+              "saved question that cannot be prepared"
+              (try
+                (#'construct/card-preprocessing-failed! {:name "Orders"} (ex-info "Inactive table" {}))
+                (catch clojure.lang.ExceptionInfo e
+                  (ex-message e)))
+
+              "instruction for a saved question that cannot be prepared"
+              (recoverable-text! ::pipeline/card-source-preprocessing-failed {:message "Query failed."})
+
               "malformed resource URI"
               (recoverable-text! ::resources/malformed-uri {:uri "orders"})
 

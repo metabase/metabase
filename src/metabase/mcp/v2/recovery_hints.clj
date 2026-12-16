@@ -130,4 +130,13 @@
     :query-preprocessing-failed
     (message/msg ["Fix that part of the query and retry."])
 
+    :card-source-not-runnable
+    (message/msg [(str "Tell the user that they need access to the data and the saved questions under it. "
+                       "Do not retry with other columns or with another query on it.")])
+
+    :card-source-preprocessing-failed
+    ;; Names no product: the error line above it already names the application, white-labelled or not.
+    (message/msg [(str "Tell the user that no query on it can run. "
+                       "Do not retry with other columns or with another query on it.")])
+
     nil))
