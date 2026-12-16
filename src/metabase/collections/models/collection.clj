@@ -734,7 +734,7 @@
    [:slug                  {:optional true} :string]
    [:namespace             {:optional true} [:maybe [:or :keyword :string]]]
    [:authority_level       {:optional true} [:maybe [:or :keyword :string]]]
-   [:entity_id             {:optional true} :string]
+   [:entity_id             {:optional true} ms/NanoIdString]
    [:created_at            {:optional true} ms/TemporalInstant]
    [:type                  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_sample             {:optional true} :boolean]

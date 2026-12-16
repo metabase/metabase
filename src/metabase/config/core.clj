@@ -192,6 +192,10 @@
    This is needed in the OSS edition to filter out users for setup/has-user-setup."
   13371338)
 
+(def ^:const internal-mb-user-email
+  "The email of the internal metabase user."
+  "internal@metabase.com")
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *disable-setting-cache*
   "Whether to disable database cache. Here for loading circularity reasons."

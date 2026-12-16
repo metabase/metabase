@@ -1,9 +1,9 @@
 (ns metabase.timeline.schema
   "Malli schemas for the timeline module."
   (:require
-   [malli.util :as mut]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -16,83 +16,101 @@
 (mr/def ::time-matters
   :boolean)
 
+(def ^:private timeline-properties
+  "The schema of each property of a Timeline, with the keys that hydration and serialization add."
+  {:id                ms/PositiveInt
+   :name              ::name
+   :description       :string
+   :icon              [:schema {:default "star"} ::icon]
+   :collection_id     ::lib.schema.id/collection
+   :archived          [:boolean {:default false}]
+   :archived_directly [:boolean {:default false}]
+   :creator_id        ::lib.schema.id/user
+   :default           [:boolean {:default false}]
+   :entity_id         ms/NanoIdString
+   :created_at        ms/TemporalInstant
+   :updated_at        ms/TemporalInstant
+   :collection        :metabase.collections.schema/collection-or-root
+   :serdes/meta       ::models.schema/external-meta
+   :events            [:sequential [:ref ::external-timeline-event]]})
+
 (mr/def ::timeline
   "A Timeline as selected from the app DB: every column of `:timeline`."
-  [:merge
-   ::timeline.update
-   [:map {:closed true}
-    [:collection    {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]]])
+  (mu/map-of
+   timeline-properties
+   {:required         [:id]
+    :optional         [:description :collection_id :archived :archived_directly :creator_id :default :entity_id
+                       :created_at :updated_at :collection]
+    :optional-not-nil [:name :icon]}))
 
 (mr/def ::timeline.update
   "A Timeline by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id                ms/PositiveInt]
-   [:name              {:optional true} ::name]
-   [:description       {:optional true} [:maybe :string]]
-   [:icon              {:optional true} ::icon]
-   [:collection_id     {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:archived          {:optional true} [:maybe :boolean]]
-   [:archived_directly {:optional true} [:maybe :boolean]]
-   [:creator_id        {:optional true} [:maybe ::lib.schema.id/user]]
-   [:default           {:optional true} [:maybe :boolean]]
-   [:entity_id         {:optional true} [:maybe :string]]
-   [:created_at        {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at        {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   timeline-properties
+   {:required         [:id]
+    :optional         [:description :collection_id :archived :archived_directly :creator_id :default :entity_id
+                       :created_at :updated_at]
+    :optional-not-nil [:name :icon]}))
 
 (mr/def ::timeline.create
   "What a caller gives to create a Timeline: the columns of an update without the `:id`, and the name."
-  [:merge
-   (reduce mut/dissoc ::timeline.update [:id :created_at :updated_at])
-   [:map {:closed true}
-    [:name ::name]]])
+  (mu/map-of
+   timeline-properties
+   {:required         [:name]
+    :optional         [:description :collection_id :archived :archived_directly :creator_id :default :entity_id]
+    :optional-not-nil [:icon]}))
+
+(def ^:private timeline-event-properties
+  "The schema of each property of a TimelineEvent, with the keys that hydration and serialization add."
+  {:id           ms/PositiveInt
+   :timeline_id  ms/PositiveInt
+   :name         ::name
+   :description  :string
+   :timestamp    ms/TemporalInstant
+   :time_matters ::time-matters
+   :timezone     :string
+   :icon         ::icon
+   :archived     [:boolean {:default false}]
+   :creator_id   ::lib.schema.id/user
+   :entity_id    ms/NanoIdString
+   :created_at   ms/TemporalInstant
+   :updated_at   ms/TemporalInstant
+   :serdes/meta  ::models.schema/external-meta})
 
 (mr/def ::timeline-event
   "A TimelineEvent as selected from the app DB: every column of `:timeline_event`."
-  [:merge
-   ::timeline-event.update
-   [:map {:closed true}]])
+  (mu/map-of
+   timeline-event-properties
+   {:required         [:id]
+    :optional         [:description :timezone :archived :creator_id :entity_id :created_at :updated_at]
+    :optional-not-nil [:timeline_id :name :timestamp :time_matters :icon]}))
 
 (mr/def ::timeline-event.update
   "A TimelineEvent by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id           ms/PositiveInt]
-   [:timeline_id  {:optional true} ms/PositiveInt]
-   [:name         {:optional true} ::name]
-   [:description  {:optional true} [:maybe :string]]
-   [:timestamp    {:optional true} ms/TemporalInstant]
-   [:time_matters {:optional true} ::time-matters]
-   [:timezone     {:optional true} [:maybe :string]]
-   [:icon         {:optional true} ::icon]
-   [:archived     {:optional true} [:maybe :boolean]]
-   [:creator_id   {:optional true} [:maybe ::lib.schema.id/user]]
-   [:entity_id    {:optional true} [:maybe :string]]
-   [:created_at   {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at   {:optional true} [:maybe ms/TemporalInstant]]])
+  ::timeline-event)
 
 (mr/def ::timeline-event.create
   "What a caller gives to create a TimelineEvent: the columns of an update without the `:id`, and the timeline, name and
   timestamp."
-  [:merge
-   (reduce mut/dissoc ::timeline-event.update [:id :created_at :updated_at])
-   [:map {:closed true}
-    [:timeline_id ms/PositiveInt]
-    [:name        ::name]
-    [:timestamp   ms/TemporalInstant]]])
+  (mu/map-of
+   timeline-event-properties
+   {:required         [:timeline_id :name :timestamp]
+    :optional         [:description :timezone :archived :creator_id :entity_id]
+    :optional-not-nil [:time_matters :icon]}))
 
 (mr/def ::external-timeline
   "A Timeline as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::timeline [:archived :archived_directly :default :description :entity_id :icon :name :collection_id :creator_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:events {:optional true} [:maybe [:sequential [:ref ::external-timeline-event]]]]]]])
+   (mu/map-of
+    timeline-properties
+    {:required [:name :archived :archived_directly :creator_id :default :entity_id :icon]
+     :optional [:description :collection_id :serdes/meta :events]})])
 
 (mr/def ::external-timeline-event
   "A TimelineEvent as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::timeline-event [:archived :description :entity_id :icon :name :time_matters :timezone :creator_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:timestamp {:optional true} [:maybe ::models.schema/external-date]]]]])
+   (mu/map-of
+    (assoc timeline-event-properties :timestamp ::models.schema/external-date)
+    {:required         [:name :timestamp :time_matters :timezone :archived :creator_id]
+     :optional         [:description :entity_id :serdes/meta]
+     :optional-not-nil [:icon]})])

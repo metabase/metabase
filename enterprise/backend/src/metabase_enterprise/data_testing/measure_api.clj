@@ -54,11 +54,11 @@
 
 (mr/def ::create-request
   "What a client sends to create a test."
-  (data-testing.schema/test-create :measure_id ::lib.schema.id/measure))
+  (data-testing.schema/test-create :measure_id :now))
 
 (mr/def ::update-request
   "What a client sends to update a test. Omitted fields are left unchanged."
-  (data-testing.schema/test-update :measure_id ::lib.schema.id/measure))
+  (data-testing.schema/test-update :measure_id :now))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/measure-test
   "Create a measure test. Its expectations read the output: one row with one column, `result`, holding the measure's
