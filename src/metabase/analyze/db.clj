@@ -1,4 +1,4 @@
-(ns metabase.analyze.db
+(ns ^{:instrument/args true} metabase.analyze.db
   "Application database queries for the analysis and field values steps of sync, each over a chunk of Tables."
   (:require
    [clojure.set :as set]

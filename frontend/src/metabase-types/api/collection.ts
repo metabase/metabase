@@ -228,6 +228,7 @@ export interface CreateCollectionRequest {
   namespace?: CollectionNamespace;
   authority_level?: CollectionAuthorityLevel;
   is_shared_tenant_collection?: boolean;
+  is_remote_synced?: boolean;
 }
 
 export type ListCollectionsRequest = {

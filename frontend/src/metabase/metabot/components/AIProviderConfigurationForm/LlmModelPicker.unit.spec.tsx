@@ -35,7 +35,7 @@ const setup = (putResponse: number | object) => {
 
 const pickModel = async () => {
   // the picker is disabled until the model list lands, and a click on a disabled input opens nothing
-  const input = await screen.findByRole("textbox");
+  const input = await screen.findByRole("combobox");
   await waitFor(() => expect(input).toBeEnabled());
   await userEvent.click(input);
   await userEvent.click(

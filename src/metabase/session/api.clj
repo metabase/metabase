@@ -79,6 +79,22 @@
 (def ^:private password-fail-message (deferred-tru "Password did not match stored password."))
 (def ^:private password-fail-snippet (deferred-tru "did not match stored password"))
 
+(defn- password-fail-exception
+  "The 401 for a wrong password, which does not say whether the account exists."
+  []
+  (ex-info (str password-fail-message)
+           {:status-code 401
+            :errors      {:password password-fail-snippet}}))
+
+(defn- password-login-refused-exception
+  "The exception that refuses a failed `POST /api/session` login while password login is disabled.
+
+  It does not say which, so a directory user's wrong password looks the same as a local user's refused login."
+  []
+  (ex-info (tru "Password did not match, or password login is disabled for this instance.")
+           {:status-code 401
+            :errors      {:password (tru "did not match, or password login is disabled")}}))
+
 (mu/defn- ldap-login :- [:maybe [:or session.schema/SessionSchema [:map [:mfa/pending? [:= true]]]]]
   "Return a new Session (or an MFA-pending result map) for a directory user, `nil` when local login should be tried, or
   throw when the directory login is refused."
@@ -99,9 +115,9 @@
            nil
 
            (= (:error result) :invalid-credentials)
-           (throw (ex-info (str password-fail-message)
-                           {:status-code 401
-                            :errors {:password password-fail-snippet}}))
+           (throw (if (session.settings/enable-password-login)
+                    (password-fail-exception)
+                    (password-login-refused-exception)))
 
            (:success? result)
            (if (:mfa/pending? result) result (:session result))
@@ -121,10 +137,12 @@
 (mu/defn- email-login :- [:maybe LoginResult]
   "Find a matching `User` if one exists and return a new Session for them (or an MFA-pending result
   map when a second factor is required, or a password-reset-required result map when an admin has forced them to set
-  a new password), or `nil` if they couldn't be authenticated."
+  a new password), or `nil` if they couldn't be authenticated. Throws a 401 when password login is disabled."
   [username    :- ms/NonBlankString
    password    :- [:maybe ms/NonBlankString]
    device-info :- request/DeviceInfo]
+  (when-not (session.settings/enable-password-login)
+    (throw (password-login-refused-exception)))
   (let [result (auth-identity/login! :provider/password
                                      {:email username
                                       :password password
@@ -155,10 +173,7 @@
       (email-login username password device-info) ; Then try local authentication
       ;; If nothing succeeded complain about it
       ;; Don't leak whether the account doesn't exist or the password was incorrect
-      (throw
-       (ex-info (str password-fail-message)
-                {:status-code 401
-                 :errors      {:password password-fail-snippet}}))))
+      (throw (password-fail-exception))))
 
 (defn- session-response
   "Ring response that sets the session cookies for a freshly created `session`.

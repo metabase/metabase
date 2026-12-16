@@ -335,7 +335,7 @@
    [:details        {:optional true} ::pulse.schema/pulse-channel.details]
    [:enabled        {:optional true} :boolean]
    [:pulse_id       {:optional true} ::lib.schema.id/pulse]
-   [:entity_id      {:optional true} [:maybe :string]]
+   [:entity_id      {:optional true} [:maybe ms/NanoIdString]]
    [:recipients     {:optional true} [:maybe [:sequential [:or RecipientInput :metabase.users.schema/user]]]]
    [:schedule_type  {:optional true} [:or :keyword :string]]
    [:schedule_day   {:optional true} [:maybe :string]]

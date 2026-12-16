@@ -64,9 +64,12 @@ const setup = ({
   const mockModelResults = mockModels.map((model) =>
     createMockModelResult(model),
   );
-  const mockRecentModels = mockModels
-    .slice(0, recentModelCount)
-    .map((model) => createMockRecentModel(model));
+  const mockRecentModels = mockModels.slice(0, recentModelCount).map((model) =>
+    createMockRecentModel({
+      ...model,
+      curated: curatedModelIds?.has(model.id) ?? false,
+    }),
+  );
   const models = mockModelResults.slice(0, modelCount);
   if (searchError) {
     setupSearchErrorEndpoint();

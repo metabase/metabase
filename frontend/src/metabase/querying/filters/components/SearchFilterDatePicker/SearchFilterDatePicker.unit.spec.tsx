@@ -43,6 +43,6 @@ describe("SearchFilterDatePicker", () => {
   it("should populate the `Relative date range…` date picker with the value passed in", () => {
     setup({ value: "past30days" });
     expect(screen.getByLabelText("Interval")).toHaveValue("30");
-    expect(screen.getByRole("textbox", { name: "Unit" })).toHaveValue("days");
+    expect(screen.getByRole("combobox", { name: "Unit" })).toHaveValue("days");
   });
 });

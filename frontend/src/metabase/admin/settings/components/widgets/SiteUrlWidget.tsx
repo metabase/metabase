@@ -56,7 +56,7 @@ export function SiteUrlWidget() {
           placeholder={"http://example.com"}
         />
         {errorMessage && (
-          <Text size="sm" color="feedback-negative" mt="sm">
+          <Text size="sm" c="feedback-negative" mt="sm">
             {errorMessage}
           </Text>
         )}

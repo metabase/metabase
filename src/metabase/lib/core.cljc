@@ -559,6 +559,21 @@
     aggregation-clause :- ::lib.schema.aggregation/aggregation]
    (lib.aggregation/aggregation-column a-query stage-number aggregation-clause)))
 
+(mu/defn percentile-type :- ::lib.schema.aggregation/percentile-options.percentile-type
+  "The percentile type of a `:percentile` or `:median` `clause`: `:discrete`, or `:continuous` when the option is
+  absent. It does not check whether the driver supports the type.
+
+  **Code Health:** Healthy."
+  [clause :- [:or :mbql.clause/percentile :mbql.clause/median]]
+  (lib.aggregation/percentile-type clause))
+
+(defn discrete-percentile?
+  "Whether `clause` is a `:percentile` or `:median` clause with the `:discrete` percentile type.
+
+  **Code Health:** Healthy."
+  [clause]
+  (lib.aggregation/discrete-percentile? clause))
+
 ;;; These functions all directly construct an aggregation clause suitable for passing to [[aggregate]], taking
 ;;; input column and/or filter clauses as arguments, depending on the operator.
 ;;;
@@ -1425,6 +1440,7 @@
   describe-query ; Tests only
   describe-top-level-key ; Used only by the Toucan models for segments and measures.
   display-info ; Tests and FE only, plus one use in lib-metric that could be replaced?
+  implicitly-joinable-columns ; lib-metric resolves a curated dimension through one foreign key with it.
   metadata ; Opened a thread about this one!
   suggested-name ; Single use in a metrics v1 upgrade thing, and some tests.
   type-of ; Unexport: Friends and tests only
@@ -1753,6 +1769,7 @@
   missing-table-alias-error
   missing-table-error
   syntax-error
+  test-refusal-error
   validation-exception-error]
  [metabase.lib.walk
   walk-clauses

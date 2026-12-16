@@ -48,6 +48,7 @@ describe("getActivityTimelineEvents", () => {
       revisions: [CREATED, RENAMED],
       moderationReviews: [VERIFIED],
       currentUser: CURRENT_USER,
+      isSyncedContentOfficial: false,
     });
 
     expect(events.map((event) => event.title)).toEqual([
@@ -57,10 +58,25 @@ describe("getActivityTimelineEvents", () => {
     ]);
   });
 
+  it("leaves moderation reviews out when synced content is official", () => {
+    const events = getActivityTimelineEvents({
+      revisions: [CREATED, RENAMED],
+      moderationReviews: [VERIFIED],
+      currentUser: CURRENT_USER,
+      isSyncedContentOfficial: true,
+    });
+
+    expect(events.map((event) => event.title)).toEqual([
+      "Bobby Tables renamed it",
+      "You created this",
+    ]);
+  });
+
   it("lists revisions alone when there are no reviews", () => {
     const events = getActivityTimelineEvents({
       revisions: [CREATED],
       currentUser: CURRENT_USER,
+      isSyncedContentOfficial: false,
     });
 
     expect(events.map((event) => event.title)).toEqual(["You created this"]);

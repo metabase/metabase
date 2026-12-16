@@ -76,6 +76,8 @@
   :metabase/namespace-name                                   {:level :warning}
   :metabase/no-jsqlparser-imports                            {:level :warning}
   :metabase/prefer-with-dynamic-fn-redefs                    {:level :warning}
+  :metabase/db-public-fn-uses-mu-defn                        {:level :warning}
+  :metabase/db-ns-instrument-args                            {:level :warning}
   :metabase/t2-query-namespace                               {:level :warning}
   :metabase/t2-implicit-pk                                   {:level :warning}
   :metabase/change-log-raw-write                             {:level :warning}
@@ -84,7 +86,9 @@
   ;; `:column value` pairs rather than a map. Off by default and enabled per namespace under
   ;; `:config-in-ns`; flip it on globally once every `db.clj` has been converted.
   :metabase/toucan-model-ns                                  {:level :warning}
+  :metabase/import-shape-checker                             {:level :warning}
   :metabase/require-shape-checker                            {:level :warning}
+  :metabase/single-import-clause                             {:level :warning}
   :metabase/tests-must-live-in-known-modules                 {:level :warning}
   :metabase/validate-defendpoint-route-uses-kebab-case       {:level :warning}
   :metabase/validate-defendpoint-query-params-use-kebab-case {:level :warning}
@@ -253,6 +257,11 @@
      ;; Safe in tests, where we typically use a private, temporary index per thread.
      metabase.search.core/reindex!
      metabase.util/reduce!
+     ;; mutate only the cache atom passed in, which every test creates for itself
+     metabase.util.timer-cache/clear!
+     metabase.util.timer-cache/mark!
+     metabase.util.timer-cache/prune!
+     metabase.util.timer-cache/record-if-due!
      metabase.util/run-count!
      next.jdbc/execute!
      ;; pure validator: parses a keyword and throws on a bad one, touches no state
@@ -752,7 +761,7 @@
    metabase.mcp.v2.message/msg                                                                                               hooks.metabase.agent-message/lint-msg
    metabase.mcp.v2.tools.browse/paged-list-content                                                                           hooks.metabase.agent-message/lint-list-content
    metabase.mcp.v2.tools.parameters-test/with-fixtures                                                                       hooks.common/with-one-binding
-   metabase.metrics.api-dimension-test/with-seeded-metric                                                                    hooks.common/with-one-binding
+   metabase.metrics.api-dimension-test/with-blank-list-metric                                                                hooks.common/with-one-binding
    metabase.model-persistence.api-test/with-persistence-setup!                                                               hooks.common/with-one-top-level-binding
    metabase.model-persistence.api-test/with-setup!                                                                           hooks.common/with-one-top-level-binding
    metabase.model-persistence.test-util/with-persistence-enabled!                                                            hooks.metabase.model-persistence.test-util/with-persistence-enabled!
@@ -1010,9 +1019,25 @@
    :name    agent-exit-namespaces}]
 
  :config-in-ns
- {doctor-namespaces
+ {;; Doctor tools read instance state only through the `:api` of the module that owns it, and they change nothing. The
+  ;; module lint does not stop a `metabase-enterprise.metabot.doctor.db` namespace with its own app-DB queries, so these
+  ;; linters do. They discourage all of `metabase.app-db.core`, not a list of its query functions, so that a new read
+  ;; or write function there is covered too. A harmless use, such as `mdb/db-type`, gets an inline ignore with a reason.
+  ;; The module lint does not check a var found at runtime. It also lets a quoted `requiring-resolve` through when the
+  ;; target is outside the module system (such as `toucan2.core`) or is in the doctor's `:uses` (such as
+  ;; `metabase.app-db.core`). So these linters stop `requiring-resolve`, `resolve`, `ns-resolve` and `find-var`.
+  ;; Doctor tools run no shell commands.
+  doctor-namespaces
   {:linters
-   {:discouraged-var           {clojure.core/defn {:message "Write a public function in doctor code with mu/defn and schemas"}}
+   {:discouraged-namespace    {toucan2.core         {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               metabase.app-db.core {:message "Read instance state through the :api of the module that owns it, not with app-DB queries in doctor code"}
+                               clojure.java.shell   {:message "Doctor tools run no shell commands"}
+                               clojure.java.process {:message "Doctor tools run no shell commands"}}
+    :discouraged-var          {clojure.core/defn              {:message "Write a public function in doctor code with mu/defn and schemas"}
+                               clojure.core/requiring-resolve {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/resolve           {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/ns-resolve        {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}
+                               clojure.core/find-var          {:message "Require the :api namespace of the module that owns the var, do not find the var at runtime"}}
     :metabase/mu-defn-schemas {:level :warning}}}
 
   dev.search-semantics-report

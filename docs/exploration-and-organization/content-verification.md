@@ -11,6 +11,8 @@ summary: Mark items as verified to show they're accurate and up to date. Verifie
 
 Admins can verify items to let others know that the content is accurate and up to date.
 
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, content verification is hidden. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
+
 ## Benefits of verifying an item
 
 - Verified items get a fancy blue checkmark next to them.

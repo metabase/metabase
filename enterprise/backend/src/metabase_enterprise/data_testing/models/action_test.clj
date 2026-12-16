@@ -2,6 +2,7 @@
   "`:model/ActionTest`: a saved test of one action."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -10,9 +11,11 @@
    [metabase-enterprise.data-testing.subject.action :as data-testing.subject.action]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.actions.models :as actions.models]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -131,6 +134,20 @@
                            (contains? i->allowed i) (assoc k (i->allowed i)))))
           answered)))
 
+(methodical/defmethod t2/batched-hydrate [:model/ActionTest :can_run]
+  "Add whether the current user passes the checks of a run of each action test that the saved-test models share, and
+  its action is a query action."
+  [model k action-tests]
+  (let [answered   (vec (next-method model k action-tests))
+        id->action (u/index-by :id (data-testing.db/actions-by-ids
+                                    (into [] (comp (filter k) (map :action_id) (distinct)) answered)))]
+    (into []
+          (map (fn [action-test]
+                 (cond-> action-test
+                   (get action-test k)
+                   (assoc k (= :query (some-> (id->action (:action_id action-test)) :type keyword))))))
+          answered)))
+
 (defmethod mi/can-create? :model/ActionTest
   [_model instance]
   (boolean (some-> (:action_id instance) can-save-test?)))
@@ -162,8 +179,11 @@
 (mu/defn create-action-tests! :- [:sequential ::data-testing.schema/action-test]
   "Insert the ActionTests `rows`, returning the inserted tests, each row normalized and validated by the column
   transforms of the model."
-  [rows :- [:sequential ::data-testing.schema/action-test.create]]
-  (data-testing.models/create-saved-tests! :model/ActionTest rows))
+  ([rows :- [:sequential ::data-testing.schema/action-test.create]]
+   (create-action-tests! rows nil))
+  ([rows :- [:sequential ::data-testing.schema/action-test.create]
+    opts :- :metabase.events.schema/write-opts]
+   (data-testing.models/create-saved-tests! :model/ActionTest rows opts)))
 
 (mu/defn update-action-tests! :- :nil
   "Apply the changes in each of `rows`, the id of an ActionTest and the columns to change, which the column transforms
@@ -194,23 +214,32 @@
   [id _user-id snapshot]
   (update-action-tests! [(assoc snapshot :id id)] {:writer :revert}))
 
+(defn- action-ids-of-databases
+  "The ids of the Actions that run against one of the Databases with `database-ids`."
+  [database-ids]
+  (vec (into (set (actions.models/action-ids-of-databases database-ids))
+             (actions.models/model-implicit-action-ids-of-databases database-ids))))
+
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
 (defmethod data-testing.models/saved-test-spec :model/ActionTest [_model]
-  {:test-type         :action
-   :subject-key       :action_id
-   :subject           data-testing.db/action
-   :subjects          data-testing.db/actions-by-ids
-   :database-id       :database_id
-   :validate-test     validate-test
-   :refuses-archived? true})
+  {:test-type                :action
+   :subject-key              :action_id
+   :subject                  data-testing.db/action
+   :subjects                 data-testing.db/actions-by-ids
+   :database-id              :database_id
+   :database-columns         #{}
+   :database-columns-via     {:card #{:database_id}}
+   :subject-ids-of-databases action-ids-of-databases
+   :validate-test            validate-test
+   :refuses-archived?        true})
 
 (defmethod app-db-copy/spec :model/ActionTest [_model]
   {:skip? false})
 
 (defmethod serialization/spec :model/ActionTest [_]
   {:schema              ::data-testing.schema/external-action-test
-   :insert!             create-action-tests!
+   :insert!             #(create-action-tests! % {:writer :import})
    :update!             #(do (update-action-tests! % {:writer :import}) %)
    :delete!             delete-action-tests!
    :copy                [:entity_id :name :description :parameters :inputs :expectations]
@@ -237,3 +266,6 @@
   {:track          [:action_id :name :description]
    :track-redacted [:creator_id :expectations :inputs :parameters]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/ActionTest [model]
+  (data-testing.dependencies/saved-test-spec model (data-testing.models/saved-test-spec model)))

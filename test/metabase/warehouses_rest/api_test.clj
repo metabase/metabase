@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouses-rest.api-test
+(ns metabase.warehouses-rest.api-test
   "Tests for /api/database endpoints."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.warehouses-rest.api-test]}}}}}}
   (:require
@@ -664,7 +664,7 @@
         (is (partial= {:cache_ttl 13}
                       (create-db-via-api! {:cache_ttl 13})))))))
 
-(deftest create-db-succesful-track-snowplow-test
+(deftest ^:mb/driver-tests create-db-succesful-track-snowplow-test
   ;; h2 is no longer supported as a db source
   ;; the rests are disj because it's timeouted when adding it as a DB for some reasons
   ;;
@@ -1035,6 +1035,46 @@
         (is (=? {:details {:db "nest"} :is_stub false}
                 (t2/select-one :model/Database :id db-id)))))))
 
+(def ^:private connection-tests
+  "How many times [[driver/can-connect?]] was called for `::connection-tests-driver`."
+  (atom 0))
+
+(driver/register! ::connection-tests-driver
+                  :parent ::test-driver
+                  :abstract? true)
+
+(defmethod driver/can-connect? ::connection-tests-driver
+  [_ _]
+  (swap! connection-tests inc)
+  true)
+
+(def ^:private stub-message
+  "This database is a placeholder with no connection details, so Metabase does not connect to it.")
+
+(deftest stub-database-connection-test-refused-test
+  (testing "Each sync that starts with a connection test refuses or skips a stub database without testing it"
+    (mt/with-temp [:model/Database {db-id :id} {:engine ::connection-tests-driver :details {} :is_stub true}
+                   :model/Table    table       {:db_id db-id}
+                   :model/Field    field       {:table_id (:id table)}]
+      (reset! connection-tests 0)
+      (testing "POST /api/database/:id/sync_schema"
+        (mt/with-premium-features #{:audit-app}
+          (is (= stub-message (mt/user-http-request :crowberto :post 422 (format "database/%d/sync_schema" db-id))))
+          (testing "records no manual sync"
+            (is (nil? (mt/latest-audit-log-entry "database-manual-sync" db-id))))))
+      (testing "POST /api/table/:id/sync_schema"
+        (is (= stub-message (mt/user-http-request :crowberto :post 422 (format "table/%d/sync_schema" (:id table))))))
+      (testing "POST /api/data-studio/table/sync-schema"
+        (is (= stub-message
+               (mt/user-http-request :crowberto :post 422 "data-studio/table/sync-schema" {:database_ids [db-id]}))))
+      (testing "syncing unhidden tables"
+        ;; inline, so the task sees the temp rows
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [f] (f))]
+          (sync/sync-tables-in-background! [table])))
+      (testing "refingerprinting a field"
+        (is (= :sync/no-connection (sync/refingerprint-field! field))))
+      (is (zero? @connection-tests)))))
+
 (deftest reject-sample-database-edit-test
   (testing "PUT /api/database/:id rejects any edit to the sample database"
     (mt/with-temp [:model/Database {db-id :id} {:engine    ::test-driver
@@ -1201,7 +1241,7 @@
                  (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
                                        {:settings {:database-enable-actions true}}))))))))
 
-(deftest update-database-enable-actions-open-connection-test
+(deftest ^:mb/driver-tests update-database-enable-actions-open-connection-test
   (testing "Updating a database's `database-enable-actions` setting shouldn't close existing connections (metabase#27877)"
     (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc)
                              (mt/normal-drivers-with-feature :actions :test/dynamic-dataset-loading))
@@ -1734,7 +1774,7 @@
                 (testing "DB should still come back, even though driver is invalid :shrug:"
                   (is (contains? db-ids db-id)))))))))))
 
-(deftest db-metadata-tables-have-non-nil-schemas
+(deftest ^:parallel ^:mb/driver-tests db-metadata-tables-have-non-nil-schemas
   (mt/test-drivers (mt/normal-drivers)
     (is (every? some?
                 (->> (mt/user-http-request :crowberto :get 200
@@ -2037,7 +2077,7 @@
       (is (not (contains? (mt/user-http-request :rasta :get 200 (format "database/%d" db-id))
                           :initial_sync_error))))))
 
-(deftest sync-schema-does-not-refetch-database-per-field-test
+(deftest ^:mb/driver-tests sync-schema-does-not-refetch-database-per-field-test
   (testing (str "GHY-3289: POST /api/database/:id/sync_schema must not read the Database row from the app DB once "
                 "per column. The Database does not change during a sync, so the number of reads should not grow "
                 "with the number of columns.")
@@ -2879,6 +2919,18 @@
   :visibility :internal
   :type :integer)
 
+(defsetting test-db-local-setting-admin-write-public-read
+  (deferred-tru "Test Database-local Setting with admin-write-public-read visibility.")
+  :database-local :only
+  :visibility :admin-write-public-read
+  :type :integer)
+
+(defsetting test-db-local-setting-admin-write-authed-read
+  (deferred-tru "Test Database-local Setting with admin-write-authed-read visibility.")
+  :database-local :only
+  :visibility :admin-write-authed-read
+  :type :integer)
+
 (deftest database-local-settings-come-back-with-database-test
   (testing "Database-local Settings should come back with"
     (mt/with-temp-vals-in-db :model/Database (mt/id) {:settings {:test-db-local-setting-public        1
@@ -2965,6 +3017,32 @@
             (is (=? {:database-enable-actions      false
                      :unaggregated-query-row-limit (symbol "nil #_\"key is not present.\"")}
                     (settings)))))))))
+
+(deftest database-managers-cannot-set-admin-only-database-local-settings-test
+  (testing "PUT /api/database/:id refuses admin-write database-local settings from a database manager"
+    (when config/ee-available?
+      (mt/with-premium-features #{:advanced-permissions}
+        (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db))}]
+          (mt/with-user-in-groups [group {:name "Database managers"}
+                                   user  [group]]
+            (data-perms/set-database-permission! group db-id :perms/manage-database :yes)
+            (letfn [(settings []
+                      (t2/select-one-fn :settings :model/Database :id db-id))]
+              (testing "control: the user can set an :authenticated database-local setting"
+                (mt/user-http-request user :put 200 (format "database/%d" db-id)
+                                      {:settings {:test-db-local-setting-authenticated 1}})
+                (is (=? {:test-db-local-setting-authenticated 1}
+                        (settings))))
+              (doseq [k [:test-db-local-setting-admin
+                         :test-db-local-setting-admin-write-public-read
+                         :test-db-local-setting-admin-write-authed-read]]
+                (testing k
+                  (mt/user-http-request user :put 403 (format "database/%d" db-id) {:settings {k 1}})
+                  (is (=? {k (symbol "nil #_\"key is not present.\"")}
+                          (settings)))
+                  (testing "while an admin can"
+                    (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:settings {k 2}})
+                    (is (= 2 (get (settings) k)))))))))))))
 
 (deftest hide-undefined-setting-test
   (testing "undefined settings are hidden from the response without logging an error"
@@ -3648,7 +3726,7 @@
       (is (not (t2/exists? :model/Card :id c)))
       (is (not (t2/exists? :model/Segment :id s))))))
 
-(deftest restore-sample-database-endpoint-test
+(deftest ^:mb/driver-tests restore-sample-database-endpoint-test
   (testing "POST /api/database/sample_database"
     (testing "requires a superuser"
       (is (= "You don't have permissions to do that."

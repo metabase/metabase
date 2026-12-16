@@ -1,1 +1,1 @@
-export { NavbarPromoCard } from "./NavbarPromoCard";
+export * from "./NavbarPromoCard";

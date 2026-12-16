@@ -1,12 +1,12 @@
 (ns metabase.segments.schema
   (:require
-   [malli.util :as mut]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
    [metabase.users.schema]
    [metabase.util.i18n :refer [deferred-tru]]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema]))
@@ -34,53 +34,61 @@
 (mr/def ::segment.name
   ms/NonBlankString)
 
-(mr/def ::segment.update
-  "What an update of a segment takes: its `:id` and the columns to change, each optional."
-  [:map {:closed true}
-   [:id ::lib.schema.id/segment]
-   [:table_id                {:optional true} [:maybe ::lib.schema.id/table]]
-   [:creator_id              {:optional true} [:maybe ::lib.schema.id/user]]
-   [:name                    {:optional true} [:maybe ::segment.name]]
-   [:description             {:optional true} [:maybe :string]]
-   [:archived                {:optional true} [:maybe :boolean]]
-   [:definition              {:optional true} [:maybe ::segment.definition]]
-   [:created_at              {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at              {:optional true} [:maybe ms/TemporalInstant]]
-   [:points_of_interest      {:optional true} [:maybe :string]]
-   [:caveats                 {:optional true} [:maybe :string]]
-   [:show_in_getting_started {:optional true} [:maybe :boolean]]
-   [:entity_id               {:optional true} [:maybe :string]]])
+(def ^:private properties
+  "The schema of each property of a Segment: its columns, the keys some callers hydrate, and the one serialization adds."
+  {:id                      ::lib.schema.id/segment
+   :table_id                ::lib.schema.id/table
+   :creator_id              ::lib.schema.id/user
+   :name                    ::segment.name
+   :description             :string
+   :archived                [:boolean {:default false}]
+   :definition              ::segment.definition
+   :created_at              ms/TemporalInstant
+   :updated_at              ms/TemporalInstant
+   :points_of_interest      :string
+   :caveats                 :string
+   :show_in_getting_started [:boolean {:default false}]
+   :entity_id               ms/NanoIdString
+   :creator                 :metabase.users.schema/user
+   :table                   :metabase.warehouse-schema.schema/table
+   :serdes/meta             ::models.schema/external-meta})
 
 (mr/def ::segment
   "A Segment as selected from the app DB: every column of `:segment`, plus `:creator` and `:table` some callers
   hydrate onto it."
-  [:merge
-   ::segment.update
-   [:map {:closed true}
-    [:id                      ms/PositiveInt]
-    [:creator                 {:optional true} [:maybe :metabase.users.schema/user]]
-    [:table                   {:optional true} [:maybe :metabase.warehouse-schema.schema/table]]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at
+               :points_of_interest :caveats :show_in_getting_started :entity_id :creator :table]}))
+
+(mr/def ::segment.create
+  "What a caller gives to create a Segment, without the columns the product sets."
+  (mu/map-of
+   properties
+   {:required [:name :definition]
+    :optional [:creator_id :description :archived :points_of_interest :caveats :show_in_getting_started :entity_id]}))
+
+(mr/def ::segment.update
+  "What an update of a segment takes: its `:id` and the columns to change, each optional."
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:table_id :creator_id :name :description :archived :definition :created_at :updated_at
+               :points_of_interest :caveats :show_in_getting_started :entity_id]}))
 
 (mr/def ::segment.revision
   "A Segment as a Revision stores it: its tracked columns."
-  [:select-keys ::segment.update
-   [:name :description :definition :archived :table_id :caveats :points_of_interest :show_in_getting_started]])
-
-(mr/def ::segment.create
-  "What a caller gives to create a Segment, whose table follows its definition: the columns of an update without the
-  `:id` and the columns the product sets, and its name and definition."
-  [:merge
-   (reduce mut/dissoc ::segment.update [:id :table_id :created_at :updated_at])
-   [:map {:closed true}
-    [:name       ::segment.name]
-    [:definition ::segment.definition]]])
+  (mu/map-of
+   properties
+   {:optional [:name :description :definition :archived :table_id :caveats :points_of_interest
+               :show_in_getting_started]}))
 
 (mr/def ::external-segment
   "A Segment as serialization writes it, with portable references in place of ids, whose definition an import checks
   against [[::segment.definition]] once its references resolve."
   [:schema {:registry (assoc lib-be.schema/external-registry ::segment.definition ::lib-be.schema/maybe-legacy-query)}
-   [:merge
-    [:select-keys ::segment [:name :points_of_interest :archived :caveats :description :entity_id
-                             :show_in_getting_started :creator_id :definition]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:name :definition :creator_id :entity_id :archived :show_in_getting_started]
+     :optional [:description :points_of_interest :caveats :serdes/meta]})])

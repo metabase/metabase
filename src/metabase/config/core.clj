@@ -55,6 +55,8 @@
    :mb-jetty-join                   "true"
    ;; other application settings
    :mb-password-complexity          "normal"
+   ;; What a failed argument check in an `:instrument/args` namespace does in prod: "warn" or "throw"
+   :mb-arg-check-failures           "warn"
    :mb-version-info-url             "https://static.metabase.com/version-info.json"
    :mb-version-info-ee-url          "https://static.metabase.com/version-info-ee.json"
    :mb-ns-trace                     ""                      ; comma-separated namespaces to trace
@@ -192,6 +194,10 @@
   "The user-id of the internal metabase user.
    This is needed in the OSS edition to filter out users for setup/has-user-setup."
   13371338)
+
+(def ^:const internal-mb-user-email
+  "The email of the internal metabase user."
+  "internal@metabase.com")
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *disable-setting-cache*

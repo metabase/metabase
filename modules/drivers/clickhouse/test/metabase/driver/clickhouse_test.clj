@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.card :as lib.card]
@@ -39,7 +40,7 @@
 
 (set! *warn-on-reflection* true)
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :clickhouse
     (let [base-details (:details (mt/db))
           db-name      (or (:dbname base-details) (:db base-details))]
@@ -56,6 +57,32 @@
                                                  :details (dissoc base-details :db :dbname)}]
           (is (= "default"
                  (driver.sql/default-schema :clickhouse (driver.u/ensure-lib-database database)))))))))
+
+(deftest unqualified-names-only-in-default-schema-test
+  (mt/test-driver :clickhouse
+    (let [db-name      (:db (:details (mt/db)))
+          base-details (dissoc (:details (mt/db)) :db :dbname)]
+      (doseq [[details schema expected]
+              [[{:dbname db-name}                  db-name   true]
+               [{:dbname (str db-name ", default")} db-name  true]
+               [{}                                 "default" true]
+               [{:dbname db-name :additional-options "ssl=false"} db-name true]
+               [{:dbname db-name}                  "default" false]
+               ;; the older spelling, which never reaches the JDBC URL
+               [{:db db-name}                      db-name   false]
+               ;; options that put the connection in another database
+               [{:dbname "default" :additional-options (str "database=" db-name)} "default" false]
+               [{:dbname "default" :additional-options (str "ssl=false&data%62ase=" db-name)} "default" false]
+               [{:dbname "default" :additional-options (str "http_header_X-ClickHouse-Database=" db-name)}
+                "default" false]]
+              :let [details (merge base-details details)]]
+        (testing (pr-str (select-keys details [:dbname :db :additional-options]) schema)
+          (is (= expected (driver.sql/unqualified-names-only-in-default-schema? :clickhouse details schema)))
+          (testing "agrees with the database that the connection opens"
+            (is (= expected
+                   (= [{:db schema}]
+                      (jdbc/query (sql-jdbc.conn/connection-details->spec :clickhouse details)
+                                  ["SELECT currentDatabase() AS db"]))))))))))
 
 ;; the mt/with-dynamic-redefs macro was renamed to mt/with-dynamic-fn-redefs for 0.53+
 ;; as 0.52 is still tested by CI we will check which macro is defined and use that
@@ -446,7 +473,7 @@
             :clickhouse
             {})))))
 
-(deftest clickhouse-tls
+(deftest ^:parallel clickhouse-tls
   (mt/test-driver :clickhouse
     (let [working-dir        (System/getProperty "user.dir")
           cert-path          (str working-dir "/modules/drivers/clickhouse/.docker/clickhouse/single_node_tls/certificates/ca.crt")
@@ -532,7 +559,7 @@
                     (jdbc/query spec)
                     first)))))))
 
-(deftest clickhouse-qp-extract-datetime-timezone
+(deftest ^:parallel clickhouse-qp-extract-datetime-timezone
   (mt/test-driver :clickhouse
     (is (= "utc" (#'clickhouse-qp/extract-datetime-timezone "datetime('utc')")))
     (is (= "utc" (#'clickhouse-qp/extract-datetime-timezone "datetime64(3, 'utc')")))
@@ -574,6 +601,15 @@
                 ["2016-05-01T00:00:00Z" 81.892]
                 ["2016-06-01T00:00:00Z" 71.954]]
                (mt/rows (qp/process-query q))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (sql.qp-test-util/test-percentile-sql
+   {:engine       :clickhouse
+    :dbms-version {:version "24.4" :semantic-version {:major 24 :minor 4}}}
+   {:discrete-percentile   "quantileExactWeightedOrNull(0.9)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+    :discrete-median       "quantileExactWeightedOrNull(0.5)(`PUBLIC`.`VENUES`.`PRICE`, 1)"
+    :continuous-percentile "quantile(0.9)(`PUBLIC`.`VENUES`.`PRICE`)"
+    :continuous-median     "`median`(`PUBLIC`.`VENUES`.`PRICE`)"}))
 
 (deftest ^:parallel comment-question-mark-test
   (mt/test-driver :clickhouse
@@ -1010,7 +1046,7 @@
                (finally
                  (driver/destroy-workspace-isolation! :clickhouse database workspace))))))))))
 
-(deftest workspace-sqls-test
+(deftest ^:parallel workspace-sqls-test
   (testing "init creates the database and user with plain CREATEs, and never resets an existing user's password"
     (let [sqls (#'clickhouse/init-workspace-sqls "mb_iso_db" "mb_iso_user" "pw''d" "canon")]
       (is (= ["CREATE DATABASE `mb_iso_db`"
@@ -1839,7 +1875,7 @@
             (is (= [["next-year"]]
                    (mt/rows (qp/process-query query))))))))))
 
-(deftest features-of-unreachable-database-need-no-connection-test
+(deftest ^:parallel features-of-unreachable-database-need-no-connection-test
   (testing "Checking the features of a ClickHouse database that cannot be reached does not wait on connections (#52188)"
     (let [database {:lib/type     :metadata/database
                     :id           1
@@ -1850,3 +1886,32 @@
           features (driver.u/features :clickhouse database)]
       (is (contains? features :left-join))
       (is (< (u/since-ms timer) 2000)))))
+
+(deftest ^:parallel stage-ctes-only-with-chained-ctes-test
+  (testing "Stage CTEs only when sync recorded that a CTE can read an earlier CTE (QUE-1294)"
+    (doseq [[chained-ctes expected] [[true  true]
+                                     [false false]
+                                     [nil   false]]]
+      (testing (str ":chained-ctes " (pr-str chained-ctes))
+        (is (= expected
+               (driver/database-supports? :clickhouse :stage-ctes
+                                          {:lib/type     :metadata/database
+                                           :id           1
+                                           :engine       :clickhouse
+                                           :dbms-version (cond-> {:cloud false, :semantic-version {:major 24, :minor 8}}
+                                                           (some? chained-ctes) (assoc :chained-ctes chained-ctes))})))))
+    (mt/test-driver :clickhouse
+      (testing "The test database keeps stage CTEs"
+        (is (true? (driver/database-supports? :clickhouse :stage-ctes (lib.metadata/database (mt/metadata-provider))))))
+      (testing "The DBMS version records whether chained CTEs work on the connection"
+        (doseq [[settings expected] [[nil                              true]
+                                     ["enable_global_with_statement=0" false]]]
+          (testing (pr-str settings)
+            (let [details (cond-> (:details (mt/db))
+                            settings (update :clickhouse-settings #(str/join "," (remove str/blank? [% settings]))))]
+              (t2.with-temp/with-temp [:model/Database db {:engine :clickhouse, :details details}]
+                (let [db      (driver.u/ensure-lib-database db)
+                      version (driver/dbms-version :clickhouse db)]
+                  (is (= expected (:chained-ctes version)))
+                  (is (= expected (driver/database-supports? :clickhouse :stage-ctes
+                                                             (assoc db :dbms-version version)))))))))))))

@@ -1,4 +1,4 @@
-(ns metabase.warehouse-schema-rest.db
+(ns ^{:instrument/args true} metabase.warehouse-schema-rest.db
   "Application database queries for the warehouse schema REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -36,10 +36,10 @@
   "The Tables (active, or with `transform_target` when `include-transform-targets?`) matching `term` (a glob pattern
   using `*` as a wildcard, matched against `:name` and `:display_name`), optionally narrowed to
   `data-layer`, `data-source`, `owner-user-id`, and/or `owner-email`; restricted to ownerless Tables when
-  `orphan-only?`, published Tables when `published-only?`, and (when `check-unused?`) Tables with no dependents,
-  ordered by name."
+  `orphan-only?`, published Tables when `published-only?`, and, with `use-types`, Tables to which no entity of one of
+  those types has an edge, ordered by name."
   [{:keys [term data-layer data-source owner-user-id owner-email orphan-only? published-only?
-           check-unused? include-transform-targets?]}
+           use-types include-transform-targets?]}
    :- [:map {:closed true}
        [:term                       {:optional true} [:maybe :string]]
        [:data-layer                 {:optional true} [:maybe [:or :keyword :string]]]
@@ -48,7 +48,7 @@
        [:owner-email                {:optional true} [:maybe :string]]
        [:orphan-only?               {:optional true} [:maybe :boolean]]
        [:published-only?            {:optional true} [:maybe :boolean]]
-       [:check-unused?              {:optional true} [:maybe :boolean]]
+       [:use-types                  {:optional true} [:maybe [:sequential {:min 1} :keyword]]]
        [:include-transform-targets? {:optional true} [:maybe :boolean]]]]
   (let [table-column (partial u/qualified-key (t2/table-name :model/Table))
         db-type      (app-db/db-type)
@@ -80,12 +80,13 @@
                                                       [:= (table-column :owner_email) nil]
                                                       [:= (table-column :owner_user_id) nil]])
                        published-only?         (conj [:= :s.is_published true])
-                       check-unused?
+                       use-types
                        (conj [:not-exists ^:allow-subquery {:select [:*]
                                                             :from   [[:dependency :d]]
                                                             :where  [:and
                                                                      [:= :d.to_entity_id (table-column :id)]
-                                                                     [:= :d.to_entity_type "table"]]}]))]
+                                                                     [:= :d.to_entity_type "table"]
+                                                                     [:in :d.from_entity_type (mapv name use-types)]]}]))]
     (t2/select :model/Table
                (cond-> {:select   [(table-column :*)]
                         :where    where

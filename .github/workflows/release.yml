@@ -492,31 +492,6 @@ jobs:
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - trigger-cloud-issues'] }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: |
-            release
-            .github
-      - name: Prepare release scripts
-        uses: ./.github/actions/prepare-release-scripts
-      - name: Find milestone
-        id: find-milestone
-        uses: actions/github-script@v9
-        with:
-          script: | # js
-            const { findMilestone } = require('${{ github.workspace }}/release/dist/index.cjs');
-
-            const version = '${{ inputs.version }}';
-
-            const milestone = await findMilestone({
-              github,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              version,
-            }).catch(console.error);
-
-            console.log("Milestone:", milestone.number);
-            core.setOutput('milestone', milestone.number);
       - uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
@@ -533,7 +508,6 @@ jobs:
                 runId: '${{ github.run_id }}',
                 releaseSha: '${{ inputs.commit }}',
                 userName: '${{ github.actor }}',
-                milestone: '${{ steps.find-milestone.outputs.milestone }}',
               }
             });
 
