@@ -621,6 +621,65 @@
                driver))
   nil)
 
+(mr/def ::describe-table-constraints.result
+  "Schema for the results of [[describe-table-constraints]]."
+  [:maybe
+   [:or
+    [:sequential [:ref :metabase.sync.schema/table-constraint-entry]]
+    (lib.schema.common/instance-of-class clojure.lang.IReduceInit)]])
+
+(defmulti describe-table-constraints
+  "Optional. Returns a sequential or reducible collection of table-level constraint maps matching
+  `:metabase.sync.schema/table-constraint-entry` (`primary_key`, `unique`, `foreign_key`, `check`) from system catalog
+  metadata, optionally narrowed to `schema-names` and `table-names`. Returns `nil` when the driver does not support
+  constraint introspection."
+  {:added "0.68.0" :arglists '([driver database & {:keys [schema-names table-names], :as _options}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod describe-table-constraints ::driver
+  [_driver _database & _options]
+  nil)
+
+(defmulti describe-column-stats
+  "Optional Stage 1B hook. Returns zero-data-scan precomputed column optimizer statistics, native enum definitions,
+  column defaults, and physical table statistics matching `:metabase.sync.schema/describe-column-stats-result`, or
+  `nil` when unsupported by the driver. Implementations must catch missing-view or permission errors per system view
+  and record `{:status \"unavailable\", :reason ...}` under `:capabilities` rather than throwing."
+  {:added "0.68.0" :arglists '([driver database & {:keys [schema-names table-names], :as _options}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod describe-column-stats ::driver
+  [_driver _database & _options]
+  nil)
+
+(defmulti describe-usage-and-lineage
+  "Optional Stage 1B hook. Returns 30-day native catalog usage counts, distinct query users, query-digest joins and
+  filter columns, and native table lineage matching `:metabase.sync.schema/describe-usage-and-lineage-result`, or
+  `nil` when unsupported by the driver. Implementations must catch missing-view or permission errors per system view
+  and record `{:status \"unavailable\", :reason ...}` under `:capabilities` rather than throwing."
+  {:added "0.68.0" :arglists '([driver database & {:keys [schema-names table-names], :as _options}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod describe-usage-and-lineage ::driver
+  [_driver _database & _options]
+  nil)
+
+(defmulti describe-governance
+  "Optional Stage 1B hook. Returns table and column governance tags, dynamic data masking policies, and row-level
+  security policies matching `:metabase.sync.schema/describe-governance-result`, or `nil` when unsupported by the
+  driver. Implementations must catch missing-view or permission errors per system view and record
+  `{:status \"unavailable\", :reason ...}` under `:capabilities` rather than throwing."
+  {:added "0.68.0" :arglists '([driver database & {:keys [schema-names table-names], :as _options}])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod describe-governance ::driver
+  [_driver _database & _options]
+  nil)
+
 ;;; this is no longer used but we can leave it around for not for documentation purposes. Maybe we can actually do
 ;;; something useful with it like write a test that validates that drivers return correct connection details?
 

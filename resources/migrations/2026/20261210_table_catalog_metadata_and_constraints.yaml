@@ -1,0 +1,212 @@
+## Adds Stage 1A warehouse catalog metadata columns to metabase_table (table_type, view_definition, estimated_bytes,
+## table_last_altered_at, partition_by, clustering_columns), refreshes v_worktree_table so worktree queries see those
+## columns, and creates metabase_table_constraint to store primary_key, unique, foreign_key, and check constraints
+## synced from warehouse catalogs.
+
+databaseChangeLog:
+  - changeSet:
+      id: drop_worktree_table_view_for_catalog_cols
+      author: salsakran
+      comment: Drop v_worktree_table before adding Stage 1A catalog columns to metabase_table
+      changes:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+      rollback:
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: add_metabase_table_table_type
+      author: salsakran
+      comment: Add metabase_table.table_type for normalized warehouse relation kind
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: table_type
+                  type: varchar(64)
+                  remarks: Normalized physical relation kind (table, view, materialized_view, dynamic_table, external_table, foreign_table, other)
+
+  - changeSet:
+      id: add_metabase_table_view_definition
+      author: salsakran
+      comment: Add metabase_table.view_definition for raw view or dynamic table SQL
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: view_definition
+                  type: ${text.type}
+                  remarks: Raw SQL definition for a view, materialized view, or dynamic table
+
+  - changeSet:
+      id: add_metabase_table_estimated_bytes
+      author: salsakran
+      comment: Add metabase_table.estimated_bytes for warehouse catalog byte estimate
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: estimated_bytes
+                  type: bigint
+                  remarks: Physical or logical byte size estimate reported by the warehouse catalog
+
+  - changeSet:
+      id: add_metabase_table_last_altered_at
+      author: salsakran
+      comment: Add metabase_table.table_last_altered_at for catalog last-altered timestamp
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: table_last_altered_at
+                  type: ${timestamp_type}
+                  remarks: Last DDL or storage alteration timestamp reported by the warehouse catalog
+
+  - changeSet:
+      id: add_metabase_table_partition_by
+      author: salsakran
+      comment: Add metabase_table.partition_by for warehouse partition expression or columns
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: partition_by
+                  type: ${text.type}
+                  remarks: Partition expression or partition column specification from the warehouse catalog
+
+  - changeSet:
+      id: add_metabase_table_clustering_columns
+      author: salsakran
+      comment: Add metabase_table.clustering_columns for ordered clustering, sort, or distribution columns
+      changes:
+        - addColumn:
+            tableName: metabase_table
+            columns:
+              - column:
+                  name: clustering_columns
+                  type: ${text.type}
+                  remarks: JSON array of ordered clustering, sort, or distribution column names
+
+  - changeSet:
+      id: add_worktree_table_view_with_catalog_cols
+      author: salsakran
+      comment: Recreate v_worktree_table with Stage 1A catalog columns
+      changes:
+        - sqlFile:
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+
+  - changeSet:
+      id: create_metabase_table_constraint
+      author: salsakran
+      comment: Create metabase_table_constraint for synced primary, unique, foreign, and check constraints
+      changes:
+        - createTable:
+            tableName: metabase_table_constraint
+            remarks: Table-level constraints synced from warehouse catalogs
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: table_id
+                  type: int
+                  remarks: Foreign key to metabase_table.id
+                  constraints:
+                    nullable: false
+              - column:
+                  name: name
+                  type: varchar(254)
+                  remarks: Optional constraint name from the warehouse catalog
+              - column:
+                  name: constraint_type
+                  type: varchar(32)
+                  remarks: Constraint kind (primary_key, unique, foreign_key, check)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: columns
+                  type: ${text.type}
+                  remarks: JSON ordered array of local column names participating in the constraint
+                  constraints:
+                    nullable: false
+              - column:
+                  name: target_schema
+                  type: varchar(254)
+                  remarks: Referenced schema name for a foreign_key constraint
+              - column:
+                  name: target_table
+                  type: varchar(254)
+                  remarks: Referenced table name for a foreign_key constraint
+              - column:
+                  name: target_columns
+                  type: ${text.type}
+                  remarks: JSON ordered array of referenced column names for a foreign_key constraint
+              - column:
+                  name: check_clause
+                  type: ${text.type}
+                  remarks: SQL predicate expression for a check constraint
+              - column:
+                  name: is_enforced
+                  type: ${boolean.type}
+                  remarks: Whether the warehouse enforces the constraint on writes
+              - column:
+                  name: is_rely
+                  type: ${boolean.type}
+                  remarks: Whether the warehouse optimizer relies on an unenforced constraint (RELY)
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the constraint row was created
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  remarks: Timestamp when the constraint row was last updated
+                  defaultValueComputed: current_timestamp
+                  constraints:
+                    nullable: false
+      rollback:
+        - dropTable:
+            tableName: metabase_table_constraint
+
+  - changeSet:
+      id: idx_metabase_table_constraint_table_id
+      author: salsakran
+      comment: Index metabase_table_constraint.table_id
+      changes:
+        - createIndex:
+            tableName: metabase_table_constraint
+            indexName: idx_metabase_table_constraint_table_id
+            columns:
+              - column:
+                  name: table_id
+
+  - changeSet:
+      id: fk_metabase_table_constraint_table_id
+      author: salsakran
+      comment: Cascade delete metabase_table_constraint rows when metabase_table is deleted
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_constraint
+            baseColumnNames: table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_metabase_table_constraint_table_id
+            onDelete: CASCADE

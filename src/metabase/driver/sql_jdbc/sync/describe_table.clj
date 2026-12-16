@@ -525,6 +525,80 @@
             describe-fks-with-jdbc-metadata)]
     (f driver database options)))
 
+(defn jdbc-table-constraints
+  "Read primary key, unique index, and foreign key constraints for `(catalog, schema, table-name)` using JDBC
+  `DatabaseMetaData`. Each sub-call is guarded so drivers or views that do not support one metadata method still
+  return the others."
+  [^DatabaseMetaData metadata ^String catalog ^String schema ^String table-name enforced?]
+  (let [pks (try
+              (with-open [rs (.getPrimaryKeys metadata catalog schema table-name)]
+                (let [rows (into [] (jdbc/reducible-result-set rs {}))]
+                  (for [[pk-name pk-rows] (group-by :pk_name rows)
+                        :let [cols (->> pk-rows (sort-by #(or (:key_seq %) 0)) (keep :column_name) vec)]
+                        :when (seq cols)]
+                    {:table-schema    schema
+                     :table-name      table-name
+                     :name            pk-name
+                     :constraint-type "primary_key"
+                     :columns         cols
+                     :is-enforced     enforced?})))
+              (catch Throwable _ nil))
+        pk-col-sets (into #{} (map :columns) pks)
+        fks (try
+              (with-open [rs (.getImportedKeys metadata catalog schema table-name)]
+                (let [rows (into [] (jdbc/reducible-result-set rs {}))]
+                  (for [[[fk-name pk-schema pk-table] fk-rows]
+                        (group-by (juxt :fk_name :pktable_schem :pktable_name) rows)
+                        :let [ordered (sort-by #(or (:key_seq %) 0) fk-rows)
+                              cols    (vec (keep :fkcolumn_name ordered))
+                              tcols   (vec (keep :pkcolumn_name ordered))]
+                        :when (and (seq cols) (seq tcols) (some? pk-table))]
+                    {:table-schema    schema
+                     :table-name      table-name
+                     :name            fk-name
+                     :constraint-type "foreign_key"
+                     :columns         cols
+                     :target-schema   pk-schema
+                     :target-table    pk-table
+                     :target-columns  tcols
+                     :is-enforced     enforced?})))
+              (catch Throwable _ nil))
+        uks (try
+              (with-open [rs (.getIndexInfo metadata catalog schema table-name true true)]
+                (let [rows (into []
+                                 (comp (remove #(= 0 (:type %)))
+                                       (filter #(nil? (:filter_condition %))))
+                                 (jdbc/reducible-result-set rs {}))]
+                  (for [[idx-name idx-rows] (group-by :index_name rows)
+                        :when (some? idx-name)
+                        :let [cols (->> idx-rows (sort-by #(or (:ordinal_position %) 0)) (keep :column_name) vec)]
+                        :when (and (seq cols) (not (contains? pk-col-sets cols)))]
+                    {:table-schema    schema
+                     :table-name      table-name
+                     :name            idx-name
+                     :constraint-type "unique"
+                     :columns         cols
+                     :is-enforced     enforced?})))
+              (catch Throwable _ nil))]
+    (vec (concat pks uks fks))))
+
+(defn describe-table-constraints
+  "Default implementation of [[metabase.driver/describe-table-constraints]] for SQL JDBC drivers."
+  [driver database options]
+  (let [tables (into [] (driver-api/reducible-sync-tables database options))]
+    (if (empty? tables)
+      []
+      (sql-jdbc.execute/do-with-connection-with-options
+       driver
+       database
+       nil
+       (fn [^Connection conn]
+         (let [metadata (.getMetaData conn)]
+           (into []
+                 (mapcat (fn [{:keys [schema name]}]
+                           (jdbc-table-constraints metadata nil schema name true)))
+                 tables)))))))
+
 (defn describe-table-indexes
   "Default implementation of [[metabase.driver/describe-table-indexes]] for SQL JDBC drivers. Uses JDBC DatabaseMetaData."
   [driver db table]

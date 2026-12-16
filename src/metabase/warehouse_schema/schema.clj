@@ -384,6 +384,12 @@
    :owner_email             :string
    :owner_user_id           ::lib.schema.id/user-or-older-export-id
    :transform_target        :boolean
+   :table_type              :string
+   :view_definition         :string
+   :estimated_bytes         :int
+   :table_last_altered_at   ms/TemporalInstant
+   :partition_by            :string
+   :clustering_columns      [:sequential :string]
    :unique_table_helper     :string
    :db                      [:ref :metabase.warehouses.schema/database]
    :fields                  [:sequential ::field]
@@ -420,7 +426,8 @@
                :points_of_interest :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
                :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target]}))
+               :transform_target :table_type :view_definition :estimated_bytes :table_last_altered_at
+               :partition_by :clustering_columns]}))
 
 (mr/def ::table.create
   "What a caller gives to create a Table: the columns of an update without the `:id`, and its Database and name."
@@ -431,7 +438,8 @@
                :caveats :show_in_getting_started :field_order :initial_sync_status :is_upload
                :database_require_filter :estimated_row_count :view_count :is_defective_duplicate :deactivated_at
                :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
-               :transform_target]}))
+               :transform_target :table_type :view_definition :estimated_bytes :table_last_altered_at
+               :partition_by :clustering_columns]}))
 
 (mr/def ::external-dimension
   "A Dimension as serialization writes it, with portable references in place of ids."
