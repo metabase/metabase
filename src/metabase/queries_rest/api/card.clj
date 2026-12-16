@@ -496,8 +496,8 @@
          parameters)))
 
 (defn- create-card!
-  "Creates a Card from `card` for the current user with the write options `opts`, reconciling the positions in its
-  Collection and putting it on its Dashboard when it is a dashboard question, in one transaction."
+  "Creates a Card from `card` for the current user, reconciling the positions in its Collection and putting it on its
+  Dashboard when it is a dashboard question, in one transaction."
   [card opts]
   (t2/with-transaction [_conn]
     (collection/maybe-reconcile-collection-position! (select-keys card [:collection_id :collection_position]))
