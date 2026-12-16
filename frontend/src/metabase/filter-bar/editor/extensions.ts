@@ -6,7 +6,6 @@ import { createDraftKeys } from "./draft/plugins/keys";
 import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-suggestion";
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
 import { createDraftPlaceholders } from "./draft/plugins/placeholders";
-import { createDraftSelection } from "./draft/plugins/selection";
 import { createDraftSuggestion } from "./draft/plugins/suggestion";
 import { createDraftTyping } from "./draft/plugins/typing";
 import { createDraftValuePicker } from "./draft/plugins/value-picker";
@@ -19,6 +18,7 @@ import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
 import { createPrompt } from "./plugins/prompt";
+import { createSelectionBounds } from "./plugins/selection";
 import { createSelectionHighlight } from "./plugins/selection-highlight";
 import { createTrailingThens } from "./plugins/trailing-thens";
 
@@ -50,7 +50,7 @@ export const createEditorExtensions = <F>({
     createBlankClick(),
     createCaret(caretClassName),
     createPrompt(promptClassName),
-    createDraftSelection(),
+    createSelectionBounds(),
     createDraftLifecycle(),
     createDraftTyping(),
     createDraftPlaceholders(),

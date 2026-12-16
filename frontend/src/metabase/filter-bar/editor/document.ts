@@ -86,6 +86,17 @@ export const documentToTokens = <F>(doc: PmNode): TokensByTree<F> =>
 export const getTreeIndexAt = (doc: PmNode, pos: number) =>
   findChildren(doc, isThenNode).filter((then) => then.pos < pos).length;
 
+/** The range of the tree at `pos`, between the `then`s around it */
+export const getTreeRangeAt = (doc: PmNode, pos: number): Range => {
+  const thens = findChildren(doc, isThenNode);
+  const before = thens.findLast((then) => then.pos < pos);
+  const after = thens.find((then) => then.pos >= pos);
+  return {
+    from: before ? before.pos + before.node.nodeSize : 0,
+    to: after?.pos ?? doc.content.size,
+  };
+};
+
 export const getNodeViewTreeIndex = ({
   editor,
   getPos,
