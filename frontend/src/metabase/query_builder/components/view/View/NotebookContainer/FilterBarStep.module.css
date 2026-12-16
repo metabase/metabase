@@ -31,6 +31,7 @@
   --filter-bar-pill-remove-color: currentcolor;
   --filter-bar-pill-remove-hover-color: currentcolor;
   --filter-bar-pill-remove-hover-bg: var(--filter-bar-part-hover-bg);
+  --filter-bar-draft-remove-hover-bg: var(--filter-bar-draft-part-hover-bg);
   --filter-bar-more-values-bg: var(
     --mb-color-background_surface-secondary-inverse
   );
