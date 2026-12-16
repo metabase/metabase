@@ -3,7 +3,7 @@ import { join } from "path";
 
 const SCRIPT = join(__dirname, "cache-keys.sh");
 
-const CACHES = ["m2", "bun-store", "cypress"];
+const CACHES = ["m2", "bun-store", "cypress", "font-subsets"];
 
 // stderr is inherited by default, so the deliberate-failure case below would print a literal
 // `::error::` line - which GitHub Actions reads as an annotation directive, making a passing run
@@ -70,5 +70,14 @@ describe("cache-keys.sh", () => {
   // invalidate a 200MB download.
   it("keys the Cypress binary on the resolved version, not the lockfile", () => {
     expect(get("cypress-key")).toMatch(/^cypress-Linux-\d+\.\d+\.\d+/);
+  });
+
+  it("emits a workspace-relative path and content hash key for font subsets", () => {
+    const p = get("font-subsets-path");
+    expect(p.startsWith("/")).toBe(false);
+    expect(p.startsWith("~")).toBe(false);
+    expect(get("font-subsets-key")).toMatch(
+      /^font-subsets-Linux-[0-9a-f]{64}$/,
+    );
   });
 });
