@@ -15,6 +15,7 @@
    [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.warehouse-schema.metadata-from-qp :as metadata-from-qp]
    [toucan2.core :as t2]))
@@ -168,10 +169,13 @@
 ;;; ------------------------------------------ The rule stored in the app DB ------------------------------------------
 
 (defn- do-with-orders-rule!
-  "Runs `thunk` while the app DB row of `orders` has a required filter on `created_at`."
+  "Runs `thunk` while the app DB row of `orders` has a required filter on `created_at`, set a minute ago. A Card's
+  `created_at` comes from the app DB's clock and the rule's time from the JVM's, so a Card the test makes after this
+  is created after the rule."
   [thunk]
   (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
-                                                         :required_filter_set_at   (t/offset-date-time)}
+                                                         :required_filter_set_at   (t/minus (t/offset-date-time)
+                                                                                            (t/minutes 1))}
     (thunk)))
 
 (deftest rule-in-app-db-test
@@ -199,19 +203,24 @@
 (defn- unfiltered-orders-query []
   (mt/mbql-query orders {:aggregation [[:count]], :breakout [$user_id], :limit 1}))
 
-(defn- http-error [user endpoint body]
-  (let [{:keys [status body]} (mt/user-http-request-full-response user :post endpoint body)]
+(defn- http-error [user endpoint body & query-params]
+  (let [{:keys [status body]} (apply mt/user-http-request-full-response user :post endpoint body query-params)]
     {:status status
      :body   (cond-> body
                (string? body) json/decode+kw)}))
+
+(defn- dataset-requests
+  "The endpoint, request body and execution context of each dataset endpoint that runs `query`."
+  [query]
+  [["dataset"       query                                         "ad-hoc"]
+   ["dataset/pivot" (assoc query :pivot_rows [0] :pivot_cols [])  "ad-hoc"]
+   ["dataset/csv"   {:query (json/encode query)}                  "csv-download"]])
 
 (deftest dataset-endpoints-test
   (do-with-orders-rule!
    (fn []
      (let [query (unfiltered-orders-query)]
-       (doseq [[endpoint body context] [["dataset"       query                                         "ad-hoc"]
-                                        ["dataset/pivot" (assoc query :pivot_rows [0] :pivot_cols [])  "ad-hoc"]
-                                        ["dataset/csv"   {:query (json/encode query)}                  "csv-download"]]]
+       (doseq [[endpoint body context] (dataset-requests query)]
          (testing (str "POST /api/" endpoint " responds with a 400 and a message that names the Table and the field")
            (is (=? {:status 400
                     :body   {:status           "failed"
@@ -243,3 +252,64 @@
        (is (seq (mt/user-http-request :rasta :get 200
                                       (format "field/%d/search/%d" (mt/id :orders :quantity) (mt/id :orders :quantity))
                                       :limit 3)))))))
+
+(defn- a-day-ago []
+  (t/minus (t/offset-date-time) (t/days 1)))
+
+(defn- missing-filter-response
+  "The 400 response of [[http-error]] that names `table-name` and Created At."
+  [table-name]
+  {:status 400
+   :body   {:status "failed"
+            :error  (format "Queries on %s need a filter on Created At." table-name)}})
+
+(deftest edited-question-runs-test
+  (testing "an unfiltered query on orders that names a pre-existing question on orders runs, pivots and downloads"
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (unfiltered-orders-query), :created_at (a-day-ago)}]
+      (do-with-orders-rule!
+       (fn []
+         ;; no limit: a pivot with a limit fails the test-only check that its two ways of running agree
+         (doseq [[endpoint body] (dataset-requests (mt/mbql-query orders {:aggregation [[:count]], :breakout [$user_id]}))]
+           (testing (str "POST /api/" endpoint)
+             (if (= endpoint "dataset/csv")
+               (is (re-find #"Count" (mt/user-http-request :rasta :post 200 endpoint body :question-id card-id)))
+               (is (=? {:status "completed"}
+                       (mt/user-http-request :rasta :post 202 endpoint body :question-id card-id)))))))))))
+
+(deftest edited-question-not-exempt-test
+  (mt/with-temp [:model/Collection {coll-id :id}         {}
+                 :model/Card       {card-id :id}         {:dataset_query (unfiltered-orders-query)
+                                                          :created_at    (a-day-ago)}
+                 :model/Card       {hidden-card-id :id}  {:dataset_query (unfiltered-orders-query)
+                                                          :created_at    (a-day-ago)
+                                                          :collection_id coll-id}]
+    (mt/with-non-admin-groups-no-collection-perms coll-id
+      (do-with-orders-rule!
+       (fn []
+         (mt/with-temp [:model/Card {new-card-id :id} {:dataset_query (unfiltered-orders-query)}]
+           (doseq [[endpoint body] (dataset-requests (unfiltered-orders-query))]
+             (testing (str "POST /api/" endpoint)
+               (doseq [[label question-id] [["a question the user cannot read" hidden-card-id]
+                                            ["a question that does not exist" Integer/MAX_VALUE]
+                                            ["a question created after the rule" new-card-id]]]
+                 (testing (str "naming " label " gives the same 400")
+                   (is (=? (missing-filter-response "Orders")
+                           (http-error :rasta endpoint body :question-id question-id))))))))
+         (testing "a query on another Table with a rule that names the question on orders gives that Table's 400"
+           (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:required_filter_field_id (mt/id :people :created_at)
+                                                                  :required_filter_set_at   (t/offset-date-time)}
+             (let [query (mt/mbql-query people {:aggregation [[:count]], :breakout [$source], :limit 1})]
+               (doseq [[endpoint body] (dataset-requests query)]
+                 (testing (str "POST /api/" endpoint)
+                   (is (=? (missing-filter-response "People")
+                           (http-error :rasta endpoint body :question-id card-id)))))))))))))
+
+(deftest agent-api-query-test
+  (testing "the Agent API runs an unfiltered query on orders with the check"
+    (mt/with-temporary-setting-values [deprecated-agent-api-enabled? true]
+      (do-with-orders-rule!
+       (fn []
+         (let [handle (u/encode-base64 (json/encode (lib/prepare-for-serialization
+                                                     (lib/query (mt/metadata-provider) (unfiltered-orders-query)))))]
+           (is (=? (missing-filter-response "Orders")
+                   (http-error :rasta "agent/v1/execute" {:query handle})))))))))
