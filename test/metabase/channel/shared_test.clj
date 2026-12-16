@@ -36,3 +36,13 @@
   (mt/with-dynamic-fn-redefs [channel.shared/schedule-timezone (constantly "Asia/Ho_Chi_Minh")]
     (testing "with timezone Asia/Ho_Chi_Minh"
       (is (= "Run hourly Asia/Ho_Chi_Minh" (channel.shared/friendly-cron-description "0 0 * * * ?"))))))
+
+(deftest friendly-cron-description-timezone-test
+  (testing "with no report timezone, the description names the time zone of the JVM, which the send triggers use"
+    (mt/with-system-timezone-id! "America/New_York"
+      (mt/with-temporary-setting-values [report-timezone nil]
+        (is (= "Run hourly America/New_York" (channel.shared/friendly-cron-description "0 0 * * * ?"))))))
+  (testing "the report timezone comes first"
+    (mt/with-system-timezone-id! "America/New_York"
+      (mt/with-temporary-setting-values [report-timezone "Asia/Tokyo"]
+        (is (= "Run hourly Asia/Tokyo" (channel.shared/friendly-cron-description "0 0 * * * ?")))))))

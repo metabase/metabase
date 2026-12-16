@@ -62,6 +62,13 @@
                                       " update your integration in Admin Settings -> Slack."))))
     (throw (ex-info message error))))
 
+(defn- check-slack-configured!
+  "Throws when no Slack app token is set. An `ex-info` and not an `AssertionError`, so that the notification send records
+  the failure of its Slack handler and goes on with its other handlers."
+  []
+  (when-not (channel.settings/slack-configured?)
+    (throw (ex-info "Slack is not connected: no Slack app token is set" {:error-type :slack/not-configured}))))
+
 (defn- handle-response [{:keys [headers status body]}]
   (with-open [reader (io/reader body)]
     (let [body (json/decode+kw reader)]
@@ -305,7 +312,7 @@
    the URL of the uploaded file."
   [file       :- NonEmptyByteArray
    filename   :- ms/NonBlankString]
-  {:pre [(channel.settings/slack-configured?)]}
+  (check-slack-configured!)
   ;; TODO: we could make uploading files a lot faster by uploading the files in parallel.
   ;; Steps 1 and 2 can be done for all files in parallel, and step 3 can be done once at the end.
   (let [;; Step 1: Get the upload URL using files.getUploadURLExternal
@@ -359,7 +366,7 @@
     filename        :- ms/NonBlankString
     channel-id      :- ms/NonBlankString
     initial-comment :- [:maybe :string]]
-   {:pre [(channel.settings/slack-configured?)]}
+   (check-slack-configured!)
    (let [target (or (:id (channel.settings/find-cached-slack-channel-or-username channel-id)) channel-id)]
      (if (re-matches slack-user-id-pattern target)
        (complete-upload! file filename {:user-id target} initial-comment)

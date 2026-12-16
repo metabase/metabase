@@ -1,8 +1,9 @@
 (ns metabase.logger.core
-  "Configures the logger system for Metabase. Sets up an in-memory logger in a ring buffer for showing in the UI. Other
-  logging options are set in [[metabase.core.bootstrap]]: the context locator for log4j2 and ensuring log4j2 is the
-  logger that clojure.tools.logging uses."
+  "Configures the logger system for Metabase. Keeps the recent log events in an in-memory buffer, which the Logs page
+  and other readers of [[messages]] show. Other logging options are set in [[metabase.core.bootstrap]]: the context
+  locator for log4j2 and ensuring log4j2 is the logger that clojure.tools.logging uses."
   (:require
+   [clojure.string :as str]
    ;; this ns wires tools.logging to log4j2 and reads *logger-factory*; util.log sits on top of it
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [clojure.tools.logging :as log]
@@ -10,12 +11,10 @@
    [flatland.ordered.map :as ordered-map]
    [java-time.api :as t]
    [metabase.classloader.core :as classloader]
-   [metabase.config.core :as config])
+   [metabase.config.core :as config]
+   [metabase.global-system.system :as system])
   (:import
    (java.lang AutoCloseable)
-   (java.util Queue)
-   (org.apache.commons.collections4 QueueUtils)
-   (org.apache.commons.collections4.queue CircularFifoQueue)
    (org.apache.commons.lang3.exception ExceptionUtils)
    (org.apache.logging.log4j LogManager Level)
    (org.apache.logging.log4j.core Appender LogEvent Logger LoggerContext)
@@ -24,15 +23,93 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private ^:const max-log-entries 250)
+(def ^:private ^:const max-log-entries
+  "How many log events the buffer keeps at most."
+  2500)
 
-(defonce ^:private ^Queue messages* (QueueUtils/synchronizedQueue (CircularFifoQueue. (int max-log-entries))))
+(def ^:private ^:const max-log-chars
+  "How many characters of messages and exception lines the buffer keeps at most, over all its events. The limit counts
+  characters, not bytes."
+  4000000)
+
+(def ^:private ^:const max-message-length
+  "The longest message that the buffer keeps for one event."
+  4000)
+
+(def ^:private ^:const max-exception-line-length
+  "The longest line of an exception that the buffer keeps."
+  500)
+
+(def ^:private ^:const max-exception-chars
+  "How many characters the lines of one exception, its causes included, hold at most. So a task-history row of 100 log
+  entries holds at most about 1M characters of exception lines."
+  10000)
+
+(def ^:private ^:const max-exception-message-lines
+  "How many lines of the message of one exception in a cause chain the buffer keeps at most."
+  10)
+
+(def ^:private ^:const max-middle-causes
+  "How many causes between the outer exception and the innermost cause the buffer keeps at most. It keeps the causes
+  that are nearest to the innermost cause."
+  8)
+
+(def ^:private ^:const max-outer-frames
+  "How many frames of the outer exception of a cause chain the buffer keeps at most."
+  10)
+
+(def ^:private ^:const max-middle-frames
+  "How many frames of each cause between the outer exception and the innermost cause the buffer keeps at most."
+  3)
+
+(def ^:private ^:const max-innermost-frames
+  "How many frames of the innermost cause the buffer keeps at most. An exception without causes is its own innermost
+  cause."
+  20)
+
+(def ^:private empty-buffer
+  "A log buffer with no events: the events from oldest to newest, the number of characters that they hold, and how
+  many events went out of the buffer since the process started."
+  {:entries clojure.lang.PersistentQueue/EMPTY, :chars 0, :dropped 0})
+
+;; The component holds an atom, and each log event swaps that atom. A swap of the component itself would write the
+;; shared root map of the global system on each log event.
+(def ^:private buffer
+  "An atom that holds the log buffer, as [[empty-buffer]] describes it."
+  (system/mutable-component-handle ::buffer #(atom empty-buffer)))
+
+(defn- entry-chars
+  "The characters of `entry` that count against [[max-log-chars]]."
+  ^long [{:keys [msg exception]}]
+  (reduce + (count msg) (map count exception)))
+
+(defn- buffer-with
+  "The log buffer with `entry` added as the newest event. It removes the oldest events while the buffer holds more than
+  `max-entries` events or more than `max-chars` characters. It always keeps the newest event."
+  [{:keys [entries dropped], buffer-chars :chars} entry max-entries max-chars]
+  (loop [entries     (conj entries entry)
+         total-chars (+ buffer-chars (entry-chars entry))
+         dropped     dropped]
+    (if (and (> (count entries) 1)
+             (or (> (count entries) max-entries)
+                 (> total-chars max-chars)))
+      (recur (pop entries) (- total-chars (entry-chars (peek entries))) (inc dropped))
+      {:entries entries, :chars total-chars, :dropped dropped})))
+
+(defn buffer-snapshot
+  "The log buffer of this process, from one read: `:events`, its events from newest to oldest, `:dropped`, how many
+  events went out of the buffer since the process started, and its limits `:max-entries` and `:max-chars`."
+  []
+  (let [{:keys [entries dropped]} @@buffer]
+    {:events      (rseq (vec entries))
+     :dropped     dropped
+     :max-entries max-log-entries
+     :max-chars   max-log-chars}))
 
 (defn messages
-  "Get the list of currently buffered log entries, from most-recent to oldest."
+  "Get the currently buffered log entries, from most-recent to oldest."
   []
-  (locking messages*
-    (rseq (vec messages*))))
+  (:events (buffer-snapshot)))
 
 (defn- elide-string
   "Elides the string to the specified length, adding '...' if it exceeds that length."
@@ -41,23 +118,116 @@
     (str (subs s 0 (- max-length 3)) "...")
     s))
 
+(defn text-lines
+  "The lines of `text`. It splits at each line end: `\\r\\n`, `\\r` or `\\n`."
+  [text]
+  (str/split (str text) #"\r\n|\r|\n"))
+
+(defn- frames-in-common
+  "How many of the last frames of `frames` are the same as the last frames of `enclosing-frames`, as Java counts them
+  for the `... N more` line of a printed cause."
+  ^long [frames enclosing-frames]
+  (count (take-while true? (map = (rseq frames) (rseq enclosing-frames)))))
+
+(defn- throwable-lines
+  "The lines of `throwable` in its stack trace, cut to the limits of the buffer:
+  - at most [[max-exception-message-lines]] lines of its message, with `prefix` before the first line;
+  - at most `max-frames` of its frames, with no frames in common with `enclosing-frames`;
+  - a line that tells how many lines it cut, when it cut lines;
+  - the first line of each of its suppressed exceptions, at most `max-frames` of them."
+  [^Throwable throwable prefix enclosing-frames max-frames]
+  (let [frames                     (vec (.getStackTrace throwable))
+        in-common                  (frames-in-common frames (vec enclosing-frames))
+        own-frames                 (subvec frames 0 (- (count frames) in-common))
+        [first-line & other-lines] (text-lines throwable)
+        message-lines              (cons (str prefix first-line) other-lines)
+        ;; text only for the frames that it can keep; the `... N more` line counts as a frame line
+        frame-lines                (concat (map #(str "\tat " %) (take max-frames own-frames))
+                                           (when (pos? in-common) [(str "\t... " in-common " more")]))
+        frame-line-count           (cond-> (count own-frames) (pos? in-common) inc)
+        suppressed-lines           (map #(str "\tSuppressed: " (first (text-lines %))) (.getSuppressed throwable))
+        kept                       (concat (take max-exception-message-lines message-lines)
+                                           (take max-frames frame-lines))
+        kept-suppressed            (take max-frames suppressed-lines)
+        cut                        (- (+ (count message-lines) frame-line-count (count suppressed-lines))
+                                      (count kept)
+                                      (count kept-suppressed))]
+    (concat kept
+            (when (pos? cut) [(str "\t... " cut " more lines cut")])
+            kept-suppressed)))
+
+(defn- count-within
+  "How many of the first `lines` together hold at most `max-chars` characters."
+  [lines max-chars]
+  (count (take-while #(<= % max-chars) (reductions + (map count lines)))))
+
+(defn- cut-to-max-chars
+  "The vector `lines` when it holds at most [[max-exception-chars]] characters. Else its first lines and its last lines,
+  each part with at most half of that, and between them a line that tells how many lines it cut. The last lines are
+  the innermost cause."
+  [lines]
+  (if (<= (transduce (map count) + lines) max-exception-chars)
+    lines
+    (let [half   (quot max-exception-chars 2)
+          n-head (count-within lines half)
+          n-tail (count-within (rseq lines) half)]
+      (-> (subvec lines 0 n-head)
+          (conj (str "\t... " (- (count lines) n-head n-tail) " more lines cut"))
+          (into (subvec lines (- (count lines) n-tail)))))))
+
+(defn exception-lines
+  "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
+  It keeps the outer exception, the innermost cause and at most [[max-middle-causes]] causes between them. A cause
+  chain with a cycle ends before the cycle. The outer exception keeps [[max-outer-frames]] frames, each cause between
+  [[max-middle-frames]] and the innermost cause [[max-innermost-frames]]. [[throwable-lines]] tells what each
+  exception keeps. When it cuts causes, a line after the outer exception tells how many. It cuts each line to
+  [[max-exception-line-length]] characters, and all the lines to [[max-exception-chars]] characters with
+  [[cut-to-max-chars]]."
+  [^Throwable throwable]
+  (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
+        lines   (fn [i max-frames]
+                  (if (zero? i)
+                    (throwable-lines (chain i) nil nil max-frames)
+                    (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i))) max-frames)))
+        last-i  (dec (count chain))
+        middles (range (max 1 (- last-i max-middle-causes)) last-i)
+        cut     (- last-i 1 (count middles))]
+    (cut-to-max-chars
+     (into []
+           (map #(elide-string % max-exception-line-length))
+           (if (zero? last-i)
+             (lines 0 max-innermost-frames)
+             (concat (lines 0 max-outer-frames)
+                     (when (pos? cut) [(str "\t... " cut " more causes cut")])
+                     (mapcat #(lines % max-middle-frames) middles)
+                     (lines last-i max-innermost-frames)))))))
+
+(defn message-text
+  "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
+  [[max-message-length]] characters."
+  ^String [msg]
+  (elide-string (str msg) max-message-length))
+
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))
    :level        (.getLevel event)
    :fqns         (.getLoggerName event)
-   :msg          (elide-string (str (.getMessage event)) 4000)
-   :exception    (when-let [throwable (.getThrown event)]
-                   (take 20 (map #(elide-string (str %) 500) (seq (ExceptionUtils/getStackFrames throwable)))))
+   :msg          (message-text (.getMessage event))
+   :exception    (some-> (.getThrown event) exception-lines)
    :process_uuid config/local-process-uuid})
+
+(def ^:private buffer-appender-name
+  "The name of the appender that adds each log event to [[buffer]]."
+  "metabase-appender")
 
 (defn- metabase-appender ^Appender []
   (let [^org.apache.logging.log4j.core.Filter filter                   nil
         ^org.apache.logging.log4j.core.Layout layout                   nil
         ^"[Lorg.apache.logging.log4j.core.config.Property;" properties nil]
     (proxy [org.apache.logging.log4j.core.appender.AbstractAppender]
-           ["metabase-appender" filter layout false properties]
+           [buffer-appender-name filter layout false properties]
       (append [event]
-        (.add messages* (event->log-data event))
+        (swap! @buffer buffer-with (event->log-data event) max-log-entries max-log-chars)
         nil))))
 
 (defonce ^:private has-added-appender? (atom false))
@@ -72,16 +242,43 @@
   ^Configuration []
   (.getConfiguration (context)))
 
+;; An event goes to the appenders of its logger, and then to the appenders of each parent while the logger passes it
+;; on (additivity). So the buffer appender sits only on the root logger and on each logger that does not pass events
+;; to its parent. Then each event reaches the buffer once.
+(defn- takes-buffer-appender?
+  "Does `logger-config` need the buffer appender, so that each event that goes through it reaches the buffer once?"
+  [^LoggerConfig logger-config]
+  (or (= LogManager/ROOT_LOGGER_NAME (.getName logger-config))
+      (not (.isAdditive logger-config))))
+
+(defn- buffer-appender?
+  [^Appender appender]
+  (= buffer-appender-name (.getName appender)))
+
+(defn- update-loggers!
+  "Put the buffer appender on each logger that [[takes-buffer-appender?]] names, with no level of its own, and take it
+  off the other loggers. Then make the loggers use the changed configuration. Call it after each change that adds a
+  logger or changes its additivity, so that the buffer gets each event once."
+  []
+  (let [config (configuration)]
+    (when-let [appender (.getAppender config buffer-appender-name)]
+      (doseq [^LoggerConfig logger-config (distinct (cons (.getRootLogger config) (vals (.getLoggers config))))
+              :let [has-it? (.containsKey (.getAppenders logger-config) buffer-appender-name)
+                    wants?  (takes-buffer-appender? logger-config)]
+              :when (not= wants? has-it?)]
+        (if wants?
+          (.addAppender logger-config appender nil nil)
+          (.removeAppender logger-config buffer-appender-name)))))
+  (.updateLoggers (context)))
+
 (when-not *compile-files*
   (when-not @has-added-appender?
     (reset! has-added-appender? true)
     (let [appender (metabase-appender)
-          config      (configuration)]
+          config   (configuration)]
       (.start appender)
       (.addAppender config appender)
-      (doseq [[_ ^LoggerConfig logger-config] (.getLoggers config)]
-        (.addAppender logger-config appender (.getLevel logger-config) (.getFilter logger-config))
-        (.updateLoggers (context))))))
+      (update-loggers!))))
 
 ;;; Custom loggers
 
@@ -159,7 +356,7 @@
                         (add-ns-logger! ns appender level additive)))]
     (.start appender)
     (.addAppender config appender)
-    (.updateLoggers (context))
+    (update-loggers!)
     (reify AutoCloseable
       (close [_]
         (let [^AbstractConfiguration config (configuration)]
@@ -184,6 +381,15 @@
 (def levels
   "The valid log levels, from least verbose to most verbose."
   (keys keyword->Level))
+
+(defn ns-under?
+  "True when `logger-name` names the namespace `ns-name` or a namespace under it. It compares whole name parts, so
+  `metabase.task-history` is not under `metabase.task`."
+  [ns-name logger-name]
+  (let [ns-name     (str ns-name)
+        logger-name (str logger-name)]
+    (or (= logger-name ns-name)
+        (str/starts-with? logger-name (str ns-name ".")))))
 
 (defn- ->Level
   "Conversion from a keyword log level to the Log4J constance mapped to that log level. Not intended for use outside of
@@ -234,11 +440,13 @@
                            (.setProperties (into-array Property (.getPropertyList parent-logger)))
                            (.setConfig (configuration))
                            (.setFilter (.getFilter parent-logger))))]
-      ;; copy the appenders from the parent logger, e.g. the [[metabase.logger/metabase-appender]]
-      (doseq [[_name ^Appender appender] (.getAppenders parent-logger)]
+      ;; copy the appenders from the parent logger, but not the buffer appender: [[update-loggers!]] puts it where
+      ;; [[takes-buffer-appender?]] says, with no level of its own
+      (doseq [[_name ^Appender appender] (.getAppenders parent-logger)
+              :when (not (buffer-appender? appender))]
         (.addAppender new-logger appender (.getLevel new-logger) (.getFilter new-logger)))
       (.addLogger (configuration) (logger-name a-namespace) new-logger)
-      (.updateLoggers (context))
+      (update-loggers!)
       ;; deliberately bypasses log4j: this reports logger reconfiguration itself, so it must not depend on it
       #_{:clj-kondo/ignore [:discouraged-var]}
       (println "Created a new logger for" (logger-name a-namespace)))))
@@ -258,16 +466,25 @@
    (let [logger    (exact-ns-logger a-namespace)
          new-level (->Level new-level)]
      (.setLevel logger new-level)
-     ;; it seems like changing the level doesn't update the level for the appenders
-     ;; e.g. [[metabase.logger/metabase-appender]], so if we want the new level to be reflected there the only way I can
-     ;; figure out to make it work is to remove the appender and then add it back with the updated level. See JavaDoc
+     ;; it seems like changing the level doesn't update the level for the appenders that
+     ;; [[ensure-unique-logger!]] copies, so if we want the new level to be reflected there the only way I can
+     ;; figure out to make it work is to remove the appender and then add it back with the updated level. The buffer
+     ;; appender has no level of its own, so it stays. See JavaDoc
      ;; https://logging.apache.org/log4j/2.x/log4j-core/apidocs/org/apache/logging/log4j/core/config/LoggerConfig.html
      ;; for more info. There's probably a better way to do this, but I don't know what it is. -- Cam
-     (doseq [[^String appender-name ^Appender appender] (.getAppenders logger)]
+     (doseq [[^String appender-name ^Appender appender] (.getAppenders logger)
+             :when (not (buffer-appender? appender))]
        (.removeAppender logger appender-name)
        (.addAppender logger appender new-level (.getFilter logger)))
      (.updateLoggers
       (context)))))
+
+(defn set-ns-additive!
+  "Set whether the logger of the namespace named by `a-namespace` passes its events to the appenders of its parent.
+  The namespace must have its own logger (see [[ensure-unique-logger!]])."
+  [a-namespace additive?]
+  (.setAdditive (exact-ns-logger a-namespace) (boolean additive?))
+  (update-loggers!))
 
 (defn remove-ns-logger!
   "Remove the logger for the namespace named by `a-namespace`."
