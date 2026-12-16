@@ -907,7 +907,7 @@
   "A TestSuiteMember as serialization writes it, nested in its suite. It names its test by type and entity id, which
   serialization copies as they are: a suite can name a test the importing instance lacks."
   (mu/map-of
-   (assoc suite-member-properties :test_type [:or :keyword :string])
+   suite-member-properties
    {:required [:test_type :test_entity_id :position]
     :optional [:serdes/meta]}))
 

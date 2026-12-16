@@ -527,7 +527,7 @@
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
    (mu/map-of
-    properties
+    (assoc properties :dimensions ::lib-metric.schema/persisted-dimensions)
     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
