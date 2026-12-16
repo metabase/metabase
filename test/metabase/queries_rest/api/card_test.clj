@@ -7021,6 +7021,14 @@
                       (t2/select-one-fn :product_analysis :model/Card :id card-id)))
               (is (=? {:product_analysis {:kind "cohorts", :cohorts.return_rule "exactly"}}
                       (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
+          (testing "the saved analysis keeps whether it shows the periods after the last event"
+            (doseq [show? [true false]
+                    :let  [card-id (create-analysis-card! (assoc (orders-cohorts-analysis)
+                                                                 :cohorts.show_empty_periods show?))]]
+              (is (=? {:cohorts.show-empty-periods show?}
+                      (t2/select-one-fn :product_analysis :model/Card :id card-id)))
+              (is (=? {:product_analysis {:cohorts.show_empty_periods show?}}
+                      (mt/user-http-request :crowberto :get 200 (str "card/" card-id))))))
           (testing "the settings every kind has on the page, but Cohorts doesn't save, are dropped"
             (let [card-id (create-analysis-card! (assoc (orders-cohorts-analysis) :counting "person", :breakout nil))]
               (is (= #{:kind :base-query :date-range :columns.person :columns.timestamp :granularity

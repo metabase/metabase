@@ -1107,6 +1107,26 @@ describe("NewAnalysisPage", () => {
         "cohorts.return_rule": "or-later",
       });
     });
+
+    it("ends the table at the last event unless told to go on, and keeps the choice in the URL", async () => {
+      const { router } = setup({ initialRoute: COHORTS_ROUTE });
+      const panel = await screen.findByRole("region", { name: "Setup" });
+      const showEmptyPeriods = within(panel).getByRole("switch", {
+        name: "Show periods after the last event",
+      });
+
+      expect(showEmptyPeriods).not.toBeChecked();
+      expect(showEmptyPeriods).toHaveAccessibleDescription(
+        /Turn this on if the data really stops there/,
+      );
+
+      await userEvent.click(showEmptyPeriods);
+
+      expect(showEmptyPeriods).toBeChecked();
+      expect(getStoredSettings(router)).toEqual({
+        "cohorts.show_empty_periods": true,
+      });
+    });
   });
 
   describe("saving", () => {

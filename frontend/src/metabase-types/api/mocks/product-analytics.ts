@@ -48,6 +48,7 @@ export const createMockCohortsAnalysis = (
   "cohorts.start": null,
   "cohorts.return": null,
   "cohorts.return_rule": "exactly",
+  "cohorts.show_empty_periods": false,
   breakout: null,
   ...opts,
 });

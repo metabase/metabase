@@ -13,6 +13,7 @@ import { isOneOf } from "metabase-types/guards";
 import { getTableQuery } from "../base-query";
 import { findColumnByUniqueKey } from "../columns";
 import { SegmentedControlWidget } from "../components/SegmentedControlWidget";
+import { SwitchWidget } from "../components/SwitchWidget";
 import { EventDefinitionWidget } from "../components/event-definition/EventDefinitionWidget";
 import { isJsEventDefinition, readEventDefinition } from "../event-definition";
 
@@ -155,6 +156,22 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
         data: getReturnRuleItems(settings.granularity),
       }),
     }),
+    // TODO (Denis 2026-12-16): hide or disable this once an analysis can have
+    // no date range. The table then always ends at the last period that has
+    // an event.
+    "cohorts.show_empty_periods": withWidgetProps(
+      "cohorts.show_empty_periods",
+      {
+        widget: SwitchWidget,
+        getDefault: () => false,
+        isValid: (_context, settings) =>
+          typeof settings["cohorts.show_empty_periods"] === "boolean",
+        getProps: () => ({
+          label: t`Show periods after the last event`,
+          description: t`The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.`,
+        }),
+      },
+    ),
   },
   getPlannerState: (settings, commonState) => ({
     ...commonState,
@@ -162,6 +179,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     "cohorts.start": readEventDefinition(settings["cohorts.start"]),
     "cohorts.return": readEventDefinition(settings["cohorts.return"]),
     "cohorts.return_rule": settings["cohorts.return_rule"],
+    "cohorts.show_empty_periods": settings["cohorts.show_empty_periods"],
   }),
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",

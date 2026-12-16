@@ -246,6 +246,7 @@ describe("computeAnalysisSettings", () => {
       "cohorts.start": null,
       "cohorts.return": null,
       "cohorts.return_rule": "exactly",
+      "cohorts.show_empty_periods": false,
     };
 
     it("gives every setting a default when nothing is stored", () => {
@@ -261,6 +262,7 @@ describe("computeAnalysisSettings", () => {
         "cohorts.start": EVENT,
         "cohorts.return": EVENT,
         "cohorts.return_rule": "or-later",
+        "cohorts.show_empty_periods": true,
       };
 
       expect(computeAnalysisSettings("cohorts", CONTEXT, stored)).toEqual({
@@ -276,6 +278,7 @@ describe("computeAnalysisSettings", () => {
           "cohorts.start": { name: null, conditions: [] },
           "cohorts.return": "any",
           "cohorts.return_rule": "sometimes",
+          "cohorts.show_empty_periods": "yes",
         }),
       ).toEqual(COHORTS_DEFAULTS);
     });

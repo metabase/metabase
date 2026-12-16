@@ -32,6 +32,7 @@ const SETTINGS: CohortsSettings = {
   "cohorts.start": null,
   "cohorts.return": null,
   "cohorts.return_rule": "exactly",
+  "cohorts.show_empty_periods": false,
   breakout: null,
 };
 
@@ -85,6 +86,29 @@ describe("COHORTS_CONFIG return rule", () => {
       { label: `In that ${unit}`, value: "exactly" },
       { label: `In that ${unit} or later`, value: "or-later" },
     ]);
+  });
+});
+
+describe("COHORTS_CONFIG periods after the last event", () => {
+  it("is the last setting, a switch that says when to turn it on", () => {
+    const onChangeSettings = jest.fn();
+    const widget = getAnalysisSettingWidgets(
+      "cohorts",
+      CONTEXT,
+      SETTINGS,
+      SETTINGS,
+      onChangeSettings,
+    ).at(-1);
+
+    expect(widget).toMatchObject({
+      id: "cohorts.show_empty_periods",
+      value: false,
+      props: {
+        label: "Show periods after the last event",
+        description:
+          "The table ends at the last period that has any event. Turn this on if the data really stops there, for example when a filter leaves out everyone after some date. The zeros after it are then real.",
+      },
+    });
   });
 });
 

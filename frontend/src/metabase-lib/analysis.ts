@@ -36,7 +36,8 @@ type HabitAnalysisState = CommonAnalysisState &
   };
 
 type CohortsAnalysisState = CommonAnalysisState &
-  Pick<CohortsAnalysis, "kind" | "cohorts.return_rule"> & {
+  Pick<CohortsAnalysis, "kind" | "cohorts.return_rule"> &
+  Required<Pick<CohortsAnalysis, "cohorts.show_empty_periods">> & {
     "cohorts.start": AnalysisEvent | null;
     "cohorts.return": AnalysisEvent | null;
   };

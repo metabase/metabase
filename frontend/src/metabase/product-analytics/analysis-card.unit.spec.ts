@@ -54,9 +54,10 @@ describe("getProductAnalysis", () => {
   });
 
   it("gives a Cohorts analysis its own settings", () => {
-    const { kind, ...settings } = createMockCohortsAnalysis({
+    const { kind, ...saved } = createMockCohortsAnalysis({
       "cohorts.return_rule": "or-later",
     });
+    const settings = { ...saved, "cohorts.show_empty_periods": true };
 
     expect(
       getProductAnalysis({ kind, settings: { ...settings, drill: null } }),
