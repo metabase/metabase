@@ -181,9 +181,9 @@ You can have multiple shared collections and nested shared collections. You can 
 
 ## Sync shared collections to GitHub
 
-_Admin settings > Remote Sync_
+_Admin settings > Git integration_
 
-You can set up [Remote sync](../data-modeling/semantic-layer/remote-sync.md) for shared collections. This means you'll be able to develop shared content in one Metabase, push it to a GitHub repo, and then have the shared content in your production Metabase always synced with that repo. See [Remote sync docs](../data-modeling/semantic-layer/remote-sync.md) for more details.
+You can set up [Git integration](../data-modeling/semantic-layer/git-integration.md) for shared collections. This means you'll be able to develop shared content in one Metabase, push it to a GitHub repo, and then have the shared content in your production Metabase always synced with that repo. See [Git integration docs](../data-modeling/semantic-layer/git-integration.md) for more details.
 
 ## Tenant attributes
 

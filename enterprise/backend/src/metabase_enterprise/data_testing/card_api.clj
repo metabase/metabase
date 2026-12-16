@@ -55,11 +55,11 @@
 
 (mr/def ::create-request
   "What a client sends to create a test."
-  (data-testing.schema/test-create :card_id ::lib.schema.id/card))
+  (data-testing.schema/test-create :card_id :now))
 
 (mr/def ::update-request
   "What a client sends to update a test. Omitted fields are left unchanged."
-  (data-testing.schema/test-update :card_id ::lib.schema.id/card))
+  (data-testing.schema/test-update :card_id :now))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/card-test
   "Create a card test. Its expectations read the result of the card's query without remapped columns and without the

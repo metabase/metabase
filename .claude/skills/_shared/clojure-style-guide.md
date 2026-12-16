@@ -537,6 +537,16 @@ Common Metabase-specific rules you'll see: `:metabase/modules`, `:metabase/valid
 - Don't define configurable options that can only be set with environment variables
 - Use `:internal` `defsetting` instead
 
+**Setting visibility:**
+
+- Pick the narrowest `:visibility` from the table in the `defsetting` docstring. Only `:public`, `:authenticated`
+  and `:settings-manager` let Settings Managers change a setting.
+- If only admins may change a setting but everyone must read it, even before login (like `enable-password-login`),
+  use `:admin-write-public-read`. If only logged-in users must read it, use `:admin-write-authed-read`.
+- Don't hardcode sets of visibilities or compare `:visibility` with `:admin`. Use the helpers in
+  `metabase.settings.core`: `anonymous-readable-visibilities`, `authenticated-readable-visibilities`,
+  `current-user-readable-visibilities` with `can-read-setting?`, and `admin-write-only?`.
+
 
 ## Metabase Helpers — Quick Reference
 

@@ -535,7 +535,7 @@
   [:map {:closed true}
    [:name ms/NonBlankString]
    [:dataset_query ::lib-be.schema/maybe-legacy-query]
-   [:entity_id {:optional true} [:maybe ms/NonBlankString]]
+   [:entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:parameters {:optional true} [:maybe ::parameters.schema/parameters]]
    [:parameter_mappings {:optional true} [:maybe ::parameters.schema/parameter-mappings]]
    [:description {:optional true} [:maybe ms/NonBlankString]]

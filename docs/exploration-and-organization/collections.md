@@ -39,6 +39,8 @@ Pairing Official badges with [verified items](./content-verification.md) can hel
 
 To add an Official badge to a collection, an admin can visit the collection and click on the three-dot menu (**...**) and select **Make collection official**. Admins can also remove an Official badge in the same menu. Admins can also mark a collection as Official or not when they first create the collection.
 
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, Official collections look like regular collections, and synced collections are your official collections. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
+
 ### Library
 
 {% include plans-blockquote.html feature="Library" %}

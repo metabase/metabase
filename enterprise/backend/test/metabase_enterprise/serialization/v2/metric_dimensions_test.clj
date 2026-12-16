@@ -107,8 +107,8 @@
               :target       [:field {:source-field ["metric-db" nil "sales" "product_id"]}
                              ["metric-db" nil "products" "title"]]}]
             (:dimension_mappings card)))
-    (is (not (contains? (first (serialization/import-dependencies :model/Card [card]))
-                        [:model/Database "metric-db"])))))
+    (is (contains? (first (serialization/import-dependencies :model/Card [card]))
+                   [:model/Database "metric-db"]))))
 
 (defn- prepare-destination! []
   (let [other-db    (ts/create! :model/Database :name "other-db")

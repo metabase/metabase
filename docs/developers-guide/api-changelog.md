@@ -5,6 +5,28 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 # Breaking changes to the API interface
 
+## Metabase 0.66.2
+
+- Users with Settings access who are not admins can no longer read or write the following settings through the
+  settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
+  these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
+  settings must use an admin's credentials.
+  - `enable-password-login`
+  - `google-auth-client-id`
+  - `google-auth-enabled`
+  - `ldap-enabled`
+  - `mfa-enforcement`
+  - `mfa-requirement-deadline`
+  - `session-cookie-samesite`
+  - `session-cookies`
+
+- `GET /api/session/properties` no longer returns `mfa-enforcement` or `mfa-requirement-deadline` without a session,
+  and no longer returns `session-cookie-samesite` to users with Settings access who are not admins. Clients that read
+  the MFA settings must send a session; clients that read `session-cookie-samesite` must use an admin's credentials.
+
+- With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
+  with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled".
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
@@ -26,9 +48,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   they change its `inputs` or `expectations`.
 
 - The tests that `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` return, for every type, carry a new key,
-  `database_refusal`. Its value is `null`, or the `message` and `error-code` that every run of the test gets because
-  of how its subject's database is configured: no writable connection of its own, database routing, a driver that
-  does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
+  `database_refusal`. Its value is `null`, or the `message`, `error_code` and `database_id` that every run of the test
+  gets because of how its subject's database is configured: no writable connection of its own, database routing, a
+  driver that does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
   `database_refusal` is not `null`. Neither key accounts for the default login's table privileges, so a run can still
   be refused with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
   meaning it has on card, segment and measure tests; on an action test it is also `false` when the action is not a
@@ -52,6 +74,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   `PUT /api/setting/:key`, in `config.yml`, and as env vars such as `MB_REMOTE_SYNC_URL`. Where a request or a
   `config.yml` gives both names of a setting, the new name wins. `/api/setting` and `config.yml` now accept the old
   name of every setting renamed with `:deprecated-name`, not only these.
+
+- Where remote sync keeps synced content read-only, `POST /api/collection` returns `403 Forbidden` for a new
+  collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
+  these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
 
 - `GET /api/search` with `verified=true` needs the Content verification feature, and returns `402 Payment Required`
   without it. Before, the Official collections feature alone was also accepted.
@@ -295,6 +321,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`
   from the corresponding successful unsubscribe response. Send that token within five minutes. The email
   link's `hash` can still be used to unsubscribe.
+
+- An `entity_id` in a request must be a 21-character NanoID, as Metabase generates them. Requests with any other value,
+  such as `POST /api/card` with a made-up `entity_id`, or a `test_entity_id` in a data testing suite, return
+  `400 Bad Request`.
 
 ## Metabase 0.65.0
 

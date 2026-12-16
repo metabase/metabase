@@ -184,6 +184,16 @@
                                                 :auth-method  "none"
                                                 :auth-info    {}}})))))))
 
+(deftest malformed-http-details-test
+  (testing "the 400 of a channel with malformed details names what is wrong with them"
+    (doseq [[method path] [[:post "channel"] [:post "channel/test"]]]
+      (is (=? {:errors          {:details some?}
+               :specific-errors {:details {:url some?}}}
+              (mt/user-http-request :crowberto method 400 path
+                                    {:name    (mt/random-name)
+                                     :type    "channel/http"
+                                     :details {:url "nope" :auth-method "none"}}))))))
+
 (deftest test-channel-allowed-networks-test
   (let [channel-test (fn [url status-code]
                        (mt/user-http-request :crowberto :post status-code "channel/test"
