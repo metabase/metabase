@@ -88,7 +88,8 @@
                               :describe-is-generated                  true
                               :workspace                              true
                               :table-privileges                       true
-                              :stage-ctes                             true}]
+                              :stage-ctes                             true
+                              :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
 (defmethod driver/qualified-name-components :sqlserver
@@ -1108,10 +1109,6 @@
                      " JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)"
                      " GROUP BY s.name, t.name")]
                {:timeout sql-jdbc.sync/row-count-estimates-timeout-seconds})))
-
-(defmethod driver/database-supports? [:sqlserver :metadata/table-row-count-estimates]
-  [driver _feature _db]
-  (= driver :sqlserver))
 
 (defmethod sql-jdbc.sync/active-tables :sqlserver
   [driver ^Connection conn & args]

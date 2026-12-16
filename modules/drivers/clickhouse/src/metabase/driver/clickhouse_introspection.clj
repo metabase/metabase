@@ -194,10 +194,6 @@
                              named? (str " AND database IN (" (str/join ", " (repeat (count schemas) "?")) ")"))]
                           (when named? schemas))))))))
 
-(defmethod driver/database-supports? [:clickhouse :metadata/table-row-count-estimates]
-  [driver _feature _db]
-  (= driver :clickhouse))
-
 (defmethod driver/describe-database* :clickhouse
   [driver db]
   (let [{:keys [enable-multiple-db]} (driver.conn/effective-details db)

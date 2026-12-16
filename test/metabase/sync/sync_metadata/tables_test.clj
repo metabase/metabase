@@ -11,7 +11,8 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sync.core :as sync]
-   [metabase.sync.metadata-sync.receive :as receive]
+   [metabase.sync.metadata-sync.merge-stats :as merge-stats]
+   [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
@@ -475,22 +476,27 @@
         (sync/sync-database! (mt/id) {:scan :schema})
         (is (nil? (t2/select-one-fn :estimated_row_count :model/Table :id (mt/id :venues))))))))
 
-(deftest received-estimate-is-refreshed-on-a-receiver-without-estimates-test
+(deftest merged-estimate-is-refreshed-on-a-receiver-without-estimates-test
   (mt/test-driver :h2
     (mt/with-temp-copy-of-db
       (let [venues-id (mt/id :venues)
-            receive!  (fn [n]
-                        (#'receive/apply-stats! (mt/id) {:tables [{:schema "PUBLIC" :name "VENUES"
-                                                                   :estimated_row_count n}]})
+            merge!    (fn [n]
+                        (let [values {:estimated_row_count n}]
+                          (merge-stats/merge-stats! (mt/id) {:covers [{:from nil :to nil}]
+                                                             :tables [(merge {:schema "PUBLIC" :name "VENUES"
+                                                                              :hash   (stats/stats-hash values)}
+                                                                             values)]}))
                         (t2/select-one-fn :estimated_row_count :model/Table :id venues-id))]
         (t2/update! :model/Table :id venues-id {:estimated_row_count nil})
-        (testing "a receive stores the estimate when the receiver has none"
-          (is (= 500 (receive! 500))))
-        (testing "a receive does not replace a stored estimate"
-          (is (= 500 (receive! 700))))
-        (testing "after the receiver's own sync, which gives no estimates, the next receive stores the new estimate"
+        ;; a stored tables hash marks the Table as one that metadata sync merged
+        (t2/insert! :model/MetadataSyncMergedHash {:table_id venues-id :tables_hash "merged"})
+        (testing "a metadata sync merge stores the sender's estimate"
+          (is (= 500 (merge! 500))))
+        (testing "the receiver's own sync, which gives no estimates, clears it"
           (sync-tables/sync-tables-and-database! (driver.u/lib-database (mt/id)))
-          (is (= 700 (receive! 700))))))))
+          (is (nil? (t2/select-one-fn :estimated_row_count :model/Table :id venues-id))))
+        (testing "the next merge stores the sender's new estimate"
+          (is (= 700 (merge! 700))))))))
 
 (deftest sample-database-tables-data-authority-test
   (testing "Tables from sample databases should be marked as :ingested"

@@ -1674,13 +1674,9 @@
           (finally
             (jdbc/execute! spec ["DROP TABLE IF EXISTS row_count_versioned"])))))))
 
-(driver/register! ::mysql-child, :parent :mysql)
-
 (deftest ^:parallel table-row-count-estimates-feature-test
   (testing "MySQL declares row count estimates"
-    (is (true? (driver/database-supports? :mysql :metadata/table-row-count-estimates nil))))
-  (testing "a child of :mysql does not inherit them, since its engine may have no such catalog"
-    (is (false? (driver/database-supports? ::mysql-child :metadata/table-row-count-estimates nil)))))
+    (is (true? (driver/database-supports? :mysql :metadata/table-row-count-estimates nil)))))
 
 (tx/defdataset bird-flags
   [["birds"
