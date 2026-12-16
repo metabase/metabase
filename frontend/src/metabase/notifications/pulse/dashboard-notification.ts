@@ -390,14 +390,13 @@ export function getUpdateDashboardNotificationRequest(
   };
 }
 
-/** The saved `notification` whole, with `active` set, as an archive or a restore sends it. */
-export function getDashboardNotificationWithActive(
+/** The saved `notification` whole, as a request that updates it, such as an archive or a restore. */
+export function getDashboardNotificationUpdate(
   notification: DashboardNotification,
-  active: boolean,
 ): UpdateDashboardNotificationRequest {
   const [subscription, ...otherSubscriptions] = notification.subscriptions;
   if (subscription == null || otherSubscriptions.length > 0) {
     throw new Error("A dashboard notification has exactly one subscription");
   }
-  return { ...notification, active, subscriptions: [subscription] };
+  return { ...notification, subscriptions: [subscription] };
 }

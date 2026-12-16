@@ -9,6 +9,7 @@ import {
   useUpdateDashboardMutation,
   useUpdateDocumentMutation,
   useUpdateExplorationMutation,
+  useUpdateNotificationMutation,
   useUpdateSegmentMutation,
   useUpdateSnippetMutation,
   useUpdateSubscriptionMutation,
@@ -21,6 +22,7 @@ import type {
   Card,
   Collection,
   Dashboard,
+  DashboardNotification,
   DashboardSubscription,
   Document,
   Exploration,
@@ -28,6 +30,7 @@ import type {
   Segment,
   Timeline,
   TimelineEvent,
+  UpdateDashboardNotificationRequest,
   WritebackAction,
 } from "metabase-types/api";
 
@@ -51,6 +54,10 @@ export type ArchivableItem =
   | Archivable<"timeline", Timeline>
   | Archivable<"timeline-event", TimelineEvent>
   | Archivable<"pulse", DashboardSubscription>
+  | (Archivable<"dashboard-notification", DashboardNotification> & {
+      // the whole notification, as an update replaces it whole
+      notification: UpdateDashboardNotificationRequest;
+    })
   | Archivable<"snippet", NativeQuerySnippet>
   | Archivable<"exploration", Exploration>;
 
@@ -118,6 +125,11 @@ const LABELS = {
     archived: () => t`deleted`,
     unarchived: () => t`restored`,
   },
+  "dashboard-notification": {
+    subject: () => t`subscription`,
+    archived: () => t`deleted`,
+    unarchived: () => t`restored`,
+  },
   snippet: {
     subject: () => t`snippet`,
     archived: () => t`archived`,
@@ -157,6 +169,7 @@ export function useSetArchive() {
   const [updateTimeline] = useUpdateTimelineMutation();
   const [updateTimelineEvent] = useUpdateTimelineEventMutation();
   const [updateSubscription] = useUpdateSubscriptionMutation();
+  const [updateNotification] = useUpdateNotificationMutation();
   const [updateSnippet] = useUpdateSnippetMutation();
   const [updateExploration] = useUpdateExplorationMutation();
 
@@ -197,6 +210,9 @@ export function useSetArchive() {
         .with({ model: "pulse" }, ({ id }) =>
           updateSubscription({ id, archived }),
         )
+        .with({ model: "dashboard-notification" }, ({ notification }) =>
+          updateNotification({ ...notification, active: !archived }),
+        )
         .with({ model: "snippet" }, ({ id }) => updateSnippet({ id, archived }))
         .with({ model: "exploration" }, ({ id }) =>
           updateExploration({ id, archived }),
@@ -212,6 +228,7 @@ export function useSetArchive() {
       updateTimeline,
       updateTimelineEvent,
       updateSubscription,
+      updateNotification,
       updateSnippet,
       updateExploration,
     ],

@@ -21,7 +21,7 @@ import {
 import {
   getChannelScheduleCron,
   getCreateDashboardNotificationRequest,
-  getDashboardNotificationWithActive,
+  getDashboardNotificationUpdate,
   getDashboardSubscription,
   getUpdateDashboardNotificationRequest,
 } from "./dashboard-notification";
@@ -479,13 +479,16 @@ describe("getUpdateDashboardNotificationRequest", () => {
   });
 });
 
-describe("getDashboardNotificationWithActive", () => {
-  it("sends the whole notification with active set", () => {
-    const notification = createMockDashboardNotification({ active: true });
+describe("getDashboardNotificationUpdate", () => {
+  it("sends the whole notification", () => {
+    const notification = createMockDashboardNotification();
 
-    expect(getDashboardNotificationWithActive(notification, false)).toEqual({
-      ...notification,
-      active: false,
-    });
+    expect(getDashboardNotificationUpdate(notification)).toEqual(notification);
+  });
+
+  it("rejects a notification without exactly one subscription", () => {
+    const notification = createMockDashboardNotification({ subscriptions: [] });
+
+    expect(() => getDashboardNotificationUpdate(notification)).toThrow();
   });
 });
