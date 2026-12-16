@@ -10,6 +10,7 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.order-by :as lib.schema.order-by]
    [metabase.query-processor.core :as qp]
+   [metabase.query-processor.interface :as qp.i]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -97,7 +98,8 @@
          table       (lib-be/instance->metadata table :metadata/table)
          fields      (map #(lib-be/instance->metadata % :metadata/column) fields)
          query       (table-rows-sample-query mp table fields opts)]
-     (qp/process-query query rff))))
+     (binding [qp.i/*skip-required-filter-check* true]
+       (qp/process-query query rff)))))
 
 (defmethod driver/table-rows-sample :default
   [_driver table fields rff opts]
