@@ -1,26 +1,27 @@
 (ns metabase-enterprise.advanced-config.db
-  "Application database queries for the advanced-config module. Every function here is a direct Toucan 2 call with no
-  additional logic, so no other namespace in the module runs a query itself."
+  "Application database queries for the advanced-config module, so no other namespace in the module runs a query itself."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.realize :as t2.realize]))
 
-(mu/defn query-executions-in-month
-  "The raw query execution rows started in `month` of `year`, newest first."
-  [year :- ms/PositiveInt
-   month :- ms/PositiveInt]
-  (let [date-part (fn [part-key part-value]
-                    (if (= (mdb/db-type) :postgres)
-                      [:= [:date_part (name part-key) :started_at] part-value]
-                      [:= [part-key :started_at] part-value]))]
-    (t2/select (t2/table-name :model/QueryExecution)
-               {:order-by [[:started_at :desc]]
-                :where    [:and
-                           (date-part :year year)
-                           (date-part :month month)]})))
+(mu/defn query-executions-between-reducible
+  "Reducible of the raw query execution rows with `started_at` in `[start, end)`, newest first."
+  [start :- ms/TemporalInstant
+   end   :- ms/TemporalInstant]
+  ;; A bare range on `started_at` lets the DB use the `started_at` index and partition pruning.
+  (mdb/streaming-reducible
+   ;; `streaming-reducible` sets a fetch size of 500 so rows stream via a cursor; realize each row before the cursor moves on.
+   (fn [conn]
+     (eduction (map t2.realize/realize)
+               (t2/reducible-select :conn conn (t2/table-name :model/QueryExecution)
+                                    {:order-by [[:started_at :desc]]
+                                     :where    [:and
+                                                [:>= :started_at start]
+                                                [:< :started_at end]]})))))
 
 (mu/defn api-key-by-name
   "The ApiKey named `api-key-name`, or nil."
