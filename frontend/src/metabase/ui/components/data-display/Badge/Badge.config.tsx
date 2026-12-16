@@ -3,8 +3,13 @@ import { Badge } from "@mantine/core";
 import type { ColorName } from "metabase/ui/colors/types";
 import { color } from "metabase/ui/utils/colors";
 
-import { BADGE_CATEGORY_COLORS, type BadgeCategoryColor } from "./Badge";
 import BadgeStyles from "./Badge.module.css";
+import {
+  BADGE_CATEGORY_COLORS,
+  BADGE_SIZES,
+  type BadgeCategoryColor,
+  type BadgeSize,
+} from "./constants";
 
 const BADGE_COLORS = [
   "neutral",
@@ -66,15 +71,18 @@ const SIZES = {
   sm: { height: "1rem", paddingX: "0.5rem", fz: "0.6875rem" }, // 16px / 8px / 11px
   md: { height: "1.125rem", paddingX: "0.5625rem", fz: "0.75rem" }, // 18px / 9px / 12px
   lg: { height: "1.5rem", paddingX: "0.625rem", fz: "0.8125rem" }, // 24px / 10px / 13px
-} as const;
+} as const satisfies Record<
+  BadgeSize,
+  { height: string; paddingX: string; fz: string }
+>;
 
-const isBadgeSize = (value: unknown): value is keyof typeof SIZES =>
-  typeof value === "string" && Object.hasOwn(SIZES, value);
+const isBadgeSize = (value: unknown): value is BadgeSize =>
+  BADGE_SIZES.some((size) => size === value);
 
-const ACCENT_LIGHT_BG_PERCENT = 22;
+const CATEGORY_LIGHT_BG_PERCENT = 22;
 
 const isBadgeCategoryColor = (value: unknown): value is BadgeCategoryColor =>
-  BADGE_CATEGORY_COLORS.some((accent) => accent === value);
+  BADGE_CATEGORY_COLORS.some((categoryColor) => categoryColor === value);
 
 const isBadgeColor = (value: unknown): value is BadgeColor => {
   return BADGE_COLORS.some((color) => color === value);
@@ -101,7 +109,7 @@ export const badgeOverrides = {
     vars: (_theme, props) => {
       const { size, variant, color: badgeColor } = props;
       const isIndicator = "data-indicator" in props;
-      const { height, paddingX, fz } = SIZES[isBadgeSize(size) ? size : "xs"];
+      const { height, paddingX, fz } = SIZES[isBadgeSize(size) ? size : "sm"];
       const root: BadgeRootVars = {
         "--badge-height": height,
         "--badge-padding-x": paddingX,
@@ -133,10 +141,13 @@ export const badgeOverrides = {
         if (isIndicator) {
           root["--badge-bg"] = color(badgeColor);
         } else if (variant === "filled") {
+          // The accent stays pastel in the dark theme too, so the text on it
+          // has to stay dark, which no text token does in both themes.
           root["--badge-bg"] = color(badgeColor);
-          root["--badge-color"] = color("text-primary");
+          root["--badge-color"] =
+            `color-mix(in srgb, ${color(badgeColor)} 25%, black)`;
         } else if (variant === "light") {
-          root["--badge-bg"] = tint(badgeColor, ACCENT_LIGHT_BG_PERCENT);
+          root["--badge-bg"] = tint(badgeColor, CATEGORY_LIGHT_BG_PERCENT);
           root["--badge-color"] = text;
           root["--badge-bd"] = "none";
         } else if (variant === "outline") {
