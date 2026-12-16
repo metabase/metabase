@@ -12,9 +12,9 @@
 ;; a Toucan pipeline method cannot take an argument from the code that writes, so the scope rides on the thread
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic *open-models*
-  "The proven models that the current thread may insert into or update: those a running [[with-proven-write]] or
-  [[with-unproven-write]] opened."
-  #{})
+  "A map from each proven model that the current thread may insert into or update, those a running
+  [[with-proven-write]] or [[with-unproven-write]] opened, to whether a [[with-unproven-write]] opened it."
+  {})
 
 (defn open?
   "Whether the current thread may insert into or update the proven model `model`: a running [[with-proven-write]] or
@@ -22,16 +22,10 @@
   [model]
   (contains? *open-models* model))
 
-#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
-(def ^:private ^:dynamic *unproven-models*
-  "The proven models that a [[with-unproven-write]] opened on the current thread."
-  #{})
-
 (defn do-with-unproven-write
   "Call `thunk` with the proven `models` open to inserts and updates. Use [[with-unproven-write]]."
   [models thunk]
-  (binding [*open-models*     (into *open-models* models)
-            *unproven-models* (into *unproven-models* models)]
+  (binding [*open-models* (into *open-models* (map (fn [model] [model true])) models)]
     (thunk)))
 
 (defmacro with-unproven-write
@@ -75,9 +69,9 @@
   "Call `thunk` as [[with-proven-write]] runs its body."
   [models type values thunk]
   ;; a named exception that covers every model of the write answers for it, as it does to the guard
-  (when-not (every? *unproven-models* models)
+  (when-not (every? *open-models* models)
     (check-proof! (if (set? type) type #{type}) values))
-  (binding [*open-models* (into *open-models* models)]
+  (binding [*open-models* (merge (zipmap models (repeat false)) *open-models*)]
     (thunk)))
 
 (defmacro with-proven-write
