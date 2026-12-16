@@ -270,12 +270,11 @@
   "The line that tells that a task history row with `status` has no log lines because its task did not end, or nil when
   the task ended. A task stores its log lines only when it ends."
   [status]
-  (case (keyword status)
-    :started (str "This task has not ended, so it has no log lines yet. Read the rows of its steps that ended, or call "
-                  "read_logs.")
-    :unknown (str "This task did not end: the node that ran it stopped. So it has no log lines. Read the rows of its "
-                  "steps that ended, or call read_logs.")
-    nil))
+  (when-let [reason (case status
+                      :started "This task has not ended, so it has no log lines yet."
+                      :unknown "This task did not end: the node that ran it stopped. So it has no log lines."
+                      nil)]
+    (str reason " Read the rows of its steps that ended, or call read_logs.")))
 
 (defn- task-header-lines
   "The lines that tell which task the task history row `row` is, and which log lines it covers."
@@ -289,8 +288,7 @@
            "logged while it ran, on the node that ran it" (when node (str " (process " node ")")) ". It stores "
            "them when it ends. A line below the level of its namespace at that time was not logged, so it is not "
            "kept. A sync operation also keeps the lines of its steps.")]
-     (some-> (not-ended-line status) vector)
-     (keep #(dropped-lines-line (:trunc %)) logs))))
+     (remove nil? (cons (not-ended-line status) (map (comp dropped-lines-line :trunc) logs))))))
 
 (defn- task-logs-text
   "The log lines of the task history row `row` that match all filters of `args`, with what the row covers, as text for
@@ -327,8 +325,7 @@
                    namespace-arg
                    text-arg]})
   (handle [_ {:keys [task_id] :as args} _ctx]
-    (doctor.common/tool-output (task-logs-output task_id (-> (dissoc args :task_id)
-                                                             (update :level #(or % "warn")))))))
+    (doctor.common/tool-output (task-logs-output task_id (update args :level #(or % "warn"))))))
 
 (def read-task-logs-tool
   "The `read_task_logs` tool."
