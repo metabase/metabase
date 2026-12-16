@@ -1,10 +1,6 @@
 (ns ^{:instrument/args true} metabase.mcp.db
   "Application database queries for the MCP module. Every function here is a direct Toucan 2 call with no
-  additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`).
-
-  The one thing that does belong alongside a query is a guard on a value the query splices rather than binds
-  — see [[user-id->tenant-id]]. It lives here because here is the only place that knows the value reaches
-  HoneySQL."
+  additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.auth-identity.core :as auth-identity]
@@ -310,27 +306,3 @@
   [advanced? :- :boolean]
   (t2/delete! :model/McpGroupPermission
               {:where [:not (usage-controls/visible-groups-clause :group_id advanced?)]}))
-
-(mu/defn user-id->tenant-id
-  "Map of user id to `tenant_id` for `user-ids`. An empty collection asks nothing of the
-  database and answers `{}` — `[:in ()]` is not valid SQL.
-
-  Throws unless `user-ids` is a collection of integers. The ids are spliced into an `[:in …]` clause,
-  where HoneySQL reads some shapes as syntax rather than as values: a vector is a function call, so
-  `[:raw \"1) OR 1=1 --\"]` renders verbatim into the SQL and `[:inline x]` inlines a literal; a map is a
-  subquery; a keyword or symbol is an identifier. Those are the injection vectors, and they are refused
-  before any SQL is built. Numbers and strings are bound as parameters, so a string id is a plain bug
-  rather than a hole — refused all the same, because a silent no-match is a worse answer than a throw.
-  The offending values ride `ex-data` rather than the message, so nothing caller-controlled lands in a
-  log line.
-
-  `int?` rather than `Long` on purpose: `core_user.id` comes back from JDBC as an `Integer`, so a
-  Long-only check would pass its tests and refuse every real call."
-  [user-ids :- [:or [:set int?] [:sequential int?]]]
-  ;; The schema refuses the same values, but `mu/defn` checks nothing in prod (see `mu.fn/instrument-ns?`), so this
-  ;; guard is what keeps them out of the SQL there.
-  (when-not (coll? user-ids)
-    (throw (ex-info "MCP: user ids must be a collection of integers" {:user-ids user-ids})))
-  (when-let [invalid (seq (remove int? user-ids))]
-    (throw (ex-info "MCP: user ids must be a collection of integers" {:invalid (vec invalid)})))
-  (mdb/select-batched-map #(t2/select-pk->fn :tenant_id :model/User :id [:in %]) user-ids))

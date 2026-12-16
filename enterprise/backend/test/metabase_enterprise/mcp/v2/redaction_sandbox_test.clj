@@ -1,6 +1,6 @@
 (ns metabase-enterprise.mcp.v2.redaction-sandbox-test
-  "The v2 read paths whose redaction only has teeth where a sandbox exists: the sandboxed-caller
-   branch of [[metabase.mcp.v2.redaction/redact-notification]], and the fingerprint strip in
+  "The v2 read paths whose redaction only has teeth where a sandbox exists: the sandboxed caller's
+   view of alert and subscription recipients, and the fingerprint strip in
    `get_content`'s `fields` include. In OSS `sandboxed-or-impersonated-user?` is always false and no
    table is row-restricted, so neither branch can be driven there; the rules that hold in OSS too are
    pinned in `metabase.mcp.v2.redaction-test` and `metabase.mcp.v2.tools.content-test`."
@@ -10,11 +10,11 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
-   [metabase.mcp.v2.redaction :as redaction]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.content :as tools.content]
    [metabase.metabot.metadata-perms :as metadata-perms]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.queries.models.card :as card]
    [metabase.test :as mt]
    [metabase.util.json :as json]))
@@ -24,27 +24,50 @@
 ;; `deftool` registers on load, so the tool namespace has to be required for `call-tool` to find it.
 (comment tools.content/keep-me)
 
-(defn- user-recipient
-  [user-id]
-  {:type :notification-recipient/user :user_id user-id :user {:id user-id :tenant_id nil}})
+(defn- get-content-one
+  "`get_content` on the one `item`, as the current test user."
+  [item]
+  (let [{:keys [result error]} (registry/call-tool v2.tu/all-scopes "test-session" "get_content" {:items [item]})]
+    (when error
+      (throw (ex-info (str "get_content rejected: " (message/render (:message error))) {:error error})))
+    (first (:results (json/decode+kw (v2.tu/strip-data-boundary (-> result :content first :text)))))))
 
-(deftest sandboxed-caller-sees-only-itself-among-user-recipients-test
-  (testing "a sandboxed caller sees only itself among user recipients; raw-value recipients survive"
-    (met/with-gtaps! {:gtaps {:venues {}}}
-      (let [rasta-id     (mt/user->id :rasta)
-            notification {:id           3
-                          ;; outside the payload-strip set, so only the per-recipient filters run
-                          :payload_type :notification/testing
-                          :handlers     [{:id           10
-                                          :channel_type :channel/email
-                                          :recipients   [(user-recipient rasta-id)
-                                                         (user-recipient (mt/user->id :lucky))
-                                                         {:type    :notification-recipient/raw-value
-                                                          :details {:value "someone@example.com"}}]}]}
-            kept         (mt/with-test-user :rasta
-                           (->> (redaction/redact-notification notification) :handlers first :recipients))]
-        (is (= [rasta-id nil] (mapv :user_id kept))
-            "the other user is hidden; the caller and the raw address remain")))))
+(defn- visible-recipients
+  "The user ids, group ids and raw emails among the recipients of `row`'s first handler."
+  [row]
+  (let [recipients (-> row :handlers first :recipients)]
+    {:users  (into #{} (keep :user_id) recipients)
+     :groups (into #{} (keep :permissions_group_id) recipients)
+     :emails (into #{} (comp (remove :user_id) (keep :email)) recipients)}))
+
+(deftest sandboxed-caller-sees-only-visible-notification-recipients-test
+  (testing "a sandboxed caller reading an alert or a subscription sees only themselves among the user recipients,
+            only the groups they belong to, and the raw emails, as on /api/notification"
+    (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "MCP redaction other group"}]
+      (let [recipients [{:type :notification-recipient/user :user_id (mt/user->id :rasta)}
+                        {:type :notification-recipient/user :user_id (mt/user->id :lucky)}
+                        {:type :notification-recipient/group :permissions_group_id group-id}
+                        {:type :notification-recipient/raw-value :details {:value "outside@example.com"}}]
+            handlers   [{:channel_type :channel/email :recipients recipients}]
+            everyone   {:users  #{(mt/user->id :rasta) (mt/user->id :lucky)}
+                        :groups #{group-id}
+                        :emails #{"outside@example.com"}}
+            visible    {:users #{(mt/user->id :rasta)} :groups #{} :emails #{"outside@example.com"}}]
+        (notification.tu/with-card-notification
+          [alert {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
+          (notification.tu/with-dashboard-notification
+            [subscription {:notification {:creator_id (mt/user->id :rasta)} :handlers handlers}]
+            (doseq [[type id] [["alert" (:id alert)] ["subscription" (:id subscription)]]]
+              (testing type
+                (testing "an unsandboxed caller sees every recipient"
+                  (mt/with-test-user :rasta
+                    (is (= everyone (visible-recipients (get-content-one {:type type :id id}))))))
+                (met/with-gtaps! {:gtaps {:venues {}}}
+                  (mt/with-test-user :rasta
+                    (is (= visible (visible-recipients (get-content-one {:type type :id id})))))
+                  (testing "a superuser is not restricted"
+                    (mt/with-test-user :crowberto
+                      (is (= everyone (visible-recipients (get-content-one {:type type :id id})))))))))))))))
 
 (defn- fingerprinted-columns
   "Names of the columns in a `fields` include payload that still carry a `:fingerprint`."
