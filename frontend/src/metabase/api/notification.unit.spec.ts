@@ -8,12 +8,15 @@ import {
 } from "__support__/server-mocks";
 import {
   setupCreateNotificationEndpoint,
+  setupGetNotificationEndpoint,
   setupListDashboardNotificationsEndpoint,
+  setupUnsubscribeFromNotificationEndpoint,
 } from "__support__/server-mocks/notification";
-import type { DashboardNotification } from "metabase-types/api";
+import type { DashboardNotification, Notification } from "metabase-types/api";
 import {
   createMockDashboard,
   createMockDashboardNotification,
+  createMockNotification,
   createMockNotificationCronSubscription,
   createMockNotificationDashboardHandlerEmail,
   createMockNotificationDashboardPayload,
@@ -107,4 +110,55 @@ describe("notificationApi.listDashboardNotifications", () => {
 
     await waitFor(async () => expect(await listCalls()).toHaveLength(2));
   });
+});
+
+describe("notificationApi.unsubscribeFromNotification", () => {
+  afterEach(() => {
+    activeStore?.dispatch(Api.util.resetApiState());
+    activeStore = undefined;
+    fetchMock.removeRoutes().clearHistory();
+  });
+
+  it.each<[string, Notification]>([
+    ["card", createMockNotification({ id: 5 })],
+    [
+      "dashboard",
+      createMockDashboardNotification({
+        id: 5,
+        payload: createMockNotificationDashboardPayload({ dashboard_id: 2 }),
+      }),
+    ],
+  ])(
+    "refetches the cached %s notification after unsubscribing",
+    async (_payloadType, notification) => {
+      setupGetNotificationEndpoint(notification);
+      setupUnsubscribeFromNotificationEndpoint(notification.id);
+
+      const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+        Api.middleware,
+      ]);
+      activeStore = store;
+
+      const getCalls = async () =>
+        (await findRequests("GET")).filter(
+          (request) =>
+            new URL(request.url).pathname ===
+            `/api/notification/${notification.id}`,
+        );
+
+      store.dispatch(
+        notificationApi.endpoints.getNotification.initiate(notification.id),
+      );
+      await waitFor(async () => expect(await getCalls()).toHaveLength(1));
+
+      const result = await store.dispatch(
+        notificationApi.endpoints.unsubscribeFromNotification.initiate(
+          notification.id,
+        ),
+      );
+      expect(result.error).toBeUndefined();
+
+      await waitFor(async () => expect(await getCalls()).toHaveLength(2));
+    },
+  );
 });

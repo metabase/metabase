@@ -94,6 +94,12 @@ export const setupUpdateNotificationEndpoint = (notification: Notification) => {
   fetchMock.put(`path:/api/notification/${notification.id}`, notification);
 };
 
+export const setupUnsubscribeFromNotificationEndpoint = (
+  id: NotificationId,
+) => {
+  fetchMock.post(`path:/api/notification/${id}/unsubscribe`, 204);
+};
+
 export const setupSendUnsavedNotificationEndpoint = (
   response: SendNotificationResponse = { status: "sent" },
 ) => {
