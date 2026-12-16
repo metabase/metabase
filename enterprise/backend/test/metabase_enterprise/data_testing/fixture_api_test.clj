@@ -120,7 +120,7 @@
                                                                              :name    "Revenue check"
                                                                              :inputs  (naming used-eid)}
                      :model/CardTest      {metric-test-id :id}              {:card_id metric-id
-                                                                             :name    "Margin check"
+                                                                             :name    "margin check"
                                                                              :inputs  (naming used-eid)}
                      :model/SegmentTest   {segment-test-id :id}             {:segment_id segment-id
                                                                              :name       "People check"
@@ -134,15 +134,15 @@
                      :model/CardTest      _                                 {:card_id card-id
                                                                              :name    "Names another fixture"
                                                                              :inputs  (naming other-eid)}]
-        (testing (str "GET /:id/tests lists the tests that name the fixture, by type and then by name, each with what "
-                      "it tests")
+        (testing (str "GET /:id/tests lists the tests that name the fixture, by type and then by name in any case, each "
+                      "with what it tests")
           (is (= {:tests                 [{:test_type  "action"
                                            :id         action-test-id
                                            :name       "Insert check"
                                            :subject_id action-id}
                                           {:test_type  "card"
                                            :id         metric-test-id
-                                           :name       "Margin check"
+                                           :name       "margin check"
                                            :subject_id metric-id
                                            :card_type  "metric"}
                                           {:test_type  "card"

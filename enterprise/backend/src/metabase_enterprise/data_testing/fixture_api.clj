@@ -140,7 +140,7 @@
   (->> test-types
        (mapcat #(tests-of-type-naming % entity-id))
        with-tables
-       (sort-by (juxt :test_type :name :id))))
+       (sort-by (juxt :test_type (comp u/lower-case-en :name) :id))))
 
 (defn- tests-using
   [fixture]
