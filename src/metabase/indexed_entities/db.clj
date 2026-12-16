@@ -1,4 +1,4 @@
-(ns metabase.indexed-entities.db
+(ns ^{:instrument/args true} metabase.indexed-entities.db
   "Application database queries for the indexed entities module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -52,14 +52,14 @@
    error-message :- :string]
   (t2/update! :model/ModelIndex :id id {:state      "error"
                                         :error      error-message
-                                        :indexed_at :%now}))
+                                        :indexed_at [:now]}))
 
 (mu/defn mark-model-index-indexed!
   "Set the ModelIndex with `id` to `state`, clear its error, and stamp its indexing time, returning the number
   updated."
   [id    :- ms/PositiveInt
    state :- :string]
-  (t2/update! :model/ModelIndex :id id {:indexed_at :%now
+  (t2/update! :model/ModelIndex :id id {:indexed_at [:now]
                                         :error      nil
                                         :state      state}))
 

@@ -12,6 +12,8 @@
   | `:model/User`     | its email, or nil                  | its email                          |
   | any other model   | its entity id                      | its entity id                      |"
   (:require
+   [metabase.app-db.core :as mdb]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.writes :as serialization.writes]
@@ -20,34 +22,20 @@
 
 (set! *warn-on-reflection* true)
 
-(defn target-not-found
-  "The error of the database id or reference `x` of a row of `model` that does not exist."
-  [model x]
-  (ex-info (format "%s %s was not found" (name model) (pr-str x))
-           {:model model
-            :id    x
-            ::type :target-not-found}))
-
-(defn target-not-found?
-  "Whether `e` is a [[target-not-found]] error."
-  [e]
-  (= :target-not-found (::type (ex-data e))))
-
 (defn resolved-value
-  "What `found`, a map from input to result, holds for the input `x` of `model`, or a [[target-not-found]] error when it
-  holds none."
+  "The result of `x`, an input of `model`, in `found`, or a [[serialization.error/missing-entity-error]]."
   [found model x]
   (if (contains? found x)
     (get found x)
-    (throw (target-not-found model x))))
+    (throw (serialization.error/missing-entity-error model x))))
 
 (defn found-or-nil
-  "What `f` returns, or nil when it throws a [[target-not-found]] error."
+  "What `f` returns, or nil when it throws a [[serialization.error/missing-entity-error]]."
   [f]
   (try
     (f)
     (catch clojure.lang.ExceptionInfo e
-      (when-not (target-not-found? e)
+      (when-not (serialization.error/missing-entity-error? e)
         (throw e)))))
 
 (defn- add-input
@@ -176,6 +164,16 @@
   [store forms walk]
   (walk-in-bulk forms walk #(row-refs store %1 %2)))
 
+(defn- insert-stubs!
+  "Insert the stub `rows` of `model`, Users, Databases, Tables or Fields an import does not find, in the main app,
+  which these belong to whatever worktree the import runs in (see [[metabase.serialization.writes/insert-matched!]])."
+  ([model rows]
+   (mdb/with-default-worktree-scope
+     (serialization.writes/insert-matched! model rows)))
+  ([model rows key-fn insert-fn]
+   (mdb/with-default-worktree-scope
+     (serialization.writes/insert-matched! model rows key-fn insert-fn))))
+
 (defn- insert-missing!
   "The map from each of the set `refs` that `found` lacks to the id of the `model` row inserted into the app DB for it
   by `->row` when `opts` has `:create-missing?`, merged into `found`. An inserted row is matched to its ref by its
@@ -185,7 +183,7 @@
     (if (and (:create-missing? opts) (seq missing))
       (into found
             (keep (fn [[ref instance]] (when instance [ref (:id instance)])))
-            (map vector missing (serialization.writes/insert-matched! model (mapv ->row missing))))
+            (map vector missing (insert-stubs! model (mapv ->row missing))))
       found)))
 
 (defn- ref-pks
@@ -213,11 +211,10 @@
     (if (and (:create-missing? opts) (seq missing))
       (into found
             (keep (fn [[email user]] (when user [email (:id user)])))
-            (map vector missing (serialization.writes/insert-matched!
-                                 :model/User
-                                 (mapv (fn [email] {:email email :is_active false}) missing)
-                                 #(some-> (:email %) u/lower-case-en)
-                                 serialization.writes/insert-stub-users!)))
+            (map vector missing (insert-stubs! :model/User
+                                               (mapv (fn [email] {:email email :is_active false}) missing)
+                                               #(some-> (:email %) u/lower-case-en)
+                                               serialization.writes/insert-stub-users!)))
       found)))
 
 (defn database-ids

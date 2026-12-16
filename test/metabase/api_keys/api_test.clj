@@ -198,12 +198,12 @@
   [raw-key]
   (when (str/starts-with? raw-key "mb_")
     (when-let [{stored :key, user-id :user_id}
-               (t2/query-one {:select    [:api_key.key :api_key.user_id]
-                              :from      [:api_key]
-                              :left-join [[:core_user :user] [:= :api_key.user_id :user.id]]
+               (t2/query-one {:select    [:k.key :k.user_id]
+                              :from      [[(t2/table-name :model/ApiKey) :k]]
+                              :left-join [[(t2/table-name :model/User) :user] [:= :k.user_id :user.id]]
                               :where     [:and
                                           [:= :user.is_active true]
-                                          [:= :api_key.key_prefix (subs raw-key 0 7)]]
+                                          [:= :k.key_prefix (subs raw-key 0 7)]]
                               :limit     [:inline 1]})]
       (when (u.password/verify-password raw-key "" (encryption/maybe-decrypt stored))
         user-id))))
@@ -295,6 +295,21 @@
           (is (= #{:created_at :updated_at :updated_by :id :group :name :masked_key :last_used_at}
                  (set (keys (mt/user-http-request :crowberto :put 200 (str "api-key/" id)
                                                   {:name name-1}))))))))))
+
+(deftest api-key-can-be-moved-to-all-users-group-test
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {:name "Cool Friends"}]
+    (let [all-users-id (:id (perms-group/all-users))
+          new-name     (str "Renamed " (random-uuid))
+          {id :id}     (mt/user-http-request :crowberto :post 200 "api-key"
+                                             {:group_id group-id
+                                              :name     (str (random-uuid))})
+          api-user-id  (t2/select-one-fn :user_id :model/ApiKey :id id)]
+      (testing "You can move an API key to All Users and rename it in the same request"
+        (is (=? {:group {:id all-users-id} :name new-name}
+                (mt/user-http-request :crowberto :put 200 (str "api-key/" id)
+                                      {:group_id all-users-id :name new-name})))
+        (is (= #{all-users-id}
+               (t2/select-fn-set :group_id :model/PermissionsGroupMembership :user_id api-user-id)))))))
 
 (deftest api-keys-can-be-updated-3
   (testing "A nonexistent API Key can't be updated"

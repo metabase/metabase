@@ -1,13 +1,14 @@
-(ns metabase.warehouse-schema-rest.db
+(ns ^{:instrument/args true} metabase.warehouse-schema-rest.db
   "Application database queries for the warehouse schema REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
    [clojure.string :as str]
    [metabase.app-db.core :as app-db]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn field
@@ -33,22 +34,21 @@
 
 (mu/defn matching-tables
   "The Tables (active, or with `transform_target` when `include-transform-targets?`) matching `term` (a glob pattern
-  using `*` as a wildcard, matched against `:name` and `:display_name`), optionally narrowed to `visibility-type`,
+  using `*` as a wildcard, matched against `:name` and `:display_name`), optionally narrowed to
   `data-layer`, `data-source`, `owner-user-id`, and/or `owner-email`; restricted to ownerless Tables when
-  `orphan-only?`, published Tables when `published-only?`, and (when `check-unused?`) Tables with no dependents,
-  ordered by name."
-  [{:keys [term visibility-type data-layer data-source owner-user-id owner-email orphan-only? published-only?
-           check-unused? include-transform-targets?]}
+  `orphan-only?`, published Tables when `published-only?`, and, with `use-types`, Tables to which no entity of one of
+  those types has an edge, ordered by name."
+  [{:keys [term data-layer data-source owner-user-id owner-email orphan-only? published-only?
+           use-types include-transform-targets?]}
    :- [:map {:closed true}
        [:term                       {:optional true} [:maybe :string]]
-       [:visibility-type            {:optional true} [:maybe :string]]
        [:data-layer                 {:optional true} [:maybe [:or :keyword :string]]]
        [:data-source                {:optional true} [:maybe [:or :keyword :string]]]
        [:owner-user-id              {:optional true} [:maybe :int]]
        [:owner-email                {:optional true} [:maybe :string]]
        [:orphan-only?               {:optional true} [:maybe :boolean]]
        [:published-only?            {:optional true} [:maybe :boolean]]
-       [:check-unused?              {:optional true} [:maybe :boolean]]
+       [:use-types                  {:optional true} [:maybe [:sequential {:min 1} :keyword]]]
        [:include-transform-targets? {:optional true} [:maybe :boolean]]]]
   (let [table-column (partial u/qualified-key (t2/table-name :model/Table))
         db-type      (app-db/db-type)
@@ -59,11 +59,11 @@
         ci-pattern   (fn [pattern]
                        (case db-type
                          (:h2 :postgres) pattern
-                         [::h2x/collate pattern "utf8mb4_unicode_ci"]))
+                         [:collate pattern "utf8mb4_unicode_ci"]))
         like         (fn [field wrap]
                        [(case db-type (:h2 :postgres) :ilike :like)
                         field
-                        (h2x/like-pattern term (comp ci-pattern wrap glob))])
+                        (funnysql.util/like-pattern term (comp ci-pattern wrap glob))])
         where        (cond-> [:and (if include-transform-targets?
                                      [:or [:= (table-column :active) true] [:= (table-column :transform_target) true]]
                                      [:= (table-column :active) true])]
@@ -72,7 +72,6 @@
                                                       (like (table-column :display_name) identity)
                                                       ;; match word starts after spaces e.g. 'ite' would match 'Order Item'
                                                       (like (table-column :display_name) #(str "% " %))])
-                       visibility-type         (conj [:= (table-column :visibility_type) visibility-type])
                        data-layer              (conj [:= (table-column :data_layer)      (name data-layer)])
                        data-source             (conj [:= (table-column :data_source)     (name data-source)])
                        owner-user-id           (conj [:= (table-column :owner_user_id)   owner-user-id])
@@ -81,12 +80,13 @@
                                                       [:= (table-column :owner_email) nil]
                                                       [:= (table-column :owner_user_id) nil]])
                        published-only?         (conj [:= :s.is_published true])
-                       check-unused?
+                       use-types
                        (conj [:not-exists ^:allow-subquery {:select [:*]
                                                             :from   [[:dependency :d]]
                                                             :where  [:and
                                                                      [:= :d.to_entity_id (table-column :id)]
-                                                                     [:= :d.to_entity_type "table"]]}]))]
+                                                                     [:= :d.to_entity_type "table"]
+                                                                     [:in :d.from_entity_type (mapv name use-types)]]}]))]
     (t2/select :model/Table
                (cond-> {:select   [(table-column :*)]
                         :where    where
@@ -109,6 +109,41 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id :router_database_id nil))
 
+(mu/defn databases-named
+  "The Databases named `db-name`, as the app DB's collation compares names, that are not routing destinations, oldest
+  first, with the columns a name lookup and its permission check read."
+  [db-name :- :string]
+  (t2/select [:model/Database :id :name :router_database_id]
+             :name db-name
+             :router_database_id nil
+             {:order-by [[:id :asc]]}))
+
+(mu/defn tables-named
+  "The Tables named `table-name` of the Databases with `database-ids` whose schema is one of `schemas`, nil for no
+  schema, as the app DB's collation compares names and schemas, leaving out defective duplicates."
+  [database-ids :- [:sequential {:min 1} ::lib.schema.id/database]
+   schemas      :- [:sequential {:min 1} [:maybe :string]]
+   table-name   :- :string]
+  (t2/select :model/Table {:where [:and
+                                   [:in :db_id database-ids]
+                                   (into [:or] (map #(vector := :schema %)) schemas)
+                                   [:= :name table-name]
+                                   [:= :is_defective_duplicate false]]}))
+
+(mu/defn top-level-fields-named
+  "The Fields with no parent named `field-name`, as the app DB's collation compares names, of the Tables with
+  `table-ids`, leaving out defective duplicates."
+  [table-ids  :- [:sequential {:min 1} ::lib.schema.id/table]
+   field-name :- :string]
+  (t2/select :model/Field :table_id [:in table-ids] :parent_id nil :name field-name :is_defective_duplicate false))
+
+(mu/defn child-fields-named
+  "The Fields named `field-name`, as the app DB's collation compares names, whose parent is one of the Fields with
+  `parent-ids`, leaving out defective duplicates."
+  [parent-ids :- [:sequential {:min 1} ::lib.schema.id/field]
+   field-name :- :string]
+  (t2/select :model/Field :parent_id [:in parent-ids] :name field-name :is_defective_duplicate false))
+
 (mu/defn collection
   "The Collection with `collection-id`, or nil."
   [collection-id :- [:maybe ::lib.schema.id/collection]]
@@ -127,4 +162,7 @@
 (mu/defn active-fields-targeting
   "The active Fields whose FK target is one of `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :fk_target_field_id [:in %] :active true) field-ids))
+  (app-db/select-batched #(t2/select :model/Field
+                                     :active true
+                                     :id     [:in (warehouse-schema/targeting-field-ids-query %)])
+                         field-ids))

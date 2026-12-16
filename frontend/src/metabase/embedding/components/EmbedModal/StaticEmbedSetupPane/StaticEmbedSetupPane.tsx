@@ -1,6 +1,5 @@
 import cx from "classnames";
 import { type JSX, useMemo, useState } from "react";
-import { useAsync } from "react-use";
 import { t } from "ttag";
 
 import CS from "metabase/css/core/index.css";
@@ -9,7 +8,7 @@ import { getStaticEmbedSetupPublishHandlers } from "metabase/embedding/component
 import { trackStaticEmbedCodeCopied } from "metabase/embedding/lib/analytics";
 import { getEmbedServerCodeExampleOptions } from "metabase/embedding/lib/code";
 import { getIframeQueryWithoutDefaults } from "metabase/embedding/lib/code-templates";
-import { getSignedPreviewUrlWithoutHash } from "metabase/embedding/lib/embed";
+import { getPreviewUrlWithoutHash } from "metabase/embedding/lib/embed";
 import type {
   EmbedResource,
   EmbedResourceParameter,
@@ -119,14 +118,13 @@ export const StaticEmbedSetupPane = ({
     embeddingParams,
   });
 
-  const { value: iframeUrlWithoutHash = null } = useAsync(
-    async () =>
-      getSignedPreviewUrlWithoutHash(
+  const iframeUrlWithoutHash = useMemo(
+    () =>
+      getPreviewUrlWithoutHash(
         siteUrl,
         resourceType,
         resource.id,
         previewParametersBySlug,
-        secretKey,
         embeddingParams,
       ),
     [
@@ -134,7 +132,6 @@ export const StaticEmbedSetupPane = ({
       resourceType,
       resource.id,
       previewParametersBySlug,
-      secretKey,
       embeddingParams,
     ],
   );

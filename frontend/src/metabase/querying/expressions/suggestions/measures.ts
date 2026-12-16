@@ -3,9 +3,8 @@ import type { CompletionContext } from "@codemirror/autocomplete";
 import * as Lib from "metabase-lib";
 
 import { formatIdentifier } from "../identifier";
-import { tokenAtPos } from "../position";
 
-import { fuzzyMatcher } from "./util";
+import { fuzzyMatcher, referenceTokenMatcher } from "./util";
 
 export type Options = {
   expressionMode: Lib.ExpressionMode;
@@ -32,11 +31,12 @@ export function suggestMeasures({
     return null;
   }
 
+  const matchToken = referenceTokenMatcher(measures);
   const matcher = fuzzyMatcher(measures);
 
   return function (context: CompletionContext) {
     const source = context.state.doc.toString();
-    const token = tokenAtPos(source, context.pos);
+    const token = matchToken(source, context.pos);
 
     if (!token) {
       return null;

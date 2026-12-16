@@ -4,8 +4,10 @@ import type { MutableRefObject } from "react";
 
 import {
   TOOLTIP_POINTER_MARGIN,
+  getMarkerColorClass,
   getTooltipPositionFn,
   useCloseTooltipOnScroll,
+  useInjectSeriesColorsClasses,
 } from ".";
 
 describe("useCloseTooltipOnScroll", () => {
@@ -169,5 +171,41 @@ describe("getTooltipPositionFn", () => {
       350 - TOOLTIP_POINTER_MARGIN, // relative tooltip left = relative mouse X - tooltip width - margin
       50 + TOOLTIP_POINTER_MARGIN, // relative tooltip top = relative mouse Y + margin
     ]);
+  });
+});
+
+describe("getMarkerColorClass", () => {
+  it.each(["", "invalid", "#not-a-color"])(
+    "returns undefined for %s",
+    (color) => {
+      expect(getMarkerColorClass(color)).toBeUndefined();
+    },
+  );
+
+  it.each(["#F9D45C", "hsla(240, 4%, 95%, 1)", "rgb(10, 20, 30)"])(
+    "returns valid CSS class name for %s",
+    (color) => {
+      expect(getMarkerColorClass(color)).toMatch(/^[A-Za-z_][\w-]*$/);
+    },
+  );
+});
+
+describe("useInjectSeriesColorsClasses", () => {
+  it("ignores invalid colors, including empty grouped pie slice colors", () => {
+    const { result } = renderHook(() =>
+      useInjectSeriesColorsClasses(["", "invalid", "rgba(10, 20, 30, 0.5)"]),
+    );
+    expect(result.current).toHaveProperty(
+      "props.children",
+      expect.stringContaining(".marker-0A141E"),
+    );
+    expect(result.current).toHaveProperty(
+      "props.children",
+      expect.stringContaining("background-color: rgba(10, 20, 30, 0.5)"),
+    );
+    expect(result.current).not.toHaveProperty(
+      "props.children",
+      expect.stringContaining(".marker- {"),
+    );
   });
 });

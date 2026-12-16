@@ -291,6 +291,45 @@
     (update tools (dec (count tools)) assoc :cache_control {:type "ephemeral"})
     tools))
 
+(defn- cacheable-block?
+  "Whether a content `block` can carry a `cache_control` marker: thinking blocks and blank text blocks cannot."
+  [{block-type :type, :keys [text]}]
+  (not (or (#{"thinking" "redacted_thinking"} block-type)
+           (and (= "text" block-type) (str/blank? text)))))
+
+(defn- last-cacheable-index
+  "The index of the last block in `blocks` that can carry a `cache_control` marker, or nil."
+  [blocks]
+  (last (keep-indexed (fn [i block] (when (cacheable-block? block) i)) blocks)))
+
+(defn move-cache-control-to-last-block
+  "Move the top-level `cache_control` of a Messages request `body` to the last block of its last message that can
+  carry it.
+
+    {:cache_control {:type \"ephemeral\"}
+     :messages      [{:role \"user\" :content [{:type \"text\" :text \"hi\"}]}]}
+    ;; =>
+    {:messages [{:role \"user\" :content [{:type \"text\" :text \"hi\" :cache_control {:type \"ephemeral\"}}]}]}
+
+  This is the block-level form of the top-level key, for an endpoint that rejects the key. Thinking blocks and blank
+  text blocks cannot carry a marker, so it uses the nearest earlier block that can carry one, inside the last message
+  only. When there is none, no block gets a marker. A marker already on the chosen block is replaced. A string
+  `content` that gets the marker becomes a text block. A body without the top-level key is returned unchanged."
+  [{cache-control :cache_control, :keys [messages] :as body}]
+  ;; Anthropic's automatic caching puts the marker on "the last cacheable block", and "silently walks backward to
+  ;; find the nearest eligible block" (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+  (let [body (dissoc body :cache_control)]
+    (if-not cache-control
+      body
+      ;; `vec` makes list `messages` and list `content` indexable for `assoc-in`.
+      (let [messages    (vec messages)
+            message-idx (dec (count messages))
+            blocks      (vec (->content-blocks (:content (get messages message-idx))))
+            block-idx   (last-cacheable-index blocks)]
+        (cond-> body
+          block-idx (assoc :messages (assoc-in messages [message-idx :content]
+                                               (assoc-in blocks [block-idx :cache_control] cache-control))))))))
+
 (def ^:private system-cache-breakpoint-sentinel
   "Literal marker placed in selmer templates to indicate where the static cacheable
   prefix ends and the dynamic per-request suffix begins. Anthropic-only; ignored
@@ -571,12 +610,12 @@
   (* 5 60 1000))
 
 (def ^:private fast-mode-cooldown-until
-  "Epoch millis until which fast mode is skipped. Process-local, resets on restart."
-  (atom 0))
+  "The [[u/deadline-in]] deadline until which fast mode is skipped, or nil. Process-local, resets on restart."
+  (atom nil))
 
 (defn- fast-mode-cooling-down?
   []
-  (< (System/currentTimeMillis) @fast-mode-cooldown-until))
+  (not (u/deadline-passed? @fast-mode-cooldown-until)))
 
 (defn- fast-mode-retry-or-throw!
   "The `:on-request-error` handler for [[claude-raw]]. Retries the request at standard speed when Anthropic
@@ -593,7 +632,7 @@
                     (core/decode-error-body e))
         rejected? (and res (or (not= 400 status) (fast-mode-rejection? res)))]
     (when rejected?
-      (reset! fast-mode-cooldown-until (+ (System/currentTimeMillis) fast-mode-cooldown-ms))
+      (reset! fast-mode-cooldown-until (u/deadline-in fast-mode-cooldown-ms))
       (log/warn "Anthropic rejected the fast-mode request; falling back to standard speed" {:status status}))
     (if (and rejected? (not= 529 status))
       (retry!)

@@ -75,6 +75,7 @@ export const MetabotAsk = () => {
           )}
           <MetabotGreeting
             conversationId={conversationId}
+            agentId="ask"
             suggestionModels={SUGGESTION_MODELS}
           />
         </>

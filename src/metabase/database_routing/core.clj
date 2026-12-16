@@ -54,8 +54,15 @@
   [_db :- ::lib.schema.metadata/database]
   false)
 
-(defenterprise refuses-anonymous-access?
-  "OSS version, always false."
+(defenterprise unroutable-database-ids
+  "The ids among `database-ids` of the Router Databases that give the current user no connection; OSS has no routers,
+  so none."
+  metabase-enterprise.database-routing.common
+  [_database-ids]
+  #{})
+
+(defenterprise anonymous-access-refusing-database-ids
+  "The ids among `database-ids` of the router databases not granted anonymous access; OSS has no routers, so none."
   metabase-enterprise.database-routing.models
-  [_database-id]
-  false)
+  [_database-ids]
+  #{})

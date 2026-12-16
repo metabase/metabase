@@ -3,7 +3,6 @@
    [clojure.string :as str]
    [metabase.appearance.core :as appearance]
    [metabase.channel.core :as channel]
-   [metabase.channel.impl.util :as impl.util]
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.render.markdown :as markdown]
    [metabase.channel.shared :as channel.shared]
@@ -110,15 +109,17 @@
      (case (:type part)
        :card
        (binding [urls/*dashcard-parameters* all-params]
-         (let [{:keys [card dashcard result]}         part
-               {card-id :id card-name :name :as card} card
-               title                                  (or (-> dashcard :visualization_settings :card.title)
-                                                          card-name)
-               rendered-info                          (channel.render/render-pulse-card :inline (or timezone (channel.render/defaulted-timezone card)) card dashcard result)
-               title-link                             (if dashcard
-                                                        (urls/dashcard-url dashcard)
-                                                        (when-not (= :table-editable (:display card))
-                                                          (urls/card-url card-id)))]
+         (let [{:keys [card dashcard result goal-values]} part
+               {card-id :id card-name :name :as card}     card
+               title                                      (or (-> dashcard :visualization_settings :card.title)
+                                                              card-name)
+               rendered-info                              (channel.render/render-pulse-card
+                                                           :inline (or timezone (channel.render/defaulted-timezone card)) card dashcard result
+                                                           {:channel.render/goal-values goal-values})
+               title-link                                 (if dashcard
+                                                            (urls/dashcard-url dashcard)
+                                                            (when-not (= :table-editable (:display card))
+                                                              (urls/card-url card-id)))]
            (conj (maybe-append-params-block
                   [{:type "section"
                     :text {:type     "mrkdwn"
@@ -283,7 +284,7 @@
 (mu/defmethod channel/render-notification [:channel/slack :notification/dashboard] :- [:sequential SlackMessage]
   [_channel-type {:keys [payload creator creator_id]} {:keys [recipients include_pdf]}]
   (let [all-params       (:parameters payload)
-        top-level-params (impl.util/remove-inline-parameters all-params (:dashboard_parts payload))
+        top-level-params (:top_level_parameters payload)
         dashboard        (:dashboard payload)
         pdf              (some-> (when include_pdf
                                    (dashboard-pdf dashboard creator_id all-params (:dashboard_parts payload)))

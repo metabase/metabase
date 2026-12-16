@@ -236,7 +236,7 @@
 
   A declared recoverable error becomes a failed entry. Other errors are rethrown unless
   `on-item-fault` is supplied; it receives the item's args and the throwable and returns an entry.
-  `/v1/read-resource` and `list_available_fields` supply this callback (see [[with-batched-entries]])."
+  `list_available_fields` supplies this callback (see [[with-batched-entries]])."
   [tool item-args ctx on-item-fault]
   (try
     (let [result (handle tool item-args ctx)]
@@ -278,9 +278,8 @@
 
   An error other than a declared recoverable error fails the whole call unless `opts` includes
   `:on-item-fault`. This callback receives the item's args and the throwable and returns its [[::entry]].
-  `POST /v1/read-resource` and `list_available_fields` use it to keep successful results when another
-  item fails unexpectedly. [[run-batched]] fails the whole call on such an error and throws when every
-  item fails."
+  `list_available_fields` uses it to keep successful results when another item fails unexpectedly.
+  [[run-batched]] fails the whole call on such an error and throws when every item fails."
   [tool args ctx {:keys [on-item-fault]} f]
   (metabot.perms/with-cache
     (let [item-args (batched-args tool args)]

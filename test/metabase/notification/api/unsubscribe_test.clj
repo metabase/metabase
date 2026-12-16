@@ -31,17 +31,6 @@
                :email    email
                :hash     hash})))
 
-(defn api:unsubscribe-undo
-  ([expected-status handler-id email]
-   (api:unsubscribe-undo
-    expected-status handler-id email
-    (messages/generate-notification-unsubscribe-hash handler-id email)))
-  ([expected-status handler-id email hash]
-   (mt/client :post expected-status "notification/unsubscribe/undo"
-              {:notification-handler-id handler-id
-               :email    email
-               :hash     hash})))
-
 (deftest unsubscribe-test
   (mt/with-premium-features #{:audit-app}
     (testing "POST /api/notification/unsubscribe"
@@ -62,9 +51,10 @@
                                        :recipients   [{:type    :notification-recipient/raw-value
                                                        :details {:value email}}]}]}]
             (let [handler-id (-> notification :handlers first :id)]
-              (is (= {:status "success"
-                      :title  "Card notification test card"}
-                     (api:unsubscribe 200 handler-id email)))
+              (is (=? {:status     "success"
+                       :title      "Card notification test card"
+                       :undo_token (mt/malli=? string?)}
+                      (api:unsubscribe 200 handler-id email)))
               (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id)))
               (is (= {:topic    :notification-unsubscribe-ex
                       :user_id  nil
@@ -73,36 +63,57 @@
                       :details  {:email "test@metabase.com"}}
                      (mt/latest-audit-log-entry :notification-unsubscribe-ex))))))))))
 
+(deftest unsubscribe-undo-rejects-email-hash-test
+  (notification.tu/with-card-notification
+    [notification {:handlers [{:channel_type :channel/email
+                               :recipients   []}]}]
+    (let [handler-id (-> notification :handlers first :id)
+          email      "test@metabase.com"
+          hash       (messages/generate-notification-unsubscribe-hash handler-id email)]
+      (mt/client :post 400 "notification/unsubscribe/undo"
+                 {:notification-handler-id handler-id :email email :hash hash})
+      (is (= "Invalid undo token."
+             (mt/client :post 400 "notification/unsubscribe/undo" {:undo_token hash})))
+      (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id))))))
+
 (deftest unsubscribe-undo-test
   (mt/with-premium-features #{:audit-app}
-    (testing "POST /api/notification/unsubscribe/undo"
-      (let [email "test@metabase.com"]
-        (testing "Invalid hash"
-          (is (= "Invalid hash."
-                 (api:unsubscribe-undo 400 1 email "fake-hash"))))
-        (testing "Valid hash and email doesn't exist (should succeed and create recipient)"
-          (notification.tu/with-card-notification
-            [notification {:handlers [{:channel_type :channel/email
-                                       :recipients   []}]}]
-            (let [handler-id (-> notification :handlers first :id)]
-              (is (= {:status "success"
-                      :title  "Card notification test card"}
-                     (api:unsubscribe-undo 200 handler-id email)))
-              (is (=? [{:notification_handler_id handler-id
-                        :type                    :notification-recipient/raw-value
-                        :details                 {:value email}}]
-                      (t2/select :model/NotificationRecipient :notification_handler_id handler-id)))
-              (is (= {:topic    :notification-unsubscribe-undo-ex
-                      :user_id  nil
-                      :model    "NotificationHandler"
-                      :model_id handler-id
-                      :details  {:email "test@metabase.com"}}
-                     (mt/latest-audit-log-entry :notification-unsubscribe-undo-ex)))))
-          (testing "Valid hash but email already exists"
-            (notification.tu/with-card-notification
-              [notification {:handlers [{:channel_type :channel/email
-                                         :recipients   [{:type    :notification-recipient/raw-value
-                                                         :details {:value email}}]}]}]
-              (let [handler-id (-> notification :handlers first :id)]
-                (is (= "Email already exist."
-                       (api:unsubscribe-undo 400 handler-id email)))))))))))
+    (let [email "test@metabase.com"]
+      (notification.tu/with-card-notification
+        [notification {:handlers [{:channel_type :channel/email
+                                   :recipients   [{:type    :notification-recipient/raw-value
+                                                   :details {:value email}}]}]}]
+        (let [handler-id (-> notification :handlers first :id)
+              token      (:undo_token (api:unsubscribe 200 handler-id email))
+              undo       (fn [status undo-token]
+                           (mt/client :post status "notification/unsubscribe/undo" {:undo_token undo-token}))]
+          (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id)))
+          (testing "A token cannot be used on the dashboard subscription endpoint"
+            (is (= "Invalid undo token."
+                   (mt/client :post 400 "pulse/unsubscribe/undo" {:undo_token token}))))
+          (testing "Undo restores the removed recipient"
+            (is (= {:status "success" :title "Card notification test card"}
+                   (undo 200 token)))
+            (is (=? [{:notification_handler_id handler-id
+                      :type                    :notification-recipient/raw-value
+                      :details                 {:value email}}]
+                    (t2/select :model/NotificationRecipient :notification_handler_id handler-id)))
+            (is (= {:topic    :notification-unsubscribe-undo-ex
+                    :user_id  nil
+                    :model    "NotificationHandler"
+                    :model_id handler-id
+                    :details  {:email email}}
+                   (mt/latest-audit-log-entry :notification-unsubscribe-undo-ex))))
+          (testing "Retrying Undo does not add another recipient"
+            (is (= "Email already exist." (undo 400 token)))
+            (is (= 1 (t2/count :model/NotificationRecipient :notification_handler_id handler-id)))))))))
+
+(deftest unsubscribe-undo-expired-token-test
+  (notification.tu/with-card-notification
+    [notification {:handlers [{:channel_type :channel/email :recipients []}]}]
+    (let [handler-id (-> notification :handlers first :id)
+          token      (mt/with-clock #t "2020-01-01T00:00Z[UTC]"
+                       (messages/unsubscribe-undo-token "notification-unsubscribe-undo" handler-id "test@metabase.com"))]
+      (is (= "Invalid undo token."
+             (mt/client :post 400 "notification/unsubscribe/undo" {:undo_token token})))
+      (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id))))))

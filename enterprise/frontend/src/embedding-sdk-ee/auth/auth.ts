@@ -5,6 +5,7 @@ import type { AsyncThunkAction } from "@reduxjs/toolkit";
 
 import { EMBEDDING_SDK_PACKAGE_UNKNOWN_VERSION } from "build-configs/embedding-sdk/constants/versions";
 import {
+  recordSdkInitMarks,
   recordSdkPageMark,
   recordSdkSsoLogin,
 } from "embedding-sdk-bundle/analytics/sdk-first-component-performance/event";
@@ -24,6 +25,7 @@ import type {
 import * as MetabaseError from "embedding-sdk-shared/errors";
 import { getSdkPackageVersion } from "embedding-sdk-shared/lib/get-build-info";
 import { getWindow } from "embedding-sdk-shared/lib/get-window";
+import { withSdkTimingMarks } from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 import type { MetabaseAuthConfig } from "embedding-sdk-shared/types/auth-config";
 import type { SdkAuthState } from "embedding-sdk-shared/types/auth-state";
 import { SDK_AUTH_STATE_KEY } from "embedding-sdk-shared/types/auth-state";
@@ -136,6 +138,9 @@ PLUGIN_EMBEDDING_SDK_AUTH.initAuth = async (
 
       // Auth was done in the bootstrap, so we use the values from the auth state.
       recordSdkPageMark("init_end", authState.completedAtMs);
+      if (authState.initMarks) {
+        recordSdkInitMarks(authState.initMarks);
+      }
       recordSdkSsoLogin({
         method: "jwt",
         isJwtProviderUriPassed: authState.isJwtProviderUriPassed === true,
@@ -188,8 +193,12 @@ PLUGIN_EMBEDDING_SDK_AUTH.initAuth = async (
 
   // Fetch user and site settings
   const [user, siteSettings] = await Promise.all([
-    dispatch(refetchCurrentUser()),
-    dispatch(refetchSiteSettings()),
+    withSdkTimingMarks(recordSdkPageMark, "current_user", () =>
+      dispatch(refetchCurrentUser()),
+    ),
+    withSdkTimingMarks(recordSdkPageMark, "session_properties", () =>
+      dispatch(refetchSiteSettings()),
+    ),
   ]);
 
   if (!user.data) {
@@ -287,10 +296,12 @@ const getRefreshToken = async ({
 
   const urlResponseJson = shouldSkipSsoDiscovery
     ? { method: "jwt", url: jwtProviderUri }
-    : await connectToInstanceAuthSso(metabaseInstanceUrl, {
-        preferredAuthMethod,
-        headers: getSdkRequestHeaders(),
-      });
+    : await withSdkTimingMarks(recordSdkPageMark, "sso_discovery", () =>
+        connectToInstanceAuthSso(metabaseInstanceUrl, {
+          preferredAuthMethod,
+          headers: getSdkRequestHeaders(),
+        }),
+      );
 
   const {
     method,
@@ -321,6 +332,7 @@ const getRefreshToken = async ({
       metabaseInstanceUrl,
       getSdkRequestHeaders(hash),
       customGetRequestToken,
+      recordSdkPageMark,
     );
   }
   throw MetabaseError.INVALID_AUTH_METHOD({ method });

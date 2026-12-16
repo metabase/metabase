@@ -1,6 +1,6 @@
 (ns metabase.search.appdb.scoring
   (:require
-   [honey.sql.helpers :as sql.helpers]
+   [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
@@ -15,8 +15,17 @@
   (let [cases (for [[sm v] view-count-percentiles]
                 [[:= :search_index.model (name sm)] (max (or v 0) 1)])]
     (search.scoring/size :view_count (if (seq cases)
-                                       (into [:case] cat cases)
+                                       (into (into [:case] cat cases) [:else 1])
                                        1))))
+
+;; MySQL's `name` column has the table's accent-insensitive `utf8mb4_unicode_ci` collation, while its text match is
+;; accent-sensitive. A binary collation on the lower-cased title makes the title scorers ignore case but not accents.
+;; MySQL's `LOWER` turns a final sigma into `σ`, unlike the JVM, so a Greek title ending in `Σ` misses these scores.
+(defn- normalized-title-expr []
+  (let [title (search.scoring/normalize-text-expr :search_index.name)]
+    (if (= :mysql (mdb/db-type))
+      [:collate title "utf8mb4_bin"]
+      title)))
 
 (defn base-scorers
   "The default constituents of the search ranking scores. `view-count-percentiles` maps each model to its view-count
@@ -26,26 +35,30 @@
     {:model       [:inline 1]}
     ;; NOTE: we calculate scores even if the weight is zero, so that it's easy to consider how we could affect any
     ;; given set of results. At some point, we should optimize away the irrelevant scores for any given context.
-    {:text         (specialization/text-score)
+    {:text         (specialization/text-score search-ctx)
      :view-count   (view-count-expr view-count-percentiles)
      :pinned       (search.scoring/truthy :pinned)
-     :bookmarked   search.scoring/bookmark-score-expr
+     :bookmarked   (search.scoring/bookmark-membership-expr search-ctx)
      :recency      (search.scoring/inverse-duration [:coalesce :last_viewed_at :model_updated_at] [:now] search.config/stale-time-in-days)
-     :user-recency (search.scoring/inverse-duration (search.scoring/user-recency-expr search-ctx) [:now] search.config/stale-time-in-days)
+     :user-recency (search.scoring/inverse-duration
+                    (search.scoring/user-recency-expr search-ctx search.scoring/joined-recency-timestamp)
+                    [:now] search.config/stale-time-in-days)
      :dashboard    (search.scoring/size :dashboardcard_count search.config/dashboard-count-ceiling)
      :model        (search.scoring/model-rank-expr search-ctx)
      :mine         (search.scoring/equal :search_index.creator_id (:current-user-id search-ctx))
      :exact        (if search-string
                      ;; normalize both sides in the database, in case it behaves differently to our helper
-                     (search.scoring/equal (search.scoring/normalize-text-expr :search_index.name)
+                     (search.scoring/equal (normalized-title-expr)
                                            (search.scoring/normalize-text-expr search-string))
                      [:inline 0])
      :prefix       (if search-string
                      ;; in this case, we need to transform the string into a pattern in code, so forced to use helper
-                     (search.scoring/prefix (search.scoring/normalize-text-expr :search_index.name)
+                     (search.scoring/prefix (normalized-title-expr)
                                             (search.scoring/normalize-text search-string))
                      [:inline 0])
-     :library      (search.scoring/library-score-expr)
+     :official-collection (search.scoring/official-collection-score-expr
+                           search-ctx
+                           (mapv #(keyword (str "search_index." (name %))) (search.scoring/official-collection-columns)))
      :data-layer   (search.scoring/data-layer-score-expr search-ctx)}))
 
 (defenterprise scorers
@@ -55,8 +68,8 @@
   (base-scorers search-ctx view-count-percentiles))
 
 (defn with-scores
-  "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY."
+  "Add score columns and order by descending total score, then ascending model and textual model ID."
   [{:keys [current-user-id] :as search-ctx} scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
-      (search.scoring/join-bookmarks current-user-id)
-      (sql.helpers/order-by [:total_score :desc])))
+      (cond-> (:user-recency scorers) (search.scoring/join-user-recency current-user-id))
+      search.scoring/order-by-score))

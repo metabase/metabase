@@ -1,12 +1,15 @@
 (ns metabase-enterprise.remote-sync.merge-test
   (:require
    [clojure.test :refer :all]
-   [metabase-enterprise.remote-sync.merge :as remote-sync.merge]))
+   [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
+   [metabase.serialization.core :as serialization]))
 
 (defn- doc
-  "A document with the YAML content `yaml`, named `name`."
+  "The document of the file `<name>.yaml` with the content `yaml`."
   [name yaml]
-  {:path (str name ".yaml") :entity {:name name} :yaml yaml :resources {}})
+  {:path              (str name ".yaml")
+   :blob-id           (serialization/blob-id yaml)
+   :resource-blob-ids {}})
 
 (def ^:private a [:model/Card "a"])
 (def ^:private b [:model/Card "b"])
@@ -31,17 +34,17 @@
   (let [base {a (doc "A" "1")}]
     (testing "both sides changing an entity differently is a conflict"
       (let [result (remote-sync.merge/merge-documents base {a (doc "A" "2")} {a (doc "A" "3")})]
-        (is (= ["A"] (:conflicts result)))
+        (is (= [a] (:conflicts result)))
         (is (not (contains? (:merged result) a)))))
     (testing "both sides changing an entity the same way is not a conflict"
       (let [result (remote-sync.merge/merge-documents base {a (doc "A" "2")} {a (doc "A" "2")})]
         (is (empty? (:conflicts result)))
         (is (= {a (doc "A" "2")} (:merged result)))))
     (testing "we change an entity they removed: a conflict"
-      (is (= ["A"] (:conflicts (remote-sync.merge/merge-documents base {a (doc "A" "2")} {})))))))
+      (is (= [a] (:conflicts (remote-sync.merge/merge-documents base {a (doc "A" "2")} {})))))))
 
 (deftest merge-casualties-test
   (testing "their changes that taking ours would discard are listed"
     (let [base   {a (doc "A" "1") b (doc "B" "1")}
           result (remote-sync.merge/merge-documents base {a (doc "A" "1")} {a (doc "A" "2") b (doc "B" "2")})]
-      (is (= {:deleted ["B"] :overwritten ["A"]} (:casualties result))))))
+      (is (= {:deleted [b] :overwritten [a]} (:casualties result))))))

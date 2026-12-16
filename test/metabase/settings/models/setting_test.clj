@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [clojure.walk :as walk]
    [environ.core :as env]
+   [malli.core :as mc]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
@@ -674,7 +675,7 @@
   "The setting's `value_with_aad` exactly as it sits in the DB, bypassing the model's decrypting read."
   [setting-key]
   (-> (mdb/query {:select [:value_with_aad]
-                  :from   [:setting]
+                  :from   [(t2/table-name :model/Setting)]
                   :where  [:= :key (name setting-key)]})
       first :value_with_aad))
 
@@ -972,6 +973,13 @@
         (testing setting
           (is (= expected (setting/can-read-setting? setting (setting/current-user-readable-visibilities)))))))))
 
+(deftest ^:parallel write-visibility-sets-partition-visibilities-test
+  (testing "every visibility but :internal is in exactly one of the admin and non-admin write sets"
+    (is (= (sort (mc/children @#'setting/Visibility))
+           (sort (concat @#'setting/admin-write-visibilities
+                         @#'setting/non-admin-write-visibilities
+                         [:internal]))))))
+
 ;;; ------------------------------------------------- DB-local Settings ------------------------------------------------
 
 (defsetting ^:private test-database-local-only-setting
@@ -1017,7 +1025,7 @@
                                            ;; site-wide row for a Database-local-only Setting
                                            (t2/delete! :model/Setting :key (name setting-name))
                                            (when site-wide-value
-                                             (t2/insert! :setting
+                                             (t2/insert! (t2/table-name :model/Setting)
                                                          :key            (name setting-name)
                                                          :value          (str site-wide-value)
                                                          :value_with_aad (encryption/maybe-encrypt
@@ -1198,6 +1206,56 @@
            :user-local     :allowed
            :database-local :allowed
            :encryption     :when-encryption-key-set)))))
+
+(defsetting test-admin-user-local-setting
+  (deferred-tru "test Setting")
+  :visibility :admin
+  :user-local :only
+  :encryption :when-encryption-key-set)
+
+(defsetting test-admin-write-public-read-user-local-setting
+  (deferred-tru "test Setting")
+  :visibility :admin-write-public-read
+  :user-local :only
+  :encryption :when-encryption-key-set)
+
+(defsetting test-admin-write-authed-read-user-local-setting
+  (deferred-tru "test Setting")
+  :visibility :admin-write-authed-read
+  :user-local :only
+  :encryption :when-encryption-key-set)
+
+(deftest non-admins-cannot-access-user-local-settings-of-unknown-visibility-test
+  (testing "the user-local access check refuses a non-admin a visibility it does not name"
+    (mt/with-current-user (mt/user->id :rasta)
+      (binding [setting/*enforce-setting-access-checks* true]
+        (let [can-access? #'setting/current-user-can-access-setting?
+              setting     {:name :test-unknown-visibility-user-local-setting, :user-local :only}]
+          (testing "control: an :authenticated user-local setting is accessible"
+            (is (can-access? (assoc setting :visibility :authenticated))))
+          (is (not (can-access? (assoc setting :visibility :future)))))))))
+
+(deftest non-admins-cannot-write-admin-write-only-user-local-settings-test
+  (doseq [k [:test-admin-user-local-setting
+             :test-admin-write-public-read-user-local-setting
+             :test-admin-write-authed-read-user-local-setting]]
+    (testing k
+      (try
+        (testing "a non-admin cannot write their own value"
+          (mt/with-current-user (mt/user->id :rasta)
+            (binding [setting/*enforce-setting-access-checks* true]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"You do not have access to the setting"
+                                    (setting/set! k "RASTA"))))
+            (is (nil? (setting/get k)))))
+        (testing "while an admin can"
+          (mt/with-current-user (mt/user->id :crowberto)
+            (binding [setting/*enforce-setting-access-checks* true]
+              (setting/set! k "CROWBERTO"))
+            (is (= "CROWBERTO" (setting/get k)))))
+        (finally
+          (doseq [user [:rasta :crowberto]]
+            (mt/with-current-user (mt/user->id user)
+              (setting/set! k nil))))))))
 
 ;;; ------------------------------------------------- Driver-feature Settings -----------------------------------------
 
@@ -1446,6 +1504,11 @@
 (deftest ^:parallel llm-max-tokens-is-retired-test
   (testing "the removed llm-max-tokens setting's name cannot be reused by a new setting"
     (is (contains? @#'setting/retired-setting-names "llm-max-tokens"))))
+
+(deftest ^:parallel agent-api-settings-are-retired-test
+  (testing "the names of the removed Agent API settings cannot be reused: an upgraded instance can still store a row"
+    (is (contains? @#'setting/retired-setting-names "agent-api-enabled?"))
+    (is (contains? @#'setting/retired-setting-names "deprecated-agent-api-enabled?"))))
 
 (deftest duplicated-setting-name
   (testing "can re-register a setting in the same ns (redefining or reloading ns)"
@@ -1931,11 +1994,11 @@
     (mt/with-temp-empty-app-db [_conn :h2]
       (mdb/setup-db! :create-sample-content? false)
       (encryption-test/with-secret-key "ABCDEFGH12345678"
-        (t2/delete! :setting :key "toucan-name")
-        (t2/delete! :setting :key "test-never-encrypted-setting")
+        (t2/delete! (t2/table-name :model/Setting) :key "toucan-name")
+        (t2/delete! (t2/table-name :model/Setting) :key "test-never-encrypted-setting")
         ;; `value` only, as that version writes it: encrypted for a setting that encrypts, plaintext for one that does not
-        (t2/insert! :setting [{:key "toucan-name", :value (encryption/encrypt "Lenny")}
-                              {:key "test-never-encrypted-setting", :value "foobar"}])
+        (t2/insert! (t2/table-name :model/Setting) [{:key "toucan-name", :value (encryption/encrypt "Lenny")}
+                                                    {:key "test-never-encrypted-setting", :value "foobar"}])
         (mdb.setting/migrate-settings!)
         (testing "an encrypted row's value is stored under its AAD"
           (is (= "Lenny" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name)))))
@@ -1948,7 +2011,7 @@
         (testing "a row that already has a stored value is left byte-identical, whatever `value` says beside it"
           (toucan-name! "Sad Can")
           (let [before (raw-setting-value-with-aad :toucan-name)]
-            (t2/update! :setting :key "toucan-name" {:value (encryption/encrypt "Bird Can")})
+            (t2/update! (t2/table-name :model/Setting) :key "toucan-name" {:value (encryption/encrypt "Bird Can")})
             (mdb.setting/migrate-settings!)
             (is (= before (raw-setting-value-with-aad :toucan-name)))
             (is (= "Sad Can" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name))))))))))
@@ -1962,8 +2025,8 @@
     (mdb/setup-db! :create-sample-content? false)
     (encryption-test/with-secret-key "ABCDEFGH12345678"
       (mdb/encrypt-db (mdb/db-type) (mdb/data-source) nil)
-      (t2/insert! :setting [{:key "read-only-mode", :value "false", :value_with_aad "false"}
-                            {:key "toucan-name", :value (encryption/encrypt "Lenny")}])
+      (t2/insert! (t2/table-name :model/Setting) [{:key "read-only-mode", :value "false", :value_with_aad "false"}
+                                                  {:key "toucan-name", :value (encryption/encrypt "Lenny")}])
       (mdb.setting/migrate-settings!)
       (is (= "Lenny" (decrypt-setting-value :toucan-name (raw-setting-value-with-aad :toucan-name)))))))
 
@@ -2051,6 +2114,29 @@
   (is (nil? (setting/env-var-value :test-setting-with-deprecated-name)))
   (is (= [] (deprecated-env-var-warnings))))
 
+(deftest deprecated-name-resolves-to-setting-test
+  (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
+    (testing "a deprecated name is registered, and an unknown name is not"
+      (is (setting/registered? :old-test-setting-name))
+      (is (not (setting/registered? :no-such-test-setting-name))))
+    (testing "setting a deprecated name sets the setting, stored under its current name"
+      (setting/set! :old-test-setting-name "via-old-name")
+      (is (= "via-old-name" (test-setting-with-deprecated-name)))
+      (is (= "via-old-name" (setting/get :old-test-setting-name)))
+      (is (not (t2/exists? :model/Setting :key "old-test-setting-name"))))))
+
+(deftest set-many-current-name-wins-over-deprecated-name-test
+  (mt/with-temporary-setting-values [test-setting-with-deprecated-name nil]
+    (testing "a deprecated name alone sets the setting"
+      (setting/set-many! {:old-test-setting-name "old"})
+      (is (= "old" (test-setting-with-deprecated-name))))
+    (testing "the current name wins over the deprecated name, in either order"
+      (doseq [settings [{:old-test-setting-name "old" :test-setting-with-deprecated-name "current"}
+                        {:test-setting-with-deprecated-name "current" :old-test-setting-name "old"}]]
+        (setting/set! :test-setting-with-deprecated-name nil)
+        (setting/set-many! settings)
+        (is (= "current" (test-setting-with-deprecated-name)))))))
+
 (deftest env-var-source-names-the-variable-actually-set-test
   (testing "the value comes back with the name of the variable that supplied it, so a message about the value can
            point at the variable the operator set rather than at one they did not"
@@ -2071,6 +2157,21 @@
         (is (nil? (setting/env-var-source :test-setting-with-deprecated-name)))))
     (testing "nil when neither is set"
       (is (nil? (setting/env-var-source :test-setting-with-deprecated-name))))))
+
+(deftest user-facing-info-names-env-var-that-sets-value-test
+  (let [info #(select-keys (#'setting/user-facing-info (#'setting/resolve-setting :test-setting-with-deprecated-name))
+                           [:is_env_setting :env_name :default])]
+    (testing "a value from the deprecated env var is reported under the name of that variable"
+      (mt/with-temp-env-var-value! [mb-old-test-setting-name "LEGACY"]
+        (is (= {:is_env_setting true
+                :env_name       "MB_OLD_TEST_SETTING_NAME"
+                :default        "Using value of env var $MB_OLD_TEST_SETTING_NAME"}
+               (info)))))
+    (testing "with no env var set, the variable of the current name is reported"
+      (is (= {:is_env_setting false
+              :env_name       "MB_TEST_SETTING_WITH_DEPRECATED_NAME"
+              :default        nil}
+             (info))))))
 
 (deftest deprecated-name-empty-primary-blocks-fallback-test
   (mt/with-temp-env-var-value! [mb-test-setting-with-deprecated-name ""
