@@ -36,11 +36,12 @@
   [{{:keys [columns rows]} :value} _options]
   (let [declared (into #{} (map :name) columns)
         offender (first (remove (fn [row] (and (map? row) (= declared (set (keys row))))) rows))
-        missing  (sort (remove (set (keys offender)) declared))
-        extra    (sort (remove declared (keys offender)))]
+        offender (if (map? offender) offender {})
+        missing  (sort (map pr-str (remove (set (keys offender)) declared)))
+        extra    (sort (map pr-str (remove declared (keys offender))))]
     (str "every row must carry exactly the declared columns"
-         (when (seq missing) (str "; missing " (str/join ", " (map pr-str missing))))
-         (when (seq extra) (str "; not declared: " (str/join ", " (map pr-str extra)))))))
+         (when (seq missing) (str "; missing " (str/join ", " missing)))
+         (when (seq extra) (str "; not declared: " (str/join ", " extra))))))
 
 (mr/def ::table
   "A table read by the query under test, by schema and name."
@@ -920,7 +921,7 @@
                 (when (> n 1)
                   (str test-type " test " eid))))
         (frequencies (keep (fn [{:keys [test_type test_entity_id]}]
-                             (when (and test_type test_entity_id)
+                             (when (and ((some-fn keyword? string?) test_type) test_entity_id)
                                [(name test_type) test_entity_id]))
                            members))))
 

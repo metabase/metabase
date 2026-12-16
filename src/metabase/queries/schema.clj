@@ -56,6 +56,15 @@
    [:settings                {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
    [:visibility_type         {:optional true} [:maybe ::lib.schema.metadata/column.visibility-type]]])
 
+(mr/def ::external-result-metadata
+  "The columns a Card exports: those of a model with the keys a user can override, and those of a native query or an
+  older export with all their keys. The latter import as nil when they are not valid."
+  [:multi {:dispatch #(and (sequential? %) (boolean (some :base_type %)))}
+   [false [:sequential ::card.result-metadata.model-override]]
+   [true  [:or
+           [:sequential ::lib.schema.metadata/lib-or-legacy-column]
+           [:nil {:decode/normalize (constantly nil)}]]]])
+
 (def ^:private properties
   "The schema of each property of a Card, with the keys that hydration and serialization add."
   {:id                                        ::lib.schema.id/card
@@ -526,9 +535,7 @@
    (mu/map-of
     (assoc properties
            :dimensions      ::lib-metric.schema/persisted-dimensions
-           :result_metadata [:or
-                             [:sequential ::card.result-metadata.model-override]
-                             ::card.result-metadata])
+           :result_metadata ::external-result-metadata)
     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
                 :type :visualization_settings :parameters :parameter_mappings]
      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
