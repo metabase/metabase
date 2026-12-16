@@ -82,12 +82,10 @@
   (testing "the column registry covers every collection-resident type it feeds"
     (doseq [etype [:card :dashboard :document]]
       (is (vector? (common/context-cols etype)) (str etype " should have context-cols"))
-      (is (vector? (common/peer-select-cols etype)))
-      (is (vector? (common/candidate-cols etype))))
+      (is (vector? (common/peer-select-cols etype))))
     (testing "transform is column-based for context only - its peer/candidate reads are bespoke methods"
       (is (vector? (common/context-cols :transform)))
-      (is (nil? (common/peer-select-cols :transform)))
-      (is (nil? (common/candidate-cols :transform))))
+      (is (nil? (common/peer-select-cols :transform))))
     (testing "collection has no context-cols entry - its breadcrumb anchor comes from location, not a column"
       (is (nil? (common/context-cols :collection))))))
 

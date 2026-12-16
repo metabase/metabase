@@ -228,6 +228,7 @@ export interface CreateCollectionRequest {
   namespace?: CollectionNamespace;
   authority_level?: CollectionAuthorityLevel;
   is_shared_tenant_collection?: boolean;
+  is_remote_synced?: boolean;
 }
 
 export type ListCollectionsRequest = {
@@ -235,7 +236,6 @@ export type ListCollectionsRequest = {
   namespace?: CollectionNamespace;
   "personal-only"?: boolean;
   "exclude-other-user-collections"?: boolean;
-  "authority-level"?: CollectionAuthorityLevel;
 };
 export type ListCollectionsTreeRequest = {
   "exclude-archived"?: boolean;

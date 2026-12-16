@@ -44,7 +44,6 @@ import {
   Stack,
   Text,
   Title,
-  Tooltip,
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { question as ML_getUrl } from "metabase/urls/questions";
@@ -53,6 +52,7 @@ import { formatDurationLong } from "metabase/utils/formatting/duration";
 import { checkNotNull } from "metabase/utils/types";
 import { getUserName } from "metabase/utils/user";
 import { useGetMetabotAnalyticsConversationQuery } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/api";
+import { InfoTooltip } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/InfoTooltip";
 import type {
   ConversationDetail,
   ConversationFeedback,
@@ -347,14 +347,13 @@ function StatCard({
 }) {
   return (
     <Card withBorder shadow="none" p="lg">
-      <Tooltip label={tooltip} disabled={!tooltip}>
-        <Text size="sm" c="text-secondary" display="inline-block">
-          {label}
-        </Text>
-      </Tooltip>
-      <Title order={2} mt="xxs">
-        {value}
-      </Title>
+      <Text size="sm" c="text-secondary">
+        {label}
+      </Text>
+      <Flex align="center" gap="sm" mt="xxs">
+        <Title order={2}>{value}</Title>
+        {tooltip && <InfoTooltip label={tooltip} size={16} />}
+      </Flex>
     </Card>
   );
 }

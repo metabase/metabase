@@ -1,5 +1,5 @@
 (ns metabase.models.schema
-  "Malli schemas shared by the serialized forms of models."
+  "What the Malli schemas of models share."
   (:require
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))

@@ -6,7 +6,8 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import type { ToastArgs } from "metabase/common/hooks";
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
-import { useDispatch } from "metabase/redux";
+import { getUserIsAdmin } from "metabase/current-user";
+import { useDispatch, useSelector } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import { useSearchParams } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -63,7 +64,7 @@ export function AdvisoriesPage() {
   const [filter, setFilter] = useState<AdvisoryFilter>(DEFAULT_FILTER);
   const [settingsOpen, { open: openSettings, close: closeSettings }] =
     useDisclosure(searchParams.get("open") === "notifications");
-  const notificationConfig = useNotificationConfigState();
+  const isAdmin = useSelector(getUserIsAdmin);
   const version = useSetting("version");
   const dispatch = useDispatch();
   const sendSyncToast = useCallback(
@@ -161,73 +162,96 @@ export function AdvisoriesPage() {
   }
 
   return (
-    <NotificationConfigProvider value={notificationConfig}>
-      <Box className={S.root} data-testid="advisories-page">
-        <Stack gap="lg" className={S.header}>
-          <Group gap="sm" align="center">
-            <Title order={1}>{t`Security advisories`}</Title>
-            <Box style={{ flex: 1 }} />
-            <Button
-              variant="subtle"
-              leftSection={
-                isSyncInProgress ? <Loader size="1rem" /> : <Icon name="sync" />
-              }
-              onClick={handleSync}
-              disabled={isSyncInProgress}
-              data-testid="sync-advisories"
-            >
-              {isSmallScreen ? null : t`Check now`}
-            </Button>
-            <Button
-              variant="subtle"
-              leftSection={<Icon name="gear" />}
-              onClick={() => openSettings()}
-              data-testid="notification-config-toggle"
-            >
-              {isSmallScreen ? null : t`Notification settings`}
-            </Button>
-          </Group>
-          <Text c="text-secondary" data-testid="current-version">
-            {t`Current version`}: {currentVersion}
-          </Text>
-          <Stack gap="xs">
-            <Text c="text-secondary" data-testid="last-checked-at">
-              {t`Last successful check`}:{" "}
-              {lastCheckedAt ? (
-                <DateTime value={lastCheckedAt} unit="minute" />
-              ) : (
-                t`Never`
-              )}
-            </Text>
-            {lastSyncError !== null && (
-              <Text c="feedback-negative" data-testid="last-sync-error">
-                {t`The last check for security advisories failed. Advisories may be out of date.`}
-              </Text>
-            )}
-          </Stack>
-          <UpgradeBanner targetVersion={targetVersion} />
-          <NotificationConfigBanner onConfigureClick={openSettings} />
-        </Stack>
-        <Stack gap="xxl" className={S.content}>
-          {advisories.length > 0 && (
-            <AdvisoryFilterBar
-              className={S.filterBar}
-              filter={filter}
-              onChange={setFilter}
-            />
+    <Box className={S.root} data-testid="advisories-page">
+      <Stack gap="lg" className={S.header}>
+        <Group gap="sm" align="center">
+          <Title order={1}>{t`Security advisories`}</Title>
+          <Box style={{ flex: 1 }} />
+          {isAdmin && (
+            <>
+              <Button
+                variant="subtle"
+                leftSection={
+                  isSyncInProgress ? (
+                    <Loader size="1rem" />
+                  ) : (
+                    <Icon name="sync" />
+                  )
+                }
+                onClick={handleSync}
+                disabled={isSyncInProgress}
+                data-testid="sync-advisories"
+              >
+                {isSmallScreen ? null : t`Check now`}
+              </Button>
+              <Button
+                variant="subtle"
+                leftSection={<Icon name="gear" />}
+                onClick={() => openSettings()}
+                data-testid="notification-config-toggle"
+              >
+                {isSmallScreen ? null : t`Notification settings`}
+              </Button>
+            </>
           )}
-          <AdvisoryList
-            className={S.list}
-            advisories={filtered}
-            onAcknowledge={acknowledgeAdvisory}
-            onAcknowledgeAll={acknowledgeAdvisories}
-          />
+        </Group>
+        <Text c="text-secondary" data-testid="current-version">
+          {t`Current version`}: {currentVersion}
+        </Text>
+        <Stack gap="xs">
+          <Text c="text-secondary" data-testid="last-checked-at">
+            {t`Last successful check`}:{" "}
+            {lastCheckedAt ? (
+              <DateTime value={lastCheckedAt} unit="minute" />
+            ) : (
+              t`Never`
+            )}
+          </Text>
+          {lastSyncError !== null && (
+            <Text c="feedback-negative" data-testid="last-sync-error">
+              {t`The last check for security advisories failed. Advisories may be out of date.`}
+            </Text>
+          )}
         </Stack>
-        <NotificationChannelConfigModal
-          opened={settingsOpen}
-          onClose={closeSettings}
+        <UpgradeBanner targetVersion={targetVersion} />
+        {isAdmin && (
+          <NotificationConfigBanner onConfigureClick={openSettings} />
+        )}
+      </Stack>
+      <Stack gap="xxl" className={S.content}>
+        {advisories.length > 0 && (
+          <AdvisoryFilterBar
+            className={S.filterBar}
+            filter={filter}
+            onChange={setFilter}
+          />
+        )}
+        <AdvisoryList
+          className={S.list}
+          advisories={filtered}
+          onAcknowledge={isAdmin ? acknowledgeAdvisory : undefined}
+          onAcknowledgeAll={isAdmin ? acknowledgeAdvisories : undefined}
         />
-      </Box>
+      </Stack>
+      {isAdmin && (
+        <NotificationSettings opened={settingsOpen} onClose={closeSettings} />
+      )}
+    </Box>
+  );
+}
+
+type NotificationSettingsProps = {
+  opened: boolean;
+  onClose: () => void;
+};
+
+/** Admin-only: holds the notification config so its requests run only for admins. */
+function NotificationSettings({ opened, onClose }: NotificationSettingsProps) {
+  const notificationConfig = useNotificationConfigState();
+
+  return (
+    <NotificationConfigProvider value={notificationConfig}>
+      <NotificationChannelConfigModal opened={opened} onClose={onClose} />
     </NotificationConfigProvider>
   );
 }

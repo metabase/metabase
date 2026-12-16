@@ -27,15 +27,18 @@
       (t2/resolve-model model))
     (thunk)))
 
+(defn- schema-entries
+  "The entries `schema` declares, across every branch of a `:multi`."
+  [schema]
+  (let [schema (mc/deref-all (mr/resolve-schema schema))]
+    (if (= :multi (mc/type schema))
+      (mapcat (fn [[_ _ branch]] (mc/entries (mc/deref-all branch))) (mc/children schema))
+      (mc/entries schema))))
+
 (defn- schema-keys
   "The keys `schema` declares, across every branch of a `:multi`."
   [schema]
-  (let [schema (mc/deref-all (mr/resolve-schema schema))]
-    (set (if (= :multi (mc/type schema))
-           (for [[_ _ branch] (mc/children schema)
-                 [k]          (mc/entries (mc/deref-all branch))]
-             k)
-           (map first (mc/entries schema))))))
+  (set (map first (schema-entries schema))))
 
 (defn- model-specs []
   (for [model (keys (dissoc (methods serialization/spec) :default))
@@ -178,3 +181,60 @@
                                            [k v]))))
                                (table-columns model))]
           (is (= expected (:defaults spec {}))))))))
+
+(defn- schema-boolean-defaults
+  "The map from each key `schema` declares with a boolean `:default` to that default."
+  [schema]
+  (into {}
+        (keep (fn [[k entry-schema]]
+                (let [default (:default (mc/properties (mc/deref-all entry-schema)))]
+                  (when (boolean? default)
+                    [k default]))))
+        (schema-entries schema)))
+
+(deftest specs-match-schema-boolean-defaults-test
+  (testing "the schema of each spec declares the boolean defaults of the spec"
+    (doseq [[model-name _model spec] (model-specs)]
+      (testing model-name
+        (is (= (:defaults spec {})
+               (schema-boolean-defaults (:schema spec))))))))
+
+(def ^:private derived-or-kept-columns
+  "The columns without a null by model that a file can leave out, since an import computes them or keeps the local ones."
+  {"Card"                     #{:database_id}
+   "Collection"               #{:slug :parent_id}
+   "DashboardCard"            #{:entity_id}
+   "Database"                 #{:engine}
+   "MetabotPrompt"            #{:entity_id}
+   "OsiAiContext"             #{:entity_id}
+   "Setting"                  #{:value}
+   "TimelineEvent"            #{:entity_id :icon}
+   "TransformJobTransformTag" #{:entity_id}
+   "TransformTransformTag"    #{:entity_id}})
+
+(defn- optional-keys
+  "The keys `schema` declares that can be missing or nil, across every branch of a `:multi`."
+  [schema]
+  (into #{}
+        (keep (fn [[k entry-schema]]
+                (when (or (:optional (mc/properties entry-schema))
+                          (mr/validate entry-schema nil))
+                  k)))
+        (schema-entries schema)))
+
+(deftest schemas-require-non-null-columns-test
+  (testing "the schema of each spec requires, or gives a default to, the columns its table takes no null for"
+    (mt/with-empty-h2-app-db!
+      (doseq [[model-name model spec] (model-specs)]
+        (testing model-name
+          (let [serialized (into (zipmap (:copy spec) (:copy spec))
+                                 (for [[k t] (:transform spec)
+                                       :when (:export t)]
+                                   [k (:as t k)]))
+                non-null   (into #{}
+                                 (keep (fn [[k {:keys [notnull]}]]
+                                         (when notnull
+                                           (serialized k))))
+                                 (table-columns model))]
+            (is (= (get derived-or-kept-columns model-name #{})
+                   (set/intersection non-null (optional-keys (:schema spec)))))))))))

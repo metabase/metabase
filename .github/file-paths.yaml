@@ -188,6 +188,22 @@ backend_all: &backend_all
   - *backend_sources
   - *backend_specs
 
+# Shared backend dependency manifests: bumps here may change JDBC or DB client packages, so PRs
+# touching them run all DB versions across app-db, semantic-search, and driver suites.
+backend_deps: &backend_deps
+  - "deps.edn"
+  - "modules/drivers/deps.edn"
+  - "modules/embedder/deps.edn"
+
+driver_all_versions:
+  - *backend_deps
+  - "src/metabase/driver.clj"
+  - "src/metabase/driver/**"
+  - "modules/drivers/**"
+  - "test/metabase/driver/{h2,mysql,postgres,sqlite}_test.clj"
+  - "test/metabase/driver/{h2,mysql,postgres,sqlite}/**"
+  - "test/metabase/test/data/{h2,mysql,postgres,sqlite}.clj"
+
 cljfmt_config:
   - ".cljfmt.edn"
   - "cljfmt.edn"
@@ -328,6 +344,7 @@ embedding_sdk_host_sample_apps: &embedding_sdk_host_sample_apps
   - *frontend_sources
   - *backend_sources
   - *shared_e2e
+  - ".github/actions/run-host-app-e2e/**"
   - "e2e/embedding-sdk-host-apps/**"
   - "e2e/test-host-app/**/*.cy.*.{js,ts}"
 
@@ -393,6 +410,7 @@ build_embedding_sdk_package:
   - *embedding_sdk_host_sample_apps
   - *embedding_documentation
   - *frontend_sources
+  - "enterprise/frontend/src/embedding-sdk-package/*-api-extractor.json"
 
 cross_version: &cross_version
   - "cross-version/**"
@@ -483,16 +501,22 @@ serialization_baseline:
   - ".github/workflows/serialization.yml"
   - "test_resources/serialization_baseline/**"
 
-openapi:
-  - ".github/workflows/lint.yml"
-  - "src/metabase/api/**"
-  - "src/metabase/api_routes/**"
-  - "src/metabase/*_rest/api.clj"
-  - "src/metabase/**/rest/api.clj"
-  - "src/metabase/**/rest/api/*.clj"
-  - "src/metabase/**/api.clj"
-  - "src/metabase/**/api/*.clj"
-  - "enterprise/backend/src/metabase_enterprise/**/api.clj"
-  - "enterprise/backend/src/metabase_enterprise/**/api/*.clj"
-  - "resources/openapi/**"
+api_contracts:
+  - ".nvmrc"
+  - ".github/scripts/cache-keys.sh"
+  - "shadow-cljs.edn"
+  - ".github/actions/prepare-*/**"
+  - "patches/**"
+  - ".github/file-paths.yaml"
+  - ".github/workflows/api-contracts.yml"
+  - "frontend/**"
+  - "enterprise/frontend/**"
+  - "src/**"
+  - "enterprise/backend/src/**"
+  - "**/deps.edn"
+  - "resources/data_readers.clj"
+  - "resources/locales.clj"
+  - "resources/version.properties"
+  - "tsconfig*.json"
   - "package.json"
+  - "bun.lock"

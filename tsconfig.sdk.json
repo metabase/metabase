@@ -6,7 +6,7 @@
     // so that it doesn't accidentally end up in the distributed package
     "tsBuildInfoFile": "./resources/embedding-sdk/.tsbuildinfo",
     "declaration": true,
-    "declarationMap": true,
+    "declarationMap": false,
     "noEmitOnError": false,
     "emitDeclarationOnly": true,
     "outDir": "./resources/embedding-sdk/dist",
@@ -18,11 +18,15 @@
     },
     "stripInternal": true
   },
-  "include": [
-    "frontend/src/**/*.ts",
-    "frontend/src/**/*.tsx",
-    "enterprise/frontend/src/**/*.ts",
-    "enterprise/frontend/src/**/*.tsx"
+  // Include ambient .d.ts declarations (such as Window globals) and start module
+  // traversal only from the 5 published SDK entry points.
+  "include": ["frontend/src/**/*.d.ts", "enterprise/frontend/src/**/*.d.ts"],
+  "files": [
+    "enterprise/frontend/src/embedding-sdk-package/index.ts",
+    "enterprise/frontend/src/embedding-sdk-package/data-app.ts",
+    "enterprise/frontend/src/embedding-sdk-package/testing.ts",
+    "enterprise/frontend/src/embedding-sdk-package/data-app-dev.ts",
+    "enterprise/frontend/src/embedding-sdk-package/data-app-dev.config.ts"
   ],
   "exclude": [
     "node_modules",

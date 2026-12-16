@@ -3,11 +3,14 @@
    Contains persistence multimethod and orchestration logic."
   (:require
    [clojure.string :as str]
-   [medley.core :as m]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib-metric.core :as lib-metric]
+   [metabase.lib-metric.schema :as lib-metric.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.metrics.db :as metrics.db]
    [metabase.metrics.dimension :as metrics.dimension]
    [metabase.metrics.permissions :as metrics.perms]
@@ -15,7 +18,9 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.namespaces :as shared.ns]))
 
 ;;; ------------------------------------------------- Re-exports --------------------------------
@@ -35,14 +40,14 @@
   filter-dimensions-for-user-batch
   sandbox-restricted-fields]
  [metrics.transforms
+  normalize-curated-dimension
   normalize-dimension
   normalize-target-ref
   normalize-dimension-mapping
+  transform-curated-dimensions
   transform-dimensions
   transform-dimension-mappings
-  walk-export-dimensions
   walk-import-dimensions
-  walk-export-dimension-mappings
   walk-import-dimension-mappings])
 
 ;;; ------------------------------------------------- Re-exported schemas -------------------------------------------
@@ -87,29 +92,17 @@
 
 ;;; ------------------------------------------------- Persistence Multimethod -------------------------------------------------
 
+(defmulti save-curated-dimensions!
+  "Stores `curated-dimensions` as the curated dimension list of `metric`, a `:metadata/metric`: the whole list, in
+   order. This writes to the app DB."
+  {:arglists '([metric curated-dimensions])}
+  (fn [metric _curated-dimensions] (:lib/type metric)))
+
 (defmulti save-dimensions!
-  "Persists dimensions and dimension-mappings to the entity's storage.
-   This is the only impure operation - it writes to the database."
+  "Persists dimensions and dimension-mappings to the storage of `entity`, a measure.
+   This writes to the app DB."
   {:arglists '([entity dimensions dimension-mappings])}
   (fn [entity _dimensions _dimension-mappings] (:lib/type entity)))
-
-(defmulti dimensions-initialized?
-  "Whether an entity's dimensions have been initialized in durable storage."
-  {:arglists '([entity])}
-  :lib/type)
-
-(defmethod dimensions-initialized? :default
-  [entity]
-  (some? (lib-metric/get-persisted-dimensions entity)))
-
-(defmulti initialized-dimension-ids
-  "The ids of those of `entities`, all of `metadata-type`, whose dimensions have been initialized in durable storage."
-  {:arglists '([metadata-type entities])}
-  (fn [metadata-type _entities] metadata-type))
-
-(defmethod initialized-dimension-ids :default
-  [_metadata-type entities]
-  (into #{} (comp (filter dimensions-initialized?) (map :id)) entities))
 
 (defmulti save-all-dimensions!
   "Persists `changes`, each `[entity dimensions dimension-mappings]` of an entity of `metadata-type`."
@@ -121,19 +114,17 @@
   (doseq [[entity dimensions dimension-mappings] changes]
     (save-dimensions! entity dimensions dimension-mappings)))
 
-(defn- dimension-owner-key
-  "The salt that scopes an entity's computed dimension ids to that entity; see
+(mu/defn- measure-owner-key :- :string
+  "The salt that scopes the computed dimension ids of `measure` to it; see
    [[metabase.lib-metric.dimension.jvm/compute-dimension-pairs]].
 
-   Metrics are Cards and use their `:entity-id`, which survives an export/import round trip. Measures have no
-   `:entity-id` on their metadata (`:metabase.lib.schema.metadata/measure` is closed), so they fall back to their
-   local id — enough, since these ids are never required to agree across instances."
-  [entity]
-  (case (:lib/type entity)
-    :metadata/measure (str "measure/" (:id entity))
-    (:entity-id entity)))
+   A measure has no `:entity-id` on its metadata (`:metabase.lib.schema.metadata/measure` is closed), so the salt is
+   its local id — enough, since these ids are never required to agree across instances."
+  [measure :- ::lib.schema.metadata/measure]
+  (str "measure/" (:id measure)))
 
-;;; ------------------------------------------------- Hydration -------------------------------------------------
+;;; A measure stores its dimension list in the `dimensions` and `dimension_mappings` columns of its row, with a copy
+;;; of each column's properties, and the list is synced with the columns of its query on every load.
 
 (defn- changed-dimensions
   "`[new-dims new-mappings]` when they differ from the currently stored set, else nil."
@@ -154,235 +145,192 @@
                         (lib-metric/extract-persisted-dimensions dimensions)
                         dimension-mappings)))
 
-(defn- table-prefixed-dimension
-  [dimension]
-  (if (= "connection" (get-in dimension [:group :type]))
-    (assoc dimension :display-name (str (get-in dimension [:group :display-name])
-                                        " - "
-                                        (or (:display-name dimension) (:name dimension))))
-    dimension))
+(mu/defn- measure-pairs :- [:maybe [:sequential ::lib-metric.schema/computed-pair]]
+  "The computed dimension pairs of the query of `measure`, or nil when it has none."
+  [metadata-provider :- ::lib.schema.metadata/metadata-provider
+   measure           :- ::lib.schema.metadata/measure]
+  (when-let [query (lib-metric/dimensionable-query measure)]
+    (lib-metric/compute-dimension-pairs metadata-provider (measure-owner-key measure) query)))
 
-(defn- breakout-default-match
-  "Returns `{:dimension-id ..., :breakout ...}` for the first of the `breakouts` that is mapped to a dimension.
+(mu/defn sync-dimensions!
+  "Sync to the app DB the stored dimension lists of the measures with `ids`, all together: each is recomputed from the
+   columns of its query and reconciled with the stored one (see [[measure-dimension-changes]]). When the sync of one
+   measure throws, the exception propagates and nothing is saved.
 
-  The matching ignores the temporal bucketing or binning of the breakouts, since the dimension mappings don't
-  set those options. **However**, note that the *original* breakout is returned, so it still has its temporal unit
-  and binning attached (if any)."
-  [dimension-mappings breakouts]
-  (let [key->dimension-id (into {} (map (juxt #(-> % :target lib-metric/field-ref->key)
-                                              :dimension-id))
-                                dimension-mappings)]
-    (some (fn [breakout]
-            (when-let [dimension-id (-> breakout
-                                        (lib/with-temporal-bucket nil)
-                                        (lib/with-binning nil)
-                                        lib-metric/field-ref->key
-                                        key->dimension-id)]
-              {:dimension-id dimension-id
-               :breakout     breakout}))
-          breakouts)))
+   `metadata-type` is `:metadata/measure`. A metric has nothing to sync: it stores only what a user or an import
+   chose, and the rest of its dimension list, the status of each dimension included, is computed when it is read. So
+   with `:metadata/metric` this does nothing."
+  [metadata-type :- [:enum :metadata/metric :metadata/measure]
+   ids           :- [:maybe [:sequential [:or ::lib.schema.id/card ::lib.schema.id/measure]]]]
+  (when (and (= metadata-type :metadata/measure) (seq ids))
+    (let [mp       (lib-metric/metadata-provider)
+          measures (lib.metadata.protocols/metadatas mp {:lib/type :metadata/measure :id (set ids)})
+          changes  (into []
+                         (keep (fn [measure]
+                                 (when-let [pairs (measure-pairs mp measure)]
+                                   (when-let [[dimensions dimension-mappings]
+                                              (measure-dimension-changes
+                                               pairs
+                                               (lib-metric/get-persisted-dimensions measure)
+                                               (lib-metric/get-persisted-dimension-mappings measure))]
+                                     [measure dimensions dimension-mappings]))))
+                         measures)]
+      (when (seq changes)
+        (save-all-dimensions! :metadata/measure changes)))))
 
-(defn- recover-pre-curation-default-dimension*
-  "Recover the `:default` dimension for a pre-curation metric. The default used to be the dimension mapped to
-  the same column as the first breakout on the query. That breakout is passed as `the-breakout`, and this function
-  works backwards to figure out which dimension is mapped to that breakout column.
+;;; An export made before curated dimensions holds the dimension list of a metric in the earlier format, the way a
+;;; measure stores its list. [[stored-lists->curated-dimensions]] converts such a list to a curated list.
 
-  Returns `dimensions` (the seq of dimensions on this metric) with the `:default` marked accordingly. Returns the
-  `dimensions` unchanged if there is no breakout, or the first breakout was not mapped to a dimension.
+(mr/def ::stored-list-card
+  "A row of a metric Card, or what an import deserializes to one, with a dimension list in the earlier format."
+  [:map
+   [:entity_id          {:optional true} [:maybe ms/NanoIdString]]
+   [:dataset_query      {:optional true} [:maybe ::lib-be.schema/maybe-legacy-or-empty-query]]
+   [:dimensions         {:optional true} [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]]
+   [:dimension_mappings {:optional true} [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]])
 
-  **Precondition:** None of the `dimensions` currently has a `:default`."
-  [dimensions dimension-mappings query]
-  (if-let [{:keys [dimension-id breakout]} (breakout-default-match dimension-mappings (lib/breakouts query))]
-    (let [{:keys [effective-type]} (m/find-first #(= dimension-id (:id %)) dimensions)
-          unit                     (lib/raw-temporal-bucket breakout)
-          dimensions               (lib-metric/set-default-dimension dimensions dimension-id)]
-      (if (lib-metric/valid-temporal-unit-for-type? effective-type unit)
-        (:dimensions (lib-metric/update-dimension dimensions dimension-mappings dimension-id
-                                                  {:default-temporal-unit unit}))
-        dimensions))
-    dimensions))
+(mu/defn stored-lists->curated-dimensions :- [:sequential [:maybe ::lib-metric.schema/curated-dimensions]]
+  "The curated dimension list for each of `cards`, in order: the same dimensions as the list in the earlier format
+   that the card holds under `:dimensions` and `:dimension_mappings`, in the same order and with the same ids (see
+   [[metabase.lib-metric.core/earlier-format-curated-dimensions]]), or nil for a card with nil `:dimensions`, which
+   holds no such list.
 
-(defn compute-full-dimension-set
-  "Compute the FULL dimension set for a pre-curation metric's `query` — its own-table columns PLUS every
-   implicitly-joined (FK-reachable) column — in the persisted `{:dimensions ... :dimension-mappings ...}`
-   shape (or `nil` when `query` is blank).
-
-   **Precondition:** This is only meant to be called on a metric from before `:card_schema` 24 which has no
-   `:dimensions` set at all. This treats the query as SoT and would overwrite any existing `:dimensions`.
-   See [[recover-pre-curation-default-dimension]] in that case.
-
-   A newly created post-curation metric gets its own-table and explicitly joined columns as dimensions.
-   In contrast, this function preserves the pre-curation behaviour, and returns every implicitly joinable
-   column.
-
-   `owner-key` seeds the computed dimension ids; pass the metric Card's `:entity_id`. See
-   [[metabase.lib-metric.dimension.jvm/compute-dimension-pairs]]."
-  [owner-key query]
-  (when (seq query)
-    (let [mp             (lib-metric/metadata-provider)
-          computed-pairs (lib-metric/compute-dimension-pairs mp owner-key query)
-          {:keys [dimensions dimension-mappings]}
-          (lib-metric/reconcile-dimensions-and-mappings computed-pairs nil nil)]
-      {:dimensions         (-> (mapv table-prefixed-dimension dimensions)
-                               lib-metric/extract-persisted-dimensions
-                               (recover-pre-curation-default-dimension* dimension-mappings (lib/query mp query)))
-       :dimension-mappings dimension-mappings})))
-
-(defn modernize-pre-curation-dimensions
-  "Given the `:dimensions` of an old `:type :metric` card from schema <= 23, modernize it to schema 24.
-
-  In practice this means that implicitly joined dimensions (those with `:group {:type \"connection\"}`) need to use
-  a `:display-name` that includes the group's `:display-name`, not just the base field's name."
-  [dimensions]
-  (mapv table-prefixed-dimension dimensions))
-
-(defn recover-pre-curation-default-dimension
-  "Prior to the Metric Dimensions project that shipped in 64, the `:dimensions` were automatically populated and
-  could not be edited. The *default* dimension was set implicitly as the single *breakout* on the metric card's
-  `:dataset_query`.
-
-  This function will modernize a metric card from before 64 into the 64+ style.
-
-  **Code Health: Single-use.** This is intended to be called only from the `:card_schema` upgrade to version 24."
-  [dimensions dimension-mappings query]
-  (if (or (empty? query)
-          (some :default dimensions))
-    dimensions
-    (recover-pre-curation-default-dimension* dimensions dimension-mappings
-                                             (lib/query (lib-metric/metadata-provider) query))))
-
-(defn- metric-seed-pairs
-  "The computed pairs a v2 metric seeds from: the entity's own columns and explicit query joins,
-   leaving implicitly-joinable FK columns out."
-  [computed-pairs]
-  (filterv #(or (lib-metric/main-group? %)
-                (= :source/joins (get-in % [:dimension :lib/source])))
-           computed-pairs))
-
-(defn- seed-metric-dimensions
-  "First initialization of a v2 metric: seed dimensions from the entity's own columns and explicit
-   query joins, leaving implicitly-joinable FK columns out.
-
-   When nothing could be computed (e.g. the metric's source model has no `result_metadata` yet),
-   persists nothing and leaves `:dimensions` NULL so a later read retries — writing an empty vector
-   would mark the metric initialized and permanently freeze it at zero dimensions."
-  [computed-pairs]
-  (when (seq computed-pairs)
-    (let [{:keys [dimensions dimension-mappings]}
-          (lib-metric/reconcile-dimensions-and-mappings (metric-seed-pairs computed-pairs) nil nil)]
-      [(lib-metric/extract-persisted-dimensions dimensions) dimension-mappings])))
-
-(defn- refresh-metric-dimensions
-  "A v2 metric that already has curated dimensions: the stored dimensions/mappings are authoritative
-   (never re-added, overwritten, or auto-extended); only `:status` is refreshed (a dimension whose
-   column disappeared becomes `:status/orphaned`, and back to `:status/active` if it returns)."
-  [computed-pairs persisted-dims persisted-mappings]
-  (let [{:keys [dimensions dimension-mappings]}
-        (lib-metric/reconcile-existing-dimensions computed-pairs persisted-dims persisted-mappings)]
-    (changed-dimensions persisted-dims persisted-mappings dimensions dimension-mappings)))
+   When the columns of a card's query cannot be computed, as when its table is gone, its list is converted from the
+   names of the Fields in its mappings alone."
+  [cards :- [:sequential ::stored-list-card]]
+  (let [mp (when (some :dimensions cards)
+             (lib-metric/metadata-provider))]
+    (mapv (fn [{entity-id :entity_id, query :dataset_query, :keys [dimensions], mappings :dimension_mappings}]
+            (when (some? dimensions)
+              (let [metric   {:lib/type :metadata/metric, :entity-id entity-id}
+                    convert #(lib-metric/earlier-format-curated-dimensions mp % dimensions mappings)]
+                (or (when (seq query)
+                      (try
+                        (convert (assoc metric :dataset-query (lib-be/normalize-query query)))
+                        (catch Throwable e
+                          (log/warnf e "Converting the dimension list of metric %s without the columns of its query"
+                                     entity-id)
+                          nil)))
+                    (convert metric)))))
+          cards)))
 
 (defn compute-dimensions
-  "Reconcile an entity's freshly-computed dimensions against what is persisted and return the
-   result WITHOUT writing anything — the read-only sibling of [[sync-dimensions!]]. Returns
-   `{:dimensions … :dimension_mappings …}` in the same shape [[sync-dimensions!]] persists (and
-   [[filter-dimensions-for-user]] consumes), or nil when the entity has no dimensionable query.
+  "The dimensions of an entity as a read shows them, without writing anything. Returns
+   `{:dimensions … :dimension_mappings …}` in the shape [[filter-dimensions-for-user]] consumes, or nil when the
+   entity has no dimension list.
+
+   - A measure's computed dimensions are reconciled with the stored ones, as [[sync-dimensions!]] stores them.
+   - A metric has its curated list resolved against the columns of its query, or its default list when it has no
+     curated list, as the metadata provider computed it.
 
    `metadata-type` is `:metadata/metric` or `:metadata/measure`; `id` is the entity id."
   [metadata-type id]
-  (when-let [entity (first (lib.metadata.protocols/metadatas
-                            (lib-metric/metadata-provider)
-                            {:lib/type metadata-type :id #{id}}))]
-    (when-let [query (lib-metric/dimensionable-query entity)]
-      (let [mp                 (lib-metric/metadata-provider)
-            computed-pairs     (lib-metric/compute-dimension-pairs mp (dimension-owner-key entity) query)
-            persisted-dims     (lib-metric/get-persisted-dimensions entity)
-            persisted-mappings (lib-metric/get-persisted-dimension-mappings entity)
+  (let [mp (lib-metric/metadata-provider)]
+    (when-let [entity (first (lib.metadata.protocols/metadatas mp {:lib/type metadata-type :id #{id}}))]
+      (let [persisted-dims     (lib-metric/get-persisted-dimensions entity)
+            persisted-mappings (lib-metric/get-persisted-dimension-mappings entity)]
+        (case metadata-type
+          :metadata/measure
+          (when-let [pairs (measure-pairs mp entity)]
+            (let [{:keys [dimensions dimension-mappings]}
+                  (lib-metric/reconcile-dimensions-and-mappings pairs persisted-dims persisted-mappings)]
+              {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
+               :dimension_mappings dimension-mappings}))
 
-            {:keys [dimensions dimension-mappings]}
-            ;; Branch exactly as `sync-dimensions!` does, or a read reports something the REST
-            ;; endpoint never would. A curated metric's persisted set is authoritative, so
-            ;; reconciling it the measure way re-adds dimensions its owner removed and mints a fresh
-            ;; random id for every computed pair with no persisted mapping, on every read. An
-            ;; uninitialized one seeds from its own table, so reconciling every computed pair
-            ;; reports the implicitly-joinable FK columns seeding leaves out — and because this
-            ;; read never persists, it would keep reporting them until something else seeds.
-            (if (= metadata-type :metadata/metric)
-              (cond
-                (dimensions-initialized? entity)
-                (lib-metric/reconcile-existing-dimensions computed-pairs persisted-dims persisted-mappings)
+          :metadata/metric
+          (when persisted-dims
+            {:dimensions         persisted-dims
+             :dimension_mappings (or persisted-mappings [])}))))))
 
-                (nil? persisted-dims)
-                (lib-metric/reconcile-dimensions-and-mappings (metric-seed-pairs computed-pairs) nil nil)
+(mr/def ::dimension-list
+  "The dimension list of a metric as its readers see it, under the keys a Card row has for it."
+  [:map
+   [:dimensions         [:maybe [:sequential ::lib-metric.schema/persisted-dimension]]]
+   [:dimension_mappings [:maybe [:sequential ::lib-metric.schema/dimension-mapping]]]])
 
-                :else
-                {:dimensions persisted-dims :dimension-mappings persisted-mappings})
-              (lib-metric/reconcile-dimensions-and-mappings computed-pairs persisted-dims persisted-mappings))]
-        {:dimensions         (lib-metric/extract-persisted-dimensions dimensions)
-         :dimension_mappings dimension-mappings}))))
+(mr/def ::metric-card
+  "A row of a metric Card, with any of its columns."
+  [:map
+   [:id ::lib.schema.id/card]])
 
-(defn- dimension-changes
-  "`[dimensions dimension-mappings]` that syncing `entity` persists, computed with `metadata-provider`, or nil when
-   nothing changes, where `initialized?` tells whether a metric's dimensions have been initialized in durable storage."
-  [metadata-provider entity initialized?]
-  (when-let [query (lib-metric/dimensionable-query entity)]
-    (let [computed-pairs     (lib-metric/compute-dimension-pairs metadata-provider (dimension-owner-key entity) query)
-          persisted-dims     (lib-metric/get-persisted-dimensions entity)
-          persisted-mappings (lib-metric/get-persisted-dimension-mappings entity)]
-      (case (:lib/type entity)
-        :metadata/measure
-        (measure-dimension-changes computed-pairs persisted-dims persisted-mappings)
+(mu/defn- dimension-lists :- [:map-of ::lib.schema.id/card ::dimension-list]
+  "The dimension list of each of the metrics with `ids`, by id, computed together with one metadata provider; with
+   `skip-failures?`, a computation that throws is repeated one metric at a time, logging and leaving out each metric
+   whose own list cannot be computed."
+  [ids            :- [:sequential ::lib.schema.id/card]
+   skip-failures? :- [:maybe :boolean]]
+  (let [mp    (lib-metric/metadata-provider)
+        lists (fn [metric-ids]
+                (into {}
+                      (map (fn [metric]
+                             [(:id metric)
+                              {:dimensions         (lib-metric/get-persisted-dimensions metric)
+                               :dimension_mappings (lib-metric/get-persisted-dimension-mappings metric)}]))
+                      (lib.metadata.protocols/metadatas mp {:lib/type :metadata/metric :id (set metric-ids)})))]
+    (try
+      (lists ids)
+      (catch Throwable e
+        (when-not skip-failures?
+          (throw e))
+        (into {}
+              (mapcat (fn [id]
+                        (try
+                          (lists [id])
+                          (catch Throwable e
+                            (log/warnf e "Failed to compute the dimensions of metric %d" id)
+                            nil))))
+              ids)))))
 
-        :metadata/metric
-        (cond
-          (initialized? entity) (refresh-metric-dimensions computed-pairs persisted-dims persisted-mappings)
-          (nil? persisted-dims) (seed-metric-dimensions computed-pairs)
-          :else                 [(lib-metric/extract-persisted-dimensions persisted-dims) persisted-mappings])))))
+(mu/defn with-dimensions :- [:maybe [:sequential ::metric-card]]
+  "`cards`, rows of metric Cards, each with the dimension list that its readers see under `:dimensions` and
+   `:dimension_mappings`: its curated list resolved against the columns of its query, or else its default list (see
+   [[metabase.lib-metric.core/metric-dimensions]]). The list is computed here and not stored.
 
-(defn- sync-dimensions-together!
-  "Sync the dimensions of the entities of `metadata-type` with `ids`, read at once and saved with one
-   [[save-all-dimensions!]]."
-  [metadata-type ids]
-  (let [mp          (lib-metric/metadata-provider)
-        entities    (lib.metadata.protocols/metadatas mp {:lib/type metadata-type :id (set ids)})
-        initialized (initialized-dimension-ids metadata-type entities)
-        changes     (into []
-                          (keep (fn [entity]
-                                  (when-let [[dimensions dimension-mappings]
-                                             (dimension-changes mp entity #(contains? initialized (:id %)))]
-                                    [entity dimensions dimension-mappings])))
-                          entities)]
-    (when (seq changes)
-      (save-all-dimensions! metadata-type changes))))
+   With `:skip-failures?` in `opts`, a card whose list cannot be computed is logged and returned with no list."
+  ;; Computing a list takes time in proportion to the columns of the metric's table and joins, so call this only for
+  ;; a reader that uses the lists.
+  ([cards :- [:maybe [:sequential ::metric-card]]]
+   (with-dimensions cards nil))
+  ([cards                    :- [:maybe [:sequential ::metric-card]]
+    {:keys [skip-failures?]} :- [:maybe [:map [:skip-failures? {:optional true} [:maybe :boolean]]]]]
+   (if (empty? cards)
+     cards
+     (let [id->list (dimension-lists (mapv :id cards) skip-failures?)]
+       ;; A card whose list could not be computed gets no list.
+       (mapv #(merge % {:dimensions nil, :dimension_mappings nil} (get id->list (:id %))) cards)))))
 
-(defn sync-dimensions!
-  "Sync to the database the dimensions of the entities of `metadata-type`, `:metadata/metric` or `:metadata/measure`,
-   with `ids`, all together: measures are fully synced on every load (see [[measure-dimension-changes]]), metrics are
-   seeded once via [[seed-metric-dimensions]] and then kept authoritative via [[refresh-metric-dimensions]]; with
-   `:skip-failures?` in `opts`, a sync that throws is repeated one entity at a time, logging and skipping each entity
-   whose own sync throws."
-  ([metadata-type ids]
-   (sync-dimensions! metadata-type ids nil))
-  ([metadata-type ids {:keys [skip-failures?]}]
-   (when (seq ids)
-     (try
-       (sync-dimensions-together! metadata-type ids)
-       (catch Throwable e
-         (when-not skip-failures?
-           (throw e))
-         (doseq [id ids]
-           (try
-             (sync-dimensions-together! metadata-type [id])
-             (catch Throwable e
-               (log/warnf "Failed to sync dimensions for %s %d: %s" (name metadata-type) id (ex-message e))))))))))
+(mu/defn curated-dimension-table-ids :- [:map-of ::lib.schema.id/card [:set ::lib.schema.id/table]]
+  "The ids of the Tables that the dimensions of a metric with a curated dimension list map to, by the id of the
+   metric, for the metrics among the Cards with `card-ids`. A metric with no curated list is left out: its default
+   list maps to the Tables that its query reads."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (let [curated (into []
+                      (filter #(some? (:curated_dimensions %)))
+                      (metrics.db/metric-cards-by-ids card-ids))]
+    (into {}
+          (map (fn [{:keys [id], mappings :dimension_mappings}]
+                 [id (into #{} (keep :table-id) mappings)]))
+          (with-dimensions curated {:skip-failures? true}))))
 
-(defn sync-metric-dimensions-for-database!
-  "Compute and persist dimensions for every metric Card in `database-id` that doesn't have any yet."
-  [database-id]
-  (sync-dimensions! :metadata/metric
-                    (into []
-                          (comp (filter (comp empty? :dimensions)) (map :id))
-                          (metrics.db/raw-metric-cards-for-database database-id))
-                    {:skip-failures? true}))
+(mu/defn with-default-dimension :- [:maybe [:sequential ::metric-card]]
+  "`cards`, rows of metric Cards with their `:curated_dimensions`, for a reader that uses only the default dimension of
+   a metric. A card that marks a default dimension has its dimension list under `:dimensions` and
+   `:dimension_mappings`, as [[with-dimensions]] gives it, and every other card has no list.
+
+   Only a curated list marks a default dimension, so no default list is computed here."
+  ;; A row selected without `:curated_dimensions` would silently count as marking none, so the key is required.
+  [cards :- [:maybe [:sequential [:merge
+                                  ::metric-card
+                                  [:map
+                                   [:curated_dimensions [:maybe ::lib-metric.schema/curated-dimensions]]]]]]]
+  (let [marks-default? (fn [card]
+                         (some :default (:curated_dimensions card)))
+        id->card       (into {}
+                             (map (juxt :id identity))
+                             (with-dimensions (filterv marks-default? cards) {:skip-failures? true}))]
+    (mapv #(or (get id->card (:id %))
+               (assoc % :dimensions nil, :dimension_mappings nil))
+          cards)))
 
 (defn without-orphaned-dimensions
   "Remove orphaned dimensions and their mappings from an API response without changing persistence."
@@ -398,24 +346,51 @@
                       (:dimension_mappings entity))))))
 
 ;;; ------------------------------------------------- Dimension CRUD -------------------------------------------------
-;;; Each function loads the dimensionable entity (measure / metric) by its metadata-type + id, mutates
-;;; the curated dimension set, persists via `save-dimensions!`, and returns API-shaped dimensions.
-;;; None of these functions performs authorization checks.
+;;; Each public function below whose name ends in `!` loads a metric by id, edits its curated dimension list, saves the
+;;; result when it differs from the list before the edit, and returns API-shaped dimensions. The list before the
+;;; first edit of a metric with no curated list is its default list, so that edit stores the whole list.
+;;; [[list-dimensions]] only reads. None of these functions performs authorization checks.
 
-(defn- dimension-entity
-  "Fetch the dimensionable entity metadata (`:metadata/metric` or `:metadata/measure`) by id."
-  [metadata-type id]
-  (or (first (lib.metadata.protocols/metadatas
-              (lib-metric/metadata-provider)
-              {:lib/type metadata-type :id #{id}}))
+(mu/defn- metric-metadata :- ::lib.schema.metadata/metric
+  "The metadata of the metric with `id` from `metadata-provider`, a lib-metric one, with its dimension list."
+  [metadata-provider :- ::lib.metadata.protocols/metadata-provider
+   id                :- ::lib.schema.id/card]
+  (or (first (lib.metadata.protocols/metadatas metadata-provider {:lib/type :metadata/metric :id #{id}}))
       (throw (ex-info (tru "Not found.") {:status-code 404}))))
 
-(defn- entity-computed-pairs
-  "All computed dimension pairs (main + connection groups) for an entity's query, or `[]`."
-  [entity]
-  (if-let [query (lib-metric/dimensionable-query entity)]
-    (lib-metric/compute-dimension-pairs (lib-metric/metadata-provider) (dimension-owner-key entity) query)
+(mu/defn- curated-dimensions-before-edit :- ::lib-metric.schema/curated-dimensions
+  "The curated dimension list that an edit of `metric` starts from: the list it has, or else its default list as a
+   curated list."
+  [metadata-provider :- ::lib.metadata.protocols/metadata-provider
+   metric            :- ::lib.schema.metadata/metric]
+  (or (:curated-dimensions metric)
+      (lib-metric/default-curated-dimensions metadata-provider metric)
+      []))
+
+(mu/defn- save-edited-dimensions!
+  "Store `curated-dimensions`, the list of `metric` after an edit, unless it equals `before`, the list the edit
+   started from. So an edit that changes nothing leaves a metric with no curated list without one."
+  [metric             :- ::lib.schema.metadata/metric
+   before             :- ::lib-metric.schema/curated-dimensions
+   curated-dimensions :- ::lib-metric.schema/curated-dimensions]
+  (when-not (= before curated-dimensions)
+    (save-curated-dimensions! metric curated-dimensions)))
+
+(mu/defn- every-pair :- [:sequential ::lib-metric.schema/computed-pair]
+  "The computed dimension pairs of every column the query of `metric` can reach, those reachable through a foreign
+   key included, or `[]` when it has no query."
+  [metadata-provider :- ::lib.schema.metadata/metadata-provider
+   metric            :- ::lib.schema.metadata/metric]
+  (if-let [query (lib-metric/dimensionable-query metric)]
+    (lib-metric/compute-dimension-pairs metadata-provider (:entity-id metric) query)
     []))
+
+(mu/defn- addable-pairs :- [:sequential ::lib-metric.schema/computed-pair]
+  "Those of `pairs` whose column is not in `curated-dimensions`: the columns that can still be added to the list."
+  [pairs              :- [:sequential ::lib-metric.schema/computed-pair]
+   curated-dimensions :- [:maybe ::lib-metric.schema/curated-dimensions]]
+  (let [listed? (into #{} (map lib-metric/curated-dimension-key) curated-dimensions)]
+    (into [] (remove #(listed? (:column-key %))) pairs)))
 
 (defn- pair->field-id
   "Field id targeted by a computed pair's mapping, if any."
@@ -434,11 +409,14 @@
                        [(:display-name dim) (:name dim)])))))
 
 (defn- added-dimensions
-  "Perm-filter persisted dims/mappings for the current user and return them as API dimensions."
-  [dims mappings]
-  (->> (metrics.perms/filter-dimensions-for-user {:dimensions (vec dims) :dimension_mappings (vec mappings)})
-       :dimensions
-       (mapv metrics.dimension/->api-dimension)))
+  "The dimension list that `curated-dimensions` of `metric` resolve to, as API dimensions, without those the current
+   user may not see."
+  [metadata-provider metric curated-dimensions]
+  (let [{:keys [dimensions dimension-mappings]}
+        (lib-metric/curated-dimension-list metadata-provider metric curated-dimensions)]
+    (->> (metrics.perms/filter-dimensions-for-user {:dimensions dimensions :dimension_mappings dimension-mappings})
+         :dimensions
+         (mapv metrics.dimension/->api-dimension))))
 
 (defn- addable-groups
   "Group addable computed pairs by their column group, assigning each a fresh random UUID, and
@@ -453,78 +431,74 @@
                 :dimensions (mapv metrics.dimension/->api-addable-dimension dimension-pairs)}))))
 
 (defn list-dimensions
-  "List a metric/measure's curated (`:added`) dimensions and, when `with-addable?`, the columns still
-   available to add (`:addable`, grouped by source table). Both are filtered by `query` (a name
-   substring) and by the current user's permissions. Orphaned dimensions are omitted unless
-   `include-orphaned?` is true."
-  [metadata-type id {:keys [query with-addable? include-orphaned?]}]
-  (let [entity             (dimension-entity metadata-type id)
-        persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
-        persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
-        visible            (cond-> {:dimensions         persisted-dims
-                                    :dimension_mappings persisted-mappings}
-                             (not include-orphaned?) without-orphaned-dimensions)
-        added              (added-dimensions
-                            (filterv #(search-matches? query %) (:dimensions visible))
-                            (:dimension_mappings visible))]
-    {:added   added
-     :addable (if with-addable?
-                (->> (lib-metric/addable-pairs (entity-computed-pairs entity) persisted-mappings)
-                     (filter #(search-matches? query (:dimension %)))
-                     addable-groups)
-                [])}))
+  "List the dimensions of the metric with `id` (`:added`): its curated list, or its default list when it has none;
+   and, when `with-addable?`, the columns that can still be added (`:addable`, grouped by source table). Both are
+   filtered by `query`, a name substring, and by the current user's permissions. Orphaned dimensions are omitted
+   unless `include-orphaned?` is true."
+  [id {:keys [query with-addable? include-orphaned?]}]
+  (let [mp            (lib-metric/metadata-provider)
+        metric        (metric-metadata mp id)
+        visible       (cond-> {:dimensions         (or (lib-metric/get-persisted-dimensions metric) [])
+                               :dimension_mappings (or (lib-metric/get-persisted-dimension-mappings metric) [])}
+                        (not include-orphaned?) without-orphaned-dimensions)
+        addable       (when with-addable?
+                        (->> (addable-pairs (every-pair mp metric) (curated-dimensions-before-edit mp metric))
+                             (filterv #(search-matches? query (:dimension %)))))
+        ;; One filter call for both lists, so that its permission lookups run once.
+        [added addable-list] (metrics.perms/filter-dimensions-for-user-batch
+                              [(update visible :dimensions (fn [dims] (filterv #(search-matches? query %) dims)))
+                               {:dimensions         (mapv :dimension addable)
+                                :dimension_mappings (mapv :mapping addable)}])
+        addable-id?   (into #{} (map :id) (:dimensions addable-list))]
+    {:added   (mapv metrics.dimension/->api-dimension (:dimensions added))
+     :addable (addable-groups (filterv #(addable-id? (-> % :dimension :id)) addable))}))
 
 (defn add-dimensions!
-  "Add the given dimensions to a metric/measure. The column-derived fields and mapping are recomputed
-   server-side from the submitted mapping target; only the UUID, display name, and description come
-   from the request. Returns the updated `:added` list."
-  [metadata-type id api-dims]
-  (let [entity             (dimension-entity metadata-type id)
-        persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
-        persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
-        pair-by-target     (into {}
-                                 (map (fn [pair]
-                                        [(lib-metric/field-ref->key (-> pair :mapping :target)) pair]))
-                                 (lib-metric/addable-pairs
-                                  (entity-computed-pairs entity)
-                                  persisted-mappings))
-        pairs              (keep (fn [d]
-                                   (when-let [pair (get pair-by-target
-                                                        (lib-metric/field-ref->key
-                                                         (metrics.transforms/normalize-target-ref
-                                                          (:mapping_target d))))]
-                                     {:dimension (cond-> (assoc (:dimension pair) :id (:id d))
-                                                   (:display_name d)             (assoc :display-name (:display_name d))
-                                                   (contains? d :description)    (assoc :description (:description d)))
-                                      :mapping   (assoc (:mapping pair) :dimension-id (:id d))}))
-                                 api-dims)
-        {:keys [dimensions dimension-mappings]}
-        (lib-metric/add-dimensions persisted-dims persisted-mappings pairs)]
-    (save-dimensions! entity dimensions dimension-mappings)
-    (added-dimensions dimensions dimension-mappings)))
+  "Add the given dimensions to the metric with `id`. The column of each is looked up again from the submitted mapping
+   target, among the columns that can still be added; only the UUID, display name, and description come from the
+   request. Returns the updated `:added` list."
+  [id api-dims]
+  (let [mp             (lib-metric/metadata-provider)
+        metric         (metric-metadata mp id)
+        before         (curated-dimensions-before-edit mp metric)
+        pair-by-target (into {}
+                             (map (fn [pair]
+                                    [(lib-metric/field-ref->key (-> pair :mapping :target)) pair]))
+                             (addable-pairs (every-pair mp metric) before))
+        additions      (into []
+                             (keep (fn [d]
+                                     (when-let [pair (get pair-by-target
+                                                          (lib-metric/field-ref->key
+                                                           (metrics.transforms/normalize-target-ref
+                                                            (:mapping_target d))))]
+                                       (cond-> (assoc (lib-metric/pair->curated-dimension pair) :id (:id d))
+                                         (:display_name d) (assoc :display-name (:display_name d))
+                                         (:description d)  (assoc :description (:description d))))))
+                             api-dims)
+        after          (lib-metric/add-curated-dimensions before additions)]
+    (save-edited-dimensions! metric before after)
+    (added-dimensions mp metric after)))
 
 (defn remove-dimensions!
-  "Remove dimensions (by UUID) from a metric/measure. Returns the updated `:added` list."
-  [metadata-type id dimension-ids]
-  (let [entity             (dimension-entity metadata-type id)
-        persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
-        persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
-        {:keys [dimensions dimension-mappings]}
-        (lib-metric/remove-dimensions persisted-dims persisted-mappings dimension-ids)]
-    (save-dimensions! entity dimensions dimension-mappings)
-    (added-dimensions dimensions dimension-mappings)))
+  "Remove dimensions (by UUID) from the metric with `id`. Returns the updated `:added` list."
+  [id dimension-ids]
+  (let [mp     (lib-metric/metadata-provider)
+        metric (metric-metadata mp id)
+        before (curated-dimensions-before-edit mp metric)
+        after  (lib-metric/remove-curated-dimensions before dimension-ids)]
+    (save-edited-dimensions! metric before after)
+    (added-dimensions mp metric after)))
 
 (defn reorder-dimensions!
-  "Persist a new ordering for a metric/measure's dimensions. `dimension-ids` is the desired order;
-   dimensions not listed keep their relative order after the listed ones. Mappings are untouched.
-   Returns the updated `:added` list."
-  [metadata-type id dimension-ids]
-  (let [entity             (dimension-entity metadata-type id)
-        persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
-        persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
-        dimensions         (lib-metric/reorder-dimensions persisted-dims dimension-ids)]
-    (save-dimensions! entity dimensions persisted-mappings)
-    (added-dimensions dimensions persisted-mappings)))
+  "Persist a new ordering for the dimensions of the metric with `id`. `dimension-ids` is the desired order;
+   dimensions not listed keep their relative order after the listed ones. Returns the updated `:added` list."
+  [id dimension-ids]
+  (let [mp     (lib-metric/metadata-provider)
+        metric (metric-metadata mp id)
+        before (curated-dimensions-before-edit mp metric)
+        after  (lib-metric/reorder-curated-dimensions before dimension-ids)]
+    (save-edited-dimensions! metric before after)
+    (added-dimensions mp metric after)))
 
 (defn- validate-default-temporal-unit!
   "Throw a 400 unless `unit` is a bucket the picker offers for `dimension`'s column type. Guards against
@@ -538,56 +512,57 @@
                     {:status-code 400}))))
 
 (defn update-dimension!
-  "Update a single dimension's `display_name`, `description`, `default_temporal_unit`, and/or source
-   column (`source` is a `{:type :field-id}`). Changing the source column is only allowed to a column
-   of the same effective type. Returns the updated API dimension."
-  [metadata-type id dimension-id {:keys [display_name default_temporal_unit source] :as body}]
-  (let [entity             (dimension-entity metadata-type id)
-        persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
-        persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])
-        current            (or (u/seek #(= dimension-id (:id %)) persisted-dims)
-                               (throw (ex-info (tru "Dimension not found.") {:status-code 404})))
-        temporal-unit      (some-> default_temporal_unit keyword)
-        _                  (when (contains? body :default_temporal_unit)
-                             (validate-default-temporal-unit! current temporal-unit))
-        source-pair        (when source
-                             (let [pair (u/seek #(= (:field-id source) (pair->field-id %))
-                                                (entity-computed-pairs entity))]
-                               (when-not pair
-                                 (throw (ex-info (tru "Source column is not available for this metric.")
-                                                 {:status-code 400})))
-                               (when (and (:effective-type current)
-                                          (not= (:effective-type current)
-                                                (-> pair :dimension :effective-type)))
-                                 (throw (ex-info (tru "Cannot change a dimension''s source column to one of a different type.")
-                                                 {:status-code 400})))
-                               pair))
-        updates            (cond-> {}
-                             (some? display_name)                    (assoc :display-name display_name)
-                             (contains? body :description)           (assoc :description (:description body))
-                             (contains? body :default_temporal_unit) (assoc :default-temporal-unit temporal-unit)
-                             source-pair                             (assoc :source-pair source-pair))
-        {:keys [dimensions dimension-mappings]}
-        (lib-metric/update-dimension persisted-dims persisted-mappings dimension-id updates)]
-    (save-dimensions! entity dimensions dimension-mappings)
-    (some-> (u/seek #(= dimension-id (:id %)) dimensions)
-            metrics.dimension/->api-dimension)))
+  "Update the `display_name`, `description`, `default_temporal_unit`, and/or source column of one dimension of the
+   metric with `id` (`source` is a `{:field-id}`). Changing the source column is only allowed to a column of the same
+   effective type. Returns the updated API dimension."
+  [id dimension-id {:keys [display_name default_temporal_unit source] :as body}]
+  (let [mp            (lib-metric/metadata-provider)
+        metric        (metric-metadata mp id)
+        before        (curated-dimensions-before-edit mp metric)
+        current       (or (u/seek #(= dimension-id (:id %)) (lib-metric/get-persisted-dimensions metric))
+                          (throw (ex-info (tru "Dimension not found.") {:status-code 404})))
+        temporal-unit (some-> default_temporal_unit keyword)
+        _             (when (contains? body :default_temporal_unit)
+                        (validate-default-temporal-unit! current temporal-unit))
+        source-pair   (when source
+                        (let [pair (u/seek #(= (:field-id source) (pair->field-id %))
+                                           (every-pair mp metric))]
+                          (when-not pair
+                            (throw (ex-info (tru "Source column is not available for this metric.")
+                                            {:status-code 400})))
+                          (when (and (:effective-type current)
+                                     (not= (:effective-type current)
+                                           (-> pair :dimension :effective-type)))
+                            (throw (ex-info
+                                    (tru "Cannot change a dimension''s source column to one of a different type.")
+                                    {:status-code 400})))
+                          pair))
+        updates       (cond-> {}
+                        (some? display_name)                    (assoc :display-name display_name)
+                        (contains? body :description)           (assoc :description (:description body))
+                        (contains? body :default_temporal_unit) (assoc :default-temporal-unit temporal-unit)
+                        source-pair                             (assoc :pair source-pair))
+        after         (lib-metric/update-curated-dimension before dimension-id updates)]
+    (save-edited-dimensions! metric before after)
+    (some->> (lib-metric/curated-dimension-list mp metric after)
+             :dimensions
+             (u/seek #(= dimension-id (:id %)))
+             metrics.dimension/->api-dimension)))
 
 (defn set-default-dimension!
-  "Mark `dimension-id` as the entity's sole default dimension, clearing any previous default. A nil
-   `dimension-id` clears the default without setting a new one, leaving the entity to render as a
-   scalar. Throws a 404 when the dimension does not exist and a 400 when it is orphaned.
-   Returns the updated `:added` list."
-  [metadata-type id dimension-id]
-  (let [entity             (dimension-entity metadata-type id)
-        persisted-dims     (or (lib-metric/get-persisted-dimensions entity) [])
-        persisted-mappings (or (lib-metric/get-persisted-dimension-mappings entity) [])]
+  "Mark `dimension-id` as the sole default dimension of the metric with `id`, clearing any previous default. A nil
+   `dimension-id` clears the default without setting a new one, leaving the metric to render as a scalar. Throws a
+   404 when the dimension does not exist and a 400 when it is orphaned. Returns the updated `:added` list."
+  [id dimension-id]
+  (let [mp     (lib-metric/metadata-provider)
+        metric (metric-metadata mp id)
+        before (curated-dimensions-before-edit mp metric)]
     (when dimension-id
-      (let [current (or (u/seek #(= dimension-id (:id %)) persisted-dims)
+      (let [current (or (u/seek #(= dimension-id (:id %)) (lib-metric/get-persisted-dimensions metric))
                         (throw (ex-info (tru "Dimension not found.") {:status-code 404})))]
         (when (= :status/orphaned (:status current))
           (throw (ex-info (tru "Cannot set an orphaned dimension as the default.")
                           {:status-code 400})))))
-    (let [dimensions (lib-metric/set-default-dimension persisted-dims dimension-id)]
-      (save-dimensions! entity dimensions persisted-mappings)
-      (added-dimensions dimensions persisted-mappings))))
+    (let [after (lib-metric/set-default-curated-dimension before dimension-id)]
+      (save-edited-dimensions! metric before after)
+      (added-dimensions mp metric after))))

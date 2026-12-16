@@ -1,9 +1,9 @@
 import cx from "classnames";
 import type { CSSProperties, ReactNode } from "react";
 
-import CS from "metabase/css/core/index.css";
-import { NAV_SIDEBAR_WIDTH } from "metabase/nav/constants";
-import { Box, type BoxProps, Text, type TextProps } from "metabase/ui";
+import { Box } from "metabase/ui";
+
+import { NAV_SIDEBAR_WIDTH } from "../../constants";
 
 import S from "./Sidebar.module.css";
 
@@ -11,63 +11,41 @@ type SidebarCssVariables = CSSProperties & {
   "--sidebar-width": string;
 };
 
-interface SidebarProps extends BoxProps {
-  isOpen: boolean;
+type SidebarProps = {
   side: "left" | "right";
   width?: string;
   children?: ReactNode;
-}
+  isOpen: boolean;
+  "aria-hidden"?: boolean;
+  "data-testid"?: string;
+  "data-element-id"?: string;
+};
 
-export const Sidebar = ({
-  isOpen,
+export function Sidebar({
   side,
   width = NAV_SIDEBAR_WIDTH,
-  className,
-  style,
-  ...props
-}: SidebarProps) => {
+  children,
+  isOpen,
+  "aria-hidden": ariaHidden,
+  "data-testid": testId,
+  "data-element-id": elementId,
+}: SidebarProps) {
   const vars: SidebarCssVariables = { "--sidebar-width": width };
 
   return (
     <Box
       component="aside"
-      className={cx(
-        S.sidebar,
-        side === "left" ? S.left : S.right,
-        CS.flexNoShrink,
-        className,
-      )}
-      style={style ? [vars, style] : vars}
+      className={cx(S.sidebar, side === "left" ? S.left : S.right)}
+      style={vars}
+      flex="0 0 auto"
+      aria-hidden={ariaHidden}
+      data-testid={testId}
+      data-element-id={elementId}
       display={isOpen ? undefined : "none"}
       h="100%"
       bg="background_page-primary"
-      {...props}
-    />
+    >
+      {children}
+    </Box>
   );
-};
-
-interface SidebarSectionProps extends BoxProps {
-  children?: ReactNode;
 }
-
-export const SidebarSection = (props: SidebarSectionProps) => (
-  <Box mt="sm" mb="lg" px="lg" {...props} />
-);
-
-interface SidebarHeadingProps extends TextProps {
-  children?: ReactNode;
-}
-
-export const SidebarHeading = (props: SidebarHeadingProps) => (
-  <Text
-    component="h4"
-    c="text-secondary"
-    fz="xs"
-    fw={700}
-    lh="normal"
-    tt="uppercase"
-    lts="0.45px"
-    ps="lg"
-    {...props}
-  />
-);

@@ -38,7 +38,7 @@ type DataTestListProps<K extends DataTestType> = {
   subjectId: DataTestSubjectId;
 };
 
-/** The tests of one entity, such as a transform, with search and a menu to run each. */
+/** The tests of one entity, such as a transform, with search and a menu for each. */
 export function DataTestList<K extends DataTestType>({
   testType,
   subjectId,
@@ -49,11 +49,8 @@ export function DataTestList<K extends DataTestType>({
     isLoading: isLoadingTests,
     error: testsError,
   } = definition.useListTestsQuery(subjectId);
-  const {
-    readOnly,
-    isLoading: isLoadingReadOnly,
-    error: readOnlyError,
-  } = definition.useReadOnly({ subjectId, tests: tests ?? [] });
+  const { isLoading: isLoadingReadOnly, error: readOnlyError } =
+    definition.useReadOnly({ subjectId, tests: tests ?? [] });
 
   const isLoading = isLoadingTests || isLoadingReadOnly;
   const isReady = tests !== undefined && !isLoading && readOnlyError == null;
@@ -67,29 +64,22 @@ export function DataTestList<K extends DataTestType>({
     );
   }
 
-  return (
-    <DataTestTable definition={definition} tests={tests} readOnly={readOnly} />
-  );
+  return <DataTestTable definition={definition} tests={tests} />;
 }
 
 type DataTestTableProps<T extends DataTest> = {
   definition: DataTestTypeDefinition<T>;
   tests: T[];
-  readOnly: boolean;
 };
 
 function DataTestTable<T extends DataTest>({
   definition,
   tests,
-  readOnly,
 }: DataTestTableProps<T>) {
   const navigate = useNavigate();
   const { getTestUrl } = definition.useTestUrls();
   const [searchQuery, setSearchQuery] = useState("");
-  const columns = useMemo(
-    () => getColumns(definition, readOnly),
-    [definition, readOnly],
-  );
+  const columns = useMemo(() => getColumns(definition), [definition]);
 
   const handleRowActivate = useCallback(
     (row: Row<T>) => {
@@ -141,9 +131,8 @@ function DataTestTable<T extends DataTest>({
 
 function getColumns<T extends DataTest>(
   definition: DataTestTypeDefinition<T>,
-  readOnly: boolean,
 ): TreeTableColumnDef<T>[] {
-  const columns: TreeTableColumnDef<T>[] = [
+  return [
     {
       id: "name",
       accessorKey: "name",
@@ -168,14 +157,6 @@ function getColumns<T extends DataTest>(
           <LastRunCell run={row.original.last_run} />
         ) : null,
     },
-  ];
-
-  if (readOnly) {
-    return columns;
-  }
-
-  return [
-    ...columns,
     {
       id: "actions",
       header: "",
@@ -213,10 +194,6 @@ function DataTestMenu<T extends DataTest>({
   const { getTestRunsUrl } = definition.useTestUrls();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
 
-  if (readOnly) {
-    return null;
-  }
-
   const handleRun = async () => {
     trackDataTestTriggerManualRun({
       testType: definition.testType,
@@ -246,9 +223,11 @@ function DataTestMenu<T extends DataTest>({
         />
       </Menu.Target>
       <Menu.Dropdown onClick={stopPropagation}>
-        <Menu.Item leftSection={<Icon name="play" />} onClick={handleRun}>
-          {t`Run test`}
-        </Menu.Item>
+        {!readOnly && (
+          <Menu.Item leftSection={<Icon name="play" />} onClick={handleRun}>
+            {t`Run test`}
+          </Menu.Item>
+        )}
         <Menu.Item
           component={ForwardRefLink}
           to={getTestRunsUrl(test)}

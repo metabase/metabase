@@ -41,6 +41,7 @@
 (api.macros/defendpoint :get "/" :- ::data-testing.schema/data-test-runs.response
   "List the runs of the tests of `test-type` that the caller can read, newest first. With `test-id`, only the runs of
   that test. Without it, the caller needs Data Studio access. The runs of a test that was deleted are not listed."
+  {:paging [:limit :offset]}
   [_route-params
    {:keys [test-type test-id statuses start-time end-time]}
    :- [:map {:closed true}
@@ -84,7 +85,12 @@
 
 (mu/defn- has-run-permissions? :- :boolean
   "Whether the current user has the permissions that a run of `saved-test` needs: its `:can_query` holds, and they may
-  read test fixtures when an input of it names one. It does not depend on whether the subject is archived."
+  read test fixtures when an input of it names one. It does not depend on whether the subject is archived.
+
+  It reads the inputs that the test has now. When it stands for the permissions of a past run, as in
+  [[can-read-result?]], it is an approximation in both directions, since a run does not record whether it read a
+  fixture: a fixture added to the inputs later counts against a run made from rows, and a fixture replaced with rows
+  later no longer counts against a run made from the fixture."
   [saved-test :- ::data-testing.schema/saved-test]
   (boolean (and (mi/can-query? (t2/hydrate saved-test :can_query))
                 (data-testing.fixture/readable-inputs? (:inputs saved-test)))))
@@ -95,7 +101,11 @@
   The result can hold rows that no data permission limited. So it goes to an admin, and to the user who started the
   run while they still have the permissions that a run of the test needs and see every row of the Database the run
   recorded, its `:database_id`. Archiving the subject does not take the result away. A run with no `:database_id` is
-  admin-only."
+  admin-only.
+
+  The permissions are checked against the test's current inputs, not those of the run. So for a user who may not read
+  test fixtures, a fixture added to the inputs hides the results of older runs made from rows, and fixture inputs
+  replaced with rows show again the results of older runs made from the fixture."
   [run        :- ::data-testing.schema/stored-data-test-run
    saved-test :- ::data-testing.schema/saved-test]
   (boolean
