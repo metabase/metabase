@@ -2,16 +2,20 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.models-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.notification.db.write]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.status :as notification.status]
    [metabase.notification.stored :as notification.stored]
    [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
    [metabase.queries.models.card :as queries.card]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -353,7 +357,7 @@
 (defn- set-active!
   "Set `:active` of the Notifications of `updates`, each an `:id` and its new `:active`."
   [updates]
-  (u.rec/write! (notification.write/status-changes updates)))
+  (u.rec/write! (notification.status/status-changes updates)))
 
 (defn- set-subscriptions!
   "Replace the subscriptions of the notification `noti-id` with `subscriptions` through its update."
@@ -622,3 +626,17 @@
            (if (#{"changing the template of each handler" "changing the recipient of each handler"} part-kind)
              (is (<= (counted handler change 6) (+ (counted handler change 2) per-part-update-growth)))
              (is (= (counted handler change 1) (counted handler change 3))))))))))
+
+(deftest notifications-are-not-created-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mdb/with-worktree-scope worktree-id
+        (doseq [notification [(assoc default-system-event-notification :subscriptions [default-user-invited-subscription])
+                              {:payload_type :notification/testing :subscriptions [] :handlers []}]]
+          (testing (:payload_type notification)
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"Notifications can only be created in the default worktree"
+                                  (u.rec/with-unproven-write [:model/Notification :model/NotificationSubscription
+                                                              :model/NotificationHandler :model/NotificationRecipient]
+                                    "test of create-notifications!, beneath the sealed types: the default-worktree rule of its insert hook"
+                                    (models.notification/create-notifications! [notification]))))))))))

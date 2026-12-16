@@ -3,7 +3,6 @@
    [clojure.java.io :as io]
    [clojure.test :refer :all]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
-   [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-migrations-test.impl :as schema-migrations-test.impl]
    [metabase.collections.models.collection :as collection]
@@ -68,33 +67,31 @@
               (assoc :collection_id (t2/select-one-fn :collection_id :model/Card :id (:model_id row))))]
     (first (t2/insert-returning-instances! model row))))
 
-(defn -data-source-url [^metabase.app_db.data_source.DataSource data-source]
-  (.url data-source))
-
 ;; TODO (Cam 2026-03-30) -- give this a clearer name, like `with-current-h2-app-db`
 (defmacro with-db
-  "Execute `body` with the current app DB bound to an H2 `data-source`."
-  [data-source & body]
-  `(mdb/with-application-db (mdb.connection/application-db :h2 ~data-source)
-     (with-open [conn# (.getConnection (mdb.connection/current-application-db))]
+  "Run `body` with one of the H2 application databases created by [[with-dbs]]."
+  [app-db & body]
+  `(mdb/with-application-db ~app-db
+     (with-open [conn# (.getConnection (mdb/app-db))]
        (binding [t2.conn/*current-connectable* conn#]
          ;; TODO mt/with-empty-h2-app-db! also rebinds some perms-group/* - do we want to do that too?
          ;;   redefs not great for parallelism
-         (testing (format "\nApp DB = %s" (pr-str (-data-source-url ~data-source)))
+         (testing (format "\nApp DB = %s" (pr-str (-> conn# .getMetaData .getURL)))
            ~@body)))))
 
 (defn- do-with-in-memory-h2-db [f]
   (schema-migrations-test.impl/do-with-temp-empty-app-db*
    :h2
    (fn [^javax.sql.DataSource data-source]
-     ;; DB should stay open as long as `conn` is held open.
-     (with-open [_conn (.getConnection data-source)]
-       (next.jdbc/execute! data-source ["RUNSCRIPT FROM ?" (str @data/h2-app-db-script-empty)])
-       (with-db data-source (mdb/finish-db-setup!))
-       ;; These app DBs should contain only data loaded by the test. Prevent `with-temp` from prewarming the
-       ;; test-data Database, which would add an unexpected Database to serialization extracts.
-       (binding [data.impl/*skip-dataset-prewarm?* true]
-         (f data-source))))))
+     ;; Keep the in-memory database alive between calls to with-db.
+     (with-open [conn (.getConnection data-source)]
+       (next.jdbc/execute! conn ["RUNSCRIPT FROM ?" (str @data/h2-app-db-script-empty)])
+       (let [app-db (mdb/application-db :h2 data-source)]
+         (mdb/with-application-db app-db
+           (mdb/finish-db-setup!))
+         ;; Prewarming would add an unexpected Database to serialization extracts.
+         (binding [data.impl/*skip-dataset-prewarm?* true]
+           (f app-db)))))))
 
 (defn do-with-dbs
   "Given a function with the given arity, create an in-memory db for each argument and then call the fn with these dbs"
@@ -104,15 +101,11 @@
     (recur (dec arity)
            (fn [& args]
              (do-with-in-memory-h2-db
-              (fn [data-source]
-                (apply f data-source args)))))))
+              (fn [app-db]
+                (apply f app-db args)))))))
 
 (defmacro with-dbs
-  "Create and set up in-memory H2 application databases for each symbol in the bindings vector, each of which is then
-  bound to the corresponding data-source when executing the body. You can then use [[with-db]] to make any of these
-  data-sources the current application database.
-
-  This is particularly useful for load/dump/serialization tests, where you need both a source and application db."
+  "Bind each symbol to a fresh, initialized H2 application database. Use [[with-db]] to switch between them."
   {:style/indent [:defn]}
   [bindings & body]
   (let [arity (count bindings)
@@ -560,4 +553,5 @@
     (reify serdes.ingest/Ingestable
       (ingest-list [_] (map serialization/key-of entities))
       (ingest-many [_ ks] (mapv by-key ks))
-      (ingest-errors [_] []))))
+      (ingest-errors [_] [])
+      (ingest-path [_ _k] nil))))

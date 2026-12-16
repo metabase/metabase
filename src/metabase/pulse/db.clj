@@ -1,4 +1,4 @@
-(ns metabase.pulse.db
+(ns ^{:instrument/args true} metabase.pulse.db
   "Application database queries for the pulse module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -7,11 +7,9 @@
    [metabase.change-log.core :as change-log]
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
-   [metabase.collections.schema :as collections.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -19,7 +17,7 @@
 (mu/defn card
   "The Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]
-  (t2/select-one :model/Card :id [:auto/param card-id]))
+  (t2/select-one :model/Card :id card-id))
 
 (mu/defn cards
   "The Cards with `card-ids`."
@@ -35,12 +33,8 @@
   "The queries of the Cards with `card-ids`, by Card id."
   [card-ids :- [:set ::lib.schema.id/card]]
   ;; Written out by hand rather than using `metabase.queries.core/card-query-info`: `queries` already uses
-  ;; `pulse`, so requiring it back would add a module cycle for one query. Keep in sync with
-  ;; `metabase.queries.card-schema/schema-upgrade-triggers`.
-  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query
-                                                [:model/Card :id :dataset_query :card_schema :type :entity_id
-                                                 :result_metadata :dimensions :dimension_mappings]
-                                                :id [:in [:auto/param %]])
+  ;; `pulse`, so requiring it back would add a module cycle for one query.
+  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query [:model/Card :id :dataset_query] :id [:in %])
                              card-ids))
 
 (mu/defn dashboard
@@ -70,8 +64,8 @@
   [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
   (app-db/select-batched #(app-db/query {:select-distinct [[:p.dashboard_id :dashboard-id] [:p.id :pulse-id] [:p.name :name]
                                                            [:p.collection_id :collection-id] [:pc.card_id :card-id]]
-                                         :from            [[:pulse :p]]
-                                         :left-join       [[:pulse_card :pc] [:= :p.id :pc.pulse_id]]
+                                         :from            [[(t2/table-name :model/Pulse) :p]]
+                                         :left-join       [[(t2/table-name :model/PulseCard) :pc] [:= :p.id :pc.pulse_id]]
                                          :where           [:in :p.dashboard_id %]})
                          dashboard-ids))
 
@@ -80,7 +74,7 @@
   `dashboard-ids`, in id order."
   [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
   (vec (sort-by :id (app-db/select-batched #(app-db/query {:select [:dc.id :dc.dashboard_id :dc.card_id]
-                                                           :from   [[:report_dashboardcard :dc]]
+                                                           :from   [[(t2/table-name :model/DashboardCard) :dc]]
                                                            :where  [:and
                                                                     [:in :dc.dashboard_id %]
                                                                     [:not= :dc.card_id nil]]})
@@ -121,11 +115,6 @@
   [pulse-id :- ::lib.schema.id/pulse]
   (t2/select-one :model/Pulse :id pulse-id))
 
-(mu/defn subscriptions-by-id
-  "A map of ID to Pulse for `pulse-ids`, each with the columns that its edit permission reads: `:id`, `:collection_id`,
-  `:creator_id` and `:alert_condition`."
-  [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
-  (t2/select-fn->fn :id identity [:model/Pulse :id :collection_id :creator_id :alert_condition] :id [:in pulse-ids]))
 (mu/defn pulses-by-ids
   "A map from id to the Pulse for each of `pulse-ids` that exists, archived or not."
   [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
@@ -144,7 +133,7 @@
 (mu/defn pulse-id-of-channel
   "The id of the Pulse of the PulseChannel with `pulse-channel-id`, or nil."
   [pulse-channel-id :- ms/PositiveInt]
-  (t2/select-one-fn :pulse_id :model/PulseChannel :id [:auto/param pulse-channel-id]))
+  (t2/select-one-fn :pulse_id :model/PulseChannel :id pulse-channel-id))
 
 (mu/defn unarchived-pulse
   "The unarchived Pulse with `pulse-id`, or nil."
@@ -164,12 +153,12 @@
    user-id      :- [:maybe ::lib.schema.id/user]]
   (t2/select :model/Pulse
              {:select-distinct [:p.* [[:lower :p.name] :lower-name]]
-              :from            [[:pulse :p]]
-              :left-join       (concat
-                                [[:report_dashboard :d] [:= :p.dashboard_id :d.id]]
+              :from            [[(t2/table-name :model/Pulse) :p]]
+              :left-join       (into
+                                [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
                                 (when user-id
-                                  [[:pulse_channel :pchan]         [:= :p.id :pchan.pulse_id]
-                                   [:pulse_channel_recipient :pcr] [:= :pchan.id :pcr.pulse_channel_id]]))
+                                  [[(t2/table-name :model/PulseChannel) :pchan]         [:= :p.id :pchan.pulse_id]
+                                   [(t2/table-name :model/PulseChannelRecipient) :pcr] [:= :pchan.id :pcr.pulse_channel_id]]))
               :where           [:and
                                 [:= :p.alert_condition nil]
                                 [:= :p.archived archived?]
@@ -207,8 +196,8 @@
   the Dashboard is in."
   [dashboard-id :- ::lib.schema.id/dashboard]
   ^:allow-subquery {:select [:d.collection_id]
-                    :from   [[:report_dashboard :d]]
-                    :where  [:= :d.id [:auto/param dashboard-id]]})
+                    :from   [[(t2/table-name :model/Dashboard) :d]]
+                    :where  [:= :d.id dashboard-id]})
 
 (mu/defn update-pulse!
   "Apply `changes` to the Pulse with `pulse-id`."
@@ -247,10 +236,10 @@
      :model/Card
      {:select    [:c.id :c.name :c.description :c.collection_id :c.display :pc.include_csv :pc.include_xls :pc.format_rows :pc.pivot_results
                   :pc.dashboard_card_id :dc.dashboard_id [nil :parameter_mappings] [:p.id :pulse_id]] ;; :dc.parameter_mappings - how do you select this?
-      :from      [[:pulse :p]]
-      :join      [[:pulse_card :pc] [:= :p.id :pc.pulse_id]
-                  [:report_card :c] [:= :c.id :pc.card_id]]
-      :left-join [[:report_dashboardcard :dc] [:= :pc.dashboard_card_id :dc.id]]
+      :from      [[(t2/table-name :model/Pulse) :p]]
+      :join      [[(t2/table-name :model/PulseCard) :pc] [:= :p.id :pc.pulse_id]
+                  [(t2/table-name :model/Card) :c] [:= :c.id :pc.card_id]]
+      :left-join [[(t2/table-name :model/DashboardCard) :dc] [:= :pc.dashboard_card_id :dc.id]]
       :where     [:and
                   [:in :p.id %]
                   [:= :c.archived false]]
@@ -271,8 +260,8 @@
   [pulse-ids :- [:sequential {:min 1} ::lib.schema.id/pulse]]
   (into {}
         (map (juxt :pulse_id :max))
-        (app-db/select-batched #(app-db/query {:select   [:pulse_id [:%max.position :max]]
-                                               :from     [:pulse_card]
+        (app-db/select-batched #(app-db/query {:select   [:pulse_id [[:max :position] :max]]
+                                               :from     [(t2/table-name :model/PulseCard)]
                                                :where    [:in :pulse_id %]
                                                :group-by [:pulse_id]})
                                pulse-ids)))
@@ -286,8 +275,8 @@
    [:coalesce
     ^:allow-subquery {:select [:last.position]
                       :from   [[^:allow-subquery {:select [[[:max :pc.position] :position]]
-                                                  :from   [[:pulse_card :pc]]
-                                                  :where  [:= :pc.pulse_id [:auto/param pulse-id]]}
+                                                  :from   [[(t2/table-name :model/PulseCard) :pc]]
+                                                  :where  [:= :pc.pulse_id pulse-id]}
                                 :last]]}
     [:inline -1]]
    [:inline 1]])
@@ -328,6 +317,8 @@
 (mu/defn email-pulse-channel
   "The email PulseChannel of the Pulse with `pulse-id`, or nil."
   [pulse-id :- ::lib.schema.id/pulse]
+  (when-not (pos-int? pulse-id)
+    (throw (ex-info "pulse-id must be a positive integer" {:pulse-id pulse-id})))
   (t2/select-one :model/PulseChannel :pulse_id pulse-id :channel_type "email"))
 
 (mu/defn email-pulse-channel-id
@@ -353,9 +344,9 @@
                       [:= :pulse_id pulse-id]
                       [:not [:exists ^:allow-subquery
                              {:select [1]
-                              :from   [:pulse_channel_recipient]
-                              :where  [:= :pulse_channel_recipient.pulse_channel_id
-                                       :pulse_channel.id]}]]]}))
+                              :from   [(t2/table-name :model/PulseChannelRecipient)]
+                              :where  [:= (u/qualified-key (t2/table-name :model/PulseChannelRecipient) :pulse_channel_id)
+                                       (u/qualified-key (t2/table-name :model/PulseChannel) :id)]}]]]}))
 
 (mu/defn enabled-pulse-channel-ids
   "The ids among `channel-ids` of enabled PulseChannels, or nil."
@@ -367,9 +358,9 @@
   []
   (t2/select :model/PulseChannel
              {:select    [:pc.*]
-              :from      [[:pulse_channel :pc]]
-              :left-join [[:pulse :p] [:= :pc.pulse_id :p.id]
-                          [:report_dashboard :d] [:= :p.dashboard_id :d.id]]
+              :from      [[(t2/table-name :model/PulseChannel) :pc]]
+              :left-join [[(t2/table-name :model/Pulse) :p] [:= :pc.pulse_id :p.id]
+                          [(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
               :where     [:and
                           [:= :pc.enabled true]
                           ;; only do this for dashboard subscriptions, alert has been
@@ -402,7 +393,7 @@
 (mu/defn pulse-channel
   "The PulseChannel with `channel-id`, or nil."
   [channel-id :- ms/PositiveInt]
-  (t2/select-one :model/PulseChannel :id [:auto/param channel-id]))
+  (t2/select-one :model/PulseChannel :id channel-id))
 
 (mu/defn pulse-channels-with-ids
   "The PulseChannels with `channel-ids`."
@@ -422,10 +413,10 @@
   User id order."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (vec (sort-by :id (app-db/select-batched #(t2/select [:model/User :id :email :first_name :last_name :pcr.pulse_channel_id]
-                                                       {:left-join [[:pulse_channel_recipient :pcr] [:= :core_user.id :pcr.user_id]]
+                                                       {:left-join [[(t2/table-name :model/PulseChannelRecipient) :pcr] [:= (u/qualified-key (t2/table-name :model/User) :id) :pcr.user_id]]
                                                         :where     [:and
                                                                     [:in :pcr.pulse_channel_id %]
-                                                                    [:= :core_user.is_active true]]})
+                                                                    [:= (u/qualified-key (t2/table-name :model/User) :is_active) true]]})
                                            channel-ids))))
 
 (mu/defn pulse-channel-recipient-id
@@ -454,7 +445,7 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (into {}
         (map (juxt :pulse_channel_id :count))
-        (app-db/select-batched #(t2/select [:model/PulseChannelRecipient :pulse_channel_id [:%count.* :count]]
+        (app-db/select-batched #(t2/select [:model/PulseChannelRecipient :pulse_channel_id [[:count :*] :count]]
                                            :pulse_channel_id [:in %]
                                            {:group-by [:pulse_channel_id]})
                                channel-ids)))
@@ -492,24 +483,24 @@
   (app-db/select-batched-map #(t2/select-pk->fn (fn [user] (dissoc user :id)) [:model/User :id :first_name :last_name :email] :id [:in %])
                              user-ids))
 
-(defn pulses-with-ids
+(mu/defn pulses-with-ids
   "The Pulses whose ids are in `pulse-ids`, archived or not."
-  [pulse-ids]
+  [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
   (app-db/select-batched #(t2/select :model/Pulse :id [:in %]) pulse-ids))
 
-(defn dashboard-parameters
+(mu/defn dashboard-parameters
   "The id and parameters of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
-  (t2/select-one [:model/Dashboard :id :parameters] :id [:auto/param dashboard-id]))
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one [:model/Dashboard :id :parameters] :id dashboard-id))
 
-(defn dashboard-name-description-creator
+(mu/defn dashboard-name-description-creator
   "The name, description, and creator id of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
-  (t2/select-one [:model/Dashboard :name :description :creator_id] :id [:auto/param dashboard-id]))
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (t2/select-one [:model/Dashboard :name :description :creator_id] :id dashboard-id))
 
-(defn unarchived-pulses-for-dashboard
+(mu/defn unarchived-pulses-for-dashboard
   "The unarchived Pulses of the Dashboard with `dashboard-id`, in id order."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select :model/Pulse :dashboard_id dashboard-id :archived false {:order-by [[:id :asc]]}))
 
 (mu/defn collection-pulse-items :- [:maybe :map]
@@ -524,9 +515,9 @@
                        :p.entity_id
                        :p.collection_position
                        :p.collection_id
-                       [(h2x/literal "pulse") :model]]
-     :from            [[:pulse :p]]
-     :left-join       [[:pulse_card :pc] [:= :p.id :pc.pulse_id]]
+                       [[:literal "pulse"] :model]]
+     :from            [[(t2/table-name :model/Pulse) :p]]
+     :left-join       [[(t2/table-name :model/PulseCard) :pc] [:= :p.id :pc.pulse_id]]
      :where           [:and
                        [:= :p.collection_id      (:id collection)]
                        [:= :p.archived           (boolean archived?)]
@@ -538,6 +529,24 @@
   "The IDs of the PulseChannels of the Channels with `channel-ids`."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec :model/PulseChannel :channel_id [:in %]) channel-ids))
+
+(mu/defn dashboard-subscription-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of dashboard subscriptions with an enabled PulseChannel that sends to the Channel with `channel-id`:
+  unarchived Pulses without an alert condition whose Dashboard is not archived."
+  [channel-id :- ms/PositiveInt]
+  (t2/count :model/Pulse {:from      [[(t2/table-name :model/Pulse) :p]]
+                          :left-join [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
+                          ;; the migration to notifications left the Pulses of legacy alerts unarchived
+                          :where     [:and
+                                      [:= :p.alert_condition nil]
+                                      [:= :p.archived false]
+                                      [:or [:= :p.dashboard_id nil] [:= :d.archived false]]
+                                      ;; not a join, which counts a Pulse once per PulseChannel on the Channel
+                                      [:in :p.id ^:allow-subquery {:select [:pulse_id]
+                                                                   :from   [(t2/table-name :model/PulseChannel)]
+                                                                   :where  [:and
+                                                                            [:= :channel_id channel-id]
+                                                                            [:= :enabled true]]}]]}))
 
 (mu/defn positioned-pulses-in-collections :- [:sequential [:map {:closed true}
                                                            [:id                  ms/PositiveInt]
@@ -551,13 +560,3 @@
     (if (seq collection-ids)
       (app-db/select-batched select-positioned collection-ids)
       (select-positioned []))))
-
-(mu/defn shift-pulse-positions! :- :int
-  "Add or subtract one from the `collection_position` of the Pulses in the Collection with `collection-id` whose position is
-  in `positions`, `{:from n :to m}` with either bound left out, as `direction` says, returning the number updated."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions
-   direction     :- ::collections.schema/position-direction]
-  (t2/update! :model/Pulse {:collection_id       collection-id
-                            :collection_position (collection/position-clause positions)}
-              {:collection_position [direction :collection_position 1]}))

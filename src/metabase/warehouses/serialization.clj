@@ -9,6 +9,13 @@
 
 (set! *warn-on-reflection* true)
 
+(defn import-dependencies
+  "The router Database each of the Database `entities` depends on, if any."
+  [entities]
+  (mapv (fn [{:keys [router_database_id]}]
+          (cond-> #{} router_database_id (conj [:model/Database router_database_id])))
+        entities))
+
 (defn import-complete
   "A transform fn importing every value as `\"complete\"`."
   [_store _entities values _opts]
@@ -75,11 +82,11 @@
                     {:engine (:engine row) :name (:name row) :status-code 400}))))
 
 (defn- keep-local-audit-columns
-  "The load `item` of a Database, keeping the local values of the columns its entity lacks when it is the internal
-  analytics Database, whose engine, details and timezone belong to this instance."
+  "The load `item` of a Database, keeping the local values of `is_audit` and of the columns its entity lacks when it
+  updates the internal analytics Database, whose engine, details and timezone belong to this instance."
   [{:keys [entity local] :as item}]
-  (if (and local (:is_audit entity))
-    (update item :row #(apply dissoc % (remove (set (keys entity)) (keys %))))
+  (if (:is_audit local)
+    (update item :row #(apply dissoc % :is_audit (remove (set (keys entity)) (keys %))))
     item))
 
 (defn check-imported-row

@@ -1,36 +1,26 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect } from "react";
 import { tinykeys } from "tinykeys";
 import { t } from "ttag";
 
 import MetabotFailure from "assets/img/metabot-failure.svg?component";
-import { listTag } from "metabase/api/tags";
 import ErrorBoundary from "metabase/common/components/ErrorBoundary";
+import { useRetryableLazy } from "metabase/common/hooks/use-retryable-lazy";
 import { getUser } from "metabase/current-user";
 import {
   useIsFullPageMetabot,
   useMetabotAgent,
   useUserMetabotPermissions,
 } from "metabase/metabot/hooks";
-import { Sidebar } from "metabase/nav/containers/MainNavbar/Sidebar";
-import { useDispatch, useSelector } from "metabase/redux";
+import { Sidebar } from "metabase/nav/components/Sidebar";
+import { useSelector } from "metabase/redux";
 import type { SuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/types";
-import {
-  ActionIcon,
-  Box,
-  Button,
-  Flex,
-  Icon,
-  Text,
-  Tooltip,
-} from "metabase/ui";
+import { ActionIcon, Box, Button, Flex, Icon, Text } from "metabase/ui";
 
 import { trackMetabotChatOpened } from "../analytics";
-import { metabotApi } from "../api";
-import { isHistoryEnabledProfile } from "../constants";
 import type { MetabotAgentId } from "../state";
 
-import { MetabotConversationHistory } from "./MetabotChat/MetabotConversationHistory";
-import { createLazyMetabotChat, prefetchMetabotChat } from "./MetabotChat/lazy";
+import { MetabotConversationActions } from "./MetabotChat/MetabotConversationActions";
+import { loadMetabotChat, prefetchMetabotChat } from "./MetabotChat/lazy";
 
 const MetabotErrorFallback = ({ onRetry }: { onRetry: () => void }) => {
   return (
@@ -62,14 +52,6 @@ const MetabotErrorFallback = ({ onRetry }: { onRetry: () => void }) => {
 const MetabotSidebarActions = ({ agentId }: { agentId: MetabotAgentId }) => {
   const metabot = useMetabotAgent(agentId);
   const { isConfigured } = useUserMetabotPermissions();
-  const dispatch = useDispatch();
-
-  const handleNewConversation = () => {
-    metabot.createNewConversation();
-    dispatch(
-      metabotApi.util.invalidateTags([listTag("metabot-prompt-suggestions")]),
-    );
-  };
 
   const handleCloseChat = () => {
     metabot.setPrompt("");
@@ -78,25 +60,7 @@ const MetabotSidebarActions = ({ agentId }: { agentId: MetabotAgentId }) => {
 
   return (
     <Flex gap="sm">
-      {isConfigured && (
-        <Tooltip label={t`New conversation`} position="bottom">
-          <ActionIcon
-            variant="subtle"
-            onClick={handleNewConversation}
-            aria-label={t`New conversation`}
-            data-testid="metabot-new-conversation"
-          >
-            <Icon c="text-primary" name="edit_document_outlined" size={16} />
-          </ActionIcon>
-        </Tooltip>
-      )}
-      {isConfigured && isHistoryEnabledProfile(metabot.profile) && (
-        <MetabotConversationHistory
-          profileId={metabot.profile}
-          activeConversationId={metabot.conversationId}
-          onConversationSelect={metabot.loadConversation}
-        />
-      )}
+      {isConfigured && <MetabotConversationActions agentId={agentId} />}
       <ActionIcon
         variant="subtle"
         onClick={handleCloseChat}
@@ -125,16 +89,12 @@ export const MetabotAuthenticated = ({ hide, config }: MetabotProps) => {
   const agentId = config?.agentId ?? "omnibot";
   const { visible, setVisible, conversationId, createNewConversation } =
     useMetabotAgent(agentId);
-  const [errorBoundaryKey, setErrorBoundaryKey] = useState(0);
-  const [MetabotChat, setMetabotChat] = useState(createLazyMetabotChat);
+  const {
+    Component: MetabotChat,
+    attempt,
+    retry,
+  } = useRetryableLazy(loadMetabotChat);
   const isFullPageMetabot = useIsFullPageMetabot();
-
-  const handleRetry = () => {
-    // A failed fetch is one of the errors the boundary catches, and the panel
-    // that failed can never load, so retry with a fresh one.
-    setMetabotChat(createLazyMetabotChat());
-    setErrorBoundaryKey((prev) => prev + 1);
-  };
 
   useEffect(() => {
     return tinykeys(window, {
@@ -173,10 +133,10 @@ export const MetabotAuthenticated = ({ hide, config }: MetabotProps) => {
     return null;
   }
 
-  const ErrorFallback = () => <MetabotErrorFallback onRetry={handleRetry} />;
+  const ErrorFallback = () => <MetabotErrorFallback onRetry={retry} />;
 
   return (
-    <ErrorBoundary key={errorBoundaryKey} errorComponent={ErrorFallback}>
+    <ErrorBoundary key={attempt} errorComponent={ErrorFallback}>
       {/* The fallback covers the sidebar too, so an empty panel never opens */}
       <Suspense fallback={null}>
         <Sidebar

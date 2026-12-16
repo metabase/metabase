@@ -18,7 +18,7 @@ To view the analytics:
 
 Only admins can see data app analytics. Runs from an app's [preview on your computer](../data-apps/build.md#preview-the-app-on-your-computer) don't show on this page.
 
-You can filter the log by app, by person, by time, and to only questions or only actions. By default, the log shows the last 30 days. Apps that you deleted stay in the log, listed by their slug.
+You can filter the log by app, by group, by tenant, by person, by time, and to only questions or only actions. The **Tenant** filter and column show only if you've [enabled multi-tenant strategy](../embedding/tenants.md#enable-multi-tenant-strategy) and have at least one active tenant. By default, the log shows the last 30 days. Apps that you deleted stay in the log, listed by their slug.
 
 ## IP addresses and user agents are off by default
 

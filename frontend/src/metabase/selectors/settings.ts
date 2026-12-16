@@ -90,6 +90,8 @@ interface DocsUrlProps {
   page?: string;
   anchor?: string;
   searchQuery?: string;
+  /** Link to the latest docs instead of the running version's. */
+  latest?: boolean;
   utm?: UtmProps;
 }
 
@@ -99,7 +101,7 @@ export const getDocsUrl = (state: State, props: DocsUrlProps) => {
         query: props.searchQuery,
       })}`
     : getDocsUrlForVersion(
-        getSetting(state, "version"),
+        props.latest ? undefined : getSetting(state, "version"),
         props.page,
         props.anchor,
       );

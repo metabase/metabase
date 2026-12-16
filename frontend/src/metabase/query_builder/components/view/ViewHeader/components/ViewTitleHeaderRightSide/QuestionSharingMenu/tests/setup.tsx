@@ -151,7 +151,7 @@ export async function setupQuestionSharingMenu({
   if (isEnterprise) {
     setupEnterpriseOnlyPlugin("audit_app");
     setupEnterpriseOnlyPlugin("application_permissions");
-    setupEnterpriseOnlyPlugin("collections");
+    setupEnterpriseOnlyPlugin("official_collections");
   }
 
   renderWithProviders(

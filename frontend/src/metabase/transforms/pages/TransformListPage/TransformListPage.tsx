@@ -18,14 +18,14 @@ import { UpsellGem } from "metabase/common/components/upsells/components/UpsellG
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useHasTokenFeature } from "metabase/common/hooks";
 import CS from "metabase/css/core/index.css";
-import {
-  PLUGIN_REMOTE_SYNC,
-  PLUGIN_REPLACEMENT,
-  PLUGIN_TRANSFORMS_PYTHON,
-} from "metabase/plugins";
+import { PLUGIN_REPLACEMENT, PLUGIN_TRANSFORMS_PYTHON } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
-import { useSetting } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+  useSetting,
+} from "metabase/settings";
 import { LockedTransformsBanner } from "metabase/transforms/components/LockedTransformsBanner/LockedTransformsBanner";
 import { TransformsHeader } from "metabase/transforms/components/TransformsHeader";
 import { useTransformPermissions } from "metabase/transforms/hooks/use-transform-permissions";
@@ -63,7 +63,6 @@ import {
   buildTreeData,
   getDefaultExpandedIds,
   getFolderTransforms,
-  getRemoteSyncChangesTarget,
   useGetTransformWarnings,
 } from "./utils";
 
@@ -166,9 +165,14 @@ export const TransformListPage = () => {
   );
 
   const warningsByTransformId = useGetTransformWarnings(transforms);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
 
   const treeData = useMemo(() => {
-    const data = buildTreeData(collections, transforms);
+    const data = buildTreeData(collections, transforms, {
+      isRemoteSyncEnabled,
+      isRemoteSyncMarkOfficial,
+    });
 
     // It will trigger the upsell modal if the feature isn't enabled.
     const shouldShowPythonLibraryRow =
@@ -190,6 +194,8 @@ export const TransformListPage = () => {
   }, [
     collections,
     hasPythonTransformsFeature,
+    isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
     shouldShowPythonTransformsUpsell,
     transforms,
     transformsDatabases.length,
@@ -427,7 +433,6 @@ function getNameCell({
   const iconColor = hasWarning
     ? "feedback-warning"
     : getNodeIconColor(row.original);
-  const changesTarget = getRemoteSyncChangesTarget(row.original);
 
   return (
     <Group gap="sm" wrap="nowrap" miw={0}>
@@ -438,9 +443,6 @@ function getNameCell({
         name={row.original.name}
         ellipsifiedProps={{ ...getTooltipProps(getWarningMessage()) }}
       />
-      {changesTarget && (
-        <PLUGIN_REMOTE_SYNC.ChangesBadge target={changesTarget} />
-      )}
       {isLibraryWithoutFeature && <UpsellGem.New size={14} />}
     </Group>
   );

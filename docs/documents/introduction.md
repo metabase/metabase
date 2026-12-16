@@ -5,7 +5,7 @@ summary: Create documents to combine text and charts for long-form analysis. Add
 
 # Documents
 
-![Document with comment](./images/document-with-comment.png)
+![Document with comment](https://cdn.metabase.com/docs/3a5abaa5c15c04e754e4d15dd9c3f6c5c1f68c3e54a2b4f073670a03183c6e41/document-with-comment.png)
 
 Documents let you tell a story with your data by combining text, charts, and other content.
 
@@ -72,7 +72,7 @@ Edits only affect the chart in the document. If you added the chart from a colle
 
 ## Arranging charts
 
-![Document layout](./images/document-layout.png)
+![Document layout](https://cdn.metabase.com/docs/148e2ff400db6f60876985b670bd4ba180b390ec0f56c79ab48a25373ca94a07/document-layout.png)
 
 To rearrange charts, simply click and hold on the chart and drag it to where you want it in the document.
 
@@ -84,7 +84,7 @@ After arranging your charts, save your changes!
 
 ## Adding supporting text to charts
 
-![Supporting text next to a chart](./images/supporting-text.png)
+![Supporting text next to a chart](https://cdn.metabase.com/docs/f51e72c211e0ae210dd4bd7632e2b8ef888206a2a104cee3ec84df5eeeb3a1ed/supporting-text.png)
 
 You can add a supporting text block next to charts to provide context.
 

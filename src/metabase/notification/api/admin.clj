@@ -29,6 +29,7 @@
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
    [metabase.notification.recipients :as notification.recipients]
+   [metabase.notification.status :as notification.status]
    [metabase.notification.write :as notification.write]
    [metabase.request.core :as request]
    [metabase.util :as u]
@@ -283,6 +284,7 @@
   tab). `creatorless=false` selects the inverse.
 
   `channel` accepts a single string or a repeated query param for multi-select (OR logic)."
+  {:paging [:limit :offset]}
   [_route
    {:keys [active creator_id creator_active creatorless card_id recipient_email channel last_send_status
            last_check_status query sort_column sort_direction]} :-
@@ -437,7 +439,7 @@
                      vec)]
       (u.rec/write! (if-let [creator-id (:creator_id update-map)]
                       (notification.write/creator-changes (models.notification/current-viewer) before creator-id)
-                      (notification.write/status-changes (mapv #(assoc update-map :id (:id %)) before))))
+                      (notification.status/status-changes (mapv #(assoc update-map :id (:id %)) before))))
       before)))
 
 (api.macros/defendpoint :post "/bulk" :- ::bulk-response

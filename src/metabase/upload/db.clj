@@ -1,10 +1,9 @@
-(ns metabase.upload.db
+(ns ^{:instrument/args true} metabase.upload.db
   "Application database queries for the upload module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.core :as warehouse-schema]
@@ -24,7 +23,7 @@
 (mu/defn database-is-attached-dwh?
   "Whether the Database with `database-id` is an attached data warehouse."
   [database-id :- ::lib.schema.id/database]
-  (t2/select-one-fn :is_attached_dwh :model/Database :id [:auto/param database-id]))
+  (t2/select-one-fn :is_attached_dwh :model/Database :id database-id))
 
 (mu/defn active-fields-for-table
   "The active Fields of the Table with `table-id`."
@@ -59,7 +58,7 @@
 (mu/defn unarchived-models-for-table
   "The query-relevant columns of the unarchived model Cards of the Table with `table-id`."
   [table-id :- ::lib.schema.id/table]
-  (t2/select (queries.card-schema/selection)
+  (t2/select [:model/Card :id :entity_id :type :dataset_query :result_metadata]
              :table_id table-id
              :type     :model
              :archived false))

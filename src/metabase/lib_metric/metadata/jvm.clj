@@ -11,10 +11,13 @@
    [metabase.lib-metric.dimension :as lib-metric.dimension]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib-metric.metadata.provider :as provider]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.settings.core :as setting]
    [metabase.util.malli :as mu]
-   [metabase.util.memoize :as memoize]))
+   [metabase.util.memoize :as memoize]
+   [metabase.util.performance :as perf]))
 
 (set! *warn-on-reflection* true)
 
@@ -26,12 +29,33 @@
      (lib-metric.db/table-database-id table-id))
    :lru/threshold 1000))
 
+(mu/defn- with-dimensions :- ::lib.schema.metadata/metric
+  "`metric` as its readers see it, with its dimension list under `:dimensions` and `:dimension-mappings`: its curated
+  list resolved against the columns of its query, or its default list when it has no curated list (see
+  [[metabase.lib-metric.dimension.jvm/metric-dimensions]])."
+  [metadata-provider :- ::lib.metadata.protocols/cached-metadata-provider-with-cache
+   metric            :- ::lib.schema.metadata/metric]
+  ;; Computed once for each provider, so every reader of the metric from one provider sees the same list.
+  (merge metric (lib/general-cached-value
+                 metadata-provider
+                 [::dimensions (:id metric)]
+                 #(lib-metric.dimension.jvm/metric-dimensions metadata-provider metric))))
+
+(mu/defn- without-dimensions :- ::lib.schema.metadata/metric
+  "`metric` with no dimension list: for a reader that uses none."
+  [metric :- ::lib.schema.metadata/metric]
+  (assoc metric :dimensions nil, :dimension-mappings nil))
+
 (defn- fetch-metrics
-  "Fetch metrics matching spec, not scoped to any database.
+  "Fetch metrics matching spec, not scoped to any database, each with its dimension list computed with
+   `metadata-provider` (see [[with-dimensions]]), or with none when `dimension-lists?` is false.
    Returns metrics as metadata objects with :lib/type :metadata/metric."
-  [metadata-spec]
+  [metadata-provider dimension-lists? metadata-spec]
   (try
-    (lib-metric.db/metrics metadata-spec)
+    (perf/mapv (if dimension-lists?
+                 #(with-dimensions metadata-provider %)
+                 without-dimensions)
+               (lib-metric.db/metrics metadata-spec))
     (catch Throwable e
       (throw (ex-info "Error fetching metrics with spec"
                       {:metadata-spec metadata-spec}
@@ -69,15 +93,15 @@
                       e)))))
 
 (defn- fetch-dimensions
-  "Fetch dimensions by aggregating from metrics and measures.
+  "Fetch dimensions by aggregating from metrics, read with `fetch-metrics-fn`, and measures.
    Dimensions are extracted from their parent entities and annotated with source info."
-  [{id-set :id, :keys [metric-id measure-id table-ids]}]
+  [fetch-metrics-fn {id-set :id, :keys [metric-id measure-id table-ids]}]
   (let [;; Fetch from metrics if not a measure-specific query
         metric-dims (when-not measure-id
                       (let [metric-spec (cond-> {:lib/type :metadata/metric}
                                           metric-id (assoc :id #{metric-id})
                                           table-ids (assoc :table-ids table-ids))
-                            metrics (fetch-metrics metric-spec)]
+                            metrics (fetch-metrics-fn metric-spec)]
                         (mapcat #(extract-dimensions-from-entity % :metric) metrics)))
         ;; Fetch from measures if not a metric-specific query
         measure-dims (when-not metric-id
@@ -96,11 +120,15 @@
 
    This provider:
    - Has no single database context (database returns nil)
-   - Fetches metrics from the Card table across all databases
+   - Fetches metrics from the Card table across all databases, each with its dimension list: its curated list
+     resolved against the columns of its query, or its default list
    - Fetches measures from the Measure table across all databases
    - Fetches dimensions extracted from metrics and measures
    - Routes table/column metadata to database-specific providers
    - Uses global Metabase settings
+
+   With `:dimension-lists?` false in `options`, metrics come with no dimension list, and none is computed; the
+   provider then finds no dimension of a metric either.
 
    Example usage:
    ```clojure
@@ -118,16 +146,27 @@
    ;; Routes to correct database provider for table 1
    (lib.metadata.protocols/metadatas mp {:lib/type :metadata/column :table-ids #{1}})
    ```"
-  []
-  (let [table->db (table->database-id)
-        db-provider-fn (memoize/lru
-                        lib-be/application-database-metadata-provider
-                        :lru/threshold 50)]
-    (provider/metric-context-metadata-provider
-     fetch-metrics
-     fetch-measures-for-dimensions  ; measure-fetcher-fn - direct fetching by ID
-     fetch-dimensions               ; dimension-fetcher-fn
-     table->db
-     db-provider-fn
-     setting/get
-     lib-metric.dimension.jvm/enrich-columns-with-has-field-values)))
+  ([]
+   (metadata-provider nil))
+  ([{:keys [dimension-lists?], :or {dimension-lists? true}} :- [:maybe [:map
+                                                                        [:dimension-lists? {:optional true} :boolean]]]]
+   (let [table->db (table->database-id)
+         db-provider-fn (memoize/lru
+                         lib-be/application-database-metadata-provider
+                         :lru/threshold 50)
+         ;; The provider computes the dimension list of a metric with its own table and column metadata, so its
+         ;; metric fetcher refers back to it.
+         provider          (promise)
+         fetch-metrics-fn  (fn [metadata-spec]
+                             (fetch-metrics @provider dimension-lists? metadata-spec))]
+     (deliver provider
+              (provider/metric-context-metadata-provider
+               fetch-metrics-fn
+               fetch-measures-for-dimensions  ; measure-fetcher-fn - direct fetching by ID
+               (fn [metadata-spec]            ; dimension-fetcher-fn
+                 (fetch-dimensions fetch-metrics-fn metadata-spec))
+               table->db
+               db-provider-fn
+               setting/get
+               lib-metric.dimension.jvm/enrich-columns-with-has-field-values))
+     @provider)))

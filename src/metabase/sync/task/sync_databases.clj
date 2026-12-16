@@ -126,8 +126,9 @@
 
 (task/defjob SyncAndAnalyzeDatabase
   "Sync and analyze the database"
-  {:saved-class "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
-   :concurrent? false}
+  {:saved-class    "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (sync-and-analyze-database! job-context))
 
@@ -149,8 +150,9 @@
 
 (task/defjob UpdateFieldValues
   "Update field values"
-  {:saved-class "metabase.sync.task.sync_databases.UpdateFieldValues"
-   :concurrent? false}
+  {:saved-class    "metabase.sync.task.sync_databases.UpdateFieldValues"
+   :concurrent?    false
+   :worktree-scope :main}
   [job-context]
   (update-field-values! job-context))
 

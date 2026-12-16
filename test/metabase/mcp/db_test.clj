@@ -33,15 +33,15 @@
               (try
                 (is (= (:auth_identity_id session) (:auth_identity_id again)))
                 (finally
-                  (t2/delete! :core_session :id (:id again))))))
+                  (t2/delete! (t2/table-name :model/Session) :id (:id again))))))
           (testing "the stamped session is not live, so it can never be listed or revoked by criteria"
-            (is (empty? (t2/query (merge session.query/session-from-and-joins
+            (is (empty? (t2/query (merge (session.query/session-from-and-joins)
                                          {:select [[:session.id :id]]
                                           :where  (into [:and [:= :session.user_id user-id]]
                                                         (session.query/live-session-conditions
                                                          (session.query/liveness-params)))})))))
           (finally
-            (t2/delete! :core_session :id (:id session))
+            (t2/delete! (t2/table-name :model/Session) :id (:id session))
             (t2/delete! :model/AuthIdentity :user_id user-id :provider session.query/mcp-provider)))))))
 
 (deftest partitioned-reads-match-single-statement-reads-test

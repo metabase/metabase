@@ -95,7 +95,7 @@
   "Return `query` if the user has data and source card permissions; otherwise throw a 403."
   [query]
   (api/check-403
-   (query-perms/can-run-query? (:dataset_query query)))
+   (first (query-perms/query-run-answers [(:dataset_query query)])))
   query)
 
 (defn- ensure-int
@@ -154,7 +154,8 @@
 
 (defmethod ->entity :transform
   [_entity-type transform-name]
-  (api/read-check (xrays.db/collection (transforms.materialize/get-collection transform-name)))
+  ;; An unknown transform has no collection: no id to look up, so read-check gets nil and answers 404.
+  (api/read-check (some-> (transforms.materialize/get-collection transform-name) xrays.db/collection))
   transform-name)
 
 (def ^:private entities

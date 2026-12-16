@@ -1,4 +1,4 @@
-(ns metabase-enterprise.transforms-python.db
+(ns ^{:instrument/args true} metabase-enterprise.transforms-python.db
   "Application database queries for the transforms-python module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration methods."
   (:require
@@ -35,12 +35,17 @@
 (mu/defn database-engine
   "The engine of the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (t2/select-one-fn :engine :model/Database :id [:auto/param database-id]))
+  (t2/select-one-fn :engine :model/Database :id database-id))
 
 (mu/defn python-library
   "The PythonLibrary with `library-id`, or nil."
   [library-id :- ms/PositiveInt]
-  (t2/select-one :model/PythonLibrary :id [:auto/param library-id]))
+  (t2/select-one :model/PythonLibrary :id library-id))
+
+(mu/defn python-library-exists? :- :boolean
+  "Whether a PythonLibrary has the `entity-id`."
+  [entity-id :- :string]
+  (t2/exists? :model/PythonLibrary :entity_id entity-id))
 
 (mu/defn python-library-by-path
   "The PythonLibrary at `path`, or nil."

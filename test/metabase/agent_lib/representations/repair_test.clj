@@ -14,6 +14,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor :as qp]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.mp :as protocol.mp]
    [metabase.test :as mt]
@@ -4398,7 +4399,7 @@
             m (message q)]
         (is (= [#{:plain? :other-table?}] (advice-flags q)))
         (is (str/includes? m "drop `join-alias`"))
-        (is (str/includes? m "set both `source-field`"))
+        (is (str/includes? m "replace `join-alias` with both `source-field`"))
         (is (not-any? #(str/includes? m %) ["display label" "grouped join" "add a join"]))))
     (testing "a ref to another table in a plain table join's own fields is told to join that table"
       (let [q (plain-join-fields people-id)
@@ -4417,7 +4418,33 @@
                                     "filters" [["not-null" {} (join-ref "First" "nope")]
                                                ["not-null" {} (join-ref "Plain" people-id)]]}))]
         (is (= [#{:named?} #{:plain? :other-table?}] (advice-flags q)))
-        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "set both `source-field`"]))))))
+        (is (every? #(str/includes? (message q) %) ["display label" "grouped join" "replace `join-alias` with both `source-field`"]))))))
+
+(deftest ^:parallel join-alias-advice-shape-runs-test
+  (testing "the ref the join-alias error advises runs, and the same ref keeping `join-alias` does not compile"
+    (let [mp     (lib-be/application-database-metadata-provider (mt/id))
+          run    (fn [opts]
+                   (mt/rows
+                    (qp/process-query
+                     (lib/query mp {:lib/type :mbql/query
+                                    :database (mt/id)
+                                    :stages   [{:lib/type     :mbql.stage/mbql
+                                                :source-table (mt/id :orders)
+                                                :joins        [{:lib/type   :mbql/join
+                                                                :alias      "Plain"
+                                                                :stages     [{:lib/type     :mbql.stage/mbql
+                                                                              :source-table (mt/id :orders)}]
+                                                                :conditions [[:= {}
+                                                                              [:field {} (mt/id :orders :id)]
+                                                                              [:field {:join-alias "Plain"} (mt/id :orders :id)]]]
+                                                                :fields     :none}]
+                                                :aggregation  [[:count {}]]
+                                                :breakout     [[:field opts (mt/id :people :source)]]}]}))))
+          via-fk {:source-field (mt/id :orders :user_id)}]
+      (is (= (run via-fk)
+             (run (assoc via-fk :source-field-join-alias "Plain"))))
+      (is (thrown? Exception
+                   (run (assoc via-fk :source-field-join-alias "Plain" :join-alias "Plain")))))))
 
 (deftest ^:parallel join-alias-field-type-idempotent-test
   (let [once (repair* first-order-query)]

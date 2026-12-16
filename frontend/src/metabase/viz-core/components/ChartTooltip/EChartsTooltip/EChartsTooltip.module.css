@@ -91,7 +91,7 @@
 .MainValueCell {
   width: auto;
   max-width: 360px;
-  white-space: normal;
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 

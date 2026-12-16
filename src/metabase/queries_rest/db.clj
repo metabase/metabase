@@ -1,4 +1,4 @@
-(ns metabase.queries-rest.db
+(ns ^{:instrument/args true} metabase.queries-rest.db
   "Application database queries for the queries REST module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -9,7 +9,7 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(def ^:private order-by-name {:order-by [[:%lower.name :asc]]})
+(def ^:private order-by-name {:order-by [[[:lower :name] :asc]]})
 
 (mu/defn unarchived-cards
   "The unarchived Cards, in case-insensitive name order."
@@ -51,12 +51,12 @@
   case-insensitive name order."
   [model-id :- ms/PositiveInt]
   (t2/select :model/Card {:select [:c.*]
-                          :from [[:report_card :m]]
-                          :join [[:report_card :c] [:and
-                                                    [:= :c.database_id :m.database_id]
-                                                    [:or
-                                                     [:like :c.dataset_query (format "%%card__%s%%" model-id)]
-                                                     [:like :c.dataset_query (format "%%#%s%%" model-id)]]]]
+                          :from [[(t2/table-name :model/Card) :m]]
+                          :join [[(t2/table-name :model/Card) :c] [:and
+                                                                   [:= :c.database_id :m.database_id]
+                                                                   [:or
+                                                                    [:like :c.dataset_query (format "%%card__%s%%" model-id)]
+                                                                    [:like :c.dataset_query (format "%%#%s%%" model-id)]]]]
                           :where [:and [:= :m.id model-id] [:not :c.archived]]
                           :order-by [[[:lower :c.name] :asc]]}))
 
@@ -75,7 +75,7 @@
   [segment-id :- ::lib.schema.id/segment]
   (t2/select-one-fn :db_id :model/Table {:select [:t.db_id]
                                          :from [[(t2/table-name :model/Table) :t]]
-                                         :join [[:segment :m] [:= :t.id :m.table_id]]
+                                         :join [[(t2/table-name :model/Segment) :m] [:= :t.id :m.table_id]]
                                          :where [:= :m.id segment-id]}))
 
 (mu/defn table-database-id
@@ -125,7 +125,7 @@
                (sql.helpers/where [:not [:in :id exclude-ids]])
 
                name-pattern
-               (sql.helpers/where [:like :%lower.name name-pattern])
+               (sql.helpers/where [:like [:lower :name] name-pattern])
 
                limit
                (assoc :limit limit))))
@@ -133,20 +133,20 @@
 (mu/defn dashboard-collection-id
   "The Collection id of the Dashboard with `dashboard-id`, or nil."
   [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one-fn :collection_id [:model/Dashboard :collection_id] :id [:auto/param dashboard-id]))
+  (t2/select-one-fn :collection_id [:model/Dashboard :collection_id] :id dashboard-id))
 
 (mu/defn max-collection-position
   "The `:max_position` of the Cards in the Collection with `collection-id` (nil for the root)."
   [collection-id :- [:maybe ::lib.schema.id/collection]]
-  (t2/select-one [:model/Card [:%max.collection_position :max_position]] :collection_id collection-id))
+  (t2/select-one [:model/Card [[:max :collection_position] :max_position]] :collection_id collection-id))
 
 (mu/defn cards-to-move-to-collection
-  "The id, Collection, position, query, and schema of the Cards among `card-ids` not already in
-  `new-collection-id-or-nil`."
+  "The id, Collection, position, query, type and entity id of the Cards among `card-ids` not already in
+  `new-collection-id-or-nil`. The type and entity id are for the move's permission check."
   [card-ids :- [:set ::lib.schema.id/card]
    new-collection-id-or-nil :- [:maybe ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :card_schema :type
-                                   :entity_id :result_metadata :dimensions :dimension_mappings]
+  (mdb/select-batched #(t2/select [:model/Card :id :collection_id :collection_position :dataset_query :type
+                                   :entity_id]
                                   {:where [:and [:in :id %]
                                            [:or [:not= :collection_id new-collection-id-or-nil]
                                             (when new-collection-id-or-nil

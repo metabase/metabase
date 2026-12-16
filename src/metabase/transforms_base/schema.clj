@@ -150,42 +150,7 @@
    ;; the target before the workspace rewrite, set by `resolve-workspace-target` only when `:target` was
    ;; rewritten to a workspace copy; the run records its TableRemapping once its write returns
    [:workspace-canonical-target {:optional true} ::transform-target]
-   [:entity_id             {:optional true} [:maybe :string]]
-   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:source_type           {:optional true} [:maybe [:or :keyword :string]]]
-   [:creator_id            {:optional true} [:maybe ::lib.schema.id/user]]
-   [:source_database_id    {:optional true} [:maybe ::lib.schema.id/database]]
-   [:collection_id         {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:owner_user_id         {:optional true} [:maybe ::lib.schema.id/user]]
-   [:owner_email           {:optional true} [:maybe :string]]
-   [:target_db_id          {:optional true} [:maybe ::lib.schema.id/database]]
-   [:last_checkpoint_value {:optional true} [:maybe :string]]
-   [:target_table_id       {:optional true} [:maybe ::lib.schema.id/table]]
-   [:table_dependencies    {:optional true} [:maybe [:sequential ::table-dependency]]]
-   [:tag_ids               {:optional true} [:maybe [:sequential pos-int?]]]
-   [:transform_tag_ids     {:optional true} [:maybe [:sequential pos-int?]]]
-   [:creator               {:optional true} [:maybe [:ref :metabase.users.schema/user]]]
-   [:table                 {:optional true} [:maybe [:ref :metabase.warehouse-schema.schema/table]]]
-   [:last_run              {:optional true} [:maybe [:ref :metabase.transforms.schema/transform-run]]]
-   [:collection            {:optional true} [:maybe [:ref :metabase.collections.schema/collection-or-root]]]
-   [:owner                 {:optional true} [:maybe [:ref :metabase.transforms.schema/transform.owner]]]
-   [:can_read              {:optional true} :boolean]
-   [:can_write             {:optional true} :boolean]
-   [:can_query             {:optional true} :boolean]])
-
-;;; ----------------------------------------- Source Range Params -----------------------------------------------
-
-(mr/def ::transform-row
-  "A Transform, or the subset of its columns a caller selected, with the heavy `:source` allowed to be absent."
-  [:map {:closed true}
-   [:source {:optional true} ::transform-source]
-   [:id {:optional true} pos-int?]
-   [:target {:optional true} [:maybe ::transform-target]]
-   [:name {:optional true} :string]
-   [:description {:optional true} [:maybe :string]]
-   [:full-incremental-run? {:optional true} :boolean]
-   [:entity_id             {:optional true} [:maybe :string]]
+   [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
    [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
    [:source_type           {:optional true} [:maybe [:or :keyword :string]]]
@@ -208,6 +173,43 @@
    [:can_read              {:optional true} :boolean]
    [:can_write             {:optional true} :boolean]
    [:can_query             {:optional true} :boolean]
+   [:can_run               {:optional true} :boolean]])
+
+;;; ----------------------------------------- Source Range Params -----------------------------------------------
+
+(mr/def ::transform-row
+  "A Transform, or the subset of its columns a caller selected, with the heavy `:source` allowed to be absent."
+  [:map {:closed true}
+   [:source {:optional true} ::transform-source]
+   [:id {:optional true} pos-int?]
+   [:target {:optional true} [:maybe ::transform-target]]
+   [:name {:optional true} :string]
+   [:description {:optional true} [:maybe :string]]
+   [:full-incremental-run? {:optional true} :boolean]
+   [:entity_id             {:optional true} [:maybe ms/NanoIdString]]
+   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
+   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]
+   [:source_type           {:optional true} [:maybe [:or :keyword :string]]]
+   [:creator_id            {:optional true} [:maybe ::lib.schema.id/user]]
+   [:source_database_id    {:optional true} [:maybe ::lib.schema.id/database]]
+   [:collection_id         {:optional true} [:maybe ::lib.schema.id/collection]]
+   [:owner_user_id         {:optional true} [:maybe ::lib.schema.id/user]]
+   [:owner_email           {:optional true} [:maybe :string]]
+   [:target_db_id          {:optional true} [:maybe ::lib.schema.id/database]]
+   [:last_checkpoint_value {:optional true} [:maybe :string]]
+   [:target_table_id       {:optional true} [:maybe ::lib.schema.id/table]]
+   [:table_dependencies    {:optional true} [:maybe [:sequential ::table-dependency]]]
+   [:tag_ids               {:optional true} [:maybe [:sequential pos-int?]]]
+   [:transform_tag_ids     {:optional true} [:maybe [:sequential pos-int?]]]
+   [:creator               {:optional true} [:maybe [:ref :metabase.users.schema/user]]]
+   [:table                 {:optional true} [:maybe [:ref :metabase.warehouse-schema.schema/table]]]
+   [:last_run              {:optional true} [:maybe [:ref :metabase.transforms.schema/transform-run]]]
+   [:collection            {:optional true} [:maybe [:ref :metabase.collections.schema/collection-or-root]]]
+   [:owner                 {:optional true} [:maybe [:ref :metabase.transforms.schema/transform.owner]]]
+   [:can_read              {:optional true} :boolean]
+   [:can_write             {:optional true} :boolean]
+   [:can_query             {:optional true} :boolean]
+   [:can_run               {:optional true} :boolean]
    [:deleted {:optional true} :boolean]])
 
 (defn- run-schema
@@ -276,6 +278,7 @@
    [:publish-events? {:optional true} :boolean]
    [:message-log {:optional true} [:maybe ::atom]]
    [:cancel-chan {:optional true} [:maybe ::chan]]
+   [:on-python-logs {:optional true} [:maybe ifn?]]
    [:source-range-params {:optional true} [:maybe ::source-range-params]]])
 
 ;;; ------------------------------------------------- Result -------------------------------------------------

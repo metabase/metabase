@@ -359,9 +359,7 @@
   [_route-params
    _query-params
    body :- [:map {:closed true}
-            ;; the saved subscription this is a test send of, when there is one.
-            ;; `send-pulse!` builds the non-user unsubscribe link out of it, and the
-            ;; email template drops the whole "Unsubscribe" footer without a link
+            ;; Callers can echo a saved subscription. Treat the send as a draft.
             [:id                  {:optional true} [:maybe ms/PositiveInt]]
             [:name                ms/NonBlankString]
             [:cards               [:+ models.pulse/CoercibleToCardRef]]
@@ -377,6 +375,7 @@
             [:alert_above_goal    {:optional true} [:maybe :boolean]]]
    request]
   (let [pulse (-> body
+                  (dissoc :id)
                   (assoc :creator_id api/*current-user-id*)
                   (assoc :disable_links
                          (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]

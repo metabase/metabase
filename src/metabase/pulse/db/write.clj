@@ -1,4 +1,4 @@
-(ns metabase.pulse.db.write
+(ns ^{:instrument/args true} metabase.pulse.db.write
   "Writes of pulse rows: [[u.rec/Write]] extended to the subscription write types, each written through a write
   function of [[metabase.pulse.models.pulse]]. Write a value with [[u.rec/write!]]."
   (:require

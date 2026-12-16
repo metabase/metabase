@@ -7,6 +7,7 @@
    [metabase.dashboards.schema]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models]
+   [metabase.notification.schema :as notification.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.recognitum :as u.rec]
@@ -45,7 +46,7 @@
   (row-schema :notification (into [:map] (models/notification-entries {:with-id? true}))
               [:payload {:optional true} (row-schema :payload (models/notification-card-schema {:with-id? true}))]
               [:subscriptions [:sequential (row-schema :subscription (models/notification-subscription-schema {:with-id? true}))]]
-              [:handlers [:sequential (row-schema :handler (models/notification-handler-schema {:with-id? true})
+              [:handlers [:sequential (row-schema :handler ::notification.schema/notification-handler
                                                   [:recipients [:sequential (row-schema :recipient (models/notification-recipient-schema {:with-id? true}))]]
                                                   [:template {:optional true} :map]
                                                   [:channel {:optional true} :map])]]))

@@ -5,6 +5,7 @@
   NOTE: This namespace is deprecated, all of these emails will soon be converted to System Email Notifications."
   (:require
    [buddy.core.codecs :as codecs]
+   [buddy.sign.jwt :as jwt]
    [clojure.string :as str]
    [java-time.api :as t]
    [medley.core :as m]
@@ -14,6 +15,7 @@
    [metabase.channel.email.logo :as email.logo]
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.settings :as channel.settings]
+   [metabase.channel.shared :as channel.shared]
    [metabase.channel.template.core :as channel.template]
    [metabase.channel.urls :as urls]
    [metabase.collections.models.collection :as collection]
@@ -85,24 +87,28 @@
    :siteUrl            (system/site-url)})
 
 (defn- make-message-attachment
-  "Convert a content-id/url pair to an email attachment map."
-  [[content-id url]]
+  "Convert a content-id/PNG bytes pair to an email attachment map, writing the PNG to a file in `dir`."
+  [dir [content-id png-bytes]]
   {:type         :inline
    :content-id   content-id
    :content-type "image/png"
-   :content      url})
+   :content      (channel.render/image-url! dir png-bytes)})
 
 (defn- send-email-with-logo!
   "Send an email, including the logo as an attachment if it's a data URI.
    Takes the same args as email/send-message! but handles logo attachments automatically."
   [{:keys [message] :as email-args}]
   (if-let [attachment (logo-attachment)]
-    (email/send-message!
-     (assoc email-args
-            :message-type :attachments
-            :message      (vec (cons {:type    "text/html; charset=utf-8"
-                                      :content message}
-                                     [(make-message-attachment (first attachment))]))))
+    (let [dir (channel.shared/attachment-dir)]
+      (try
+        (email/send-message!
+         (assoc email-args
+                :message-type :attachments
+                :message      (vec (cons {:type    "text/html; charset=utf-8"
+                                          :content message}
+                                         [(make-message-attachment dir (first attachment))]))))
+        (finally
+          (channel.shared/delete-attachment-dir! dir))))
     (email/send-message! email-args)))
 
 ;;; ### Public Interface
@@ -188,28 +194,48 @@
                                               :joinedDate        (t/format "EEEE, MMMM d" (t/zoned-date-time)) ; e.g. "Wednesday, July 13".
                                               :joinedUserEditUrl (str (system/site-url) "/admin/people")})})))
 
+(defn- password-reset-email-body
+  [{:keys [sso-source password-reset-url is-active? admin-initiated?]}]
+  (let [google-sso? (= :google sso-source)]
+    (channel.template/render
+     "password_reset"
+     (merge (common-context)
+            {:emailType        "password_reset"
+             :google           google-sso?
+             :nonGoogleSSO     (and (not google-sso?) (some? sso-source))
+             :passwordResetUrl password-reset-url
+             :logoHeader       true
+             :isActive         is-active?
+             :adminInitiated   (boolean admin-initiated?)
+             :adminEmail       (system/admin-email)
+             :adminEmailSet    (boolean (system/admin-email))}))))
+
 (defn send-password-reset-email!
   "Format and send an email informing the user how to reset their password."
   [email sso-source password-reset-url is-active?]
   {:pre [(u/email? email)
          ((some-fn string? nil?) password-reset-url)]}
-  (let [google-sso? (= :google sso-source)
-        message-body (channel.template/render
-                      "password_reset"
-                      (merge (common-context)
-                             {:emailType        "password_reset"
-                              :google           google-sso?
-                              :nonGoogleSSO     (and (not google-sso?) (some? sso-source))
-                              :passwordResetUrl password-reset-url
-                              :logoHeader       true
-                              :isActive         is-active?
-                              :adminEmail       (system/admin-email)
-                              :adminEmailSet    (boolean (system/admin-email))}))]
-    (send-email-with-logo!
-     {:subject      (trs "[{0}] Password Reset Request" (app-name-trs))
-      :recipients   [email]
-      :message-type :html
-      :message      message-body})))
+  (send-email-with-logo!
+   {:subject      (trs "[{0}] Password Reset Request" (app-name-trs))
+    :recipients   [email]
+    :message-type :html
+    :message      (password-reset-email-body {:sso-source         sso-source
+                                              :password-reset-url password-reset-url
+                                              :is-active?         is-active?})}))
+
+(defn send-admin-initiated-password-reset-email!
+  "Format and send an email telling an active user that an administrator asked them to set a new password. Unlike
+  [[send-password-reset-email!]], it doesn't tell the user they can ignore the email, since they didn't request it."
+  [email password-reset-url]
+  {:pre [(u/email? email)
+         (string? password-reset-url)]}
+  (send-email-with-logo!
+   {:subject      (trs "[{0}] Set a new password" (app-name-trs))
+    :recipients   [email]
+    :message-type :html
+    :message      (password-reset-email-body {:password-reset-url password-reset-url
+                                              :is-active?         true
+                                              :admin-initiated?   true})}))
 
 (mu/defn send-login-from-new-device-email!
   "Format and send an email informing the user that this is the first time we've seen a login from this device. Expects
@@ -360,6 +386,28 @@
     (json/encode {:salt            (channel.settings/site-uuid-for-unsubscribing-url)
                   :email           email
                   :notification-id notification-id}))))
+
+(def ^:private unsubscribe-undo-token-ttl-seconds (* 5 60))
+
+(mu/defn unsubscribe-undo-token :- :string
+  "Sign a short-lived Undo token for the removed recipient of a notification or pulse."
+  [audience :- :string, id :- ms/PositiveInt, email :- :string]
+  (jwt/sign {:aud   audience
+             :id    id
+             :email email
+             :exp   (+ (quot (t/to-millis-from-epoch (t/instant)) 1000) unsubscribe-undo-token-ttl-seconds)}
+            (channel.settings/site-uuid-for-unsubscribing-url)
+            {:alg :hs256}))
+
+(mu/defn unsubscribe-undo-claims :- [:map {:closed true} [:id ms/PositiveInt] [:email :string]]
+  "Return the target ID and email authorized by an Undo token for the given audience, or throw a 400."
+  [audience :- :string, token :- :string]
+  (let [secret (channel.settings/site-uuid-for-unsubscribing-url)]
+    (or (try
+          (select-keys (jwt/unsign token secret {:alg :hs256 :aud audience}) [:id :email])
+          (catch Exception _
+            nil))
+        (throw (ex-info (tru "Invalid undo token.") {:status-code 400})))))
 
 (defn pulse->alert-condition-kwd
   "Given an `alert` return a keyword representing what kind of goal needs to be met."

@@ -1,4 +1,4 @@
-(ns metabase.api-keys.db
+(ns ^{:instrument/args true} metabase.api-keys.db
   "Application database queries for the API keys module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -6,6 +6,7 @@
    [metabase.api-keys.schema :as api-keys.schema]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -35,7 +36,7 @@
 (mu/defn api-key
   "The ApiKey with `id`, or nil."
   [id :- ms/PositiveInt]
-  (t2/select-one :model/ApiKey :id [:auto/param id]))
+  (t2/select-one :model/ApiKey :id id))
 
 (mu/defn api-key-exists?
   "Whether an ApiKey with `id` exists."
@@ -52,11 +53,11 @@
   [api-key-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/query {:select [[:pg.name :group-name]
                                            [:pg.id :group-id]
-                                           [:api_key.id :api-key-id]]
-                                  :from   [[:permissions_group :pg]]
-                                  :join   [[:permissions_group_membership :pgm] [:= :pgm.group_id :pg.id]
-                                           :api_key [:= :api_key.user_id :pgm.user_id]]
-                                  :where  [:in :api_key.id %]})
+                                           [(u/qualified-key (t2/table-name :model/ApiKey) :id) :api-key-id]]
+                                  :from   [[(t2/table-name :model/PermissionsGroup) :pg]]
+                                  :join   [[(t2/table-name :model/PermissionsGroupMembership) :pgm] [:= :pgm.group_id :pg.id]
+                                           (t2/table-name :model/ApiKey) [:= (u/qualified-key (t2/table-name :model/ApiKey) :user_id) :pgm.user_id]]
+                                  :where  [:in (u/qualified-key (t2/table-name :model/ApiKey) :id) %]})
                       api-key-ids))
 
 (mu/defn user-types :- [:map-of ::lib.schema.id/user :keyword]
@@ -82,19 +83,19 @@
 (mu/defn api-key-usage-log-ids-occurred-before :- [:sequential ms/PositiveInt]
   "The ids of the ApiKeyUsageLogs whose `occurred_at` is before `cutoff`."
   [cutoff :- (ms/InstanceOfClass java.time.OffsetDateTime)]
-  (vec (t2/select-pks-vec :model/ApiKeyUsageLog {:where [:< :occurred_at [:auto/param cutoff]]})))
+  (vec (t2/select-pks-vec :model/ApiKeyUsageLog {:where [:< :occurred_at cutoff]})))
 
-(defn lock-available-key-ids
+(mu/defn lock-available-key-ids
   "The subset of `ids` not currently locked by another writer, locked for update (`SKIP LOCKED` outside
   H2, whose single-connection test usage neither needs nor supports it). Public so tests can simulate a
   busy row by redefining it, without real cross-connection lock contention."
-  [ids]
+  [ids :- [:maybe [:sequential ms/PositiveInt]]]
   (map :id (t2/query (cond-> {:select [:id]
                               :from   [(t2/table-name :model/ApiKey)]
                               :where  [:in :id ids]}
                        (not= :h2 (mdb/db-type)) (assoc :for [:update :skip-locked])))))
 
-(defn update-api-keys-last-used-at!
+(mu/defn update-api-keys-last-used-at!
   "Move `last_used_at` of each ApiKey in `id->timestamp` forward to its timestamp, without touching
   `updated_at`. Returns the subset of `id->timestamp` that was skipped because another writer held the
   row — the caller should retry those on its next pass rather than wait for them here. A deleted key's
@@ -111,7 +112,7 @@
   Mirrors [[metabase.query-processor.db/update-cards-last-used-at!]]'s bulk `CASE`/`GREATEST` pattern
   for the same reason: many keys land in one batch, and this is one UPDATE for all of them rather than
   one per key."
-  [id->timestamp]
+  [id->timestamp :- [:map-of ms/PositiveInt ::api-keys.schema/timestamp]]
   (t2/with-transaction [_conn]
     (let [available-ids (lock-available-key-ids (keys id->timestamp))]
       (when (seq available-ids)

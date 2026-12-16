@@ -34,14 +34,6 @@ export function realSystemTime(): number {
 const TEST_HEAP_LIMIT_MB = Number(process.env.NT_TEST_HEAP_MB ?? 800);
 const HEAP_CHECK_INTERVAL_MS = 250;
 
-// jsdom fires animation frames every 16 ms of real time, and Redux Toolkit
-// holds some store notifications until the next frame. A spec that acts right
-// after a request settles passes under jest only because a cold file takes
-// several frames to do anything. Files here run about three times faster, so
-// frames do too.
-const JSDOM_FRAME_INTERVAL_MS = 1000 / 60;
-const FRAME_INTERVAL_MS = Number(process.env.NT_FRAME_MS ?? 1);
-
 // jest drops a file's pending timers with its environment. One shared realm
 // keeps them, so a 60 second cache timer of one file would fire during a
 // later one, and the event loop would wait for it. Timers created while a
@@ -63,9 +55,7 @@ const trackedSetInterval = (
   delay?: number,
   ...args: unknown[]
 ): TimerHandle => {
-  const interval =
-    delay === JSDOM_FRAME_INTERVAL_MS ? FRAME_INTERVAL_MS : delay;
-  const handle = realSetInterval(callback, interval, ...args);
+  const handle = realSetInterval(callback, delay, ...args);
   pendingTimers.add(handle);
   return handle;
 };
@@ -194,12 +184,23 @@ export class TestTimeoutError extends Error {}
 let poisoned = false;
 
 /**
- * Whether a test outlived its deadline or its heap limit. Its body cannot be
- * cancelled, and in a shared process it keeps registering routes and timers
- * for later tests to trip over, so the worker is spent.
+ * Whether the worker is spent: a test or hook outlived its deadline or its heap
+ * limit, React is stuck inside a commit, or a file failed to load. A test body
+ * cannot be cancelled, and in a shared process it keeps registering routes and
+ * timers for later tests to trip over. Stuck React fails every later render in
+ * the worker, and a file that failed to load skipped the reset between files.
  */
 export function isPoisoned(): boolean {
   return poisoned;
+}
+
+/**
+ * Marks the worker as spent. The runner then skips the later tests and blocks
+ * of the file, and replaces the worker after it. The afterAll hooks of the
+ * enclosing blocks still run.
+ */
+export function poisonWorker(): void {
+  poisoned = true;
 }
 
 /**
@@ -224,7 +225,7 @@ export function withDeadline<T>(
   const limits = new Promise<never>((_, reject) => {
     deadline = realSetTimeout(() => {
       stop();
-      poisoned = true;
+      poisonWorker();
       reject(
         new TestTimeoutError(
           `Exceeded timeout of ${timeoutMs} ms for a ${kind}.\nAdd a timeout value to this ${kind} to increase the timeout, if this is a long-running ${kind}. See https://jestjs.io/docs/api#testname-fn-timeout.`,
@@ -238,7 +239,7 @@ export function withDeadline<T>(
       const growthMb = heapUsedMb() - heapAtStartMb;
       if (growthMb > TEST_HEAP_LIMIT_MB) {
         stop();
-        poisoned = true;
+        poisonWorker();
         reject(
           new TestTimeoutError(
             `The ${kind} was stopped after it added ${growthMb} MB of heap`,

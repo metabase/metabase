@@ -144,7 +144,9 @@
     ;; but don't create a session or new user
     (do
       (create-auth-identity-for-link! (:id @authenticated-user) (:provider-id user-data))
-      (assoc request :success? true))))
+      (-> request
+          (dissoc :user)
+          (assoc :success? true)))))
 
 (methodical/defmethod auth-identity/login! :after :provider/slack-connect
   [_provider result]
@@ -155,6 +157,4 @@
         (models.auth-identity/update-auth-identities!
          [{:id       auth-identity-id
            :metadata {:signing_secret_version (server.settings/slack-connect-signing-secret-version)}}]))))
-  (if (= sso-settings/slack-connect-auth-mode-link-only (sso-settings/slack-connect-authentication-mode))
-    (dissoc result :user)
-    result))
+  result)

@@ -12,30 +12,35 @@
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.sql-jdbc :as sql-jdbc]
    [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.execute.legacy-impl :as sql-jdbc.legacy]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
-   [metabase.driver.sql-jdbc.sync.describe-database :as sql-jdbc.describe-database]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.pivot :as sql.pivot]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.driver.util :as driver.u]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
-   [metabase.util.performance :refer [select-keys]])
+   [metabase.util.performance :as perf :refer [select-keys]])
   (:import
    (com.facebook.presto.jdbc PrestoConnection)
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
+   (java.io IOException)
    (java.sql
     Connection
     PreparedStatement
     ResultSet
     ResultSetMetaData
+    SQLException
+    SQLTimeoutException
+    SQLTransientConnectionException
     Types)
    (java.time
     LocalDateTime
@@ -70,9 +75,19 @@
                               :now                              true
                               :regex/lookaheads-and-lookbehinds false
                               :set-timezone                     true
-                              :stage-ctes                       true
                               :standard-deviation-aggregations  true}]
   (defmethod driver/database-supports? [:presto-jdbc feature] [_driver _feature _db] supported?))
+
+(defn- presto-version
+  "`[major minor]` parsed from `db`'s `:version` string, or nil. Presto's `:semantic-version` is always `[0 0]`."
+  [db]
+  (when-let [[_ major minor] (some->> db :dbms-version :version (re-find #"^(\d+)\.(\d+)"))]
+    [(parse-long major) (parse-long minor)]))
+
+;; Before 0.272, `?`s in a `WITH` bind out of order, so stage CTEs give wrong rows. Unknown version means off.
+(defmethod driver/database-supports? [:presto-jdbc :stage-ctes]
+  [_driver _feature db]
+  (boolean (some-> (presto-version db) (driver.u/semantic-version-gte [0 272]))))
 
 ;;; Presto API helpers
 
@@ -614,42 +629,59 @@
 ;;; |                                                      Sync                                                      |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- have-select-privilege?
-  "Checks whether the connected user has permission to select from the given `table-name`, in the given `schema`.
-  Adapted from the legacy Presto driver implementation."
-  [driver conn schema table-name]
-  (try
-    (let [sql (sql-jdbc.describe-database/simple-select-probe-query driver schema table-name)]
-      ;; if the query completes without throwing an Exception, we can SELECT from this table
-      (jdbc/reducible-query {:connection conn} sql)
-      true)
-    (catch Throwable _
-      false)))
+(def ^:private user-canceled-error-code
+  "Presto's `USER_CANCELED` error code."
+  3)
 
-(defn- describe-schema
-  "Gets a set of maps for all tables in the given `catalog` and `schema`. Adapted from the legacy Presto driver
-  implementation."
+(def ^:private exceeded-time-limit-error-code
+  "Presto's `EXCEEDED_TIME_LIMIT` error code."
+  131075)
+
+(defmethod sql-jdbc/impl-query-canceled? :presto-jdbc
+  [_driver ^SQLException e]
+  ;; The Presto JDBC driver sets query_max_run_time from Statement.setQueryTimeout.
+  ;; When that limit expires, Presto reports a plain SQLException with EXCEEDED_TIME_LIMIT.
+  (or (instance? SQLTimeoutException e)
+      (contains? #{user-canceled-error-code exceeded-time-limit-error-code} (.getErrorCode e))))
+
+(defn- schema-tables
+  "Return a reducible of table metadata in the given catalog and schema."
   [driver conn catalog schema]
   (let [sql (describe-schema-sql driver catalog schema)]
-    (log/tracef "Running statement in describe-schema for %s.%s" catalog schema)
-    (into #{} (comp (filter (fn [{table-name :table}]
-                              (have-select-privilege? driver conn schema table-name)))
-                    (map (fn [{table-name :table}]
-                           {:name        table-name
-                            :schema      schema})))
-          (jdbc/reducible-query {:connection conn} sql))))
+    (log/tracef "Listing tables in %s.%s" catalog schema)
+    (eduction (map (fn [{table-name :table}]
+                     {:name table-name, :schema schema}))
+              (jdbc/reducible-query {:connection conn} sql))))
 
-(defn- all-schemas
-  "Gets a set of maps for all tables in all schemas in the given `catalog`. Adapted from the legacy Presto driver
-  implementation."
+(defn- catalog-schemas
+  "Return the schema names to sync in the given catalog."
   [driver conn catalog]
   (let [sql (describe-catalog-sql driver catalog)]
-    (log/tracef "Running statement in all-schemas for catalog %s" catalog)
+    (log/tracef "Listing schemas in catalog %s" catalog)
     (into []
-          (map (fn [{:keys [schema]}]
-                 (when-not (contains? excluded-schemas schema)
-                   (describe-schema driver conn catalog schema))))
+          (comp (map :schema) (remove excluded-schemas))
           (jdbc/reducible-query {:connection conn} sql))))
+
+(defn- probe-abort-error
+  [^Throwable e cleanup?]
+  (let [errors (u/full-exception-chain e)]
+    (cond
+      ;; JDBC's isValid is local. Its client also wraps HTTP failures in SQLExceptions without an IOException.
+      (perf/some (fn [error]
+                   (or (instance? IOException error)
+                       (and (instance? SQLException error)
+                            (instance? RuntimeException (ex-cause error))
+                            (contains? #{"Error executing query" "Error fetching results"} (ex-message error)))))
+                 errors)
+      (SQLTransientConnectionException. ^String (ex-message e) "08006" e)
+
+      ;; A cleanup error or a server INTERNAL_ERROR does not tell us whether the table can be read.
+      (or cleanup?
+          (perf/some (fn [error]
+                       (and (instance? SQLException error)
+                            (<= 0x10000 (.getErrorCode ^SQLException error) 0x1FFFF)))
+                     errors))
+      e)))
 
 (defmethod driver/describe-database* :presto-jdbc
   [driver database]
@@ -659,9 +691,15 @@
      database
      nil
      (fn [^Connection conn]
-       (let [schemas (if schema #{(describe-schema driver conn catalog schema)}
-                         (all-schemas driver conn catalog))]
-         {:tables (reduce set/union #{} schemas)})))))
+       ;; Close the listings before probing so sync can reuse this checkout even with a one-connection pool.
+       (let [schemas (if schema [schema] (catalog-schemas driver conn catalog))
+             tables  (into [] (mapcat #(schema-tables driver conn catalog %)) schemas)]
+         {:tables (into #{}
+                        (filter (fn [{:keys [name schema]}]
+                                  (sql-jdbc.sync/have-select-privilege? driver conn schema name
+                                                                        :reuse-connection? true
+                                                                        :probe-abort-error probe-abort-error)))
+                        tables)})))))
 
 (defn- column->field
   [database-pos {:keys [column type comment]}]

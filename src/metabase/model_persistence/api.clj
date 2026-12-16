@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.util :as driver.u]
@@ -28,6 +29,13 @@
 
 (set! *warn-on-reflection* true)
 
+;;; Model persistence is a setting and a Database setting, which every remote sync worktree shares, and one set of
+;;; scheduled jobs; only the default worktree changes them.
+(defn- check-default-worktree
+  "Throws a 400 in a remote sync worktree other than the default one."
+  []
+  (mdb/check-default-worktree (tru "Model persistence can only be changed in the default worktree.")))
+
 (defn- fetch-persisted-info
   "Returns a list of persisted info, annotated with database_name, card_name, and schema_name."
   [{:keys [persisted-info-id card-id db-ids]} limit offset]
@@ -47,6 +55,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
   "List the entries of [[PersistedInfo]] in order to show a status page."
+  {:paging [:limit :offset]}
   []
   (perms/check-has-application-permission :monitoring)
   (let [db-ids (vec (model-persistence.db/persisted-database-ids))
@@ -103,6 +112,7 @@
    {:keys [cron], :as _body} :- [:map {:closed true}
                                  [:cron CronSchedule]]]
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (u.cron/check-schedule cron {:year-allowed? false})
   (model-persistence.settings/persisted-model-refresh-cron-schedule! cron)
   (task.persist-refresh/reschedule-refresh!)
@@ -113,6 +123,7 @@
   []
   (workspaces/check-not-in-workspace-mode! "Model persistence")
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (log/info "Enabling model persistence")
   (model-persistence.settings/persisted-models-enabled! true)
   (task.persist-refresh/enable-persisting!)
@@ -138,6 +149,7 @@
   that option from databases which might have it enabled, and delete all cached tables."
   []
   (perms/check-has-application-permission :setting)
+  (check-default-worktree)
   (when (model-persistence.settings/persisted-models-enabled)
     (try (model-persistence.settings/persisted-models-enabled! false)
          (disable-persisting)
@@ -223,6 +235,7 @@
              (tru "Persisting models is not enabled."))
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
+    (check-default-worktree)
     (if (-> database :settings :persist-models-enabled)
       ;; todo: some other response if already persisted?
       api/generic-204-no-content
@@ -246,6 +259,7 @@
                     [:id ms/PositiveInt]]]
   (api/let-404 [database (model-persistence.db/database id)]
     (api/write-check database)
+    (check-default-worktree)
     (if (-> database :settings :persist-models-enabled)
       (do (database/update-databases! [{:id (:id database) :settings (dissoc (:settings database) :persist-models-enabled)}] {:databases [database]})
           (persisted-info/mark-persisted-infos-for-pruning-for-databases! [id])

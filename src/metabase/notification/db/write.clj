@@ -1,15 +1,16 @@
-(ns metabase.notification.db.write
+(ns ^{:instrument/args true} metabase.notification.db.write
   "Writes of notifications: [[u.rec/Write]] extended to the notification write types, each written through a write
   function of [[metabase.notification.models]]. Write a value with [[u.rec/write!]]."
   (:require
    [metabase.notification.models :as models]
+   [metabase.notification.status :as notification.status]
    [metabase.notification.stored :as stored]
    [metabase.notification.write :as notification.write]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.toucan])
   (:import
-   (metabase.notification.write CreatorChanges NotificationStatusChanges NotificationWrite RecipientRestore
-                                SystemNotification)))
+   (metabase.notification.status NotificationStatusChanges)
+   (metabase.notification.write CreatorChanges NotificationWrite RecipientRestore SystemNotification)))
 
 (set! *warn-on-reflection* true)
 
@@ -77,5 +78,5 @@
                                         changes)))
 
   NotificationStatusChanges
-  (-write! [{::notification.write/keys [updates]}]
+  (-write! [{::notification.status/keys [updates]}]
     (models/update-notifications! updates)))

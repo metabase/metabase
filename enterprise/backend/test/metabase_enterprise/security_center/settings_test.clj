@@ -4,7 +4,6 @@
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.premium-features.core :as premium-features]
    [metabase.premium-features.settings :as premium-features.settings]
-   [metabase.premium-features.token-check :as token-check]
    [metabase.security-center.schema :as security-center.schema]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
@@ -12,7 +11,7 @@
 (use-fixtures :once (fixtures/initialize :test-users))
 
 (deftest security-center-enabled?-test
-  (testing "enabled when feature flag present, not trial, and self-hosted"
+  (testing "enabled when feature flag present and self-hosted"
     (mt/with-premium-features #{:admin-security-center}
       (is (true? (premium-features/security-center-enabled?)))))
   (testing "disabled without the feature flag"
@@ -21,10 +20,6 @@
   (testing "disabled on cloud (hosted) even with the feature flag"
     (mt/with-premium-features #{:admin-security-center :hosting}
       (is (false? (premium-features/security-center-enabled?)))))
-  (testing "disabled on trial even with the feature flag"
-    (mt/with-premium-features #{:admin-security-center}
-      (mt/with-dynamic-fn-redefs [token-check/is-trial? (constantly true)]
-        (is (false? (premium-features/security-center-enabled?))))))
   (testing "disabled when MB_SECURITY_CENTER_DISABLED escape hatch is set"
     (mt/with-premium-features #{:admin-security-center}
       (mt/with-dynamic-fn-redefs [premium-features.settings/security-center-disabled (constantly true)]
@@ -51,6 +46,26 @@
     (mt/with-premium-features #{}
       (mt/user-http-request :crowberto :put 402 "setting/security-center-email-recipients"
                             {:value [{:type "notification-recipient/user" :user_id (mt/user->id :crowberto) :details nil}]}))))
+
+(deftest security-center-email-recipients-inactive-users-test
+  (testing "GET /api/setting/security-center-email-recipients leaves out users who are no longer active"
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temp [:model/User {active-id :id}   {}
+                     :model/User {inactive-id :id} {:is_active false}]
+        (let [active   {:type "notification-recipient/user" :user_id active-id :details nil}
+              inactive {:type "notification-recipient/user" :user_id inactive-id :details nil}
+              raw      {:type "notification-recipient/raw-value" :details {:value "user@example.com"}}]
+          (mt/with-temporary-raw-setting-values [security-center-email-recipients nil]
+            (testing "with other recipients"
+              (mt/user-http-request :crowberto :put 204 "setting/security-center-email-recipients"
+                                    {:value [active inactive raw]})
+              (is (= [active raw]
+                     (mt/user-http-request :crowberto :get 200 "setting/security-center-email-recipients"))))
+            (testing "as the only recipient"
+              (mt/user-http-request :crowberto :put 204 "setting/security-center-email-recipients"
+                                    {:value [inactive]})
+              (is (= []
+                     (mt/user-http-request :crowberto :get 200 "setting/security-center-email-recipients"))))))))))
 
 (deftest security-center-slack-channel-test
   (testing "PUT /api/setting/security-center-slack-channel"

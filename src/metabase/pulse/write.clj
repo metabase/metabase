@@ -3,9 +3,9 @@
   the existing subscription (nil on create). Its checks are the actor's rights, and rules on what the write adds that
   later events can make false (Metabase knows a Slack target, a channel has a recipient, the dashboard has a
   parameter). [[TestSend]] is a send of an unsaved subscription: it has the checks of a write that concern delivery,
-  none of a stored subscription's, the check that the actor can read the dashboard it names, and, when it names a saved
-  subscription by `:id`, the check that the actor may edit that subscription. [[ChannelEmailChange]] is a change of
-  the address list of one email channel, which a person makes by unsubscribing or by undoing an unsubscribe."
+  none of a stored subscription's, and the check that the actor can read the dashboard it names.
+  [[ChannelEmailChange]] is a change of the address list of one email channel, which a person makes by unsubscribing
+  or by undoing an unsubscribe."
   (:require
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
@@ -341,13 +341,6 @@
   (may-subscribe []
                  "the actor holds the permission to subscribe"
                  (boolean (models.notification/may-subscribe?)))
-
-  ;; the email's unsubscribe link is signed for the subscription `:id` names, and the link's undo adds an address to it
-  ^::u.rec/permission
-  (may-edit [may-subscribe]
-            "the actor may edit the saved subscription that `:id` names; an id that names none fails alike"
-            (let [id (:id pulse)]
-              (or (nil? id) (may-edit? (rec/fetch pulse.db/subscriptions-by-id id)))))
 
   ;; the email renders the whole dashboard: its name, description, text cards, headings and tab names
   ^::u.rec/permission

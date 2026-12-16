@@ -8,7 +8,7 @@ import {
   type FilterUrlState,
   filterUrlStateConfig,
   mergeUrlStateConfig,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters/url-state";
+} from "metabase-enterprise/monitor/components/MonitorFilters";
 import type { SortDirection } from "metabase-types/api";
 
 import { CLI_EVENT_SORT_COLUMNS, type CliEventSortColumn } from "./query-utils";

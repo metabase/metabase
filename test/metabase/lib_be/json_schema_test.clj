@@ -87,3 +87,16 @@
       (is (not (valid-clause? validator ["and" {} ["<" {} 1] true]))))
     (testing "unknown clauses are rejected"
       (is (not (valid-clause? validator ["no-such-clause" {} 1]))))))
+
+(deftest ^:parallel properties-with-default-are-not-required-test
+  (testing "an object requires only its properties without a default"
+    (is (= {:type                 "object"
+            :properties           {"a" {:type "integer", :default 1}, "b" {:type "string"}}
+            :required             ["b"]
+            :additionalProperties false}
+           (js/make-schema [:map {:closed true} [:a [:int {:default 1}]] [:b :string]]))))
+  (testing "an object whose properties all have a default requires none"
+    (is (= {:type                 "object"
+            :properties           {"a" {:type "integer", :default 1}}
+            :additionalProperties false}
+           (js/make-schema [:map {:closed true} [:a [:int {:default 1}]]])))))

@@ -12,6 +12,7 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.execute :as transforms.execute]
    [metabase.transforms.interface :as transforms.i]
+   [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [toucan2.core :as t2]))
 
@@ -105,7 +106,7 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"failure before commit"
                               (ws/set-instance-workspace! {})))))
     (testing "the stored flag rolled back"
-      (is (= "false" (t2/select-one-fn :value :setting :key "workspaces-enabled"))))
+      (is (= "false" (t2/select-one-fn :value (t2/table-name :model/Setting) :key "workspaces-enabled"))))
     (is (false? (ws/workspace-mode?)))))
 
 (deftest clearing-a-database-schema-deletes-its-remappings-test
@@ -137,6 +138,71 @@
               (mt/user-http-request :crowberto :put 200 (str "database/" db-id)
                                     {:settings {:database-workspace-schema "ws_new"}})
               (is (zero? (t2/count :model/TableRemapping :database_id db-id))))))))))
+
+(defn- checkpoint [transform-id]
+  (t2/select-one-fn :last_checkpoint_value :model/Transform :id transform-id))
+
+(defn- with-checkpointed-transform!
+  "Call `f` with the id of a Transform whose target is in `db-id` and whose checkpoint is \"9\"."
+  [db-id f]
+  (mt/with-temp [:model/Transform {transform-id :id} {:target {:type     "table"
+                                                               :name     (str "t_" (u/generate-nano-id))
+                                                               :database db-id}}]
+    ;; on the table: a plain insert derives no `target_db_id`, and a run saves the checkpoint this way
+    (t2/update! (t2/table-name :model/Transform) :id transform-id {:target_db_id db-id :last_checkpoint_value "9"})
+    (f transform-id)))
+
+(deftest another-schema-forgets-the-checkpoints-test
+  (testing "a database whose workspace schema changes, or is cleared, forgets the checkpoints of its transforms"
+    (mt/with-temp [:model/Database {db-a :id} {:engine :postgres}
+                   :model/Database {db-b :id} {:engine :postgres}]
+      (ws/set-instance-workspace! {db-a "ws_a" db-b "ws_b"})
+      (with-checkpointed-transform!
+        db-a
+        (fn [transform-a]
+          (with-checkpointed-transform!
+            db-b
+            (fn [transform-b]
+              (testing "the same schema keeps them"
+                (ws/set-instance-workspace! {db-a "ws_a" db-b "ws_b"})
+                (is (= ["9" "9"] [(checkpoint transform-a) (checkpoint transform-b)])))
+              (testing "another schema forgets only the checkpoints of its own database"
+                (ws/set-instance-workspace! {db-a "ws_a2" db-b "ws_b"})
+                (is (= [nil "9"] [(checkpoint transform-a) (checkpoint transform-b)])))
+              (testing "no schema forgets them too"
+                (ws/set-instance-workspace! {db-a "ws_a2"})
+                (is (nil? (checkpoint transform-b)))))))))))
+
+(deftest turning-the-workspace-off-and-on-with-another-schema-forgets-the-checkpoints-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres}]
+    (ws/set-instance-workspace! {db-id "ws_old"})
+    (with-checkpointed-transform!
+      db-id
+      (fn [transform-id]
+        (ws/clear-instance-workspace!)
+        (ws/set-instance-workspace! {db-id "ws_old"})
+        (is (= "9" (checkpoint transform-id)) "the same schema again keeps it")
+        (ws/clear-instance-workspace!)
+        (ws/set-instance-workspace! {db-id "ws_new"})
+        (is (nil? (checkpoint transform-id)))))))
+
+(deftest put-database-schema-change-forgets-the-checkpoints-test
+  (testing "PUT /api/database/:id changing database-workspace-schema forgets the checkpoints of its transforms"
+    (mt/with-premium-features #{:workspaces}
+      (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details (:details (mt/db))}]
+        (workspaces.tu/with-workspace-db! db-id "ws_old"
+          (fn []
+            (with-checkpointed-transform!
+              db-id
+              (fn [transform-id]
+                (testing "unchanged schema, after trimming, keeps it"
+                  (mt/user-http-request :crowberto :put 200 (str "database/" db-id)
+                                        {:settings {:database-workspace-schema " ws_old "}})
+                  (is (= "9" (checkpoint transform-id))))
+                (testing "changed schema forgets it"
+                  (mt/user-http-request :crowberto :put 200 (str "database/" db-id)
+                                        {:settings {:database-workspace-schema "ws_new"}})
+                  (is (nil? (checkpoint transform-id))))))))))))
 
 (deftest put-database-refuses-non-string-workspace-schema-test
   (testing "PUT /api/database/:id refuses a non-string database-workspace-schema"
@@ -308,25 +374,25 @@
         (testing "instance-workspace stored in the app DB, workspaces-enabled unset"
           (let [json (pre-settings-instance-workspace-json "ws_old")]
             (try
-              (t2/delete! :setting :key "workspaces-enabled")
-              (t2/insert! :setting {:key            "instance-workspace"
-                                    :value          json
-                                    :value_with_aad (encryption/maybe-encrypt
-                                                     json {:aad (mdb.setting/setting-aad "instance-workspace")})})
+              (t2/delete! (t2/table-name :model/Setting) :key "workspaces-enabled")
+              (t2/insert! (t2/table-name :model/Setting) {:key            "instance-workspace"
+                                                          :value          json
+                                                          :value_with_aad (encryption/maybe-encrypt
+                                                                           json {:aad (mdb.setting/setting-aad "instance-workspace")})})
               (setting/restore-cache!)
               (insert-mode-exit-remap-row! "ws_old")
               (ws/translate-instance-workspace-setting!)
               (is (true? (ws/workspace-mode?)))
               (is (= ["ws_old" "PUBLIC__MODE_EXIT_T"] (transform-write-target!)))
               (testing "and the old setting is deleted, so no build reads it again"
-                (is (not (t2/exists? :setting :key "instance-workspace"))))
+                (is (not (t2/exists? (t2/table-name :model/Setting) :key "instance-workspace"))))
               (finally
-                (t2/delete! :setting :key "instance-workspace")
+                (t2/delete! (t2/table-name :model/Setting) :key "instance-workspace")
                 (setting/restore-cache!)
                 (ws/clear-instance-workspace!)))))
         (testing "MB_INSTANCE_WORKSPACE set, nothing stored"
           (try
-            (t2/delete! :setting :key "workspaces-enabled")
+            (t2/delete! (t2/table-name :model/Setting) :key "workspaces-enabled")
             (setting/restore-cache!)
             (insert-mode-exit-remap-row! "ws_old")
             (mt/with-temp-env-var-value! [mb-instance-workspace (pre-settings-instance-workspace-json "ws_old")]

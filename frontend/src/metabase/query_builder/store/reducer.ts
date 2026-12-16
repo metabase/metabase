@@ -79,6 +79,7 @@ import {
   RESET_ROW_ZOOM,
   RESET_UI_CONTROLS,
   RUN_QUERY,
+  type ResetUIControlsPayload,
   SELECT_TIMELINE_EVENTS,
   SET_CARD_AND_RUN,
   SET_CURRENT_STATE,
@@ -139,10 +140,17 @@ const uiControls = createReducer<QueryBuilderUIControls>(
       >(SET_UI_CONTROLS, (state, action) =>
         setUIControls(state, action.payload),
       )
-      .addCase(RESET_UI_CONTROLS, (state) => ({
-        ...DEFAULT_UI_CONTROLS,
-        isRunning: state.isRunning,
-      }))
+      .addCase<string, { type: string; payload?: ResetUIControlsPayload }>(
+        RESET_UI_CONTROLS,
+        (state, action) => ({
+          ...DEFAULT_UI_CONTROLS,
+          isRunning: state.isRunning,
+          ...(action.payload?.keepSummarySidebar && {
+            isShowingSummarySidebar: state.isShowingSummarySidebar,
+            summaryGeneratedExpressions: state.summaryGeneratedExpressions,
+          }),
+        }),
+      )
       .addCase<
         string,
         { type: string; payload: { uiControls: QueryBuilderUIControls } }
@@ -236,9 +244,26 @@ const uiControls = createReducer<QueryBuilderUIControls>(
         highlightedNativeQueryLineNumbers:
           DEFAULT_UI_CONTROLS.highlightedNativeQueryLineNumbers,
       }))
-      .addCase(CANCEL_QUERY, (state) => ({ ...state, isRunning: false }))
-      .addCase(QUERY_COMPLETED, (state) => ({ ...state, isRunning: false }))
-      .addCase(QUERY_ERRORED, (state) => ({ ...state, isRunning: false }))
+      .addCase(CANCEL_QUERY, (state) => ({
+        ...state,
+        isRunning: false,
+        scrollToLastColumn: false,
+      }))
+      .addCase<string, { type: string; payload: { queryResults: Dataset[] } }>(
+        QUERY_COMPLETED,
+        (state, action) => ({
+          ...state,
+          isRunning: false,
+          scrollToLastColumn:
+            state.scrollToLastColumn &&
+            !action.payload.queryResults.some((result) => result.error),
+        }),
+      )
+      .addCase(QUERY_ERRORED, (state) => ({
+        ...state,
+        isRunning: false,
+        scrollToLastColumn: false,
+      }))
       .addCase<string, { type: string; payload: InitialChartSettingState }>(
         SHOW_CHART_SETTINGS,
         (state, action) => ({
@@ -273,7 +298,9 @@ const uiControls = createReducer<QueryBuilderUIControls>(
             | undefined;
         }
       >(OPEN_CHART_SETTINGS, (state, action) => {
-        const { initialChartSettings, showSidebarTitle = false } =
+        const isSidebarTitleShown =
+          state.isShowingChartSettingsSidebar && state.showSidebarTitle;
+        const { initialChartSettings, showSidebarTitle = isSidebarTitleShown } =
           action.payload ?? {};
         return {
           ...state,
@@ -558,19 +585,17 @@ const parameterValues = createReducer<ParameterValuesMap>({}, (builder) => {
     });
 });
 
-const currentState = createReducer<{
-  card: Card;
-  cardId?: number;
-  serializedCard: string;
-} | null>(null, (builder) => {
-  builder.addCase<
-    string,
-    {
-      type: string;
-      payload: { card: Card; cardId?: number; serializedCard: string };
-    }
-  >(SET_CURRENT_STATE, (_state, action) => action.payload);
-});
+const currentState = createReducer<QueryBuilderState["currentState"]>(
+  null,
+  (builder) => {
+    builder
+      .addCase(INITIALIZE_QB, () => null)
+      .addCase<
+        string,
+        { type: string; payload: QueryBuilderState["currentState"] }
+      >(SET_CURRENT_STATE, (_state, action) => action.payload);
+  },
+);
 
 const parentEntity = createReducer<QueryBuilderParentEntityState>(
   DEFAULT_PARENT_ENTITY_STATE,
