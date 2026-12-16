@@ -1,7 +1,6 @@
 (ns metabase.util.memoize.impl.bounded
   (:require
-   #?(:clj  [clojure.core.cache :as cache]
-      :cljs [cljs.cache :as cache])
+   [clojure.core.cache :as cache]
    [metabase.util.log :as log]))
 
 (cache/defcache BoundedCache [cache threshold]
