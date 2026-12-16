@@ -44,6 +44,13 @@
   "The memoized [[serialization-sorted-map*]], whose cache the memoize monitor measures."
   (memoize/memo serialization-sorted-map*))
 
+(defn- comparable-keys
+  "The map `m` with its string keys as keywords when only some of its keys are, as parsing YAML keeps a key that makes
+  no simple keyword a string."
+  [m]
+  (cond-> m
+    (and (some string? (keys m)) (some keyword? (keys m))) (update-keys keyword)))
+
 (defn serialization-deep-sort
   "The map `m` with every nested map sorted by [[serialization-sorted-map]], the same for the same content."
   ([m]
@@ -52,7 +59,7 @@
   ([m path]
    (cond
      (map? m)  (into (serialization-sorted-map path)
-                     (for [[k v] m]
+                     (for [[k v] (comparable-keys m)]
                        [k (serialization-deep-sort v (conj path k))]))
      (sequential? m) (mapv #(serialization-deep-sort % path) m)
      :else                  m)))

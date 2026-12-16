@@ -120,7 +120,7 @@
                                 (m/filter-kv (fn [k v]
                                                (case k
                                                  :collection    (some? v)
-                                                 :template-tags (seq v)
+                                                 :template-tags (if (coll? v) (seq v) (some? v))
                                                  true))))
       :encode/for-hashing #'common/encode-map-for-hashing}
      [:lib/type [:= {:decode/normalize common/normalize-keyword} :mbql.stage/native]]
