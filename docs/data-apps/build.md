@@ -22,7 +22,7 @@ This page is the reference for data apps. To set up your tools and build your fi
 - A Pro or Enterprise plan.
 - An admin account. Only admins can build and manage apps.
 - An AI coding agent, like Claude Code or Codex.
-- The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.10 or later. To update the CLI, run `mb upgrade`.
+- The [Metabase CLI](../installation-and-operation/metabase-cli.md) (`mb`), version 0.5.14 or later. To update the CLI, run `mb upgrade`.
 - Node.js 22.12 or later on your computer.
 - A Git repository that your Metabases connect to with [Git integration](../data-modeling/semantic-layer/git-integration.md), and permission to push to it. Metabase gets apps from the repository, which also keeps each app's source code.
 - A Metabase where your agent builds each app. See [Choose where to build apps](#choose-where-to-build-apps).
@@ -120,6 +120,54 @@ DATA_APP_MB_API_KEY=<your API key>
 
 Delete the key when you no longer need the preview.
 
+## Test the app
+
+Your agent writes tests for the app while it builds the app, and runs them before it ships. Tests show you whether a change broke something that used to work. An app has two kinds of tests:
+
+| Tests            | What they check                                                                                      | What they need                                                      |
+| ---------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Unit tests       | Each component shows the right thing for the data it gets. The data is made up.                      | Nothing. Unit tests don't connect to Metabase.                      |
+| End-to-end tests | In a real browser, each page opens, shows data, and responds to filters and links. The data is real. | The [preview's](#preview-the-app-on-your-computer) URL and API key. |
+
+Tests can't tell you whether a number is right, so check the app's numbers yourself.
+
+To run the tests yourself, go to the app's directory, `data_apps/<slug>/`, and run:
+
+```sh
+npm run test:unit
+npm run test:e2e
+```
+
+The end-to-end tests start the preview if it isn't already running. The first time that you run them on a computer, install the browser that they use:
+
+```sh
+npx playwright install chromium
+```
+
+> **End-to-end tests can change real data:** Like the preview, end-to-end tests run against the database that your development Metabase connects to. Your agent should check an action's form without submitting it, unless you say that the tests can write to the database. Say so only if you can afford to change the data in that database.
+
+### Run the tests in CI
+
+To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need no setup beyond Node.js. End-to-end tests also need to connect to a Metabase:
+
+1. On your development Metabase, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI, because your agent deletes the preview's key when it's done.
+2. In your CI provider, save the key as a secret.
+3. In the CI job, set these environment variables:
+   - `DATA_APP_MB_URL`: The URL of the development Metabase that your agent built the app on. The job must be able to reach this URL. A different Metabase won't work, because the tests use your development Metabase's IDs for tables and fields.
+   - `DATA_APP_MB_API_KEY`: The API key, from the secret.
+
+4. Have the job run these commands in the app's directory:
+
+   ```sh
+   npm ci
+   npm run typecheck
+   npm run test:unit
+   npx playwright install --with-deps chromium
+   npm run test:e2e
+   ```
+
+**The API key gives full admin access to your Metabase**, so make the secret available only to people and jobs that you trust with that access. If you can't do that, run only the unit tests in CI.
+
 ## Ship the app to your development Metabase
 
 Your data apps reach Metabase through your Git repository. When the app is ready, tell your agent:
@@ -138,7 +186,7 @@ Then check the app at `/apps/<slug>` on your development Metabase.
 
 ## Move the app to production
 
-After you check the app on your development Metabase, do these steps yourself:
+After you check the app on your development Metabase, and [its tests pass](#test-the-app), do these steps yourself:
 
 1. Merge your branch into the branch that your production Metabase pulls from, for example with a [pull request](../data-modeling/semantic-layer/git-integration.md#step-4-create-a-pull-request).
 2. On your production Metabase, [pull the changes](../data-modeling/semantic-layer/git-integration.md#pulling-changes-from-git). If [automatic pulls](../data-modeling/semantic-layer/git-integration.md#pulling-changes-automatically) are on, your production Metabase pulls the changes on its own within five minutes.
