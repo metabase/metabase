@@ -206,6 +206,8 @@ jobs:
         run: node e2e/runner/run_cypress_ci.js start
 
       - name: Make app db snapshot
+        env:
+          CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
         run: node e2e/runner/run_cypress_ci.js snapshot
 
       - name: Run a few important OSS Cypress tests as sanity check
