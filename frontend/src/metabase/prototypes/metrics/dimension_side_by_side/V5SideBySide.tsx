@@ -40,6 +40,7 @@ import {
   isUnmatchable,
   namesakesOf,
 } from "./data";
+import { useDefaultDimension } from "./savedMappings";
 
 type Endpoint = {
   termId: string;
@@ -66,8 +67,11 @@ export function V5SideBySide({
   example,
   mapping,
   saved,
+  cardId,
   isFullHeight = false,
 }: {
+  /** The saved metric shown, whose default dimension the rows star. */
+  cardId?: string;
   /** As tall as its rows, for a page that scrolls, instead of scrolling itself. */
   isFullHeight?: boolean;
   example: Pick<SideBySideExample, "terms">;
@@ -100,6 +104,10 @@ export function V5SideBySide({
   const dimensions = isReadOnly
     ? allDimensions.filter((dimension) => !isEmpty(dimension))
     : allDimensions;
+  const [defaultId, setDefaultId] = useDefaultDimension(
+    cardId ?? "",
+    allDimensions,
+  );
   const [selected, setSelected] = useState<Endpoint | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState<Endpoint | null>(null);
@@ -315,6 +323,12 @@ export function V5SideBySide({
           });
         }
       }}
+      isDefault={cardId != null && defaultId === dimension.id}
+      onToggleDefault={
+        cardId != null && !isEmpty(dimension)
+          ? () => setDefaultId(defaultId === dimension.id ? "" : dimension.id)
+          : undefined
+      }
       onRemove={() =>
         setDimensions(dimensions.filter(({ id }) => id !== dimension.id))
       }
@@ -530,6 +544,8 @@ function DimensionRow({
   isEditing,
   onEdit,
   onRename,
+  isDefault,
+  onToggleDefault,
   onRemove,
   onPick,
   dragging,
@@ -563,6 +579,9 @@ function DimensionRow({
   isEditing: boolean;
   onEdit: () => void;
   onRename: (name: string) => void;
+  isDefault: boolean;
+  /** Absent where a row can't be the default, like a new metric's. */
+  onToggleDefault?: () => void;
   onRemove: () => void;
   onPick: (termId: string, member: Dimension | null) => void;
 }) {
@@ -581,6 +600,11 @@ function DimensionRow({
         <Text fw="bold" truncate>
           {dimension.name}
         </Text>
+        {isDefault && (
+          <Tooltip label="Default dimension">
+            <Icon name="star_filled" c="brand" ml="auto" flex="none" />
+          </Tooltip>
+        )}
       </Box>
     );
   }
@@ -683,9 +707,24 @@ function DimensionRow({
             <Icon name="warning" size={14} c="feedback-warning" flex="none" />
           </Tooltip>
         )}
+        {onToggleDefault && (
+          <Tooltip label={isDefault ? "Remove default" : "Set as default"}>
+            <ActionIcon
+              className={isDefault ? undefined : S.remove}
+              ml="auto"
+              variant="subtle"
+              c={isDefault ? "brand" : "text-secondary"}
+              size="sm"
+              aria-label={isDefault ? "Remove default" : "Set as default"}
+              onClick={onToggleDefault}
+            >
+              <Icon name={isDefault ? "star_filled" : "star"} size={14} />
+            </ActionIcon>
+          </Tooltip>
+        )}
         <ActionIcon
           className={S.remove}
-          ml="auto"
+          ml={onToggleDefault ? "-0.5rem" : "auto"}
           variant="subtle"
           c="text-secondary"
           size="sm"

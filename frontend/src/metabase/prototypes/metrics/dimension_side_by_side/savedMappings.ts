@@ -2,7 +2,12 @@ import type { CardId } from "metabase-types/api";
 
 import { SessionStore, useSessionState } from "../sessionStore";
 
-import { type NewMetricMapping, mappingProblem } from "./data";
+import {
+  type MetricDimension,
+  type NewMetricMapping,
+  isEmptyDimension,
+  mappingProblem,
+} from "./data";
 
 const SAVED_MAPPINGS = new SessionStore<NewMetricMapping | undefined>();
 
@@ -31,4 +36,18 @@ export function useSavedMapping(cardId: string) {
       },
     }
   );
+}
+
+/** Each metric's default dimension by id, "" for none. */
+const DEFAULT_DIMENSIONS = new SessionStore<string>();
+
+/** A metric's default dimension: its time dimension until someone picks another. */
+export function useDefaultDimension(
+  cardId: string,
+  dimensions: MetricDimension[],
+): [string, (dimensionId: string) => void] {
+  const timeDimension = dimensions.find(
+    (dimension) => dimension.kind === "date" && !isEmptyDimension(dimension),
+  );
+  return useSessionState(DEFAULT_DIMENSIONS, cardId, timeDimension?.id ?? "");
 }

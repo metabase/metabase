@@ -136,7 +136,11 @@ function NonAdminDimensions() {
           >
             <Flex direction="column" flex={1} miw={0}>
               <ReadOnlyContext.Provider value>
-                <V5SideBySide key={example.id} example={example} />
+                <V5SideBySide
+                  key={example.id}
+                  example={example}
+                  cardId={cardId}
+                />
               </ReadOnlyContext.Provider>
             </Flex>
           </Paper>

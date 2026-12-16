@@ -214,13 +214,13 @@ export const MAIN_APP_VARIANTS = [
 
 export type MainAppVariant = (typeof MAIN_APP_VARIANTS)[number]["value"];
 
-const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant";
+const MAIN_APP_STORAGE_KEY = "metabase.prototypes.main-app-metric-variant-v7";
 
 function readMainAppVariant(): MainAppVariant {
   const stored = window.localStorage.getItem(MAIN_APP_STORAGE_KEY);
   return (
     MAIN_APP_VARIANTS.find(({ value }) => value === stored)?.value ??
-    "v6-non-admin"
+    "v7-non-admin"
   );
 }
 

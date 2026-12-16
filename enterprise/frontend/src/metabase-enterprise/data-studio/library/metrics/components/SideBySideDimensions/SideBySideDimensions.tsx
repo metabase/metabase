@@ -74,6 +74,13 @@ export function SideBySideDimensions({
                   key={card.id}
                   example={savedMapping}
                   saved={savedMapping}
+                  cardId={cardId}
+                />
+              ) : variant === "v5-dimensions" ? (
+                <V5SideBySide
+                  key={example.id}
+                  example={example}
+                  cardId={cardId}
                 />
               ) : (
                 <Body key={example.id} example={example} />

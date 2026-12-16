@@ -32,7 +32,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching and V7 tab rework, plus `v7-one-page` |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
-| Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` `v7-non-admin` |
+| Main app (non-admin) | `useMainAppVariant` | `v7-non-admin` | `current` `v6-non-admin` `v7-non-admin` |
 | Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
 
 - V5, V6 and V7 are not separate editors. They are the V4 editor (`P/pill_filters_v3/`) with nested
@@ -118,6 +118,9 @@ Dimensions via `ComponentDimensionsTab.tsx`). Data Studio pins it to one tab wit
 - New metric's second step (V7) is the same component with `mapping` passed in, on the formula's real
   terms and the API's dimensions (`apiDimensions.ts`, without PKs and FKs): `termsOfFormula`, `remapDimensions` (after the formula changes) and `mappingProblem` (blocks
   Save) in `data.ts`.
+- Default dimension (star by each row's X; filled and always shown when set, also read-only in the
+  main app): `useDefaultDimension` in `savedMappings.ts`, a `SessionStore` by card id. It starts as the
+  metric's time (`date`) dimension, none if it has none.
 - Variants picked only on this tab: `V3SideBySide`, `V4SideBySide`, `V4AlienSpaceship` in the same folder.
 - Router between them: `EE/components/SideBySideDimensions`.
 
