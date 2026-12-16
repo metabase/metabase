@@ -1180,3 +1180,45 @@
               [(lib/aggregation-column query -1 (first (lib/aggregations query)))]))
       (is (= ["NAME" "sum" "sum_2" "count" "count_2" "NAME_2" "sum_3" "revenue"]
              (map :name (lib/returned-columns query)))))))
+
+(deftest ^:parallel percentile-type-option-test
+  (let [price    (meta/field-metadata :venues :price)
+        discrete (fn [clause]
+                   (lib/update-options clause assoc :percentile-type :discrete))
+        metadata (fn [clause]
+                   (first (lib/aggregations-metadata (lib/aggregate (lib.tu/venues-query) clause))))]
+    (is (= :type/Category (:semantic-type price)))
+    (testing "a continuous :percentile does not keep the column's semantic type"
+      (is (nil? (:semantic-type (metadata (lib/percentile price 0.9))))))
+    (testing "a discrete :percentile returns an actual value of the column, so it keeps the semantic type like :min"
+      (is (= :type/Category (:semantic-type (metadata (discrete (lib/percentile price 0.9)))))))
+    (testing ":median keeps the semantic type whatever its percentile type"
+      (is (= :type/Category (:semantic-type (metadata (lib/median price)))))
+      (is (= :type/Category (:semantic-type (metadata (discrete (lib/median price)))))))
+    (testing "the option does not change the names"
+      (is (=? {:name "percentile", :display-name "0.9th percentile of Price"}
+              (metadata (discrete (lib/percentile price 0.9)))))
+      (is (=? {:name "median", :display-name "Median of Price"}
+              (metadata (discrete (lib/median price))))))
+    (testing "lib/percentile-type returns the option, and :continuous when it is absent"
+      (are [clause expected] (= expected (lib/percentile-type clause))
+        (lib/median price)                    :continuous
+        (lib/percentile price 0.9)            :continuous
+        (discrete (lib/median price))         :discrete
+        (discrete (lib/percentile price 0.9)) :discrete))))
+
+(deftest ^:parallel selected-aggregation-operators-discrete-median-test
+  (let [price     (meta/field-metadata :venues :price)
+        ;; the default provider has no `:median` operator
+        provider  (meta/updated-metadata-provider update :features conj :percentile-aggregations)
+        operators (lib/available-aggregation-operators (lib/query provider (meta/table-metadata :venues)))
+        selected  (fn [clause]
+                    (into []
+                          (comp (filter :selected?) (map :short))
+                          (lib/selected-aggregation-operators operators clause)))]
+    (testing "a continuous median selects the :median operator"
+      (is (= [:median]
+             (selected (lib/median price)))))
+    (testing "a discrete median selects no operator: picking a column for :median would make it continuous"
+      (is (= []
+             (selected (lib/update-options (lib/median price) assoc :percentile-type :discrete)))))))

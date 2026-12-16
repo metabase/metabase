@@ -24,6 +24,7 @@
    [metabase.metabot.tools.util :as metabot.tools.u]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.queries.core :as queries.core]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.transforms.core :as transforms]
@@ -140,7 +141,7 @@
         synced-ids (when (seq coll-ids)
                      (into #{}
                            (keep (fn [[id coll]] (when (:is_remote_synced coll) id)))
-                           (metabot.db/collection-curation-info-by-id coll-ids)))]
+                           (queries.core/collection-curation-info-by-id coll-ids)))]
     (cond->> results
       (seq synced-ids) (map #(cond-> %
                                (synced-ids (get-in % [:collection :id]))
@@ -494,7 +495,7 @@
                           (set (distinct (keep metabot.search-models/entity-type->search-model entity-types)))
                           metabot-search-models)
         _               (log/infof "[METABOT-SEARCH] Converted entity-types %s to search-models %s" entity-types search-models)
-        use-verified?   (curation/curated-search? metabot profile-id)
+        use-curated?   (curation/curated-search? metabot profile-id)
         ;; The confined collection is a containment boundary, not a default, so a caller-supplied
         ;; collection-id — which the v2 search tool fills from a request filter — can never
         ;; replace it. Unconfined, the caller's collection-id applies.
@@ -506,37 +507,38 @@
         vector-rule     (or vector-selection (metabot.settings/metabot-search-vector-selection))
         engines         (when debug? (atom (sorted-set)))
         vector-k        (when (= :floor vector-rule) (metabot.settings/metabot-search-vector-k))
-        ;; the user's data lens, computed once for every context built below
-        lens            {:is-impersonated-user? (perms/impersonated-user?)
+        ;; Reuse the same user restrictions across the per-query and fused-result contexts.
+        restrictions    {:is-impersonated-user? (perms/impersonated-user?)
                          :is-sandboxed-user?    (perms/sandboxed-user?)
                          :is-routed-user?       (perms/routed-user?)}
         ranked-fn       (fn [search-string search-engine]
                           (let [search-context (search/search-context
                                                 (cond-> (merge
-                                                         lens
+                                                         restrictions
                                                          {:search-string                       search-string
                                                           :models                              search-models
-                                                          :table-db-id                         database-id
-                                                          :created-at                          created-at
-                                                          :last-edited-at                      last-edited-at
+                                                          :filters
+                                                          {:database-id    database-id
+                                                           :created-at     created-at
+                                                           :last-edited-at last-edited-at}
                                                           :current-user-id                     api/*current-user-id*
                                                           :is-superuser?                       api/*is-superuser?*
                                                           :filter-items-in-personal-collection "exclude-others"
                                                           :context                             :metabot
-                                                          :archived                            (boolean archived)})
+                                                          :archived?                           (boolean archived)})
                                                   (not= :cutoff vector-rule)
                                                   (assoc :vector-selection vector-rule
                                                          :vector-k         vector-k)
-                                                  use-verified?
-                                                  (assoc :curated true)
+                                                  use-curated?
+                                                  (assoc-in [:filters :curated] true)
                                                   weights
                                                   (assoc :weights weights)
                                                   search-engine
                                                   (assoc :search-engine (name search-engine))
                                                   (seq created-by)
-                                                  (assoc :created-by (set created-by))
+                                                  (assoc-in [:filters :creator-id] (set created-by))
                                                   collection-id
-                                                  (assoc :collection collection-id)))
+                                                  (assoc-in [:filters :collection-id] collection-id)))
                                 search-context (cond-> search-context
                                                  telemetry-caller (assoc :telemetry-caller telemetry-caller))
                                 _              (log/infof "[METABOT-SEARCH] Search context models: %s"
@@ -604,12 +606,12 @@
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
-        page-ctx        (assoc (search/search-context (merge lens {:search-string   nil
-                                                                   :models          search-models
-                                                                   :current-user-id api/*current-user-id*
-                                                                   :is-superuser?   api/*is-superuser?*
-                                                                   :offset          (or offset 0)
-                                                                   :limit           limit}))
+        page-ctx        (assoc (search/search-context (merge restrictions {:search-string   nil
+                                                                           :models          search-models
+                                                                           :current-user-id api/*current-user-id*
+                                                                           :is-superuser?   api/*is-superuser?*
+                                                                           :offset-int      (or offset 0)
+                                                                           :limit-int       limit}))
                                :telemetry-caller telemetry-caller
                                :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
@@ -671,7 +673,7 @@
                     (u/index-by :id (metabot.db/collection-summaries coll-ids)))
         ;; verified is already a set (t2/select-fn-set), possibly nil when there were no ids
         verified  (when (and (seq ids) (contains? (collections.curation/official-signals) :verified))
-                    (metabot.db/verified-item-ids ids "card"))]
+                    (queries.core/verified-item-ids ids "card"))]
     (for [id ids
           :let [c (id->card id)]
           :when c]
@@ -866,12 +868,12 @@
    :text (apply str "Find the data with `read_resource` instead: " uri-text)})
 
 (mr/def ::search-scope
-  "What a search reaches: the collection or database it is limited to, if any. `verified-only` is true when the
-  search is limited to verified content but `read_resource` is not, as in the profiles exempt from curation."
+  "What a search reaches: the collection or database it is limited to, if any. `curated-only` is true when the
+  search is limited to curated content but `read_resource` is not, as in the profiles exempt from curation."
   [:map {:closed true}
    [:collection-id [:maybe :int]]
    [:database-id   [:maybe :int]]
-   [:verified-only :boolean]])
+   [:curated-only :boolean]])
 
 (defn search-scope
   "The [[::search-scope]] of a search for the Metabot row `metabot`.
@@ -880,15 +882,15 @@
   [metabot profile-id database-id]
   {:collection-id (confined-collection-id metabot profile-id)
    :database-id   database-id
-   :verified-only (and (curation/curated-search? metabot profile-id)
+   :curated-only  (and (curation/curated-search? metabot profile-id)
                        (not (shared/curated-only?)))})
 
 (defn browse-steps
   "The recovery steps that find with `read_resource` what a search over a [[::search-scope]] could have found.
-  They browse only what the search was limited to, so a `verified-only` scope gets none."
-  [{:keys [collection-id database-id verified-only]}]
+  They browse only what the search was limited to, so a `curated-only` scope gets none."
+  [{:keys [collection-id database-id curated-only]}]
   (cond
-    verified-only
+    curated-only
     []
 
     collection-id

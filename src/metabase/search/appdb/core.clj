@@ -139,8 +139,8 @@
 
           ;; Perms-first invariant from `search.engine/diagnose`: an access denial is reported ahead of any query
           ;; filter. The post-query permission check runs first since it can deny rows the SQL layers admit
-          ;; (archived-write, table query perms, …). For read-checked models, that means a collection/table denial
-          ;; may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
+          ;; (model-specific write restrictions, table query perms, …). For read-checked models, a collection/table
+          ;; denial may be reported as the generic `:permissions` instead of the more specific SQL-layer label.
           ;; Inside `first-excluding-layer` the SQL permission layers (collection/table) likewise precede the
           ;; structural filter clauses (including `:models`).
           :else
@@ -201,7 +201,9 @@
   (when (and (= :site-locale (-> event :details :key)) (contains? #{:mysql :postgres} (mdb/db-type)))
     (let [reindex! (fn []
                      (log/info "Reindexing appdb index because the site locale changed.")
-                     (search.engine/reindex! :search.engine/appdb {}))]
+                     ;; the index holds the default worktree's rows, whichever worktree the admin works in
+                     (mdb/with-default-worktree-scope
+                       (search.engine/reindex! :search.engine/appdb {})))]
       (if search.ingestion/*force-sync*
         (reindex!)
         (mdb/do-after-commit #(future (reindex!)))))))

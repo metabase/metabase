@@ -1,9 +1,10 @@
 (ns metabase.glossary.schema
   "Malli schemas for the glossary module."
   (:require
-   [malli.util :as mut]
+   [metabase.config.core :as config]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -13,26 +14,32 @@
 (mr/def ::glossary.definition
   ms/NonBlankString)
 
+(def ^:private properties
+  "The schema of each property of a Glossary, with the keys that hydration and serialization add."
+  {:id          ms/PositiveInt
+   :term        ::glossary.term
+   :definition  ::glossary.definition
+   :creator_id  ::lib.schema.id/user
+   :entity_id   ms/NanoIdString
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :serdes/meta ::models.schema/external-meta})
+
 (mr/def ::glossary.update
   "A Glossary entry by its `id` with the columns to change, each optional."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:term       {:optional true} ::glossary.term]
-   [:definition {:optional true} ::glossary.definition]
-   [:creator_id {:optional true} [:maybe ::lib.schema.id/user]]
-   [:entity_id  {:optional true} [:maybe ms/NonBlankString]]
-   [:created_at {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional         [:creator_id :entity_id :created_at :updated_at]
+    :optional-not-nil [:term :definition]}))
 
 (mr/def ::glossary.create
   "What creating a Glossary takes: the columns of an update without the `:id` and the columns the product sets, and its
   term, definition and creator, and for an import its entity id."
-  [:merge
-   (reduce mut/dissoc ::glossary.update [:id :created_at :updated_at])
-   [:map {:closed true}
-    [:term       ::glossary.term]
-    [:definition ::glossary.definition]
-    [:creator_id ::lib.schema.id/user]]])
+  (mu/map-of
+   properties
+   {:required [:term :definition :creator_id]
+    :optional [:entity_id]}))
 
 (mr/def ::glossary
   "A Glossary as selected from the app DB: every column of `:glossary`."
@@ -41,7 +48,7 @@
 (mr/def ::external-glossary
   "A Glossary as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:select-keys ::glossary [:entity_id :term :definition :creator_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    (assoc properties :creator_id [:schema {:default config/internal-mb-user-email} ::lib.schema.id/user])
+    {:required [:term :definition :entity_id :creator_id]
+     :optional [:serdes/meta]})])

@@ -1169,15 +1169,15 @@
     (mt/with-temp [:model/Card {metric-id :id} {:type          :metric
                                                 :dataset_query (venues-count-query)}]
       (mt/with-test-user :crowberto
-        (let [dims-before (t2/select-one-fn :dimensions :model/Card :id metric-id)
-              row         (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
+        (let [stored-before (metrics.tu/stored-dimension-list metric-id)
+              row           (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
           (is (nil? (:error row)))
           (is (contains? row :dimensions)
               "the dimensions section is present")
           (is (seq (:dimensions row))
               "a count metric over venues yields at least one groupable dimension")
-          (is (= dims-before (t2/select-one-fn :dimensions :model/Card :id metric-id))
-              "the read persisted nothing to the metric's dimensions column"))))))
+          (is (= stored-before (metrics.tu/stored-dimension-list metric-id))
+              "the read persisted nothing to the metric's dimension columns"))))))
 
 (deftest get-content-document-read-does-not-log-a-view-test
   (testing "GHY-4140: `get_content` declares readOnlyHint, so a document read must not record a
@@ -1214,7 +1214,7 @@
       ;; with whatever shape the tool happens to emit.
       (let [seeded (:dimensions (metrics.tu/store-default-dimensions! metric-id))]
         (is (seq seeded) "the metric must have at least one dimension for this to prove anything")
-        (t2/update! :model/Card :id metric-id {:dimensions (vec (take 1 seeded))})
+        (metrics.tu/store-curated-dimensions! metric-id (vec (take 1 (metrics.tu/curated-dimensions metric-id))))
         (mt/with-test-user :crowberto
           (let [row   (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})
                 again (content-one {:items [{:type "metric" :id metric-id}] :include ["dimensions"]})]
@@ -1272,29 +1272,28 @@
             (is (= (without-clause-uuids (:dimension_mappings rest))
                    (without-clause-uuids (:dimension_mappings mcp)))))
           (testing "and neither read stored the dimensions"
-            (is (nil? (:dimensions (metrics.tu/stored-dimension-list metric-id))))))))
+            (is (= {:curated_dimensions               nil
+                    :dimensions_for_downgrade         nil
+                    :dimension_mappings_for_downgrade nil}
+                   (metrics.tu/stored-dimension-list metric-id)))))))
     (testing "a metric with a dimension whose column disappeared"
       (mt/with-temp [:model/Card {metric-id :id} {:name          "Venue count"
                                                   :type          :metric
                                                   :database_id   (mt/id)
                                                   :table_id      (mt/id :venues)
                                                   :dataset_query (venues-count-query)}]
-        ;; Store the dimensions, then retarget one mapping at a column of an unrelated table so the next sync
-        ;; marks its dimension `:status/orphaned` — the setup `metabase.metrics.api-dimension-test` uses.
-        (let [{:keys [dimensions dimension_mappings]} (metrics.tu/store-default-dimensions! metric-id)
-              orphan-id (:id (first dimensions))]
-          (t2/update! :model/Card :id metric-id
-                      {:dimension_mappings (mapv #(cond-> %
-                                                    (= orphan-id (:dimension-id %))
-                                                    (assoc-in [:target 2] (mt/id :users :name)))
-                                                 dimension_mappings)})
-          (metrics/sync-dimensions! :metadata/metric [metric-id])
-          (let [mcp  (mcp-dimensions "metric" metric-id)
-                rest (rest-dimensions "metric" metric-id)]
-            (testing "drops it, because the endpoint drops it unless asked for it"
-              (is (not (contains? (into #{} (map :id) (:dimensions mcp)) orphan-id))))
-            (testing "and the pair matches outright"
-              (is (= rest mcp)))))))
+        ;; Store the dimensions, then point one at a column that Venues does not have, so that it is orphaned — the
+        ;; setup [[metabase.metrics.api-dimension-test]] uses.
+        (metrics.tu/store-default-dimensions! metric-id)
+        (let [orphan-id (metrics.tu/orphan-first-dimension! metric-id)
+              mcp       (mcp-dimensions "metric" metric-id)
+              rest      (rest-dimensions "metric" metric-id)]
+          (testing "drops it, because the endpoint drops it unless asked for it"
+            (is (not (contains? (into #{} (map :id) (:dimensions mcp)) orphan-id))))
+          (testing "and the pair matches, but for the clause uuids of the mapping targets, which are computed on
+                    each read"
+            (is (= (without-clause-uuids rest)
+                   (without-clause-uuids mcp)))))))
     (testing "a measure"
       (mt/with-temp [:model/Measure {measure-id :id} {:name       "M1"
                                                       :creator_id (mt/user->id :crowberto)

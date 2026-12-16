@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
    [metabase.lib-be.json-schema :as js]
+   [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
@@ -56,7 +57,7 @@
     (testing "the JSON Schema accepts every baseline file the malli schema accepts"
       (doseq [[path model-name doc] (baseline-docs)
               :let  [schema (schemas model-name)]
-              :when (and schema (mr/validate schema (json/decode+kw (json/encode doc))))]
+              :when (and schema (mr/validate schema (lib/normalize schema (json/decode+kw (json/encode doc)))))]
         (testing path
           (is (nil? (json-error (validators model-name) doc))))))
     (testing "the JSON Schema rejects a key the malli schema does not declare"

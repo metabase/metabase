@@ -67,6 +67,7 @@ import {
   getMessageIdToRewind,
   getMessages,
   getMetabotConversationId,
+  getMetabotSuggestedCodeEdits,
   getPromptText,
   getUserPromptMessage,
 } from "./selectors";
@@ -564,7 +565,8 @@ type SavedDashboardDestination = {
  * It leaves the user where they are when:
  * - they moved while the turn ran, or are moving now;
  * - they already see the saved dashboard;
- * - leaving would discard unsaved work.
+ * - leaving would discard unsaved work;
+ * - a code edit is waiting for the user in the open editor.
  */
 const openTurnDestination =
   (
@@ -572,7 +574,7 @@ const openTurnDestination =
     savedDashboard: SavedDashboardDestination | undefined,
     startUrl: string | undefined,
   ) =>
-  (dispatch: Dispatch) => {
+  (dispatch: Dispatch, getState: () => State) => {
     const viewedDashboardId = getViewedDashboardId();
     const isChartWhileOnDashboard =
       proposal.type === "generated-entity" &&
@@ -588,8 +590,14 @@ const openTurnDestination =
     const isViewingDestination =
       destination.type === "saved-dashboard" &&
       destination.dashboardId === viewedDashboardId;
+    const hasPendingCodeEdit = Object.values(
+      getMetabotSuggestedCodeEdits(getState()),
+    ).some((edit) => edit?.active);
     const shouldStay =
-      hasUserMoved || isViewingDestination || hasUnsavedChanges();
+      hasUserMoved ||
+      isViewingDestination ||
+      hasPendingCodeEdit ||
+      hasUnsavedChanges();
     if (shouldStay) {
       return;
     }

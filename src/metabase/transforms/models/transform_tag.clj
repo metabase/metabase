@@ -233,6 +233,7 @@
 (defmethod serialization/spec :model/TransformTag [_]
   {:schema        ::transforms.schema/external-transform-tag
    :copy          [:entity_id :built_in_type]
+   :built-in-refs (set (vals built-in-entity-ids))
    :transform     {:name transforms.serialization/string-transform}
    :insert!       #(create-transform-tags! % {:writer :import})
    :update!       #(do (update-transform-tags! % {:writer :import}) %)
