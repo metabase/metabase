@@ -356,7 +356,10 @@ describe("Collections > utils", () => {
   describe("buildCollectionTree", () => {
     it("returns an empty array when collections are not passed", () => {
       expect(
-        buildCollectionTree(undefined, { isRemoteSyncEnabled: false }),
+        buildCollectionTree(undefined, {
+          isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
+        }),
       ).toEqual([]);
     });
 
@@ -364,6 +367,7 @@ describe("Collections > utils", () => {
       const collection = createMockCollection({ children: [] });
       const [transformed] = buildCollectionTree([collection], {
         isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
       });
       expect(transformed).toMatchObject({
         id: collection.id,
@@ -381,6 +385,7 @@ describe("Collections > utils", () => {
       });
       const [transformed] = buildCollectionTree([collection], {
         isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
       });
       expect(transformed.schemaName).toBe(collection.originalName);
     });
@@ -400,6 +405,7 @@ describe("Collections > utils", () => {
 
       const [transformed] = buildCollectionTree([collection], {
         isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
       });
 
       expect(transformed).toMatchObject({
@@ -431,6 +437,7 @@ describe("Collections > utils", () => {
       const collection = createMockCollection({ authority_level: "official" });
       const [transformed] = buildCollectionTree([collection], {
         isRemoteSyncEnabled: false,
+        isRemoteSyncMarkOfficial: false,
       });
       expect(transformed.icon).toEqual({ name: "folder" });
     });
@@ -463,6 +470,7 @@ describe("Collections > utils", () => {
         const transformed = buildCollectionTree([collection], {
           modelFilter: (model) => model === "dataset",
           isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
 
         expect(transformed).toMatchObject([
@@ -513,6 +521,7 @@ describe("Collections > utils", () => {
           {
             modelFilter: (model) => model === "dataset",
             isRemoteSyncEnabled: false,
+            isRemoteSyncMarkOfficial: false,
           },
         );
 
@@ -566,6 +575,7 @@ describe("Collections > utils", () => {
         const collectionTree = buildCollectionTree([collection], {
           modelFilter: (model) => model === "card",
           isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
 
         expect(collectionTree).toMatchObject([
@@ -607,6 +617,7 @@ describe("Collections > utils", () => {
         const collectionTree = buildCollectionTree([collection], {
           modelFilter: (model) => model === "card",
           isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
 
         expect(collectionTree).toEqual([]);
@@ -632,7 +643,7 @@ describe("Collections > utils", () => {
 
         const transformed = buildCollectionTree(
           [collection, collectionWithCards],
-          { isRemoteSyncEnabled: false },
+          { isRemoteSyncEnabled: false, isRemoteSyncMarkOfficial: false },
         );
 
         expect(transformed).toMatchObject([
@@ -682,6 +693,7 @@ describe("Collections > utils", () => {
         });
         const [transformed] = buildCollectionTree([collection], {
           isRemoteSyncEnabled: false,
+          isRemoteSyncMarkOfficial: false,
         });
         expect(transformed.icon).toEqual({
           color: expect.any(String),
@@ -746,7 +758,10 @@ describe("Collections > utils", () => {
 
         it(`returns '${expectedIcon}' for '${name}'`, () => {
           expect(
-            getCollectionIcon(collection, { isRemoteSyncEnabled: false }),
+            getCollectionIcon(collection, {
+              isRemoteSyncEnabled: false,
+              isRemoteSyncMarkOfficial: false,
+            }),
           ).toMatchObject({
             name: expectedIcon,
           });
@@ -771,7 +786,10 @@ describe("Collections > utils", () => {
 
         it(`returns '${expectedIcon}' for '${name}'`, () => {
           expect(
-            getCollectionIcon(collection, { isRemoteSyncEnabled: false }),
+            getCollectionIcon(collection, {
+              isRemoteSyncEnabled: false,
+              isRemoteSyncMarkOfficial: false,
+            }),
           ).toMatchObject({
             name: expectedIcon,
           });

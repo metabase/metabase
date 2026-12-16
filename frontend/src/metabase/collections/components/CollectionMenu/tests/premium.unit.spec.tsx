@@ -39,6 +39,23 @@ describe("CollectionMenu", () => {
     });
   });
 
+  it("should not offer official badge when synced content is official", async () => {
+    const collection = createMockCollection({
+      can_write: true,
+    });
+    setupPremium({
+      collection,
+      isAdmin: true,
+      isSyncedContentOfficial: true,
+    });
+
+    await userEvent.click(getIcon("ellipsis"));
+    expect(await screen.findByText("Move")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Make collection official"),
+    ).not.toBeInTheDocument();
+  });
+
   it("should be able to make the collection regular", async () => {
     const collection = createMockCollection({
       can_write: true,

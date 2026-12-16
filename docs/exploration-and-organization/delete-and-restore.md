@@ -7,7 +7,7 @@ summary: Move questions, dashboards, models, and metrics to Trash, then restore 
 
 Sometimes your questions, dashboards, models, metrics, or collections outlive their usefulness. You can send outdated items to **Trash**.
 
-![Move to trash](./images/move-to-trash.png)
+![Move to trash](https://cdn.metabase.com/docs/bc3e85f07859b7647ab9975a6ce6340ffceb59be6af072ca5d4e729dd4d7f788/move-to-trash.png)
 
 Items in **Trash** won't show up in search (unless you use [advanced search filters](./exploration.md)), and you won't be able to use them to create new questions and dashboards.
 
@@ -19,7 +19,7 @@ Deleting an item will affect any [dashboards](../dashboards/introduction.md), [s
 
 You can find Trash at the bottom of the left navigation sidebar below all the collections:
 
-![Trash](./images/trash.png)
+![Trash](https://cdn.metabase.com/docs/547fd5087cb47b3159f71155d0964ee10b152bcad998f931d70ba4c6bf5d0cc2/trash.png)
 
 You can think of Trash as a special type of collection. In **Trash**, you can see deleted items from the collections that you have [Curate permissions](../permissions/collections.md#collection-permission-levels) on. You can order deleted items by type (questions, dashboards, etc), time it was deleted, and who deleted it.
 

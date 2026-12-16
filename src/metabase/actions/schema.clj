@@ -1,10 +1,8 @@
 (ns metabase.actions.schema
   (:require
-   [malli.util :as mut]
    [metabase.actions.types :as actions.types]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.actions :as lib.schema.actions]
-   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
@@ -122,14 +120,6 @@
    [true  ::lib-be.schema/empty-query]
    [false ::query-action.native-dataset-query]])
 
-(def ^:private implicit-action-entries
-  [[:kind     {:optional true} ::implicit-action.kind]
-   [:table_id {:optional true} [:maybe ::lib.schema.id/table]]])
-
-(def ^:private query-action-entries
-  [[:database_id   {:optional true} [:maybe ::lib.schema.id/database]]
-   [:dataset_query {:optional true} ::query-action.dataset-query]])
-
 (mr/def ::action.parameter
   "One entry of an Action's `:parameters`. An implicit action's are computed from the model's Fields rather than
   authored, and carry annotations `metabase.actions.models/implicit-action-parameters` adds and
@@ -144,91 +134,90 @@
 (mr/def ::action.parameters
   [:sequential [:ref ::action.parameter]])
 
-(mu/defn- action-columns [schema-type :- [:enum :select :update :insert]
-                          request?    :- :boolean]
-  ;; `required-for-insert` = you have to specify this when you insert a row
-  ;;
-  ;; `not-null-in-app-db` = this is `NOT NULL` in the app DB, and will always come back when you `SELECT` something,
-  ;; but its value is populated automatically on `INSERT` or `UPDATE`.
-  (let [required-for-insert (case schema-type
-                              (:select :update) {:optional true}
-                              :insert           {})
-        common              (into
-                             []
-                             cat
-                             [(case schema-type
-                                :select [[:id ::id]
-                                         [:creator {:optional true} [:maybe ::users.schema/user]]
-                                         [:collection {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
-                                         [:model {:optional true} [:maybe :metabase.queries.schema/card]]
-                                         [:can_write {:optional true} :boolean]]
-                                :update [[:id {:optional true} ::id]]
-                                :insert nil)
-                              [[:name                   required-for-insert :string]
-                               [:type                   required-for-insert ::type]
-                               [:model_id               {:optional true}    [:maybe ::lib.schema.id/card]]
-                               [:collection_id          {:optional true}    [:maybe ::lib.schema.id/collection]]
-                               [:archived               {:optional true}    :boolean]
-                               [:archived_directly      {:optional true}    :boolean]
-                               [:description            {:optional true}    [:maybe :string]]
-                               [:parameters             {:optional true}    [:maybe [:sequential ::action.parameter]]]
-                               [:parameter_mappings     {:optional true}    [:maybe ::parameters.schema/parameter-mappings]]
-                               [:visualization_settings {:optional true}    [:maybe ::lib.schema.visualization/visualization-settings]]]
-                              (when-not request?
-                                [[:database_id        {:optional true} [:maybe ::lib.schema.id/database]]
-                                 [:created_at         {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
-                                 [:updated_at         {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
-                                 [:public_uuid        {:optional true} [:maybe ms/UUIDString]]
-                                 [:public_uuid_prefix {:optional true} [:maybe :string]]
-                                 [:made_public_by_id  {:optional true} [:maybe ::lib.schema.id/user]]
-                                 [:creator_id         {:optional true} [:maybe ::lib.schema.id/user]]
-                                 [:entity_id          {:optional true} [:maybe :string]]
-                                 [:legacy_query       {:optional true} [:maybe :string]]])])]
-    (into [:map {:closed true}] common)))
+(def ^:private properties
+  "The schema of each property of an Action, hydrated and serialized keys included."
+  {:id                     ::id
+   :name                   :string
+   :type                   ::type
+   :model_id               ::lib.schema.id/card
+   :collection_id          ::lib.schema.id/collection
+   :archived               [:boolean {:default false}]
+   :archived_directly      [:boolean {:default false}]
+   :description            :string
+   :parameters             ::action.parameters
+   :parameter_mappings     ::parameters.schema/parameter-mappings
+   :visualization_settings ::lib.schema.visualization/visualization-settings
+   :created_at             (ms/InstanceOfClass java.time.temporal.Temporal)
+   :updated_at             (ms/InstanceOfClass java.time.temporal.Temporal)
+   :public_uuid            ms/UUIDString
+   :public_uuid_prefix     :string
+   :made_public_by_id      ::lib.schema.id/user
+   :creator_id             ::lib.schema.id/user
+   :entity_id              ms/NanoIdString
+   :action_id              ::lib.schema.id/action
+   :dataset_query          ::query-action.dataset-query
+   :database_id            ::lib.schema.id/database
+   :legacy_query           :string
+   :kind                   ::implicit-action.kind
+   :table_id               ::lib.schema.id/table
+   :creator                ::users.schema/user
+   :collection             :metabase.collections.schema/collection-or-root
+   :model                  :metabase.queries.schema/card
+   :can_write              :boolean
+   :query                  [:sequential [:ref ::external-query-action]]
+   :implicit               [:sequential [:ref ::external-implicit-action]]
+   :serdes/meta            ::models.schema/external-meta})
 
-(mr/def ::action.columns
-  "The columns of an Action selected from the app DB that every type of Action has."
-  (action-columns :select false))
-
-(mu/defn- action-schema [schema-type :- [:enum :select :update :insert]
-                         request?    :- :boolean]
-  (let [query-entries (cond->> query-action-entries
-                        request?                     (remove (comp #{:database_id} first))
-                        (not= schema-type :select)   (map (fn [[k opts schema]]
-                                                            (if (= k :dataset_query)
-                                                              [k opts ::query-action.native-dataset-query]
-                                                              [k opts schema])))
-                        (and request? (= schema-type :insert))
-                        (map (fn [[k opts schema]]
-                               (if (= k :dataset_query) [k (dissoc opts :optional) schema] [k opts schema]))))]
-    [:merge
-     (action-columns schema-type request?)
-     [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-              :dispatch         (comp #{:implicit :query} keyword :type)}
-      [:implicit (into [:map {:closed true}] implicit-action-entries)]
-      [:query    (into [:map {:closed true}] query-entries)]
-      ;; a partial update need not repeat `:type`; accept every type's keys rather than dropping them
-      [nil       (into [:map {:closed true}] cat [implicit-action-entries query-entries])]]]))
+(def ^:private request-properties
+  "The [[properties]] of an Action as the REST API takes them: a request can't give an empty query."
+  (assoc properties :dataset_query ::query-action.native-dataset-query))
 
 (mr/def ::action
-  "An Action as it should appear when we `SELECT` it from the app DB."
-  (action-schema :select false))
+  "An Action from the app DB, with the columns of its QueryAction or ImplicitAction."
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
+                       :legacy_query :table_id :creator :collection :model]
+    :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind
+                       :can_write]}))
 
-(mr/def ::action.for-insert
-  "Schema for inserting a new Action internally."
-  (action-schema :insert false))
+(mr/def ::action.update
+  "An Action by its `id` with the columns to change: those of the Action and those of its QueryAction or
+  ImplicitAction, each optional."
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
+                       :legacy_query :table_id]
+    :optional-not-nil [:name :type :archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
+
+(mr/def ::action.create
+  "What a caller gives to create an Action: the columns of an update without the `:id`, and the name and type."
+  (mu/map-of
+   properties
+   {:required         [:name :type]
+    :optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :public_uuid :public_uuid_prefix :made_public_by_id :creator_id :entity_id :database_id
+                       :legacy_query :table_id]
+    :optional-not-nil [:archived :archived_directly :created_at :updated_at :dataset_query :kind]}))
 
 (mr/def ::action.executable
   "An Action that can be executed: one selected from the app DB, or an ad-hoc one built without saving it."
-  [:or ::action ::action.for-insert])
-
-(mr/def ::action.for-update
-  "Schema for updating an Action internally."
-  (action-schema :update false))
+  [:or ::action ::action.create])
 
 (mr/def ::action.create-request
   "Schema for the REST API body that creates an Action, without the columns the server populates."
-  (action-schema :insert true))
+  (let [optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings :table_id]]
+    [:multi {:dispatch #(= :query (keyword (:type %)))}
+     [true  (mu/map-of request-properties {:required         [:name :type :dataset_query]
+                                           :optional         optional
+                                           :optional-not-nil [:archived :archived_directly :kind]})]
+     [false (mu/map-of request-properties {:required         [:name :type]
+                                           :optional         optional
+                                           :optional-not-nil [:archived :archived_directly :dataset_query :kind]})]]))
 
 (mr/def ::action.adhoc
   "Schema for an ad-hoc Action, which runs without being saved, as its create request would describe it."
@@ -236,93 +225,52 @@
 
 (mr/def ::action.update-request
   "Schema for the REST API body that updates an Action, without the columns the server populates."
-  (action-schema :update true))
+  (mu/map-of
+   request-properties
+   {:optional         [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                       :table_id]
+    :optional-not-nil [:id :name :type :archived :archived_directly :dataset_query :kind]}))
 
-(def ^:private action-write-entries
-  "The Action columns a caller gives when it writes the Action row alone, without its QueryAction or ImplicitAction."
-  [[:model_id               {:optional true} [:maybe ::lib.schema.id/card]]
-   [:collection_id          {:optional true} [:maybe ::lib.schema.id/collection]]
-   [:archived               {:optional true} :boolean]
-   [:archived_directly      {:optional true} :boolean]
-   [:description            {:optional true} [:maybe :string]]
-   [:parameters             {:optional true} [:maybe [:sequential ::action.parameter]]]
-   [:parameter_mappings     {:optional true} [:maybe ::parameters.schema/parameter-mappings]]
-   [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
-   [:public_uuid            {:optional true} [:maybe ms/UUIDString]]
-   [:made_public_by_id      {:optional true} [:maybe ::lib.schema.id/user]]
-   [:creator_id             {:optional true} [:maybe ::lib.schema.id/user]]
-   [:entity_id              {:optional true} [:maybe :string]]
-   [:public_uuid_prefix     {:optional true} [:maybe :string]]
-   [:created_at             {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
-   [:updated_at             {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]])
-
-(def ^:private action-detail-entries
-  "The columns of the QueryAction or ImplicitAction of an Action that a caller gives with the Action."
-  [[:dataset_query {:optional true} ::query-action.dataset-query]
-   [:database_id   {:optional true} [:maybe ::lib.schema.id/database]]
-   [:legacy_query  {:optional true} [:maybe :string]]
-   [:kind          {:optional true} ::implicit-action.kind]
-   [:table_id      {:optional true} [:maybe ::lib.schema.id/table]]])
-
-(mr/def ::action.update
-  "An Action by its `id` with the columns to change: those of the Action and those of its QueryAction or
-  ImplicitAction, each optional."
-  (-> [:map {:closed true}
-       [:id   ::id]
-       [:name {:optional true} :string]
-       [:type {:optional true} ::type]]
-      (into action-write-entries)
-      (into action-detail-entries)))
-
-(mr/def ::action.create
-  "What a caller gives to create an Action: the columns of an update without the `:id`, and the name and type."
-  [:merge
-   (mut/dissoc ::action.update :id)
-   [:map {:closed true}
-    [:name :string]
-    [:type ::type]]])
+(mr/def ::query-action
+  "A QueryAction as selected from the app DB: every column of `:query_action`."
+  (mu/map-of
+   properties
+   {:required [:action_id :database_id :dataset_query]
+    :optional [:legacy_query]}))
 
 (mr/def ::query-action.update
   "A QueryAction by the id of its Action with the columns to change, each optional."
-  [:map {:closed true}
-   [:action_id     ::lib.schema.id/action]
-   [:dataset_query {:optional true} ::query-action.dataset-query]
-   [:database_id   {:optional true} [:maybe ::lib.schema.id/database]]
-   [:legacy_query  {:optional true} [:maybe :string]]])
+  (mu/map-of
+   properties
+   {:required         [:action_id]
+    :optional         [:database_id :legacy_query]
+    :optional-not-nil [:dataset_query]}))
 
 (mr/def ::query-action.create
   "What a caller gives to create a QueryAction: the columns of an update, and the query."
-  [:map {:closed true}
-   [:action_id     ::lib.schema.id/action]
-   [:dataset_query ::query-action.dataset-query]
-   [:database_id   {:optional true} [:maybe ::lib.schema.id/database]]
-   [:legacy_query  {:optional true} [:maybe :string]]])
+  (mu/map-of
+   properties
+   {:required [:action_id :dataset_query]
+    :optional [:database_id :legacy_query]}))
+
+(mr/def ::implicit-action
+  "An ImplicitAction as selected from the app DB: every column of `:implicit_action`."
+  (mu/map-of
+   properties
+   {:required [:action_id :kind]
+    :optional [:table_id]}))
 
 (mr/def ::implicit-action.update
   "An ImplicitAction by the id of its Action with the columns to change, each optional."
-  [:map {:closed true}
-   [:action_id ::lib.schema.id/action]
-   [:kind      {:optional true} ::implicit-action.kind]
-   [:table_id  {:optional true} [:maybe ::lib.schema.id/table]]])
+  (mu/map-of
+   properties
+   {:required         [:action_id]
+    :optional         [:table_id]
+    :optional-not-nil [:kind]}))
 
 (mr/def ::implicit-action.create
   "What a caller gives to create an ImplicitAction: the columns of an update."
   ::implicit-action.update)
-
-(mr/def ::implicit-action
-  "A ImplicitAction as selected from the app DB: every column of `:implicit_action`."
-  [:map {:closed true}
-   [:action_id ::lib.schema.id/action]
-   [:kind      ::implicit-action.kind]
-   [:table_id  {:optional true} [:maybe ::lib.schema.id/table]]])
-
-(mr/def ::query-action
-  "A QueryAction as selected from the app DB: every column of `:query_action`."
-  [:map {:closed true}
-   [:action_id     ::lib.schema.id/action]
-   [:database_id   ::lib.schema.id/database]
-   [:dataset_query ::query-action.dataset-query]
-   [:legacy_query  [:maybe :string]]])
 
 (mr/def ::execution.row-diff
   "One effect recorded against the `:effects` key of [[::execution-context]]: the before/after state of a row a
@@ -346,27 +294,24 @@
 (mr/def ::external-action
   "An Action as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   [:merge
-    [:select-keys ::action.columns [:archived :archived_directly :description :entity_id :name :public_uuid :type
-                                    :creator_id :made_public_by_id :collection_id :model_id :parameters
-                                    :parameter_mappings :visualization_settings]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:query       {:optional true} [:maybe [:sequential [:ref ::external-query-action]]]]
-     [:implicit    {:optional true} [:maybe [:sequential [:ref ::external-implicit-action]]]]]]])
+   (mu/map-of
+    properties
+    {:required [:name :type :archived :archived_directly :entity_id]
+     :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
+                :public_uuid :made_public_by_id :creator_id :query :implicit :serdes/meta]})])
 
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   [:merge
-    [:select-keys ::query-action [:database_id :dataset_query]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:database_id :dataset_query]
+     :optional [:serdes/meta]})])
 
 (mr/def ::external-implicit-action
   "An ImplicitAction as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   [:merge
-    [:select-keys ::implicit-action [:kind :table_id]]
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:kind]
+     :optional [:table_id :serdes/meta]})])

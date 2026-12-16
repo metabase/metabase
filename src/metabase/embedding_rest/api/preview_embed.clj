@@ -9,6 +9,7 @@
 
    Refer to the documentation for those endpoints for further details."
   (:require
+   [malli.core :as mc]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.embedding-rest.api.common :as api.embed.common]
@@ -18,6 +19,8 @@
    [metabase.parameters.schema :as parameters.schema]
    [metabase.public-sharing-rest.api :as api.public]
    [metabase.query-processor.pivot :as qp.pivot]
+   [metabase.query-processor.schema :as qp.schema]
+   [metabase.query-processor.streaming :as qp.streaming]
    [metabase.request.core :as request]
    [metabase.tiles.api :as api.tiles]
    [metabase.util.malli.schema :as ms]
@@ -31,7 +34,7 @@
 (defn- check-and-unsign [token]
   (api/check-superuser)
   (embedding.validation/check-embedding-enabled)
-  (embed/unsign token))
+  (embed/unsign-for-preview token))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -80,6 +83,25 @@
   [{:keys [token]} :- [:map {:closed true}
                        [:token api.embed.common/EncodedToken]]]
   (api.embed.common/goal-values-response (resolve-card-context token {})))
+
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
+(api.macros/defendpoint :get "/card/:token/query/:export-format"
+  :- (qp.streaming/export-response-schema ::api.public/query-result)
+  "Download a question from an authenticated admin preview."
+  [{:keys [token export-format]} :- [:map {:closed true}
+                                     [:token api.embed.common/EncodedToken]
+                                     [:export-format ::qp.schema/export-format]]
+   {format-rows? :format_rows pivot? :pivot_results :as query-params}
+   :- [:map
+       [:format_rows {:default false} :boolean]
+       [:pivot_results {:default false} :boolean]
+       [::mc/default api.embed.common/QueryParams]]]
+  (api.embed.common/process-query-for-card-context
+   (resolve-card-context token (dissoc query-params :format_rows :pivot_results))
+   :export-format export-format
+   :constraints nil
+   :options {:middleware {:process-viz-settings? true :js-int-to-string? false
+                          :format-rows? format-rows? :pivot? pivot?}}))
 
 (defn- preview-card-for-param-values
   "The Card the parameter value lookups run against. Unlike the metadata endpoints this is the stored Card rather than
@@ -202,6 +224,7 @@
    query-params :- api.embed.common/QueryParams]
   (api.embed.common/process-query-for-dashcard-context
    (resolve-dashcard-context token dashcard-id card-id query-params)
+   :preview       true
    :export-format :api))
 
 (api.macros/defendpoint :get "/dashboard/:token/dashcard/:dashcard-id/card/:card-id/goal-values"
@@ -235,6 +258,7 @@
    query-params :- api.embed.common/QueryParams]
   (api.embed.common/process-query-for-dashcard-context
    (resolve-dashcard-context token dashcard-id card-id query-params)
+   :preview       true
    :export-format :api
    :qp            qp.pivot/run-pivot-query))
 

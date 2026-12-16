@@ -5,9 +5,11 @@ import type * as Urls from "metabase/urls";
 import type {
   ActionTest,
   CardTest,
+  DataTestDatabaseRefusal,
   DataTestId,
   DataTestRun,
   DataTestType,
+  MeasureTest,
   RunTransformTestResponse,
   SegmentTest,
   TransformTest,
@@ -19,6 +21,7 @@ export type DataTest = {
   name: string;
   expectations: readonly unknown[];
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
 };
 
 /** The id of the entity a test checks, such as a transform. */
@@ -30,13 +33,16 @@ export type DataTestByType = {
   card: CardTest;
   segment: SegmentTest;
   action: ActionTest;
+  measure: MeasureTest;
 };
 
 export type DataTestTab = "overview" | "runs";
 
 export type DataTestQueryResult<T> = {
   data?: T;
+  currentData?: T;
   isLoading: boolean;
+  isFetching: boolean;
   error?: unknown;
 };
 

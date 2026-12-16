@@ -5,11 +5,13 @@
    [clojure.walk :as walk]
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.serialization.util :as serialization.util]
    [metabase.serialization.writes :as serialization.writes]
+   [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.log :as log])
   (:import
@@ -81,10 +83,9 @@
   (or (= x local) (= (comparable x) (comparable local))))
 
 (defn- changes
-  "The columns of `row` whose values differ from those of `local`, the row it updates, a column `local` lacks counting
-  as nil."
+  "The columns of `row` that `local`, the row it updates, lacks or has with other values."
   [row local]
-  (into {} (remove (fn [[k v]] (same? v (get local k)))) row))
+  (into {} (remove (fn [[k v]] (and (contains? local k) (same? v (get local k))))) row))
 
 (defn- write!
   "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the columns
@@ -242,11 +243,18 @@
                         {:all      (among all)
                          :stripped (some-> stripped among)}))))
 
+(defn- circular
+  "Those of the keys `ks` that depend on themselves through other ones, sorted, by the map `prereqs` from
+  [[prerequisites]], without the keys that an import strips to break a cycle."
+  [ks prereqs]
+  (let [deps (fn [k] (let [{:keys [all stripped]} (prereqs k)] (or stripped all)))]
+    (sort-by str (filter (fn [k] (contains? (u/traverse (deps k) #(zipmap (deps %) (repeat %))) k)) ks))))
+
 (defn load-order
   "The keys `ks` of the entities `read-batch` returns for a batch of them, `[model ref]`, as batches to load in order,
   each `{:model model :keys [...] :strip keys}`: every entity after the entities among them it refers to. A dependency
   cycle is broken by one of its entities, which comes first in a batch without the `:strip` keys that close the cycle,
-  and again later whole."
+  and again later whole. Throws a [[serialization.error/circular-dependency-error]] when none can."
   [ks read-batch]
   (let [prereqs (prerequisites ks read-batch)
         batches (fn [ks strip]
@@ -263,26 +271,22 @@
                                       (every? (some-fn loaded stripped) deps)))
                            (sort-by (juxt (comp strip-priority first) str)))]
               (when-not k
-                (throw (ex-info "Circular dependency that no stripped keys break" {:keys remaining})))
+                (throw (serialization.error/circular-dependency-error (circular remaining prereqs))))
               (recur remaining (conj loaded k) (conj stripped k)
                      (into order (batches [k] (circular-keys (first k))))))))))))
 
 ;;; --------------------------------------------------- Transaction ----------------------------------------------------
 
-(defn load-error
-  "The error of `entity`, an entity of `model`, failing to load with `e`. Its ex-data names the entity by
-  `:model`, `:id`, its ref, and `:name`, with the `:stripped` keys it loaded without, if any."
+(defn- load-error
+  "The [[serialization.error/load-error]] of `entity`, an entity of `model`, failing to load with `e`."
   [model entity e]
-  (let [[_ id] (serialization.entity/key-of entity)]
-    (ex-info (format "Failed to load %s" (serialization.entity/log-str entity))
-             (cond-> {::type :load-error :model model :id id :name (when (string? (:name entity)) (:name entity))}
-               (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
-             e)))
-
-(defn load-error?
-  "Whether `e` is a [[load-error]]."
-  [e]
-  (= :load-error (::type (ex-data e))))
+  (let [id (serialization.entity/entity-ref model entity)]
+    (serialization.error/load-error (format "Failed to load %s %s" (name model) (pr-str id))
+                                    (cond-> {:model model
+                                             :id    id
+                                             :name  (when (string? (:name entity)) (:name entity))}
+                                      (:serdes/stripped entity) (assoc :stripped (:serdes/stripped entity)))
+                                    e)))
 
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in

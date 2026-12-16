@@ -19,7 +19,10 @@ import CS from "metabase/css/core/index.css";
 import { getUser } from "metabase/current-user";
 import type { DataSource } from "metabase/embedding-sdk/types/components/data-picker";
 import { useSelector } from "metabase/redux";
-import { getIsRemoteSyncEnabled } from "metabase/settings";
+import {
+  getIsRemoteSyncEnabled,
+  getIsRemoteSyncMarkOfficial,
+} from "metabase/settings";
 import { Box, Icon, UnstyledButton } from "metabase/ui";
 import { mergeLazily } from "metabase/utils/merge-lazily";
 import type {
@@ -108,6 +111,7 @@ function InnerSavedEntityPicker({
   currentUser,
 }: InnerSavedEntityPickerProps) {
   const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isRemoteSyncMarkOfficial = useSelector(getIsRemoteSyncMarkOfficial);
   const collectionTree = useMemo<CollectionTreeItem[]>(() => {
     const modelFilter = (model: string) => CARD_INFO[type].model === model;
 
@@ -115,6 +119,7 @@ function InnerSavedEntityPicker({
       return buildCollectionTree(libraryCollections, {
         modelFilter,
         isRemoteSyncEnabled,
+        isRemoteSyncMarkOfficial,
       });
     }
 
@@ -151,6 +156,7 @@ function InnerSavedEntityPicker({
         buildCollectionTree(preparedCollections, {
           modelFilter,
           isRemoteSyncEnabled,
+          isRemoteSyncMarkOfficial,
         }),
       ),
     ];
@@ -161,6 +167,7 @@ function InnerSavedEntityPicker({
     type,
     libraryCollections,
     isRemoteSyncEnabled,
+    isRemoteSyncMarkOfficial,
   ]);
 
   const [selectedCollectionId, setSelectedCollectionId] = useState<

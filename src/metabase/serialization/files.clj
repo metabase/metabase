@@ -8,12 +8,14 @@
    [clojure.string :as str]
    [metabase.lib.core :as lib]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.storage :as serialization.storage]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.string :as u.str]
    [metabase.util.yaml :as yaml])
   (:import
+   (java.io InputStream)
    (java.nio.charset StandardCharsets)
    (org.eclipse.jgit.lib Constants ObjectInserter$Formatter)))
 
@@ -160,7 +162,7 @@
   "Throws unless `path` is a relative path that stays inside its entity's directory."
   [path]
   (when-not (serialization.storage/resource-path? path)
-    (throw (ex-info (format "Invalid resource file path: %s" path) {:path path}))))
+    (throw (serialization.error/read-error (format "Invalid resource file path: %s" path) path))))
 
 (defn parse-entity-yaml
   "The entity of the content `yaml` of its YAML file, without its resources: the inverse of [[entity-yaml]]."
@@ -207,6 +209,9 @@
                     true)))))
 
 (defn blob-id
-  "The id git gives a file with the content `content`."
-  [^String content]
-  (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (.getBytes content StandardCharsets/UTF_8))))
+  "The id git gives a file with the content `content`, a string or bytes, or with the `size` bytes of the stream `in`."
+  ([content]
+   (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB
+                  ^bytes (if (string? content) (.getBytes ^String content StandardCharsets/UTF_8) content))))
+  ([^InputStream in size]
+   (.name (.idFor (ObjectInserter$Formatter.) Constants/OBJ_BLOB (long size) in))))

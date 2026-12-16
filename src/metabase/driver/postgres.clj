@@ -106,6 +106,7 @@
                               :metadata/table-existence-check true
                               :native-pivot-tables            true
                               :now                            true
+                              :percentile-aggregations/discrete true
                               :persist-models                 true
                               :rename                         true
                               :schemas                        true
@@ -810,8 +811,8 @@
        driver [:value opts raw-value]))))
 
 (defmethod sql.qp/->honeysql [:postgres :median]
-  [driver [_ _opts arg]]
-  (sql.qp/->honeysql driver [:percentile {} arg 0.5]))
+  [driver [_ opts arg]]
+  (sql.qp/->honeysql driver [:percentile opts arg 0.5]))
 
 (defmethod sql.qp/datetime-diff [:postgres :year]
   [_driver _unit x y]
@@ -1493,7 +1494,7 @@
           (.copyIn copy-manager ^String sql tsvs))))))
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :postgres
-  [_driver conn-spec & {:as _options}]
+  [_driver conn-spec & {:keys [timeout-seconds]}]
   ;; KNOWN LIMITATION: this won't return privileges for foreign tables, calling has_table_privilege on a foreign table
   ;; result in a operation not supported error
   (->> (jdbc/query
@@ -1521,7 +1522,8 @@
           "   and pg_catalog.has_schema_privilege(current_user, t.schemaname, 'usage')"
           ")"
           "select t.*"
-          "from table_privileges t"]))
+          "from table_privileges t"])
+        (cond-> {} timeout-seconds (assoc :timeout timeout-seconds)))
        (filter #(or (:select %) (:update %) (:delete %) (:insert %)))))
 
 ;;; ------------------------------------------------- User Impersonation --------------------------------------------------

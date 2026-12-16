@@ -1,4 +1,4 @@
-(ns metabase.actions.db
+(ns ^{:instrument/args true} metabase.actions.db
   "Application database queries for the actions module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -9,7 +9,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util :as u]
@@ -228,6 +227,17 @@
                                                         :where [:in :table.db_id %]})
                                     database-ids))))
 
+(mu/defn model-implicit-action-ids-of-databases :- [:vector ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (let [action (t2/table-name :model/Action)]
+    (app-db/select-batched #(t2/select-pks-vec :model/Action {:join  [[(t2/table-name :model/Card) :card]
+                                                                      [:= :card.id (u/qualified-key action :model_id)]]
+                                                              :where [:and
+                                                                      [:= (u/qualified-key action :type) "implicit"]
+                                                                      [:in :card.database_id %]]})
+                           database-ids)))
+
 (mu/defn implicit-action-ids-of-tables
   "The ids of the Actions whose ImplicitAction writes to one of the Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
@@ -322,9 +332,9 @@
   "The query-relevant columns of the Card with `card-id`, plus its Collection id and display, or nil."
   [card-id :- ::lib.schema.id/card]
   ;; Spelled out rather than calling `metabase.queries.core/card-query-info`: `queries` loads `actions` (via
-  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load. `queries.card-schema` is the
-  ;; dependency-free namespace that exists for exactly this.
-  (t2/select-one (queries.card-schema/selection [:collection_id :database_id :display]) :id card-id))
+  ;; `driver-api`), so requiring its API namespace back from here is a cyclic load.
+  (t2/select-one [:model/Card :id :entity_id :type :dataset_query :result_metadata :collection_id :database_id :display]
+                 :id card-id))
 
 (mu/defn dashboard-collection-id
   "The Collection id of the Dashboard with `dashboard-id`, or nil."

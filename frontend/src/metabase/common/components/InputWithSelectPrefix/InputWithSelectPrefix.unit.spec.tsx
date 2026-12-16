@@ -15,7 +15,7 @@ describe("InputWithSelectPrefix", () => {
       />,
     );
 
-    expect(screen.getByRole("textbox", { name: "input-prefix" })).toHaveValue(
+    expect(screen.getByRole("combobox", { name: "input-prefix" })).toHaveValue(
       "http://",
     );
     expect(screen.getByDisplayValue("example.com")).toBeInTheDocument();

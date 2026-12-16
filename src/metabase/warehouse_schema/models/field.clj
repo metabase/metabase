@@ -1,6 +1,9 @@
 (ns metabase.warehouse-schema.models.field
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
+   [malli.error :as me]
+   [malli.transform :as mtx]
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
@@ -35,7 +38,6 @@
    [methodical.core :as methodical]
    [potemkin :as p]
    [toucan2.core :as t2]
-   [toucan2.tools.before-update :as t2.before-update]
    [toucan2.tools.hydrate :as t2.hydrate]))
 
 (set! *warn-on-reflection* true)
@@ -123,20 +125,59 @@
   {:in  mi/json-in
    :out (comp update-semantic-numeric-values mi/json-out-with-keywordization)})
 
+(defn- fingerprint-origin-decoder []
+  (mr/cached ::fingerprint-origin-decoder ::warehouse-schema.schema/field.fingerprint-origin
+             #(mc/decoder ::warehouse-schema.schema/field.fingerprint-origin
+                          (mtx/transformer (mtx/json-transformer) (mtx/strip-extra-keys-transformer)))))
+
+(defn read-fingerprint-origin
+  "The origin in `origin`, a fingerprint origin decoded from JSON, as this version reads it: without the keys that
+  [[warehouse-schema.schema/field.fingerprint-origin]] does not name, whatever their values, and with its keyword
+  values as keywords. Returns nil when what is left does not match the schema."
+  [origin]
+  (let [decoded (try
+                  ((fingerprint-origin-decoder) origin)
+                  (catch Exception _
+                    nil))]
+    (when (mr/validate ::warehouse-schema.schema/field.fingerprint-origin decoded)
+      decoded)))
+
+(defn fingerprint-origins
+  "The fingerprint origin of each of the Fields with `field-ids` that has one, by Field id, as
+  [[read-fingerprint-origin]] reads it. The Field model does not return the origin: this is how to read it. A stored
+  origin that cannot be read is logged and left out, as an unknown origin."
+  [field-ids]
+  (into {}
+        (keep (fn [{field-id :id stored :fingerprint_origin}]
+                (let [origin (some-> (try
+                                       (json/decode+kw stored)
+                                       (catch Exception _
+                                         nil))
+                                     read-fingerprint-origin)]
+                  (if origin
+                    [field-id origin]
+                    (log/warnf "The fingerprint origin of Field %d does not match its schema; it is read as unknown"
+                               field-id)))))
+        (warehouse-schema.db/fingerprint-origin-rows (vec field-ids))))
+
+(defn with-fingerprint-origins
+  "Each of `fields`, Field rows, with its `:fingerprint_origin` from [[fingerprint-origins]], nil when it has none."
+  [fields]
+  (let [origins (fingerprint-origins (mapv :id fields))]
+    (mapv #(assoc % :fingerprint_origin (origins (:id %))) fields)))
+
 (def ^:private transform-fingerprint-origin
-  "The transform of `:fingerprint_origin`: a stored origin that is not JSON, or does not match its schema, reads as
-  nil, an unknown origin."
-  (let [{:keys [in out]} (mi/transform-json-with-schema "metabase_field.fingerprint_origin"
-                                                        ::warehouse-schema.schema/field.fingerprint-origin)]
-    {:in  in
-     :out (fn [s]
-            (let [origin (out s)]
-              (if (or (nil? origin)
-                      (mr/validate ::warehouse-schema.schema/field.fingerprint-origin origin))
-                origin
-                (do (log/warnf "metabase_field.fingerprint_origin %s does not match its schema; returning nil"
-                               (u/truncate (pr-str origin) 200))
-                    nil))))}))
+  "The transform of `:fingerprint_origin`, for writes: an origin that does not match its schema, such as one with a key
+  that the schema does not name, is refused. The model does not return the column: [[fingerprint-origins]] reads it."
+  (let [{json-in :in} (mi/transform-json-with-schema "metabase_field.fingerprint_origin"
+                                                     ::warehouse-schema.schema/field.fingerprint-origin)]
+    {:in (fn [origin]
+           (when (some? origin)
+             (when-not (mr/validate ::warehouse-schema.schema/field.fingerprint-origin origin)
+               (throw (ex-info "A fingerprint origin must match its schema"
+                               {:errors (me/humanize (mr/explain ::warehouse-schema.schema/field.fingerprint-origin
+                                                                 origin))})))
+             (json-in origin)))}))
 
 (def ^:private field-transforms
   {:base_type          transform-field-base-type
@@ -165,7 +206,9 @@
 (t2/define-after-select :model/Field
   [field]
   (dissoc field :is_defective_duplicate :unique_field_helper :worktree_id
-          :field_fk_target_field_id :settings_fk_target_field_id))
+          :field_fk_target_field_id :settings_fk_target_field_id
+          ;; read through `fingerprint-origins`, which drops what this version does not know
+          :fingerprint_origin))
 
 (defn- enforce-effective-type-invariant
   "GHY-3388 invariant: a Field row with no coercion_strategy must have effective_type=base_type.
@@ -501,20 +544,13 @@
   [ids]
   (warehouse-schema.db/fields-by-ids (vec ids)))
 
-(defn- updated-field
-  "The Field `previous`, an instance as the function read it, as an update of `changes` leaves it, with the columns its
-  before-update derives and the `:updated_at` it had."
-  [previous changes]
-  (-> (t2.before-update/before-update :model/Field (merge previous changes))
-      (assoc :updated_at (:updated_at previous))))
-
 (defn- add-change
   "`changes`, the changes of Fields as `{id {:previous-object :object}}`, with the update of the Field `previous` by
   `row`, the columns it sets, added; a Field changed twice keeps the row it had before the first change."
   [changes previous row]
   (let [{before :previous-object current :object} (get changes (:id previous))]
     (assoc changes (:id previous) {:previous-object (or before previous)
-                                   :object          (updated-field (or current previous) row)})))
+                                   :object          (merge (or current previous) row)})))
 
 (defn- publish-field-updates!
   "Publish the `:event/field-update` event of `changes`, `{id {:previous-object :object}}`, leaving out those that
@@ -847,31 +883,32 @@
            :is_defective_duplicate :unique_field_helper :fingerprint_origin]})
 
 (defmethod serialization/spec :model/Field [_]
-  {:schema        ::warehouse-schema.schema/external-field
-   :identity      [:table_id :parent_id :name]
-   :copy          [:active :base_type :caveats :coercion_strategy :data_sensitivity :database_default
-                   :database_indexed :database_is_auto_increment :database_is_generated :database_is_nullable
-                   :database_is_pk :database_partitioned :database_position :database_required :database_type
-                   :description :display_name :effective_type :has_field_values
-                   :json_unfolding :name :nfc_path :points_of_interest :position :preview_display :semantic_type
-                   :settings :visibility_type]
-   :skip          [:custom_position :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
-                   :is_defective_duplicate :unique_field_helper :fingerprint_origin]
-   :children      {:dimensions :model/Dimension}
-   :transform     {:table_id           serialization/table-transform
-                   :fk_target_field_id serialization/field-transform
-                   :parent_id          serialization/field-transform}
-   :defaults      {:active                     true
-                   :database_is_auto_increment false
-                   :database_required          false
-                   :json_unfolding             false
-                   :preview_display            true}
-   :entity-ref    warehouse-schema.serialization/field-entity-ref
-   :storage-paths warehouse-schema.serialization/field-storage-paths
-   :insert!       create-fields!
-   :update!       #(do (update-fields! %) %)
-   :delete!       delete-fields!
-   :rows-by-refs  serialization/field-rows-by-refs})
+  {:schema              ::warehouse-schema.schema/external-field
+   :identity            [:table_id :parent_id :name]
+   :copy                [:active :base_type :caveats :coercion_strategy :data_sensitivity :database_default
+                         :database_indexed :database_is_auto_increment :database_is_generated :database_is_nullable
+                         :database_is_pk :database_partitioned :database_position :database_required :database_type
+                         :description :display_name :effective_type :has_field_values
+                         :json_unfolding :name :nfc_path :points_of_interest :position :preview_display :semantic_type
+                         :settings :visibility_type]
+   :skip                [:custom_position :dimension_interestingness :fingerprint :fingerprint_version :last_analyzed
+                         :is_defective_duplicate :unique_field_helper :fingerprint_origin]
+   :children            {:dimensions :model/Dimension}
+   :transform           {:table_id           serialization/table-transform
+                         :fk_target_field_id serialization/field-transform
+                         :parent_id          serialization/field-transform}
+   :defaults            {:active                     true
+                         :database_is_auto_increment false
+                         :database_required          false
+                         :json_unfolding             false
+                         :preview_display            true}
+   :entity-ref          warehouse-schema.serialization/field-entity-ref
+   :storage-paths       warehouse-schema.serialization/field-storage-paths
+   :import-dependencies warehouse-schema.serialization/field-import-dependencies
+   :insert!             create-fields!
+   :update!             #(do (update-fields! %) %)
+   :delete!             delete-fields!
+   :rows-by-refs        serialization/field-rows-by-refs})
 
 (defmethod dependencies/spec :model/Field [_model]
   {:part-of      {:type :table :key :table_id}
