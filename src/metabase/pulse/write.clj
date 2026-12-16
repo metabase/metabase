@@ -399,7 +399,7 @@
                                                              [:map {:closed true}
                                                               [:id                  ms/PositiveInt]
                                                               [:collection_position [:maybe ms/PositiveInt]]]]]
-                                    opts    :- [:maybe :map]])
+                                    opts    :- :metabase.events.schema/write-opts])
 
 (defn status-changes
   "The sealed [[PulseStatusChanges]] of `updates`, each the `:id` of a Pulse with its new `:archived` or its new

@@ -750,6 +750,17 @@
                               (map (comp #(mapv (comp :archived_directly :object) %) :changes second)))
                      @published)))))))
 
+(deftest status-changes-take-only-known-event-options-test
+  (testing "the event options of a status write have the closed shape that `update-pulses!` takes"
+    (testing "control: no options, and known options, seal"
+      (is (some? (pulse.write/status-changes [{:id 1 :archived true}] nil)))
+      (is (some? (pulse.write/status-changes [{:id 1 :archived true}] {:writer :cascade}))))
+    (testing "an unknown key fails the seal"
+      (is (=? {:failures {::pulse.write/opts {:unknown ["disallowed key"]}}}
+              (try (pulse.write/status-changes [{:id 1 :archived true}] {:writer :cascade :unknown true})
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))
+
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (do-with-pulse-rows!
    (fn [rows card-ids _collection-ids]
