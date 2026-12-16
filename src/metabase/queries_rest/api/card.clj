@@ -468,8 +468,7 @@
    [:name                   ::queries.schema/card.name]
    [:type                   {:optional true} [:maybe ::queries.schema/card.type]]
    [:dataset_query          CardDatasetQuery]
-   ;; TODO: Make entity_id a NanoID regex schema?
-   [:entity_id              {:optional true} [:maybe ms/NonBlankString]]
+   [:entity_id              {:optional true} [:maybe ms/NanoIdString]]
    [:parameters             {:optional true} [:maybe ::parameters.schema/parameters]]
    [:parameter_mappings     {:optional true} [:maybe ::parameters.schema/parameter-mappings]]
    [:description            {:optional true} [:maybe ms/NonBlankString]]

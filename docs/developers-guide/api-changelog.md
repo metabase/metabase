@@ -420,6 +420,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   from the corresponding successful unsubscribe response. Send that token within five minutes. The email
   link's `hash` can still be used to unsubscribe.
 
+- An `entity_id` in a request must be a 21-character NanoID, as Metabase generates them. Requests with any other value,
+  such as `POST /api/card` with a made-up `entity_id`, or a `test_entity_id` in a data testing suite, return
+  `400 Bad Request`.
+
 ## Metabase 0.65.11
 
 - `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings

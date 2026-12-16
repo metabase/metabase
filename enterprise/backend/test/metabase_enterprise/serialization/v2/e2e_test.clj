@@ -553,7 +553,9 @@
                          [:model/Collection coll-eid]
                          [:model/Document document-eid]
                          [:model/Card model-eid]
-                         [:model/Card card-eid]}
+                         [:model/Card card-eid]
+                         [:model/Database "Linked database"]
+                         [:model/Table ["Linked database" "Public" "Linked table"]]}
                        (first (serialization/import-dependencies :model/Dashboard [extracted-dashboard]))))
                 (storage/store! (seq extraction) (storage.files/file-writer dump-dir))))
             (testing "ingest and load"
@@ -894,7 +896,7 @@
                                             :no-data-model true}) (storage.files/file-writer dump-dir))
           (spit (io/file dump-dir "collections" "corrupt.yaml") "\0")
           (testing "continue-on-error false (default) — throws on ingestion errors"
-            (is (thrown-with-msg? Exception #"Failed to read 1 file\(s\) during ingestion: corrupt\.yaml"
+            (is (thrown-with-msg? Exception #"Failed to read 1 file\(s\) during ingestion: collections/corrupt\.yaml"
                                   (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))))
           (testing "continue-on-error true — collects ingestion errors without throwing"
             (let [result (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)

@@ -211,8 +211,14 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [card]
-  (card-dependencies card import-walkers))
+  [{:keys [database_id result_metadata] :as card}]
+  (cond-> (into (card-dependencies card import-walkers)
+                (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
+                          (concat (when (vector? table_id) [[:model/Table table_id]])
+                                  (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]
+                                    [:model/Field field-ref]))))
+                result_metadata)
+    database_id (conj [:model/Database database_id])))
 
 (defn import-dependencies
   "The `[model ref]` dependencies of each of the Card `entities`."
@@ -259,19 +265,16 @@
                    metadata))))))
 
 (defn- keep-local-metadata
-  "The imported `row` of an existing Card without a `:result_metadata`, `:database_id` or `:type` to import keeping the
-  local ones, which export leaves out of the cards whose query derives them or the YAML does not set."
+  "The imported `row` of an existing Card, keeping the local `:result_metadata` and `:database_id` when it has none."
   [row]
   (cond-> row
     (nil? (:result_metadata row)) (dissoc :result_metadata)
-    (nil? (:database_id row))     (dissoc :database_id)
-    (nil? (:type row))            (dissoc :type)))
+    (nil? (:database_id row))     (dissoc :database_id)))
 
 (defn new-card-row
-  "The imported `row` of a new Card, its model metadata applied and without a `:type` the YAML does not set."
+  "The imported `row` of a new Card, its model metadata applied."
   [row]
-  (cond-> (with-model-metadata row nil)
-    (nil? (:type row)) (dissoc :type)))
+  (with-model-metadata row nil))
 
 (defn updated-card-row
   "The imported `row` of the Card `local`, holding its primary key and the columns that change, keeping the local
