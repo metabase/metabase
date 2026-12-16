@@ -28,12 +28,14 @@ function makeItem(overrides: Partial<GlossaryItem> = {}): GlossaryItem {
 type SetupOpts = {
   glossary?: GlossaryItem[];
   readOnly?: boolean;
+  isLoading?: boolean;
   createResult?: Promise<boolean>;
 };
 
 function setup({
   glossary = [],
   readOnly = false,
+  isLoading = false,
   createResult = Promise.resolve(true),
 }: SetupOpts = {}) {
   const onCreate = jest
@@ -48,6 +50,7 @@ function setup({
       <GlossaryTable
         glossary={glossary}
         readOnly={readOnly}
+        isLoading={isLoading}
         onCreate={onCreate}
         onEdit={onEdit}
         onDelete={onDelete}
@@ -103,6 +106,11 @@ describe("GlossaryTable", () => {
 
       const emptyState = screen.getByTestId("entity-empty-state");
       expect(within(emptyState).getByText("No terms yet")).toBeInTheDocument();
+      expect(
+        within(emptyState).getByText(
+          "Define terms to help your team and Metabot understand your data.",
+        ),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
     });
 
@@ -136,6 +144,16 @@ describe("GlossaryTable", () => {
       expect(
         screen.queryByRole("button", { name: /new term/i }),
       ).not.toBeInTheDocument();
+    });
+
+    it("is not shown while the terms load", () => {
+      setup({ isLoading: true });
+
+      expect(
+        screen.queryByTestId("entity-empty-state"),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/No results/)).not.toBeInTheDocument();
+      expect(screen.getByRole("table")).toBeInTheDocument();
     });
 
     it("is not shown when there are terms", () => {
