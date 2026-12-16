@@ -201,13 +201,7 @@ describe("DashboardSubscriptionsSidebar", () => {
           slackHandler,
         ],
       });
-    const saveUnchanged = async (notification: DashboardNotification) => {
-      setupUpdateNotificationEndpoint(notification);
-      setup({ notifications: [notification] });
-
-      await userEvent.click(await screen.findByText("Emailed hourly"));
-      await userEvent.click(screen.getByRole("button", { name: "Done" }));
-
+    const waitForPut = async () => {
       await waitFor(() =>
         expect(
           fetchMock.callHistory.calls("path:/api/notification/10", {
@@ -217,8 +211,33 @@ describe("DashboardSubscriptionsSidebar", () => {
       );
       return getLastRequestBody("path:/api/notification/10", "PUT");
     };
+    // the subscription shows only its Slack channel
+    const saveFromSlackRow = async (notification: DashboardNotification) => {
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
 
-    it("should keep an email handler whose recipients are all deactivated users", async () => {
+      await userEvent.click(await screen.findByText("Sent to #general hourly"));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      return waitForPut();
+    };
+    const removeEveryRecipientAndSave = async (
+      notification: DashboardNotification,
+      isAdmin: boolean,
+    ) => {
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification], isAdmin });
+
+      await userEvent.click(await screen.findByText("Emailed hourly"));
+      await screen.findAllByLabelText("Remove");
+      while (screen.queryAllByLabelText("Remove").length > 0) {
+        await userEvent.click(screen.getAllByLabelText("Remove")[0]);
+      }
+      expect(screen.queryByLabelText("Remove")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      return waitForPut();
+    };
+
+    it("should show only the Slack row and keep an email handler whose recipients are all deactivated users", async () => {
       const notification = createNotification([
         createMockNotificationRecipientUser({
           id: 40,
@@ -226,8 +245,20 @@ describe("DashboardSubscriptionsSidebar", () => {
           user: null,
         }),
       ]);
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
 
-      expect(await saveUnchanged(notification)).toMatchObject({
+      expect(
+        await screen.findByText("Sent to #general hourly"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByLabelText("Pulse Card")).toHaveLength(1);
+      expect(screen.queryByText(/^Emailed/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Weekly numbers")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("Sent to #general hourly"));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      expect(await waitForPut()).toMatchObject({
         handlers: [
           { id: 13, channel_type: "channel/slack" },
           {
@@ -246,7 +277,7 @@ describe("DashboardSubscriptionsSidebar", () => {
     it("should keep an email handler whose recipients the server hid", async () => {
       const notification = createNotification([]);
 
-      expect(await saveUnchanged(notification)).toMatchObject({
+      expect(await saveFromSlackRow(notification)).toMatchObject({
         handlers: [
           { id: 13, channel_type: "channel/slack" },
           {
@@ -259,29 +290,76 @@ describe("DashboardSubscriptionsSidebar", () => {
       });
     });
 
-    it("should delete an email handler whose recipients the editor removed", async () => {
+    it("should keep, empty, an email handler whose recipients the editor removed", async () => {
       const notification = createNotification([
         createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
       ]);
+
+      // toMatchObject matches arrays by length, so there is one email handler
+      expect(
+        await removeEveryRecipientAndSave(notification, false),
+      ).toMatchObject({
+        handlers: [
+          { id: 13, channel_type: "channel/slack" },
+          { id: 12, channel_type: "channel/email", recipients: [] },
+        ],
+      });
+    });
+
+    it("should keep, empty, an email handler whose recipients a superuser removed", async () => {
+      const notification = createNotification([
+        createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+        {
+          id: 42,
+          type: "notification-recipient/raw-value",
+          details: { value: "external@example.com" },
+        },
+      ]);
+
+      expect(
+        await removeEveryRecipientAndSave(notification, true),
+      ).toMatchObject({
+        handlers: [
+          { id: 13, channel_type: "channel/slack" },
+          { id: 12, channel_type: "channel/email", recipients: [] },
+        ],
+      });
+    });
+
+    it("should reuse the id of an empty email handler when the editor adds a recipient", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [],
+          }),
+        ],
+      });
       setupUpdateNotificationEndpoint(notification);
       setup({ notifications: [notification] });
 
       await userEvent.click(await screen.findByText("Emailed hourly"));
-      await userEvent.click(await screen.findByLabelText("Remove"));
+      await userEvent.click(
+        screen.getByPlaceholderText("Enter user names or email addresses"),
+      );
+      await userEvent.click(
+        await screen.findByText(`${user.first_name} ${user.last_name}`),
+      );
       await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
-      await waitFor(() =>
-        expect(
-          fetchMock.callHistory.calls("path:/api/notification/10", {
-            method: "PUT",
-          }),
-        ).toHaveLength(1),
-      );
-      // toMatchObject matches arrays by length, so handler 12 is left out
-      expect(
-        await getLastRequestBody("path:/api/notification/10", "PUT"),
-      ).toMatchObject({
-        handlers: [{ id: 13, channel_type: "channel/slack" }],
+      // toMatchObject matches arrays by length, so there is one email handler
+      expect(await waitForPut()).toMatchObject({
+        handlers: [
+          {
+            id: 12,
+            channel_type: "channel/email",
+            recipients: [
+              { type: "notification-recipient/user", user_id: user.id },
+            ],
+          },
+        ],
       });
     });
   });
