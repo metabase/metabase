@@ -1014,6 +1014,29 @@
                              :creator_id       new-owner})
       (is (= new-owner (t2/select-one-fn :creator_id :model/Notification :id (:id n1)))))))
 
+(deftest bulk-change-owner-reads-no-card-again-test
+  (testing "POST /bulk with action=change-creator judges whether the new creator reads each card with the card the
+            endpoint hydrated, and reads no card again"
+    (mt/with-temp [:model/Card             {card-1 :id} {}
+                   :model/Card             {card-2 :id} {}
+                   :model/NotificationCard {nc1 :id}    {:card_id card-1}
+                   :model/NotificationCard {nc2 :id}    {:card_id card-2}
+                   :model/Notification     n1           {:payload_type :notification/card
+                                                         :payload_id   nc1
+                                                         :creator_id   (mt/user->id :crowberto)}
+                   :model/Notification     n2           {:payload_type :notification/card
+                                                         :payload_id   nc2
+                                                         :creator_id   (mt/user->id :crowberto)}]
+      (let [read     (atom 0)
+            original (mt/original-fn #'notification.db/cards-by-id)]
+        (mt/with-dynamic-fn-redefs [notification.db/cards-by-id (fn [& args] (swap! read inc) (apply original args))]
+          (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
+                                {:notification_ids [(:id n1) (:id n2)]
+                                 :action           "change-creator"
+                                 :creator_id       (mt/user->id :rasta)}))
+        (is (= 0 @read))
+        (is (= #{(mt/user->id :rasta)} (t2/select-fn-set :creator_id :model/Notification :id [:in [(:id n1) (:id n2)]])))))))
+
 (deftest bulk-change-owner-requires-owner-id-test
   (testing "POST /bulk with action=change-creator and no creator_id returns 400"
     (mt/with-temp [:model/Card             {card-id :id} {}

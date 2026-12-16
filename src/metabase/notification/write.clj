@@ -81,24 +81,28 @@
       :no-goal-display)))
 
 (defn- one-user-card-readers
-  "Whether the user `user-id` can read each card that `user+card-ids` names: a vector of `[[user-id card-id] readable?]`,
-  one for each pair of `user+card-ids`. Every pair names `user-id`. `cards` maps a card id to its card."
-  [cards user-id user+card-ids]
+  "Whether the user `user-id` can read each card that `ks` names: a vector of `[k readable?]`, one for each
+  `[user-id card-id card]` of `ks`. Every key names `user-id`. `cards` maps a card id to its card."
+  [cards user-id ks]
   (request/with-current-user user-id
-    (let [readable (into #{} (map :id) (mi/readable (keep (comp cards second) user+card-ids)))]
-      (mapv (fn [[_ card-id :as k]] [k (contains? readable card-id)]) user+card-ids))))
+    (let [readable (into #{} (map :id) (mi/readable (keep (comp cards second) ks)))]
+      (mapv (fn [[_ card-id :as k]] [k (contains? readable card-id)]) ks))))
 
 (defn- card-readers
-  "A source: for each `[user-id card-id]`, whether that user can read that card."
-  [user+card-ids]
-  (let [cards (notification.db/cards-by-id (vec (distinct (map second user+card-ids))))]
+  "A source: for each `[user-id card-id card]`, whether that user can read the card with `card-id`. The card is read
+  unless `card` is the card with that id."
+  [ks]
+  (let [held  (into {} (keep (fn [[_ _ card]] (when card [(:id card) card]))) ks)
+        ids   (into [] (comp (map second) (distinct) (remove held)) ks)
+        cards (cond-> held
+                (seq ids) (merge (notification.db/cards-by-id ids)))]
     (into {}
-          (mapcat (fn [[user-id ks]] (one-user-card-readers cards user-id ks)))
-          (group-by first user+card-ids))))
+          (mapcat (fn [[user-id user-ks]] (one-user-card-readers cards user-id user-ks)))
+          (group-by first ks))))
 
 ;;; ---------------------------------------------- Creator change ----------------------------------------------
 
-(rec/defchecks creator-change [actor creator card-id]
+(rec/defchecks creator-change [actor creator card-id card]
   rec/checks
   ^::u.rec/permission
   (creator-change-allowed []
@@ -115,16 +119,17 @@
     (or (nil? creator)
         (nil? card-id)
         (true? (:is_superuser (rec/fetch notification.db/users-by-id creator)))
-        (true? (rec/fetch card-readers [creator card-id])))))
+        (true? (rec/fetch card-readers [creator card-id card])))))
 
-(mrec/defproven CreatorChange [actor id :- ms/PositiveInt creator_id :- ms/PositiveInt card_id]
+(mrec/defproven CreatorChange [actor id :- ms/PositiveInt creator_id :- ms/PositiveInt card_id card]
   delivery/acting
   (actor [] actor)
 
   creator-change
   (actor [] actor)
   (creator [] creator_id)
-  (card-id [] card_id))
+  (card-id [] card_id)
+  (card [] card))
 
 (defn creator-change-draft
   "A draft of `actor`'s change of the creator of `notification`, a card notification hydrated with its payload, to
@@ -134,7 +139,8 @@
          ::actor      actor
          ::id         (:id notification)
          ::creator_id creator-id
-         ::card_id    (some-> notification :payload :card_id)))
+         ::card_id    (some-> notification :payload :card_id)
+         ::card       (some-> notification :payload :card)))
 
 (rec/defproven CreatorChanges [changes]
   rec/checks
@@ -181,6 +187,7 @@
   (actor [] actor)
   (creator [] (new-creator (stored/stored-notification->map stored) existing))
   (card-id [] (card-id (stored/stored-notification->map stored)))
+  (card [] nil)
 
   delivery/delivery
   (actor [] actor)
