@@ -1303,6 +1303,16 @@
            query-permissions
            util}}
 
+  filters
+  {:team "Gadget"
+   :api  #{metabase.filters.api}
+   :uses #{api
+           lib.be
+           lib.schema
+           metabot
+           query-permissions
+           util}}
+
   formatter
   {:team "UX West"
    :api  #{metabase.formatter.core}
