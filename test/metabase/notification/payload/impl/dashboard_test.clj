@@ -1,9 +1,13 @@
 (ns metabase.notification.payload.impl.dashboard-test
+  {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.payload.impl.dashboard-test]}}}}}}
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.dashboard-test-util :as dashboard.tu]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.core :as notification.payload]
    [metabase.notification.test-util :as notification.tu]
@@ -141,3 +145,101 @@
         (is (re-find (re-pattern (str "notification-handler-id(?:&#x3D;|=|&amp;#x3D;)" handler-id)) body))
         (is (str/includes? body hash))
         (is (not (re-find #"pulse-id" body)))))))
+
+;;; ------------------------- copied from metabase.pulse.dashboard-subscription-test (GDGT-3723) -------------------------
+
+(deftest skip-if-empty-drops-tab-without-results-test
+  (testing "Tab whose cards have no results is left out with its title and heading when empty results are skipped (#57098)"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          id-col (lib.metadata/field mp (mt/id :venues :id))]
+      (mt/with-temp
+        [:model/Card          {empty-card-id :id} {:name          "Empty card"
+                                                   :dataset_query (-> (lib/query mp venues)
+                                                                      (lib/filter (lib/= id-col -1)))}
+         :model/Card          {full-card-id :id}  {:name          "Full card"
+                                                   :dataset_query (lib/query mp venues)}
+         :model/Dashboard     {dashboard-id :id}  {:name       "Dashboard"
+                                                   :parameters [{:id "p1" :name "Category" :slug "category"
+                                                                 :type "category" :default ["Gizmo"]}
+                                                                {:id "p2" :name "Price" :slug "price"
+                                                                 :type "category" :default [1]}]}
+         :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 0 :dashboard_id dashboard-id}
+         :model/DashboardTab  {full-tab-id :id}   {:name "Full tab" :position 1 :dashboard_id dashboard-id}
+         :model/DashboardCard _                   {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       empty-tab-id
+                                                   :row                    0
+                                                   :inline_parameters      ["p1"]
+                                                   :visualization_settings {:virtual_card {:display "heading"}
+                                                                            :text         "Empty tab heading"}}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id empty-tab-id
+                                                   :row              1
+                                                   :card_id          empty-card-id}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id full-tab-id
+                                                   :card_id          full-card-id}]
+        (let [payload (notification.payload/payload
+                       {:payload_type           :notification/dashboard
+                        :creator_id             (mt/user->id :rasta)
+                        :handlers               []
+                        :payload                {:dashboard_id  dashboard-id
+                                                 :skip_if_empty true}})]
+          (is (= [[:tab-title "Full tab"] [:card nil]]
+                 (map (juxt :type :text) (:dashboard_parts payload))))
+          (testing "filter shown inline on left-out heading is not shown as dashboard filter"
+            (is (= ["Price"]
+                   (map :name (:top_level_parameters payload))))))))))
+
+(deftest skip-if-empty-keeps-tab-without-question-cards-test
+  (testing "Tab with only text cards is kept with its title when empty results are skipped (#57098)"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          id-col (lib.metadata/field mp (mt/id :venues :id))]
+      (mt/with-temp
+        [:model/Card          {empty-card-id :id} {:name          "Empty card"
+                                                   :dataset_query (-> (lib/query mp venues)
+                                                                      (lib/filter (lib/= id-col -1)))}
+         :model/Dashboard     {dashboard-id :id}  {:name "Dashboard"}
+         :model/DashboardTab  {text-tab-id :id}   {:name "Text tab" :position 0 :dashboard_id dashboard-id}
+         :model/DashboardTab  {empty-tab-id :id}  {:name "Empty tab" :position 1 :dashboard_id dashboard-id}
+         :model/DashboardCard _                   {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       text-tab-id
+                                                   :visualization_settings {:virtual_card {:display "heading"}
+                                                                            :text         "Text tab heading"}}
+         :model/DashboardCard _                   {:dashboard_id     dashboard-id
+                                                   :dashboard_tab_id empty-tab-id
+                                                   :card_id          empty-card-id}]
+        (is (= [[:tab-title "Text tab"] [:heading "Text tab heading"]]
+               (->> (notification.payload/payload
+                     {:payload_type           :notification/dashboard
+                      :creator_id             (mt/user->id :rasta)
+                      :handlers               []
+                      :payload                {:dashboard_id  dashboard-id
+                                               :skip_if_empty true}})
+                    :dashboard_parts
+                    (map (juxt :type :text)))))))))
+
+(deftest send-dashboard-notification-through-job-test
+  (testing "a stored dashboard notification sent through the job's path reaches email and Slack"
+    (dashboard.tu/tests!
+     {:card {:dataset_query (mt/mbql-query orders {:limit 1})} :display :table}
+     "with the dashboard name as subject"
+     {:assert
+      {:email
+       (fn [_ [email]]
+         (is (= (dashboard.tu/rasta-dashsub-message {:message [{"Aviary KPIs"          true
+                                                                "Sent by Rasta Toucan" true}
+                                                               dashboard.tu/png-attachment]})
+                (mt/summarize-multipart-single-email email #"Aviary KPIs" #"Sent by Rasta Toucan"))))
+       :slack
+       (fn [{:keys [card-id dashboard-id]} [message]]
+         (is (= {:channel "#general"
+                 :blocks  (dashboard.tu/default-slack-blocks dashboard-id [card-id])}
+                message)))}}
+     "with the handler's subject"
+     {:handler-details {:subject "A custom subject"}
+      :assert
+      {:email
+       (fn [_ [email]]
+         (is (= "A custom subject" (:subject email))))}})))
