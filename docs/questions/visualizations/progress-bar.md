@@ -81,7 +81,7 @@ Once you have a column that you want to use, set it as a goal:
 2. On the **Display** tab, select the column you want to serve as the value.
 3. Hover over the **Goal** field, and click the **hexagon** icon (**Pick a dynamic value**). Then select **Value from this question** and the column you want to serve as the goal.
 
-![The Display tab of a progress bar's chart settings. The Goal field holds 250000, and a menu under it offers Value from this question and Value from another question](./images/progress-goal-dynamic-menu.png)
+![The Display tab of a progress bar's chart settings. The Goal field holds 250000, and a menu under it offers Value from this question and Value from another question](https://cdn.metabase.com/docs/9a3df78728e1cf64ab13c6133a39eb97c99087b0478b9329e1e4ea545710774b/progress-goal-dynamic-menu.png)
 
 ### Use another query's result as the goal
 

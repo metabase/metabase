@@ -49,11 +49,11 @@ To use a value from another question as the goal:
 3. Pick a source that has your goal (for example, a question or metric). If your Metabase has any metrics or measures, the list shows only metrics and measures until you search. To find a saved question, type its name in the search box, or click "Browse all".
 4. If the source has more than one numeric column, pick the column with the goal value. Metabase lists the numeric columns of the source, with their current values. For a measure, or a source with a single numeric column, Metabase picks the column for you.
 
-![The Goal value menu for a saved question called Sales targets, which lists its columns Monthly orders target at 550 and Monthly revenue target at 48,000](./images/goal-value-pick-column.png)
+![The Goal value menu for a saved question called Sales targets, which lists its columns Monthly orders target at 550 and Monthly revenue target at 48,000](https://cdn.metabase.com/docs/e26ee8eb9f9b166786416f1ceacd8be46a3681d93f6d85d7a4f73d5a8a8e94f3/goal-value-pick-column.png)
 
 Once you have a goal configured, you can see the source by hovering over the goal's value. To open the source in a new tab, Cmd/Ctrl + click the value. To go back to a fixed number, click the **Remove value source** icon.
 
-![The Goal value field showing 550, with a tooltip that names the source, Sales targets → Monthly orders target](./images/goal-value-from-another-question.png)
+![The Goal value field showing 550, with a tooltip that names the source, Sales targets → Monthly orders target](https://cdn.metabase.com/docs/33a569ddcd5793bf1a526efed37cb3b25ead988c680a9a28aaf7296bea15baf9/goal-value-from-another-question.png)
 
 ### Sources that can be used for a goal
 
