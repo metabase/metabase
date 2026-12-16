@@ -225,8 +225,12 @@ describe("fetchQuarantineList", () => {
   const originalFetch = globalThis.fetch;
   const originalLog = console.log;
   const originalError = console.error;
+  const originalRepository = process.env.GITHUB_REPOSITORY;
+  let requestedUrls: string[] = [];
 
   beforeEach(() => {
+    requestedUrls = [];
+    delete process.env.GITHUB_REPOSITORY;
     // The retry loop really sleeps between attempts. Freeze the clock so these
     // tests exercise the production backoff (no shortened delays) while
     // deciding for themselves when each sleep ends.
@@ -239,17 +243,24 @@ describe("fetchQuarantineList", () => {
     globalThis.fetch = originalFetch;
     console.log = originalLog;
     console.error = originalError;
+    if (originalRepository === undefined) {
+      delete process.env.GITHUB_REPOSITORY;
+    } else {
+      process.env.GITHUB_REPOSITORY = originalRepository;
+    }
   });
 
   /**
    * Serve one canned outcome per call — a `Response` to return or an `Error` to
-   * throw — and mute the gate's logging for the duration of the test.
+   * throw — and mute the gate's logging for the duration of the test. Each
+   * requested URL is recorded in `requestedUrls`.
    */
   function stubFetch(outcomes: (Response | Error)[]): () => number {
     const calls: number[] = [];
     console.log = () => {};
     console.error = () => {};
-    globalThis.fetch = (async () => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      requestedUrls.push(String(input));
       const outcome = outcomes[calls.length];
       calls.push(1);
       if (outcome instanceof Error) {
@@ -303,6 +314,43 @@ describe("fetchQuarantineList", () => {
         suite: "e2e",
       }),
     );
+
+  it("requests the suite's list for metabase/metabase by default", async () => {
+    stubFetch([okList([])]);
+
+    await settle(
+      fetchQuarantineList({
+        baseUrl: "https://ci-conductor.example//",
+        suite: "be tests&more",
+      }),
+    );
+
+    expect(requestedUrls).toEqual([
+      "https://ci-conductor.example/api/quarantine?suite=be%20tests%26more&repo=metabase%2Fmetabase",
+    ]);
+  });
+
+  it("scopes the request to GITHUB_REPOSITORY when it is set", async () => {
+    process.env.GITHUB_REPOSITORY = "metabase/other repo";
+    stubFetch([okList([])]);
+
+    await fetchList();
+
+    expect(requestedUrls).toEqual([
+      "https://ci-conductor.example/api/quarantine?suite=e2e&repo=metabase%2Fother%20repo",
+    ]);
+  });
+
+  it("falls back to metabase/metabase when GITHUB_REPOSITORY is blank", async () => {
+    process.env.GITHUB_REPOSITORY = "";
+    stubFetch([okList([])]);
+
+    await fetchList();
+
+    expect(requestedUrls).toEqual([
+      "https://ci-conductor.example/api/quarantine?suite=e2e&repo=metabase%2Fmetabase",
+    ]);
+  });
 
   it("returns the list without retrying when the first call succeeds", async () => {
     const calls = stubFetch([okList([quarantined("a")])]);
