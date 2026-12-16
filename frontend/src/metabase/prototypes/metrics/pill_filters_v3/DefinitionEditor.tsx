@@ -1,13 +1,14 @@
 import cx from "classnames";
 import { useEffect, useRef, useState } from "react";
 
+import { ForwardRefLink } from "metabase/common/components/Link";
 import {
   useIsReadOnly,
   useIsV5,
   useIsV7,
   useMeasureCreateStyle,
 } from "metabase/common/metrics/definition-prototype";
-import { Box, Group, Icon, Menu, Stack, Text } from "metabase/ui";
+import { Box, Group, Icon, Menu, Stack, Text, Tooltip } from "metabase/ui";
 
 import S from "../explorer_v3/Explorer.module.css";
 import { type BarItem, InlineSuggest, TokenBar } from "../explorer_v3/TokenBar";
@@ -850,29 +851,11 @@ export function DefinitionEditor({
 
   if (isReadOnly) {
     return (
-      <Box className={S.explorerBox}>
-        <Box className={cx(S.bar, S.readOnly)}>
-          {formula.map((token) =>
-            token.kind === "term" ? (
-              <span key={token.key} className={S.pill}>
-                <span className={cx(S.seg, S.segMeasure)}>
-                  {measureName(token.measureId)}
-                </span>
-                {token.filters.map((id) => (
-                  <span key={id} className={cx(S.seg, S.segFilter)}>
-                    <span className={S.pipe}>·</span>
-                    {segmentName(id)}
-                  </span>
-                ))}
-              </span>
-            ) : (
-              <span key={token.key} className={S.connector}>
-                {token.kind === "op" ? token.op : token.side}
-              </span>
-            ),
-          )}
-        </Box>
-      </Box>
+      <ReadOnlyFormula
+        formula={formula}
+        measureName={measureName}
+        segmentName={segmentName}
+      />
     );
   }
 
@@ -964,3 +947,65 @@ const isDraftMeasure = (token: FormulaToken) =>
 
 const matchesWord = (item: BarItem, word: string) =>
   item.label.toLowerCase().includes(word);
+
+/**
+ * The expression bar's pills, as they look, with nothing to remove. With
+ * `hrefOf`, a pill is a link to its measure or metric.
+ */
+export function ReadOnlyFormula({
+  formula,
+  measureName,
+  segmentName,
+  hrefOf,
+  isBare = false,
+}: {
+  formula: FormulaToken[];
+  measureName: (id: string) => string;
+  segmentName: (id: string) => string;
+  hrefOf?: (id: string) => string | undefined;
+  /** No background or padding of its own, for inside a card. */
+  isBare?: boolean;
+}) {
+  return (
+    // Bare: no explorer box, whose background doubles the card's and whose
+    // overflow crops the pills' hover ring.
+    <Box className={cx({ [S.explorerBox]: !isBare })}>
+      <Box className={cx(S.bar, S.readOnly, { [S.readOnlyBare]: isBare })}>
+        {formula.map((token) => {
+          if (token.kind !== "term") {
+            return (
+              <span key={token.key} className={S.connector}>
+                {token.kind === "op" ? token.op : token.side}
+              </span>
+            );
+          }
+          const href = hrefOf?.(token.measureId);
+          const parts = (
+            <>
+              <span className={cx(S.seg, S.segMeasure)}>
+                {measureName(token.measureId)}
+              </span>
+              {token.filters.map((id) => (
+                <span key={id} className={cx(S.seg, S.segFilter)}>
+                  <span className={S.pipe}>·</span>
+                  {segmentName(id)}
+                </span>
+              ))}
+            </>
+          );
+          return href ? (
+            <Tooltip key={token.key} label="Click to open">
+              <ForwardRefLink to={href} className={cx(S.pill, S.pillLink)}>
+                {parts}
+              </ForwardRefLink>
+            </Tooltip>
+          ) : (
+            <span key={token.key} className={S.pill}>
+              {parts}
+            </span>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}

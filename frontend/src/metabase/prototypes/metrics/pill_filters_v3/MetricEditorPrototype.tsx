@@ -2,9 +2,9 @@
 import cx from "classnames";
 import {
   type CSSProperties,
-  Fragment,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -12,16 +12,13 @@ import {
 } from "react";
 
 import {
-  skipToken,
   useCreateCardMutation,
   useGetCardQuery,
-  useGetMeasureQuery,
   useListMeasuresQuery,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { MetadataCard } from "metabase/common/data-studio/components/AboutSidebar/MetadataCard";
-import { MetadataRowLink } from "metabase/common/data-studio/components/AboutSidebar/MetadataRowLink";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import {
   PaneHeader,
@@ -130,6 +127,8 @@ import {
   tableDimensions,
 } from "../explorer_v3/dimensions";
 import {
+  BASE_METRICS,
+  type BaseMetricSpec,
   COMPOSITE_IDS,
   COMPOSITE_PREFIX,
   EXAMPLES,
@@ -167,8 +166,8 @@ import {
   EMPTY_MATCH_STATE,
   type MatchState,
 } from "./ComponentDimensionsTab";
-import { DefinitionEditor } from "./DefinitionEditor";
-import { EntitySidebar, MeasureSidebar } from "./EntitySidebar";
+import { DefinitionEditor, ReadOnlyFormula } from "./DefinitionEditor";
+import { EntitySidebar, MeasureSidebar, SidebarSection } from "./EntitySidebar";
 import { HeadlineValue } from "./HeadlineValue";
 import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
@@ -567,32 +566,11 @@ function sourceTablesOf(
   return [...new Set(tables)];
 }
 
-/** A formula term's measure (`measure:1`) or metric (`metric:2`), linked to its page. */
-function TermLink({ id, name }: { id: string; name: string }) {
-  const [kind, rawId] = id.split(":");
-  const numericId = Number(rawId);
-  const isMeasure = kind === "measure" && Number.isFinite(numericId);
-  const { data: measure } = useGetMeasureQuery(
-    isMeasure ? numericId : skipToken,
-  );
-  if (kind === "metric" && Number.isFinite(numericId)) {
-    return (
-      <MetadataRowLink to={`/metric/${numericId}`}>{name}</MetadataRowLink>
-    );
-  }
-  if (measure) {
-    return (
-      <MetadataRowLink
-        to={`/data-studio/library/tables/${measure.table_id}/measures/${measure.id}`}
-      >
-        {name}
-      </MetadataRowLink>
-    );
-  }
-  return <>{name}</>;
-}
+const segmentNameIn = (segments: Segment[]) => (id: string) =>
+  segments.find((s) => s.id === id || `${SEGMENT_PREFIX}${s.id}` === id)
+    ?.name ?? id.replace(SEGMENT_PREFIX, "");
 
-/** The formula in a card, each measure and metric linked, filters in brackets after it. */
+/** The formula as the expression bar's pills in a grey card, each linked to its page. */
 function FormulaDefinition({
   draft,
   nameOf,
@@ -602,35 +580,28 @@ function FormulaDefinition({
   nameOf: (id: string) => string;
   segments: Segment[];
 }) {
-  const filterName = (id: string) =>
-    segments.find((s) => s.id === id || `${SEGMENT_PREFIX}${s.id}` === id)
-      ?.name ?? id.replace(SEGMENT_PREFIX, "");
+  const { data: measures = [] } = useListMeasuresQuery();
+  const hrefOf = (id: string) => {
+    const [kind, rawId] = id.split(":");
+    const numericId = Number(rawId);
+    if (kind === "metric" && Number.isFinite(numericId)) {
+      return `/metric/${numericId}`;
+    }
+    const measure =
+      kind === "measure" ? measures.find((m) => m.id === numericId) : undefined;
+    return measure
+      ? `/data-studio/library/tables/${measure.table_id}/measures/${measure.id}`
+      : undefined;
+  };
   return (
     <MetadataCard withConnector={false}>
-      <Text lh="lg">
-        {draft.formula.map((token, index) => {
-          const prev = draft.formula[index - 1];
-          const isAfterOpen = prev?.kind === "paren" && prev.side === "(";
-          const isClose = token.kind === "paren" && token.side === ")";
-          const space = index > 0 && !isAfterOpen && !isClose ? " " : "";
-          if (token.kind === "term") {
-            return (
-              <Fragment key={token.key}>
-                {space}
-                <TermLink id={token.measureId} name={nameOf(token.measureId)} />
-                {token.filters.length > 0 &&
-                  ` (${token.filters.map(filterName).join(", ")})`}
-              </Fragment>
-            );
-          }
-          return (
-            <Fragment key={token.key}>
-              {space}
-              {token.kind === "op" ? token.op : token.side}
-            </Fragment>
-          );
-        })}
-      </Text>
+      <ReadOnlyFormula
+        formula={draft.formula}
+        measureName={nameOf}
+        segmentName={segmentNameIn(segments)}
+        hrefOf={hrefOf}
+        isBare
+      />
     </MetadataCard>
   );
 }
@@ -1323,15 +1294,30 @@ function MetricSidebarBody({
 }) {
   const metricFilters = useMetricFilters(card);
   const example = exampleOfCard(card.name);
-  const initial = example
-    ? toSegments(
-        exampleDraft(example, sources.idOf),
-        segments,
-        (id) => MEASURE_TABLES[sources.nameOf(id)],
-      )
-    : initialDraftFor(card, sources.measures, (name) =>
-        filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
-      );
+  const base = BASE_METRICS.find((spec) => spec.name === card.name);
+  const initial = base
+    ? {
+        name: card.name,
+        formula: [
+          {
+            key: newKey(),
+            kind: "term" as const,
+            measureId: `metric:${card.id}`,
+            filters: [],
+          },
+        ],
+        where: [],
+        mapping: EMPTY_MAPPING,
+      }
+    : example
+      ? toSegments(
+          exampleDraft(example, sources.idOf),
+          segments,
+          (id) => MEASURE_TABLES[sources.nameOf(id)],
+        )
+      : initialDraftFor(card, sources.measures, (name) =>
+          filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
+        );
   const draft = initial;
   const filterProblem = findFilterProblem(
     expandSegments(withoutDrafts(draft), segments),
@@ -1344,25 +1330,55 @@ function MetricSidebarBody({
       href={`/data-studio/library/metrics/${card.id}/query`}
       onClose={onClose}
     >
-      <DetachedViewerContext.Provider value>
-        <ReadOnlyContext.Provider value>
-          <Box h={DEFINITION_CHART_HEIGHT}>
-            <EmbeddedExplorer
-              draft={draft}
-              items={sources.items}
-              nameOf={sources.nameOf}
-              resolver={sources.resolver}
-              filterProblem={filterProblem}
-              segments={segments}
-              onCreateSegment={onCreateSegment}
-              onChange={() => undefined}
+      <Stack gap="xl" p="lg">
+        <SidebarSection label="Definition">
+          {base ? (
+            <ReadOnlyFormula
+              formula={[
+                {
+                  key: "base",
+                  kind: "term",
+                  measureId: "base",
+                  filters: base.notEmpty ? ["notEmpty"] : [],
+                },
+              ]}
+              measureName={() => baseMeasureOf(base)}
+              segmentName={() => `${base.notEmpty} is not empty`}
             />
-          </Box>
-        </ReadOnlyContext.Provider>
-      </DetachedViewerContext.Provider>
+          ) : (
+            <ReadOnlyFormula
+              formula={draft.formula}
+              measureName={sources.nameOf}
+              segmentName={segmentNameIn(segments)}
+            />
+          )}
+        </SidebarSection>
+        <SidebarSection label="Preview">
+          <DetachedViewerContext.Provider value>
+            <ReadOnlyContext.Provider value>
+              <Box h={DEFINITION_CHART_HEIGHT}>
+                <EmbeddedExplorer
+                  draft={draft}
+                  items={sources.items}
+                  nameOf={sources.nameOf}
+                  resolver={sources.resolver}
+                  filterProblem={filterProblem}
+                  segments={segments}
+                  onCreateSegment={onCreateSegment}
+                  onChange={() => undefined}
+                />
+              </Box>
+            </ReadOnlyContext.Provider>
+          </DetachedViewerContext.Provider>
+        </SidebarSection>
+      </Stack>
     </EntitySidebar>
   );
 }
+
+/** "Count of Accounts": the aggregation of a plain metric card. */
+const baseMeasureOf = ({ table, distinct }: BaseMetricSpec) =>
+  distinct ? `Distinct ${distinct} of ${table}` : `Count of ${table}`;
 
 /** "Revenue (Gizmos) ÷ Orders, Large orders": the definition read out as a name. */
 function autoNameOf(
@@ -1552,6 +1568,8 @@ function EmbeddedExplorer({
 }) {
   const isV7 = useIsV7();
   const isReadOnly = useIsReadOnly();
+  // In the side panel, the section around it has the padding.
+  const isDetached = useContext(DetachedViewerContext);
   const viewerState = useViewerState();
   const {
     initialLoadComplete,
@@ -1709,8 +1727,13 @@ function EmbeddedExplorer({
 
   return (
     <MetricsViewerProvider value={viewerState}>
-      <Stack px="xxl" h="100%" gap={0} className={PageS.root}>
-        <Box pt="xxl" flex="0 0 auto">
+      <Stack
+        px={isDetached ? 0 : "xxl"}
+        h="100%"
+        gap={0}
+        className={PageS.root}
+      >
+        <Box pt={isDetached ? 0 : "xxl"} flex="0 0 auto">
           {/* V7 non-admin Overview: no expression bar, only the number. */}
           {!(isV7 && isReadOnly) && (
             <DefinitionEditor

@@ -162,7 +162,7 @@ function MeasureSidebarBody({
   );
 }
 
-function SidebarSection({
+export function SidebarSection({
   label,
   children,
 }: {
