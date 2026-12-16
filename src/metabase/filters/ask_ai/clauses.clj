@@ -1,0 +1,116 @@
+(ns metabase.filters.ask-ai.clauses
+  "Check the model's answer and build the MBQL filter clauses of its filters, as the filter bar builds them, so that the
+  bar shows each clause as a pill."
+  (:require
+   [clojure.string :as str]
+   [metabase.filters.ask-ai.columns :as ask-ai.columns]
+   [metabase.filters.ask-ai.prompt :as ask-ai.prompt]
+   [metabase.lib.core :as lib]
+   [metabase.lib.schema.expression :as lib.schema.expression]
+   [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.number :as u.number]))
+
+(def ^:private partial-operators
+  #{"contains" "does-not-contain" "starts-with" "ends-with"})
+
+(defn- invalid-answer
+  "The 422 for an answer with a filter that can't be built. `reason` and `data` go to the log, never to the client."
+  [reason data]
+  (log/warnf "Ask AI got a filter it can't build: %s" reason)
+  ;; only at debug: the model writes the data, so it can repeat the user's prompt or a value of the warehouse
+  (log/debugf "The filter that Ask AI can't build: %s" (pr-str data))
+  (ex-info (tru "Some of these filters could not be created with the columns of this question.")
+           {:status-code 422, :error-code "invalid_filters"}))
+
+(def ^:private max-reason-chars
+  "Limit the length of the model's reason that the user sees, in characters."
+  300)
+
+(defn- check-not-rejected
+  "Throws a 422 with the error code `rejected` when `answer` is rejected or has no filters. Its message is the model's
+  reason, cut to [[max-reason-chars]], or a fixed sentence when there is none."
+  [{:keys [status reason filters]}]
+  (when (or (= "rejected" status) (empty? filters))
+    (let [reason (some-> reason str/trim not-empty)]
+      (throw (ex-info (if reason
+                        (u/truncate reason max-reason-chars)
+                        (tru "Ask AI could not turn this request into filters."))
+                      {:status-code 422, :error-code "rejected"})))))
+
+(defn- value-count-fits?
+  [operator values]
+  (let [n (count values)]
+    (case (ask-ai.columns/value-kind operator)
+      :none   (zero? n)
+      :single (= 1 n)
+      :range  (= 2 n)
+      :multi  (pos? n))))
+
+(defn- parse-number
+  "`s` as a number, or nil when it is not a plain finite number. A whole number that is too big for a long is a `:value`
+  clause, which keeps all its digits."
+  [s]
+  (or (parse-long s)
+      (some-> (u.number/parse-bigint s) lib/value)
+      ;; `parse-double` also reads Java forms such as "5d"
+      (when (re-matches #"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?" s)
+        (let [d (parse-double s)]
+          (when-not (infinite? d) d)))))
+
+(defn- known-values
+  "`values`, each in the spelling of the value of `known` that it equals with case ignored, without repeats. With
+  `complete?`, a value that equals none of `known` is left out; otherwise it stays as written."
+  [values known complete?]
+  (let [by-lower (into {} (map (juxt u/lower-case-en identity)) known)]
+    (into []
+          (comp (keep #(or (by-lower (u/lower-case-en %)) (when-not complete? %)))
+                (distinct))
+          values)))
+
+(defn- clause
+  "The filter clause of `operator` and the parsed `values` on the prompt column `column`."
+  [{:keys [column kind]} operator values]
+  (case [kind operator]
+    [:boolean "true"]  (lib/boolean-filter-clause := column [true])
+    [:boolean "false"] (lib/boolean-filter-clause := column [false])
+    (lib/expression-clause (keyword operator)
+                           (into [column] values)
+                           (if (contains? partial-operators operator) {:case-sensitive false} {}))))
+
+(defn- filter-clause
+  "The clause of one filter of the answer. Throws a 422 when the filter names an unknown column, an operator that its
+  column doesn't offer, the wrong number of values for the operator, a number value that isn't a number, or only
+  values that a complete list of known values doesn't have."
+  [columns-by-key {column-key :column, :keys [operator values]}]
+  (let [column (get columns-by-key column-key)]
+    (when-not column
+      (throw (invalid-answer "unknown column" {:column column-key})))
+    (when-not (some #{operator} (:operators column))
+      (throw (invalid-answer "operator not offered" {:column column-key, :operator operator})))
+    (when-not (value-count-fits? operator values)
+      (throw (invalid-answer "wrong number of values" {:column column-key, :operator operator, :count (count values)})))
+    (let [values (case (:kind column)
+                   (:number :coordinate) (mapv parse-number values)
+                   ;; the warehouse compares `=` exactly, so a value that a complete list lacks matches no row
+                   :string               (cond-> values
+                                           (and (:values column) (#{"=" "!="} operator))
+                                           (known-values (:values column) (:values-complete? column)))
+                   values)]
+      (when-not (every? some? values)
+        (throw (invalid-answer "a value is not a number" {:column column-key, :operator operator})))
+      (when-not (value-count-fits? operator values)
+        (throw (invalid-answer "no known value" {:column column-key, :operator operator})))
+      (clause column operator values))))
+
+(mu/defn filter-clauses :- [:sequential ::lib.schema.expression/boolean]
+  "The MBQL filter clauses of the `:filters` of `answer`, in order, for the prompt `columns` that
+  [[metabase.filters.ask-ai.columns/prompt-columns]] returned. Throws a 422 with the error code `rejected` when the
+  answer is rejected or has no filters, and one with `invalid_filters` when any filter can't be built."
+  [columns :- [:sequential ::ask-ai.columns/prompt-column]
+   answer  :- ask-ai.prompt/answer-schema]
+  (check-not-rejected answer)
+  (let [columns-by-key (u/index-by :key columns)]
+    (mapv #(filter-clause columns-by-key %) (:filters answer))))

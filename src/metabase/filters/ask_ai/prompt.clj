@@ -1,0 +1,85 @@
+(ns metabase.filters.ask-ai.prompt
+  "The prompt and the answer schema of Ask AI's model call."
+  (:require
+   [clojure.string :as str]
+   [medley.core :as m]
+   [metabase.filters.ask-ai.columns :as ask-ai.columns]
+   [metabase.util.json :as json]
+   [metabase.util.malli :as mu]))
+
+(def ^:private system-prompt
+  "You turn a request in natural language into filters for a query in a data tool. The user typed the request in
+the filter bar, like a search box. You get the columns that the query can filter on, and the operators of each
+column. Answer with the filters that together express the request.
+
+Rules:
+- Use only the given columns, by their `key`, and only the operators listed for that column.
+- Every given column is available on each row of the query, also the columns of other tables: the query already
+  joins these tables. A column name like \"Product → Category\" names the Category column of the Product table.
+- When many columns fit, pick the most direct one.
+- When the request names a table, like \"product price\", use the column of that table.
+- All the filters apply together: a row must match every filter.
+- For alternatives on one column, like \"US or Canada\", use one filter with the `=` operator and many values. Do not
+  make two filters on the same column for this.
+- The operators take these values:
+  - `is-empty`, `not-empty`, `is-null`, `not-null`, `true`, `false`: no values.
+  - `between`: exactly 2 values, the start first.
+  - `=` and `!=`: 1 or more values.
+  - every other operator: exactly 1 value.
+- Number values are plain numbers, like `1500` or `0.25`, with no units or thousands separators.
+- When a column has known values, use only values from that list, spelled exactly as in the list. Map the request
+  to these values with your world knowledge. Example: \"France\" for a column of country codes gives `FR`.
+- Do not invent constraints that the request does not ask for.
+- Return `rejected`, with no filters, when the request is gibberish, is not a filter, or a part of it cannot be
+  expressed with the given columns and operators. Do not guess a column for it. Give a short, neutral reason that
+  names the part that you could not express.
+- First build the filters for each part of the request. Only then decide the status.")
+
+(def ^:private user-message
+  "Answer the request with filters on the columns below.")
+
+(def answer-schema
+  "The Malli schema of the model's answer."
+  [:map {:closed true}
+   [:filters
+    {:description "The filters. A row must match all of them."}
+    [:sequential
+     [:map {:closed true}
+      [:column {:description "The `key` of the column, like `c3`."} :string]
+      [:operator {:description "One of the operators of that column."} :string]
+      [:values {:description "The values, as strings. Empty for an operator that takes no values."}
+       [:sequential :string]]]]]
+   ;; after the filters, so that the model builds them before it decides the status
+   [:status
+    {:description "`ok`, or `rejected` when the request is unclear or the columns can't express a part of it."}
+    [:enum "ok" "rejected"]]
+   [:reason
+    {:optional true, :description "Why the request was rejected, in one short sentence for the user."}
+    :string]])
+
+(defn- column-line
+  "The JSON line of one prompt column."
+  [{:keys [table kind operators values], column-key :key, column-name :name}]
+  (json/encode (m/assoc-some {:key       column-key
+                              :name      column-name
+                              :table     table
+                              :type      (case kind
+                                           :string               "text"
+                                           (:number :coordinate) "number"
+                                           :boolean              "boolean"
+                                           "other")
+                              :operators operators}
+                             :known_values values)))
+
+(mu/defn prompt :- [:map {:closed true}
+                    [:system    :string]
+                    [:user      :string]
+                    [:untrusted [:map {:closed true} [:request :string] [:columns :string]]]]
+  "The `:prompt` option of the model call for the user's `request` text and the `columns` that
+  [[metabase.filters.ask-ai.columns/prompt-columns]] returns."
+  [request :- :string
+   columns :- [:sequential ::ask-ai.columns/prompt-column]]
+  {:system    system-prompt
+   :user      user-message
+   :untrusted {:request request
+               :columns (str/join "\n" (map column-line columns))}})

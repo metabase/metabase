@@ -1,54 +1,250 @@
 (ns metabase.filters.api-test
   (:require
    [clojure.test :refer :all]
+   [metabase.filters.test-util :as filters.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.metabot.test-util :as metabot.tu]
+   [metabase.permissions.metric :as perms.metric]
+   [metabase.query-processor :as qp]
    [metabase.test :as mt]))
 
+(def ^:private bar-operators
+  "Every operator that the filter bar offers for some column."
+  (mapv (fn [operator] {:operator operator, :values "single"})
+        ["=" "!=" "contains" "does-not-contain" "starts-with" "ends-with" ">" ">=" "<" "<=" "between"
+         "true" "false" "is-empty" "not-empty" "is-null" "not-null"]))
+
+(def ^:private rejected
+  "An answer that rejects the request, for tests that only look at the prompt."
+  {:status "rejected", :reason "No column fits.", :filters []})
+
+(defn- table-query [table]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id table)))))
+
+(defn- stage-column
+  "The column of stage 0 of `query` whose long display name is `column-name`."
+  [query column-name]
+  (some #(when (= column-name (:long-display-name (lib/display-info query 0 %))) %)
+        (lib/filterable-columns query 0)))
+
 (defn- request-body
-  "A valid request: the Venues table as the query, and its Name column with one operator."
-  []
-  (let [mp    (mt/metadata-provider)
-        query (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
-    {:prompt  "venues named Red Medicine"
+  "A request on the `table` query that sends the columns with `column-names`, each with every operator of the bar."
+  [prompt table column-names]
+  (let [query (table-query table)]
+    {:prompt  prompt
      :query   (dissoc query :lib/metadata)
      :stage   0
-     :columns [{:column    (lib/ref (lib.metadata/field mp (mt/id :venues :name)))
-                :operators [{:operator "=" :values "multi"}]}]}))
+     :columns (mapv (fn [column-name] {:column (lib/ref (stage-column query column-name)), :operators bar-operators})
+                    column-names)}))
+
+(defn- ask-ai!
+  "The response of a request on `table` that sends the columns with `column-names`, the model answering `answer`,
+  with the status `ok` unless `answer` has one."
+  [expected-status table column-names answer]
+  (metabot.tu/with-fake-llm! [_sent (merge {:status "ok"} answer)]
+    (mt/user-http-request :rasta :post expected-status "filter-bar/ask-ai"
+                          (request-body "a request" table column-names))))
+
+(defn- row-count [query]
+  (-> (qp/process-query (lib/aggregate query (lib/count))) mt/rows ffirst))
+
+(defn- with-returned-filters
+  "`query` with the filter clauses of an Ask AI response, normalized from their JSON form by Lib."
+  [query {:keys [filters]}]
+  (reduce (fn [query clause] (lib/filter query (lib/normalize ::lib.schema.expression/boolean clause)))
+          query
+          filters))
+
+;;; ------------------------------------------------ Request checks -------------------------------------------------
 
 (deftest ask-ai-requires-authentication-test
   (is (= "Unauthenticated"
-         (mt/client :post 401 "filter-bar/ask-ai" (request-body)))))
+         (mt/client :post 401 "filter-bar/ask-ai" (request-body "venues" :venues ["Name"])))))
 
 (deftest ask-ai-rejects-invalid-body-test
-  (metabot.tu/with-fake-llm! [sent {}]
+  (metabot.tu/with-fake-llm! [sent {:filters []}]
     (testing "a blank prompt"
       (is (=? {:errors {:prompt some?}}
-              (mt/user-http-request :rasta :post 400 "filter-bar/ask-ai" (assoc (request-body) :prompt "")))))
+              (mt/user-http-request :rasta :post 400 "filter-bar/ask-ai"
+                                    (assoc (request-body "venues" :venues ["Name"]) :prompt "")))))
     (testing "a stage that is not an index"
       (is (=? {:errors {:stage some?}}
-              (mt/user-http-request :rasta :post 400 "filter-bar/ask-ai" (assoc (request-body) :stage "last")))))
+              (mt/user-http-request :rasta :post 400 "filter-bar/ask-ai"
+                                    (assoc (request-body "venues" :venues ["Name"]) :stage "last")))))
+    (testing "a stage that the query does not have"
+      (is (=? {:errors {:stage some?}}
+              (mt/user-http-request :rasta :post 400 "filter-bar/ask-ai"
+                                    (assoc (request-body "venues" :venues ["Name"]) :stage 1)))))
     (testing "a query that is not valid MBQL"
       (is (string? (mt/user-http-request :rasta :post 400 "filter-bar/ask-ai"
-                                         (assoc (request-body) :query {:database (mt/id)})))))
+                                         (assoc (request-body "venues" :venues ["Name"]) :query {:database (mt/id)})))))
     (is (empty? @sent))))
 
 (deftest ask-ai-ai-disabled-test
-  (metabot.tu/with-fake-llm! [sent {}]
+  (metabot.tu/with-fake-llm! [sent {:filters []}]
     (mt/with-temporary-setting-values [ai-features-enabled? false]
       (is (=? {:error-code "ai_disabled"}
-              (mt/user-http-request :rasta :post 403 "filter-bar/ask-ai" (request-body)))))
+              (mt/user-http-request :rasta :post 403 "filter-bar/ask-ai" (request-body "venues" :venues ["Name"])))))
     (is (empty? @sent))))
 
 (deftest ask-ai-query-permissions-test
   (testing "a user who may not run the query gets a 403, and the provider gets no request"
-    (metabot.tu/with-fake-llm! [sent {}]
+    (metabot.tu/with-fake-llm! [sent {:filters []}]
       (mt/with-no-data-perms-for-all-users!
-        (is (string? (mt/user-http-request :rasta :post 403 "filter-bar/ask-ai" (request-body)))))
+        (is (string? (mt/user-http-request :rasta :post 403 "filter-bar/ask-ai"
+                                           (request-body "venues" :venues ["Name"])))))
       (is (empty? @sent)))))
 
-(deftest ask-ai-test
-  (metabot.tu/with-fake-llm! [_sent {}]
-    (is (= {:filters []}
-           (mt/user-http-request :rasta :post 200 "filter-bar/ask-ai" (request-body))))))
+(deftest ask-ai-rejected-test
+  (testing "a rejected answer gets a 422 with the model's reason"
+    (is (= {:error-code "rejected", :message "No column has a color."}
+           (ask-ai! 422 :products ["Category"] {:status "rejected", :reason "No column has a color.", :filters []}))))
+  (testing "a rejected answer without a reason, or an answer with no filters, gets a fixed message"
+    (doseq [answer [{:status "rejected", :filters []}
+                    {:status "ok", :filters []}]]
+      (is (= {:error-code "rejected", :message "Ask AI could not turn this request into filters."}
+             (ask-ai! 422 :products ["Category"] answer))))))
+
+(deftest ask-ai-prompt-test
+  (metabot.tu/with-fake-llm! [sent rejected]
+    (let [body (-> (request-body "cheap widgets" :orders ["Product → Category" "Product → Title" "Quantity"
+                                                          "Created At" "User → Latitude"])
+                   (update :columns conj {:column    ["field" {"lib/uuid" (str (random-uuid))} Integer/MAX_VALUE]
+                                          :operators bar-operators}))]
+      (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" body)
+      (testing "the request goes to the model as data"
+        (is (re-find #"<request boundary=\"[^\"]+\">\ncheap widgets\n</request"
+                     (-> @sent first :input first :content))))
+      (testing "the model sees the columns by key, with the operators that Ask AI can build"
+        (is (= [{:key          "c0"
+                 :name         "Product → Category"
+                 :table        "Products"
+                 :type         "text"
+                 :operators    ["=" "!=" "contains" "does-not-contain" "starts-with" "ends-with" "is-empty"
+                                "not-empty"]
+                 :known_values ["Doohickey" "Gadget" "Gizmo" "Widget"]}
+                {:key       "c1"
+                 :name      "Product → Title"
+                 :table     "Products"
+                 :type      "text"
+                 :operators ["=" "!=" "contains" "does-not-contain" "starts-with" "ends-with" "is-empty"
+                             "not-empty"]}
+                {:key       "c2"
+                 :name      "Quantity"
+                 :table     "Orders"
+                 :type      "number"
+                 :operators ["=" "!=" ">" ">=" "<" "<=" "between" "is-null" "not-null"]}
+                {:key       "c3"
+                 :name      "User → Latitude"
+                 :table     "People"
+                 :type      "number"
+                 :operators ["=" "!=" ">" ">=" "<" "<=" "between"]}]
+               (filters.tu/prompt-columns sent))
+            "a title has more than 100 values, a date column waits for date operators, and an unknown ref is dropped")))))
+
+(deftest ask-ai-only-sent-operators-test
+  (metabot.tu/with-fake-llm! [sent rejected]
+    (let [body (-> (request-body "cheap" :products ["Price"])
+                   (assoc-in [:columns 0 :operators] [{:operator "<" :values "single"}
+                                                      {:operator "inside" :values "single"}]))]
+      (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" body)
+      (is (=? [{:key "c0", :operators ["<"]}] (filters.tu/prompt-columns sent))))))
+
+(deftest ask-ai-no-filterable-columns-test
+  (metabot.tu/with-fake-llm! [sent {:filters []}]
+    (is (=? {:error-code "no_filterable_columns"}
+            (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                                  (request-body "last month" :orders ["Created At"]))))
+    (is (empty? @sent))))
+
+(deftest ask-ai-column-sandbox-test
+  (testing "a field that a column sandbox hides is not in the prompt"
+    (mt/with-dynamic-fn-redefs [perms.metric/sandbox-restricted-fields
+                                (fn [table-ids]
+                                  (is (= #{(mt/id :products)} table-ids))
+                                  {(mt/id :products) #{(mt/id :products :category)}})]
+      (metabot.tu/with-fake-llm! [sent rejected]
+        (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                              (request-body "cheap widgets" :products ["Category" "Price"]))
+        (is (= ["Category"] (map :name (filters.tu/prompt-columns sent))))))))
+
+(deftest ask-ai-implicit-join-permissions-test
+  (testing "a column of an implicitly joined table that the user may not query is not in the prompt"
+    (mt/with-all-users-data-perms-graph! {(mt/id) {:view-data      :unrestricted
+                                                   :create-queries {"PUBLIC" {(mt/id :orders)   :query-builder
+                                                                              (mt/id :people)   :query-builder
+                                                                              (mt/id :products) :no}}}}
+      (metabot.tu/with-fake-llm! [sent rejected]
+        (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai"
+                              (request-body "a request" :orders ["Quantity" "Product → Category" "User → Source"]))
+        (is (= ["Quantity" "User → Source"] (map :name (filters.tu/prompt-columns sent))))))))
+
+;;; ------------------------------------------- The answer and its clauses -------------------------------------------
+
+(def ^:private use-cases
+  "The use cases that the test data has: the request, the table, the sent columns, the model's
+  answer, and a function of the columns by name that builds the expected filters with Lib."
+  [{:request  "widgets", :table :products, :columns ["Category"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Widget"]}]}
+    :expected (fn [{:strs [Category]}] [(lib/= Category "Widget")])}
+   {:request  "products in the gizmo category", :table :products, :columns ["Category"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["gizmo"]}]}
+    :expected (fn [{:strs [Category]}] [(lib/= Category "Gizmo")])}
+   {:request  "people who came from Twitter", :table :people, :columns ["Source"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Twitter"]}]}
+    :expected (fn [{:strs [Source]}] [(lib/= Source "Twitter")])}
+   {:request  "products cheaper than 30", :table :products, :columns ["Price"]
+    :answer   {:filters [{:column "c0" :operator "<" :values ["30"]}]}
+    :expected (fn [{:strs [Price]}] [(lib/< Price 30)])}
+   {:request  "products rated 4 or more", :table :products, :columns ["Rating"]
+    :answer   {:filters [{:column "c0" :operator ">=" :values ["4"]}]}
+    :expected (fn [{:strs [Rating]}] [(lib/>= Rating 4)])}
+   {:request  "orders with a discount", :table :orders, :columns ["Discount"]
+    :answer   {:filters [{:column "c0" :operator "not-null" :values []}]}
+    :expected (fn [{:strs [Discount]}] [(lib/not-null Discount)])}
+   {:request  "gadgets and gizmos", :table :products, :columns ["Category"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Gadget" "Gizmo"]}]}
+    :expected (fn [{:strs [Category]}] [(lib/in Category "Gadget" "Gizmo")])}
+   {:request  "people from Twitter in Texas", :table :people, :columns ["Source" "State"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Twitter"]}
+                         {:column "c1" :operator "=" :values ["TX"]}]}
+    :expected (fn [{:strs [Source State]}] [(lib/= Source "Twitter") (lib/= State "TX")])}
+   {:request  "products between 20 and 40 dollars", :table :products, :columns ["Price"]
+    :answer   {:filters [{:column "c0" :operator "between" :values ["20" "40"]}]}
+    :expected (fn [{:strs [Price]}] [(lib/between Price 20 40)])}
+   {:request  "orders of more than 3 items with a discount", :table :orders, :columns ["Quantity" "Discount"]
+    :answer   {:filters [{:column "c0" :operator ">" :values ["3"]}
+                         {:column "c1" :operator "not-null" :values []}]}
+    :expected (fn [{:strs [Quantity Discount]}] [(lib/> Quantity 3) (lib/not-null Discount)])}])
+
+(deftest ask-ai-use-cases-test
+  (doseq [{:keys [request table columns answer expected]} use-cases]
+    (testing request
+      (let [query    (table-query table)
+            response (ask-ai! 200 table columns answer)
+            by-name  (into {} (map (juxt identity #(stage-column query %))) columns)
+            filtered (with-returned-filters query response)]
+        (is (= (count (:filters answer)) (count (:filters response))))
+        (is (pos? (row-count filtered)))
+        (is (= (row-count (reduce lib/filter query (expected by-name)))
+               (row-count filtered)))))))
+
+(deftest ask-ai-unknown-value-test
+  (testing "a value that the complete list of known values lacks is left out"
+    (let [response (ask-ai! 200 :products ["Category"] {:filters [{:column "c0" :operator "=" :values ["Gadget" "Toys"]}]})]
+      (is (=? {:filters [["=" {} ["field" {} (mt/id :products :category)] "Gadget"]]} response))))
+  (testing "a filter left with no known value gets a 422, not a filter that matches no row"
+    (is (=? {:error-code "invalid_filters"}
+            (ask-ai! 422 :products ["Category"] {:filters [{:column "c0" :operator "=" :values ["Widgets"]}]})))))
+
+(deftest ask-ai-invalid-answer-test
+  (testing "an answer with a filter that can't be built gets a 422"
+    (is (=? {:error-code "invalid_filters"
+             :message    "Some of these filters could not be created with the columns of this question."}
+            (ask-ai! 422 :products ["Price"] {:filters [{:column "c0" :operator "contains" :values ["3"]}]}))))
+  (testing "an answer that does not match the answer schema gets the error of the model call"
+    (is (=? {:error-code string?}
+            (ask-ai! 502 :products ["Price"] {:filters [{:column "c0" :operator "<"}]})))))

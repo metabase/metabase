@@ -1307,11 +1307,16 @@
   {:team "Gadget"
    :api  #{metabase.filters.api}
    :uses #{api
+           app-db
+           lib
            lib.be
            lib.schema
            metabot
+           parameters
+           permissions
            query-permissions
-           util}}
+           util}
+   :model-imports #{:model/Field}}
 
   formatter
   {:team "UX West"
