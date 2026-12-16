@@ -1,11 +1,10 @@
 (ns metabase.lib-be.schema
-  (:refer-clojure :exclude [empty? some])
+  (:refer-clojure :exclude [empty?])
   (:require
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib-be.models.transforms :as lib-be.transforms]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
-   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.middleware-options :as lib.schema.middleware-options]
@@ -13,7 +12,7 @@
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.util.performance :refer [empty? some]]))
+   [metabase.util.performance :refer [empty?]]))
 
 (set! *warn-on-reflection* true)
 
@@ -83,32 +82,13 @@
   [query]
   (and (map? query) (contains? #{:query :native} (lib/normalized-query-type query))))
 
-(mr/def ::external-legacy-query
-  "A legacy MBQL query as exports before MBQL 5 wrote it, which import converts to MBQL 5 once its references resolve."
-  [:ref {:json-schema {:type       "object"
-                       :properties {:type {:enum ["query" "native"]}}
-                       :required   ["type"]}}
-   ::mbql.s/Query])
-
-(defn- normalize-external-options
-  "[[lib.schema.common/normalize-options-map]] for the options `m` of an exported clause, which can have no `:lib/uuid`."
-  [m]
-  (let [normalized (lib.schema.common/normalize-options-map m)]
-    (cond-> normalized
-      (not (some #(get m %) [:lib/uuid "lib/uuid"])) (dissoc :lib/uuid))))
-
-(mr/def ::external-options
-  "[[lib.schema.common/external-options]] that normalizes without adding a `:lib/uuid`."
-  (assoc-in (mr/schema ::lib.schema.common/external-options) [2 1 :decode/normalize] normalize-external-options))
-
 (def external-registry
   "[[lib.schema/external-registry]] for an exported query, normalized without the app DB. Older exports can have legacy
   queries, and `[dashboard-entity-id entity-id]` references to DashboardCards and DashboardTabs."
   (assoc lib.schema/external-registry
          ::maybe-legacy-query                 [:multi {:dispatch legacy-query?}
-                                               [true [:ref ::external-legacy-query]]
+                                               [true [:ref ::mbql.s/Query]]
                                                [false [:ref ::lib.schema/query]]]
-         ::lib.schema.common/options          ::external-options
          ::lib.schema.id/card                 ms/NanoIdString
          ::lib.schema.id/legacy-source-card   ms/NanoIdString
          ::lib.schema.id/segment              ms/NanoIdString

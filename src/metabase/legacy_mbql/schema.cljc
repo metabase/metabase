@@ -2363,7 +2363,10 @@
   [:and
    ;; carried here rather than on a keyless `[:map ...]` sibling, which would declare no keys and so strip the whole
    ;; query while decoding
-   {:decode/normalize #'normalize-query}
+   {:decode/normalize #'normalize-query
+    :json-schema      {:type       "object"
+                       :properties {:type {:enum ["query" "native"]}}
+                       :required   ["type"]}}
    ;; need to move source metadata to the correct location FIRST so it gets normalized by the schema below
    [:ref ::CheckQueryDoesNotHaveSourceMetadata]
    [:map {:closed true}

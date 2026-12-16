@@ -304,15 +304,19 @@
                       (str "Not a valid coercion strategy: " (pr-str value)))}
     coercion-strategy?]])
 
+(defn- normalize-external-options-map
+  "[[normalize-options-map]] for the options of an exported clause, which can have no `:lib/uuid`."
+  [m]
+  ;; remove deprecated `:ident` key
+  (dissoc (normalize-map m) :ident))
+
 (defn normalize-options-map
   "Basic normalization behavior for an MBQL clause options map."
   [m]
-  (let [m (normalize-map m)]
-    (-> m
-        ;; add `:lib/uuid` if it's missing
-        (cond-> (not (:lib/uuid m)) (assoc :lib/uuid (str (random-uuid))))
-        ;; remove deprecated `:ident` key
-        (dissoc :ident))))
+  (let [m (normalize-external-options-map m)]
+    ;; add `:lib/uuid` if it's missing
+    (cond-> m
+      (not (:lib/uuid m)) (assoc :lib/uuid (str (random-uuid))))))
 
 (defn- unfussy-sorted-map-compare [x y]
   (cond
@@ -470,10 +474,11 @@
   "[[::options]] as serialization writes them, keeping only the `:lib/uuid`s other clauses refer to."
   (update (mr/schema ::options) 2
           (fn [map-form]
-            (mapv #(if (and (vector? %) (= :lib/uuid (first %)))
-                     [:lib/uuid {:optional true} (peek %)]
-                     %)
-                  map-form))))
+            (-> (mapv #(if (and (vector? %) (= :lib/uuid (first %)))
+                         [:lib/uuid {:optional true} (peek %)]
+                         %)
+                      map-form)
+                (assoc-in [1 :decode/normalize] #'normalize-external-options-map)))))
 
 (mr/def ::external-op
   [:map {:closed true}
