@@ -77,6 +77,9 @@ function createQuery() {
   });
 }
 
+const CUSTOM_FILTER_NAME = "Subtotal + Tax is greater than 100";
+const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+
 function getFilterNames(query: Lib.Query, stageIndex: number) {
   return Lib.filters(query, stageIndex).map(
     (filter) => Lib.displayInfo(query, stageIndex, filter).displayName,
@@ -121,7 +124,20 @@ function setup() {
     act(() => setQuery(nextQuery));
   }
 
-  return { query, onChange, onOutsideAction, getUpdatedQuery, setHostQuery };
+  /** Swaps the first two filters, so the standard filter takes the pill of the custom filter. */
+  function swapFirstTwoFilters() {
+    const [quantityFilter, customFilter] = Lib.filters(query, 0);
+    setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
+  }
+
+  return {
+    query,
+    onChange,
+    onOutsideAction,
+    getUpdatedQuery,
+    setHostQuery,
+    swapFirstTwoFilters,
+  };
 }
 
 async function openFilter(name: string) {
@@ -137,17 +153,40 @@ async function typeFormula(input: HTMLElement, formula: string) {
   await userEvent.paste(formula);
 }
 
+async function editFormula(name: string, formula: string) {
+  const input = await openFilter(name);
+  await typeFormula(input, formula);
+  return input;
+}
+
+async function clickDone() {
+  await userEvent.click(screen.getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+}
+
+async function goBackToColumnList() {
+  await userEvent.click(
+    screen.getByRole("button", { name: /Custom Expression/ }),
+  );
+}
+
 function queryEditor() {
   return screen.queryByTestId("expression-editor");
 }
 
-const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+async function waitForPopoverToClose() {
+  await waitFor(() =>
+    expect(
+      screen.queryByTestId("filter-picker-dropdown"),
+    ).not.toBeInTheDocument(),
+  );
+}
 
 describe("FilterPanelPopover > custom filter formula", () => {
   it("should open a custom filter in the formula editor with Done and no Run", async () => {
     setup();
 
-    const input = await openFilter("Subtotal + Tax is greater than 100");
+    const input = await openFilter(CUSTOM_FILTER_NAME);
 
     expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
     expect(screen.getByText("Custom Expression")).toBeInTheDocument();
@@ -163,11 +202,9 @@ describe("FilterPanelPopover > custom filter formula", () => {
   it("should apply only the edited filter once on Done, and show it when opened again", async () => {
     const { query, onChange, getUpdatedQuery } = setup();
 
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax] > 200");
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
+    await clickDone();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).toHaveBeenCalledTimes(1);
     const updatedQuery = getUpdatedQuery();
     expect(getFilterNames(updatedQuery, 0)).toEqual([
@@ -188,11 +225,9 @@ describe("FilterPanelPopover > custom filter formula", () => {
     const { query, onChange, getUpdatedQuery } = setup();
     const [name] = getFilterNames(query, 1);
 
-    const input = await openFilter(name);
-    await typeFormula(input, "[Count] * 2 > 20");
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await editFormula(name, "[Count] * 2 > 20");
+    await clickDone();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).toHaveBeenCalledTimes(1);
     const updatedQuery = getUpdatedQuery();
     expect(getFilterNames(updatedQuery, 0)).toEqual(getFilterNames(query, 0));
@@ -204,11 +239,9 @@ describe("FilterPanelPopover > custom filter formula", () => {
   it("should format and apply an unformatted formula on the first Done", async () => {
     const { onChange, getUpdatedQuery } = setup();
 
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal]+[Tax]>200");
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal]+[Tax]>200");
+    await clickDone();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(getFilterNames(getUpdatedQuery(), 0)).toEqual([
       "Quantity is greater than 2",
@@ -219,8 +252,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
   it("should keep an invalid formula open with its error, and not change the question", async () => {
     const { onChange } = setup();
 
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax]");
+    const input = await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax]");
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -231,8 +263,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
   it("should check the formula on Mod+Enter without applying it", async () => {
     const { onChange } = setup();
 
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal]+[Tax]>200");
+    const input = await editFormula(CUSTOM_FILTER_NAME, "[Subtotal]+[Tax]>200");
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
 
     await waitFor(() => expect(input).toHaveValue("[Subtotal] + [Tax] > 200"));
@@ -242,20 +273,17 @@ describe("FilterPanelPopover > custom filter formula", () => {
   it("should close on Done without changing the question when the formula is unchanged", async () => {
     const { onChange } = setup();
 
-    await openFilter("Subtotal + Tax is greater than 100");
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await openFilter(CUSTOM_FILTER_NAME);
+    await clickDone();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it("should go back to the column list from the header without changing the question", async () => {
     const { onChange } = setup();
 
-    await openFilter("Subtotal + Tax is greater than 100");
-    await userEvent.click(
-      screen.getByRole("button", { name: /Custom Expression/ }),
-    );
+    await openFilter(CUSTOM_FILTER_NAME);
+    await goBackToColumnList();
 
     expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
     expect(queryEditor()).not.toBeInTheDocument();
@@ -263,15 +291,12 @@ describe("FilterPanelPopover > custom filter formula", () => {
   });
 
   it("should apply to the opened filter after the host moves another filter into its pill", async () => {
-    const { query, onChange, setHostQuery, getUpdatedQuery } = setup();
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    const { onChange, swapFirstTwoFilters, getUpdatedQuery } = setup();
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
 
-    const [quantityFilter, customFilter] = Lib.filters(query, 0);
-    setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    swapFirstTwoFilters();
+    await clickDone();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(getFilterNames(getUpdatedQuery(), 0)).toEqual([
       "Subtotal + Tax is greater than 200",
@@ -281,10 +306,8 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
   it("should open a function template from the column list in the expression widget", async () => {
     setup();
-    await openFilter("Subtotal + Tax is greater than 100");
-    await userEvent.click(
-      screen.getByRole("button", { name: /Custom Expression/ }),
-    );
+    await openFilter(CUSTOM_FILTER_NAME);
+    await goBackToColumnList();
 
     await userEvent.type(
       await screen.findByPlaceholderText("Find..."),
@@ -298,22 +321,17 @@ describe("FilterPanelPopover > custom filter formula", () => {
   });
 
   it("should keep the picker on the opened filter after the host moves another filter into its pill", async () => {
-    const { query, setHostQuery } = setup();
-    await openFilter("Subtotal + Tax is greater than 100");
+    const { swapFirstTwoFilters } = setup();
+    await openFilter(CUSTOM_FILTER_NAME);
 
-    const [quantityFilter, customFilter] = Lib.filters(query, 0);
-    setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
-    await userEvent.click(
-      screen.getByRole("button", { name: /Custom Expression/ }),
-    );
+    swapFirstTwoFilters();
+    await goBackToColumnList();
 
     expect(await screen.findByLabelText("Quantity")).toHaveAttribute(
       "aria-selected",
       "false",
     );
-    await userEvent.click(
-      screen.getByRole("button", { name: /Custom Expression/ }),
-    );
+    await goBackToColumnList();
     expect(
       await screen.findByTestId("custom-expression-query-editor"),
     ).toHaveValue("[Subtotal] + [Tax] > 100");
@@ -321,21 +339,18 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
   it("should not change the query when the opened filter is gone", async () => {
     const { query, onChange, setHostQuery } = setup();
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
 
     const [, customFilter] = Lib.filters(query, 0);
     setHostQuery(Lib.removeClause(query, 0, customFilter));
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await clickDone();
 
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it("should ask before an outside action drops a changed formula, and apply it on Done after Keep editing", async () => {
     const { onChange, onOutsideAction, getUpdatedQuery } = setup();
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
 
     await userEvent.click(
       screen.getByRole("button", { name: "Outside action" }),
@@ -349,8 +364,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
     ).toHaveValue("[Subtotal] + [Tax] > 200");
     expect(onChange).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    await clickDone();
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(getFilterNames(getUpdatedQuery(), 0)).toContain(
       "Subtotal + Tax is greater than 200",
@@ -359,8 +373,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
   it("should close the popover on Discard without changing the question or running the outside action", async () => {
     const { onChange, onOutsideAction } = setup();
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
 
     await userEvent.click(
       screen.getByRole("button", { name: "Outside action" }),
@@ -369,11 +382,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
       await screen.findByRole("button", { name: "Discard changes" }),
     );
 
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("filter-picker-dropdown"),
-      ).not.toBeInTheDocument(),
-    );
+    await waitForPopoverToClose();
     expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
     expect(onOutsideAction).not.toHaveBeenCalled();
@@ -381,7 +390,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
   it("should close an unchanged formula on Escape without asking", async () => {
     const { onChange } = setup();
-    await openFilter("Subtotal + Tax is greater than 100");
+    await openFilter(CUSTOM_FILTER_NAME);
 
     await userEvent.keyboard("{Escape}");
 
@@ -392,8 +401,10 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
   it("should ask on Escape before it drops a changed formula", async () => {
     const { onChange } = setup();
-    const input = await openFilter("Subtotal + Tax is greater than 100");
-    await typeFormula(input, "[Subtotal] + [Tax] > 200");
+    const input = await editFormula(
+      CUSTOM_FILTER_NAME,
+      "[Subtotal] + [Tax] > 200",
+    );
 
     await userEvent.keyboard("{Escape}");
 
@@ -420,15 +431,11 @@ describe("FilterPanelPopover > standard filter", () => {
       screen.getByRole("button", { name: "Update filter" }),
     );
 
-    await waitFor(() =>
-      expect(
-        screen.queryByTestId("filter-picker-dropdown"),
-      ).not.toBeInTheDocument(),
-    );
+    await waitForPopoverToClose();
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(getFilterNames(getUpdatedQuery(), 0)).toEqual([
       "Quantity is greater than 5",
-      "Subtotal + Tax is greater than 100",
+      CUSTOM_FILTER_NAME,
     ]);
   });
 });
