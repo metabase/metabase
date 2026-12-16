@@ -147,6 +147,30 @@
               (is (= 1 @sent))
               (is (t2/exists? :model/TaskRun :notification_id (:id notification))))))))))
 
+(deftest send-notification-job-deletes-orphaned-dashboard-notification-test
+  (testing "the job deletes a dashboard notification whose notification_dashboard row is gone, and records no run"
+    (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-dashboard-notification
+          [notification (dashboard-subscription)]
+          (let [subscription-id (-> notification :subscriptions first :id)
+                sent            (atom 0)
+                run!            #(with-redefs [channel/render-notification (fn [& _] [{:stub-message true}])
+                                               channel/send!               (fn [& _] (swap! sent inc))]
+                                   (try
+                                     (#'task.notification/send-notification* subscription-id)
+                                     (catch Exception _ nil)))]
+            (t2/delete! :model/NotificationDashboard :id (:payload_id notification))
+            (run!)
+            (is (not (t2/exists? :model/Notification :id (:id notification))))
+            (testing "the next fire finds nothing to send"
+              (run!))
+            (is (zero? @sent))
+            (is (not (t2/exists? :model/TaskRun :notification_id (:id notification))))
+            (is (not-any? #(= (:id notification) (or (-> % :task_details :notification_id)
+                                                     (-> % :task_details :original-info :notification_id)))
+                          (t2/select :model/TaskHistory :task "notification-send")))))))))
+
 (deftest send-notification-job-async-run-status-test
   (testing "a worker thread sends a scheduled alert, and the run gets the status of all of its channels (GDGT-3331)"
     ;; no `mt/with-temp`: it keeps its rows in a transaction that the worker thread cannot see

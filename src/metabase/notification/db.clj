@@ -334,6 +334,11 @@
                                   {:order-by [[:notification_dashboard_id :asc] [:position :asc] [:id :asc]]})
                       notification-dashboard-ids))
 
+(mu/defn notification-dashboard-exists?
+  "Whether a NotificationDashboard with `notification-dashboard-id` exists."
+  [notification-dashboard-id :- ms/PositiveInt]
+  (t2/exists? :model/NotificationDashboard :id notification-dashboard-id))
+
 (mu/defn notification-dashboard-dashboard-id
   "The `:dashboard_id` of the NotificationDashboard with `notification-dashboard-id`, or nil."
   [notification-dashboard-id :- ms/PositiveInt]
