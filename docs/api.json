@@ -66345,7 +66345,7 @@
       "put" : {
         "operationId" : "put-api-setting",
         "summary" : "PUT /api/setting",
-        "description" : "Update multiple `Settings` values. If called by a non-superuser, only user-local settings can be updated.",
+        "description" : "Update multiple `Settings` values.\n  Non-admins with Settings access can update `:public`, `:authenticated` and `:settings-manager` settings; other\n  non-admins can update only user-local settings.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {
@@ -66432,7 +66432,7 @@
       "put" : {
         "operationId" : "put-api-setting-key",
         "summary" : "PUT /api/setting/{key}",
-        "description" : "Create/update a `Setting`. If called by a non-admin, only user-local settings can be updated.\n   This endpoint can also be used to delete Settings by passing `nil` for `:value`.",
+        "description" : "Create/update a `Setting`.\n   Non-admins with Settings access can update `:public`, `:authenticated` and `:settings-manager` settings; other\n   non-admins can update only user-local settings.\n   This endpoint can also be used to delete Settings by passing `nil` for `:value`.",
         "parameters" : [ {
           "in" : "path",
           "name" : "key",
