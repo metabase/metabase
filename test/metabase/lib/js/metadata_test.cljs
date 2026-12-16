@@ -161,8 +161,7 @@
                                                                                :value           -7
                                                                                :unit            "day"
                                                                                :offset_value    -1
-                                                                               :offset_unit     "month"
-                                                                               :include_current true}}}}
+                                                                               :offset_unit     "month"}}}}
         mp       (lib.js.metadata/metadata-provider 1 metadata)]
     (testing "a Table with a rule returns its required filter and default segment"
       (is (=? {:required-filter-field-id 100
@@ -176,8 +175,7 @@
                 :value           -7
                 :unit            "day"
                 :offset_value    -1
-                :offset_unit     "month"
-                :include_current true}
+                :offset_unit     "month"}
                (:required-filter-default table)))
         (is (mr/validate ::lib.schema.metadata/table table))))
     (testing "a Table with no rule returns the keys as nil"

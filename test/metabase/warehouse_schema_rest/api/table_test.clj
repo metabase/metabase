@@ -1998,6 +1998,7 @@
                  :model/Table   {other-table :id}  {:db_id (mt/id)}
                  :model/Field   {date-id :id}      {:table_id table-id :base_type :type/DateTime :effective_type :type/DateTime}
                  :model/Field   {text-id :id}      {:table_id table-id :base_type :type/Text :effective_type :type/Text}
+                 :model/Field   {time-id :id}      {:table_id table-id :base_type :type/Time :effective_type :type/Time}
                  :model/Field   {unix-id :id}      {:table_id          table-id
                                                     :base_type         :type/Integer
                                                     :effective_type    :type/DateTime
@@ -2035,6 +2036,12 @@
                              :required_filter_default  (assoc past-30-days :offset_unit "day")}]
                            ["a relative date default on a text field"
                             {:required_filter_field_id text-id :required_filter_default past-30-days}]
+                           ["a relative date default on a time field"
+                            {:required_filter_field_id time-id :required_filter_default past-30-days}]
+                           ["a default with an offset and include_current"
+                            {:required_filter_field_id date-id
+                             :required_filter_default  (assoc past-30-days
+                                                              :offset_value -7 :offset_unit "day" :include_current true)}]
                            ["a default without a required field" {:required_filter_default past-30-days}]]]
         (testing (str "PUT rejects " desc)
           (mt/user-http-request :crowberto :put 400 path body)
