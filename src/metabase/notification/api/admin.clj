@@ -244,21 +244,9 @@
   "What the admin list adds to a notification row on top of the notification itself."
   [:last_check :last_send :creator_is_active :creator_name :card_name :dashboard_name])
 
-(defn- assoc-payload-dashboards
-  "Add `[:payload :dashboard]` ({id, name, collection_id, archived}) to the dashboard notifications among
-  `notifications`, with one query for all their dashboards."
-  [notifications]
-  (let [dashboard-ids (into #{} (keep #(when (= :notification/dashboard (:payload_type %))
-                                         (get-in % [:payload :dashboard_id])))
-                            notifications)
-        dashboards    (when (seq dashboard-ids)
-                        (into {} (map (juxt :id #(select-keys % [:id :name :collection_id :archived])))
-                              (notification.db/dashboards dashboard-ids)))]
-    (mapv (fn [{:keys [payload] :as notification}]
-            (if-let [dashboard (get dashboards (:dashboard_id payload))]
-              (assoc-in notification [:payload :dashboard] dashboard)
-              notification))
-          notifications)))
+(def ^:private admin-dashboard-keys
+  "The Dashboard keys the admin API puts in `[:payload :dashboard]`."
+  [:id :name :collection_id :archived])
 
 (defn- list-notifications
   "Single SQL query for the page; one extra query for failed-run error messages on that page."
@@ -270,7 +258,7 @@
         total        (or (notification.db/admin-notifications-count base-filters) 0)
         decorated    (decorate-runs page-rows)
         hydrated     (-> (models.notification/hydrate-notification (mapv #(apply dissoc % admin-list-keys) decorated))
-                         assoc-payload-dashboards)]
+                         (notification-api/assoc-payload-dashboards admin-dashboard-keys))]
     {:data    (mapv (fn [notification row]
                       (splice-creator-active (merge notification (select-keys row admin-list-keys))))
                     hydrated
@@ -425,7 +413,7 @@
   [id]
   (when-let [row (notification.db/admin-notification-detail-row id)]
     (let [decorated     (-> (models.notification/hydrate-notification [(apply dissoc row admin-list-keys)])
-                            assoc-payload-dashboards
+                            (notification-api/assoc-payload-dashboards admin-dashboard-keys)
                             first
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
