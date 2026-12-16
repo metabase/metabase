@@ -141,6 +141,8 @@
                       (provider {} [{:id (meta/id :orders :created-at), :visibility-type :sensitive}])]
                      ["the required field is retired"
                       (provider {} [{:id (meta/id :orders :created-at), :visibility-type :retired}])]
+                     ["the required field is not in the metadata"
+                      (provider {:required-filter-field-id 999999})]
                      ["the Table has no rule"
                       (provider {:required-filter-field-id nil, :required-filter-default nil})]]]
     (testing desc
@@ -171,6 +173,9 @@
     (testing "no default segment: only the default filter is added"
       (is (=? {:query {:stages [{:filters [[:time-interval {} created-at-ref -30 :day]]}]}}
               (lib/apply-new-query-defaults (orders-query (provider {:default-segment-id nil}))))))
+    (testing "a default segment that is not in the metadata: only the default filter is added"
+      (is (=? {:query {:stages [{:filters [[:time-interval {} created-at-ref -30 :day]]}]}}
+              (lib/apply-new-query-defaults (orders-query (provider {:default-segment-id 999999}))))))
     (testing "an offset passes through"
       (is (=? {:query {:stages [{:filters [[:segment {} segment-id]
                                            [:relative-time-interval {} created-at-ref -3 :month -1 :year]]}]}}
