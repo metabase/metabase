@@ -10,7 +10,7 @@ import {
   SIDE_BY_SIDE_EXAMPLES,
   V5_SIDE_BY_SIDE_EXAMPLES,
 } from "../dimension_side_by_side/data";
-import { EXAMPLES as V3_EXAMPLES } from "../explorer_v3/examples";
+import { PICKER_EXAMPLES as V3_EXAMPLES } from "../explorer_v3/examples";
 import { EXAMPLES as EXTENDED_MAPPING_EXAMPLES } from "../extended_mapping/catalog";
 import { SessionStore, useSessionState } from "../sessionStore";
 
@@ -48,11 +48,9 @@ const EXAMPLES_BY_VARIANT: Record<PrototypeVariant, ExampleOption[]> = {
 
 /** Labelled New and listed first, in this order. */
 const NEW_EXAMPLE_IDS = [
-  "cancellations-per-new-account",
+  "library-cancellations-per-new-account",
   "reviews-per-order",
   "net-revenue-per-google-customer",
-  "accounts-canceled",
-  "accounts-created",
 ];
 
 /** A variant's examples as its picker lists them, the new ones apart. */

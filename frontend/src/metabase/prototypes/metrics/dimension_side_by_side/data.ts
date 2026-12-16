@@ -293,12 +293,12 @@ export const V5_SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
     terms: SIX_TERMS_MANY_DIMENSIONS,
   },
   {
-    id: "cancellations-per-new-account",
-    name: "Cancellations per new account (one measure, two dates)",
-    hint: "Stress test: two metrics over one measure. Each already picked its date, Canceled At or Created At, so Time matches by itself.",
+    id: "library-cancellations-per-new-account",
+    name: "Cancellations per created account (two metrics, two dates)",
+    hint: "Stress test: two metrics on one table. Each already picked its date, Canceled At or Created At, so Time matches by itself.",
     terms: [
-      accountsMetric("Accounts canceled", "top"),
-      accountsMetric("Accounts created", "bottom"),
+      accountsMetric("Canceled accounts", "top"),
+      accountsMetric("Created accounts", "bottom"),
     ],
   },
   {
@@ -491,6 +491,8 @@ export type TermSource = {
   dimensionsOf: (id: string) => Dimension[];
   /** The definition of a metric that is itself math over other terms. */
   inner: (id: string) => MetricDraft | null;
+  /** The date column a one-table metric counts by. */
+  dateOf: (id: string) => string | undefined;
 };
 
 /** The dimensions a metric over several terms has: the ones its terms share. */
@@ -553,7 +555,7 @@ export function termsOfFormula(
     const isMetric = inner != null || termId.startsWith("metric:");
     const dimensions = inner
       ? withOwnTime(sharedDimensions(termsOfFormula(inner, source)), inner.date)
-      : source.dimensionsOf(termId);
+      : withOwnTime(source.dimensionsOf(termId), source.dateOf(termId));
     return term(
       termId,
       source.nameOf(termId),

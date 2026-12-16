@@ -133,6 +133,7 @@ import {
   COMPOSITE_PREFIX,
   EXAMPLES,
   type MetricExample,
+  PICKER_EXAMPLES,
   applyFilters,
   exampleDraft,
   exampleOfCard,
@@ -318,6 +319,9 @@ function useSourceItems() {
               id,
               name: item.label,
               dimensions: table ? tableDimensions(table) : [],
+              date: id.startsWith("metric:")
+                ? baseMetricOf(item.label)?.time
+                : undefined,
             }
           : null;
       },
@@ -389,6 +393,22 @@ function initialDraftFor(
     mapping: EMPTY_MAPPING,
   };
 }
+
+const baseMetricOf = (name: string) =>
+  BASE_METRICS.find((spec) => spec.name === name);
+
+/**
+ * A base metric as its own one pill: no measure has its filter or its date, so
+ * only the saved card charts the right numbers.
+ */
+const baseMetricDraft = ({ id, name }: CardType): MetricDraft => ({
+  name,
+  formula: [
+    { key: newKey(), kind: "term", measureId: `metric:${id}`, filters: [] },
+  ],
+  where: [],
+  mapping: EMPTY_MAPPING,
+});
 
 /** Comparable form of a draft, without the tokens' keys. */
 const signature = ({ name, formula, where, mapping }: MetricDraft) =>
@@ -640,7 +660,7 @@ export function FiltersInPillDefinition({
     SEGMENTS,
   );
   const example = exampleId
-    ? EXAMPLES.find(({ id }) => id === exampleId)
+    ? PICKER_EXAMPLES.find(({ id }) => id === exampleId)
     : exampleOfCard(card.name);
   const metricFilters = useMetricFilters(card);
   const missingMeasures = example ? sources.missingFor(example) : [];
@@ -667,9 +687,11 @@ export function FiltersInPillDefinition({
               segments,
               (id) => MEASURE_TABLES[sources.nameOf(id)],
             )
-          : initialDraftFor(card, sources.measures, (name) =>
-              filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
-            )
+          : baseMetricOf(card.name)
+            ? baseMetricDraft(card)
+            : initialDraftFor(card, sources.measures, (name) =>
+                filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
+              )
       }
       items={sources.items}
       nameOf={sources.nameOf}
@@ -721,7 +743,7 @@ export function FiltersInPillNewMetric({
     "catalog",
     SEGMENTS,
   );
-  const example = EXAMPLES.find(({ id }) => id === exampleId);
+  const example = PICKER_EXAMPLES.find(({ id }) => id === exampleId);
   const missingMeasures = example ? sources.missingFor(example) : [];
   const [createCard] = useCreateCardMutation();
 
@@ -980,6 +1002,7 @@ function MetricEditorPage({
           nameOf,
           dimensionsOf,
           inner: resolver.inner,
+          dateOf: (id) => resolver.leaf(id)?.date,
         })
       : [];
 
@@ -1303,21 +1326,9 @@ function MetricSidebarBody({
 }) {
   const metricFilters = useMetricFilters(card);
   const example = exampleOfCard(card.name);
-  const base = BASE_METRICS.find((spec) => spec.name === card.name);
+  const base = baseMetricOf(card.name);
   const initial = base
-    ? {
-        name: card.name,
-        formula: [
-          {
-            key: newKey(),
-            kind: "term" as const,
-            measureId: `metric:${card.id}`,
-            filters: [],
-          },
-        ],
-        where: [],
-        mapping: EMPTY_MAPPING,
-      }
+    ? baseMetricDraft(card)
     : example
       ? toSegments(
           exampleDraft(example, sources.idOf),

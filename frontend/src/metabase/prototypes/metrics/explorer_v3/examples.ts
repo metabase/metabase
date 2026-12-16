@@ -434,35 +434,6 @@ export const EXAMPLES: MetricExample[] = [
     where: [],
   },
   {
-    id: "accounts-created",
-    name: "Accounts created",
-    hint: "Accounts counted by Created At. One half of Cancellations per new account.",
-    formula: ["New accounts"],
-    where: [],
-    date: "Created At",
-  },
-  {
-    id: "accounts-canceled",
-    name: "Accounts canceled",
-    hint: "The same measure, counted by Canceled At. The other half of Cancellations per new account.",
-    formula: [
-      { measure: "New accounts", filters: ["Active subscription = false"] },
-    ],
-    where: [],
-    date: "Canceled At",
-  },
-  {
-    id: "cancellations-per-new-account",
-    name: "Cancellations per new account",
-    hint: "Stress test: one measure by two dates. Accounts canceled in a month over accounts created that month, so it takes two metrics.",
-    formula: [
-      { metric: "accounts-canceled", filters: [] },
-      "÷",
-      { metric: "accounts-created", filters: [] },
-    ],
-    where: [],
-  },
-  {
     id: "gizmo-average-order-value",
     name: "Gizmo average order value",
     hint: "The same filter on each measure.",
@@ -538,8 +509,6 @@ export const EXAMPLES: MetricExample[] = [
 
 /** The examples offered as pills: metrics that are math over measures. */
 export const COMPOSITE_IDS = [
-  "accounts-created",
-  "accounts-canceled",
   "average-order-value",
   "revenue-per-new-customer",
   "payments-per-new-account",
@@ -631,8 +600,8 @@ export const BASE_METRICS: BaseMetricSpec[] = [
 ];
 
 /**
- * Metrics made of other metrics, seeded in the Library and not offered in the
- * floating bar's Examples: the stress tests for "two metrics, divided".
+ * Metrics made of other metrics, seeded in the Library: the stress tests for
+ * "two metrics, divided". Examples only offers the first, see PICKER_EXAMPLES.
  */
 export const LIBRARY_METRICS: MetricExample[] = [
   {
@@ -658,6 +627,22 @@ export const LIBRARY_METRICS: MetricExample[] = [
   },
 ];
 
+/** What the floating bar's Examples lists. */
+export const PICKER_EXAMPLES: MetricExample[] = [
+  ...LIBRARY_METRICS.filter(
+    ({ id }) => id === "library-cancellations-per-new-account",
+  ),
+  ...EXAMPLES,
+];
+
+/** Instances seeded before LIBRARY_METRICS have the card under its old name. */
+const RENAMED_CARDS: Partial<Record<string, string>> = {
+  "Cancellations per new account":
+    "Cancellations per created account (two metrics, two dates)",
+};
+
 /** The scripted formula behind a saved metric, by its name. */
 export const exampleOfCard = (name: string) =>
-  [...EXAMPLES, ...LIBRARY_METRICS].find((example) => example.name === name);
+  [...EXAMPLES, ...LIBRARY_METRICS].find(
+    (example) => example.name === (RENAMED_CARDS[name] ?? name),
+  );

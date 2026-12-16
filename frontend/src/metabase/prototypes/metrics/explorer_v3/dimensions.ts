@@ -20,7 +20,13 @@ export type DimensionMapping = { confirmed: string[]; removed: string[] };
 export const EMPTY_MAPPING: DimensionMapping = { confirmed: [], removed: [] };
 
 /** A measure or a metric in a formula, with the dimensions it offers. */
-export type Pill = { id: string; name: string; dimensions: Dimension[] };
+export type Pill = {
+  id: string;
+  name: string;
+  dimensions: Dimension[];
+  /** The date column a saved metric counts by, like "Canceled At". */
+  date?: string;
+};
 
 export type MetricDimensions = {
   /** In the metric: every pill has a column for each. */
@@ -280,7 +286,7 @@ export function flattenDraft(
     const filters = [...new Set([...token.filters, ...passed])];
     const inner = resolver.inner(token.measureId);
     if (!inner) {
-      return [{ ...token, key, filters, date: draft.date }];
+      return [{ ...token, key, filters, date: pill?.date ?? draft.date }];
     }
     const parts = flattenDraft(inner, resolver, filters, `${key}/`);
     return draft.formula.length === 1
