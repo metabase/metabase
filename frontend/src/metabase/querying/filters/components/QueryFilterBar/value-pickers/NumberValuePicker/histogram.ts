@@ -73,11 +73,8 @@ export const getHistogramQuery = (
   const baseQuery = getStatsBaseQuery(query, stageIndex);
   const binClause = Lib.expressionClause("floor", [
     Lib.expressionClause("/", [
-      Lib.expressionClause("*", [
-        Lib.expressionClause("-", [column, min]),
-        HISTOGRAM_BIN_COUNT,
-      ]),
-      max - min,
+      Lib.expressionClause("-", [column, min]),
+      (max - min) / HISTOGRAM_BIN_COUNT,
     ]),
   ]);
   const binQuery = Lib.expression(
