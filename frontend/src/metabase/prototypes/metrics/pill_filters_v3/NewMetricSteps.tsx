@@ -18,8 +18,14 @@ import {
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
 import type { NewMetricMapping } from "../dimension_side_by_side/data";
 
-/** Where a new metric's dimensions are mapped: in a second step, under the chart, or in a tab. */
-export type DimensionsLayout = "step" | "below" | "tabs";
+/**
+ * Where a new metric's dimensions are mapped: in a second step, with a stepper
+ * or only a title to tell it apart, under the chart, or in a tab.
+ */
+export type DimensionsLayout = "step" | "titled-step" | "below" | "tabs";
+
+/** The second step's title, and the button that opens it. */
+const MAP_DIMENSIONS = "Map dimensions";
 
 export const NEW_METRIC_STEPS = ["Definition", "Dimensions"] as const;
 
@@ -108,12 +114,15 @@ const BUTTON_WIDTH = "4.5rem";
 /** Cancel and Next on the first step, Back and Save on the second. */
 export function NewMetricActions({
   step,
+  isTitled,
   problem,
   onCancel,
   onChangeStep,
   onSave,
 }: {
   step: NewMetricStep;
+  /** Next says what the second step is, in place of a stepper. */
+  isTitled: boolean;
   /** Why the author can't go on from this step. */
   problem: string | undefined;
   onCancel: () => void;
@@ -121,6 +130,7 @@ export function NewMetricActions({
   onSave: () => void;
 }) {
   const isDefinition = step === "Definition";
+  const nextLabel = isTitled ? MAP_DIMENSIONS : "Next";
   return (
     <Group wrap="nowrap">
       <Button
@@ -136,7 +146,7 @@ export function NewMetricActions({
           disabled={problem !== undefined}
           onClick={isDefinition ? () => onChangeStep("Dimensions") : onSave}
         >
-          {isDefinition ? "Next" : "Save"}
+          {isDefinition ? nextLabel : "Save"}
         </Button>
       </Tooltip>
     </Group>
@@ -154,9 +164,11 @@ function NoDimensions({ children }: { children: string }) {
 
 /** The Dimensions tab's mapping, for the terms of the new metric's formula. */
 export function NewMetricDimensions({
+  isTitled,
   mapping,
   onChange,
 }: {
+  isTitled: boolean;
   /** Missing until the formula has a term. */
   mapping: NewMetricMapping | undefined;
   onChange: (mapping: NewMetricMapping) => void;
@@ -176,8 +188,13 @@ export function NewMetricDimensions({
       flex={1}
       mih={0}
       display="flex"
-      style={{ overflow: "hidden" }}
+      style={{ flexDirection: "column", overflow: "hidden" }}
     >
+      {isTitled && (
+        <Title order={3} px="xxl" pt="xl">
+          {MAP_DIMENSIONS}
+        </Title>
+      )}
       <V5SideBySide
         example={mapping}
         mapping={{

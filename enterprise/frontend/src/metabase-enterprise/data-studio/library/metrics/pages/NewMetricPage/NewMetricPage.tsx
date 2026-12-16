@@ -37,6 +37,7 @@ const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
     v7: "step",
     "v7-one-page": "below",
     "v7-tabs": "tabs",
+    "v7-step-title": "titled-step",
   };
 
 export function DataStudioNewMetricPage() {

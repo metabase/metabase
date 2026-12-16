@@ -916,7 +916,9 @@ function MetricEditorPage({
     key,
     undefined,
   );
-  const hasSteps = dimensionsLayout === "step" || dimensionsLayout === "tabs";
+  const isTitledStep = dimensionsLayout === "titled-step";
+  const hasNextButton = dimensionsLayout === "step" || isTitledStep;
+  const hasSteps = hasNextButton || dimensionsLayout === "tabs";
   const isMappingStep = hasSteps && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
   const [matchState, setMatchState] = useSessionState(
@@ -1011,31 +1013,33 @@ function MetricEditorPage({
     (isMappingStep || isMappingLive) && mapping
       ? mappingProblem(mapping)
       : undefined;
-  const actions =
-    dimensionsLayout === "step" ? (
-      <Group gap="xxl" wrap="nowrap" flex="none">
+  const actions = hasNextButton ? (
+    <Group gap="xxl" wrap="nowrap" flex="none">
+      {!isTitledStep && (
         <NewMetricStepper
           step={step}
           canOpenDimensions={problem == null}
           onChange={handleChangeStep}
         />
-        <NewMetricActions
-          step={step}
-          problem={problem ?? savingProblem}
-          onCancel={handleCancel}
-          onChangeStep={handleChangeStep}
-          onSave={handleSave}
-        />
-      </Group>
-    ) : (
-      <PaneHeaderActions
-        isDirty={isDirty}
-        isValid={problem == null && savingProblem == null}
-        errorMessage={problem ?? savingProblem}
-        onSave={handleSave}
+      )}
+      <NewMetricActions
+        step={step}
+        isTitled={isTitledStep}
+        problem={problem ?? savingProblem}
         onCancel={handleCancel}
+        onChangeStep={handleChangeStep}
+        onSave={handleSave}
       />
-    );
+    </Group>
+  ) : (
+    <PaneHeaderActions
+      isDirty={isDirty}
+      isValid={problem == null && savingProblem == null}
+      errorMessage={problem ?? savingProblem}
+      onSave={handleSave}
+      onCancel={handleCancel}
+    />
+  );
 
   const nameInput = (
     <PaneHeaderInput
@@ -1134,7 +1138,11 @@ function MetricEditorPage({
         !isNew && <MetricTabContent tab={tab} cardId={cardId} />
       )}
       {isMappingStep && (
-        <NewMetricDimensions mapping={liveMapping} onChange={setMapping} />
+        <NewMetricDimensions
+          isTitled={isTitledStep}
+          mapping={liveMapping}
+          onChange={setMapping}
+        />
       )}
       {(fixedTab == null || fixedTab === "Definition") && (
         <Flex
