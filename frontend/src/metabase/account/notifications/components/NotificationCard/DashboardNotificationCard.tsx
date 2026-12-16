@@ -3,23 +3,24 @@ import { useCallback } from "react";
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
-import type { DashboardSubscriptionListItem } from "metabase/notifications/types";
+import type { DashboardNotificationListItem } from "metabase/notifications/types";
 import {
+  canArchive,
   formatCreatorMessage,
+  formatSubscriptionSchedule,
   formatTitle,
 } from "metabase/notifications/utils";
-import { canArchiveLegacyAlert, formatChannel } from "metabase/pulse";
 import { Box, Flex, Icon, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import type { Channel, User } from "metabase-types/api";
+import type { DashboardNotificationHandler, User } from "metabase-types/api";
 
 import S from "./DashboardNotificationCard.module.css";
 
 type Props = {
-  listItem: DashboardSubscriptionListItem;
+  listItem: DashboardNotificationListItem;
   user: User;
-  onUnsubscribe: (listItem: DashboardSubscriptionListItem) => void;
-  onArchive: (listItem: DashboardSubscriptionListItem) => void;
+  onUnsubscribe: (listItem: DashboardNotificationListItem) => void;
+  onArchive: (listItem: DashboardNotificationListItem) => void;
   isEditable: boolean;
 };
 
@@ -30,11 +31,12 @@ export const DashboardNotificationCard = ({
   onUnsubscribe,
   onArchive,
 }: Props): JSX.Element => {
-  const hasArchive = canArchiveLegacyAlert(listItem.item, user);
   const { item } = listItem;
-
-  const dashboardEntityLink = item.dashboard_id
-    ? Urls.dashboard({ id: item.dashboard_id })
+  const hasArchive = canArchive(item, user);
+  const dashboardLink = Urls.dashboard({ id: item.payload.dashboard_id });
+  const subscription = item.subscriptions[0];
+  const schedule = subscription
+    ? formatSubscriptionSchedule(subscription)
     : null;
 
   const onUnsubscribeClick = useCallback(() => {
@@ -54,15 +56,11 @@ export const DashboardNotificationCard = ({
       bg="background_page-primary"
     >
       <Box flex="1 1 auto">
-        {dashboardEntityLink ? (
-          <Link variant="brandBold" to={dashboardEntityLink}>
-            {formatTitle(listItem)}
-          </Link>
-        ) : (
-          formatTitle(listItem)
-        )}
+        <Link variant="brandBold" to={dashboardLink}>
+          {formatTitle(listItem)}
+        </Link>
         <Flex wrap="wrap" mt="xxs">
-          {item.channels.map((channel, index) => (
+          {item.handlers.map((handler, index) => (
             <Text
               key={index}
               component="span"
@@ -71,7 +69,7 @@ export const DashboardNotificationCard = ({
               fz="sm"
               lh="0.875rem"
             >
-              {getChannelMessage(channel)}
+              {getHandlerMessage(handler, schedule)}
             </Text>
           ))}
           <Text
@@ -111,11 +109,23 @@ export const DashboardNotificationCard = ({
   );
 };
 
-const getChannelMessage = (channel: Channel) => {
-  return getCapitalizedMessage(formatChannel(channel));
-};
+const getHandlerMessage = (
+  handler: DashboardNotificationHandler,
+  schedule: string | null,
+): string => {
+  if (handler.channel_type === "channel/email") {
+    return schedule ? t`Emailed ${schedule}` : t`Emailed`;
+  }
 
-const getCapitalizedMessage = (message: string) => {
-  const [firstLetter, ...otherLetters] = message;
-  return [firstLetter.toUpperCase(), ...otherLetters].join("");
+  const channels = handler.recipients
+    .map((recipient) => recipient.details.value)
+    .join(", ");
+
+  if (schedule && channels) {
+    return t`Slack’d ${schedule} to ${channels}`;
+  }
+  if (channels) {
+    return t`Slack’d to ${channels}`;
+  }
+  return schedule ? t`Slack’d ${schedule}` : t`Slack’d`;
 };

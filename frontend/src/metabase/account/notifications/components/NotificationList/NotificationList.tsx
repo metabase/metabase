@@ -51,7 +51,7 @@ export const NotificationList = ({
         </UnstyledButton>
       </Flex>
       {listItems.map((listItem) =>
-        listItem.type === "pulse" ? (
+        listItem.type === "dashboard-notification" ? (
           <DashboardNotificationCard
             key={`${listItem.type}-${listItem.item.id}`}
             listItem={listItem}
