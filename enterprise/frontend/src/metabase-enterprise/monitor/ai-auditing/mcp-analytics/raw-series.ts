@@ -165,8 +165,10 @@ export function toSeriesByBreakoutRawSeries(
           "graph.metrics": [metricCol.name],
           "graph.x_axis.title_text": "",
           "graph.y_axis.title_text": "",
-          // Days without calls should read as zero, not as a line sloping between busy days.
-          "line.missing": "zero" as const,
+          // Days without calls read as zero, not as a slope between busy days. This is the legacy
+          // global setting on purpose: series are one per client, so their names are not known here
+          // and each series takes the global as its default.
+          "line.missing": "zero",
         },
       },
       data: response.data,

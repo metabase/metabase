@@ -94,7 +94,7 @@ describe("toSeriesByBreakoutRawSeries", () => {
     },
   };
 
-  it("replaces missing values with zero so days without calls do not interpolate", () => {
+  it("sets missing values to zero so days without calls do not interpolate", () => {
     const series = toSeriesByBreakoutRawSeries(twoBreakoutResponse, jsQuery);
 
     expect(series?.[0].card.visualization_settings).toMatchObject({
