@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type NodeModule from "node:module";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
@@ -28,12 +29,6 @@ describe("dataAppOutDir", () => {
   });
 });
 
-interface ProcessWithBuiltins {
-  getBuiltinModule(id: "node:module"): {
-    createRequire(path: string): (id: string) => unknown;
-  };
-}
-
 // Vite is ESM-only, so Jest's own runner can't load it and it comes from
 // Node's `require`. Jest swaps `node:module` for its own copy, hence
 // `process.getBuiltinModule`.
@@ -41,10 +36,12 @@ jest.mock("vite", () => {
   try {
     return jest.requireActual("vite");
   } catch {
-    // The installed @types/node predates `getBuiltinModule` (Node 22.3).
-    return (process as NodeJS.Process & ProcessWithBuiltins)
-      .getBuiltinModule("node:module")
-      .createRequire(`${process.cwd()}/`)("vite");
+    // `getBuiltinModule` returns `unknown` (frontend/test/harness/node-internals.d.ts).
+    const { createRequire } = process.getBuiltinModule(
+      "node:module",
+    ) as typeof NodeModule;
+
+    return createRequire(`${process.cwd()}/`)("vite");
   }
 });
 
@@ -134,15 +131,15 @@ const setup = async ({ files, extraExternals = [] }: SetupOpts) => {
 };
 
 const runInDataAppFrame = (code: string): unknown => {
-  const createDataApp = vm.runInNewContext(
-    `${code}\n${DATA_APP_FACTORY_GLOBAL}`,
+  const result: unknown = vm.runInNewContext(
+    `${code}\n${DATA_APP_FACTORY_GLOBAL}()`,
     {
       [DATA_APP_GLOBALS.react]: HOST_REACT,
       [DATA_APP_GLOBALS["@metabase/embedding-sdk-react"]]: HOST_SDK,
     },
   );
 
-  return createDataApp();
+  return result;
 };
 
 describe("data-app bundle with CommonJS dependencies", () => {
