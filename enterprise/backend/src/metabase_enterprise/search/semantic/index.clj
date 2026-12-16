@@ -34,11 +34,11 @@
    [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2])
   (:import
-   [com.mchange.v2.c3p0 PooledDataSource]
-   [java.nio.charset StandardCharsets]
-   [java.time Instant OffsetDateTime ZonedDateTime]
-   [java.util.concurrent ArrayBlockingQueue RejectedExecutionHandler RejectedExecutionException TimeUnit ThreadPoolExecutor]
-   [org.postgresql.util PGobject]))
+   (com.mchange.v2.c3p0 PooledDataSource)
+   (java.nio.charset StandardCharsets)
+   (java.time Instant OffsetDateTime ZonedDateTime)
+   (java.util.concurrent ArrayBlockingQueue RejectedExecutionHandler RejectedExecutionException TimeUnit ThreadPoolExecutor)
+   (org.postgresql.util PGobject)))
 
 (set! *warn-on-reflection* true)
 

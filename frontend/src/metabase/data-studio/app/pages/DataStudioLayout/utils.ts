@@ -5,6 +5,7 @@ type TabName =
   | "data"
   | "library"
   | "snippets"
+  | "test-fixtures"
   | "actions"
   | "data-apps"
   | "transforms"
@@ -32,6 +33,8 @@ export const getCurrentTab = (pathname: string): TabName => {
       return "schema-viewer";
     case pathname.startsWith(Urls.dataStudioSnippets()):
       return "snippets";
+    case pathname.startsWith(Urls.dataStudioTestFixtures()):
+      return "test-fixtures";
     case pathname.startsWith(Urls.dataStudioActions()):
       return "actions";
     case pathname.startsWith(Urls.dataStudioDataApps()):

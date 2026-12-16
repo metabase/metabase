@@ -46,7 +46,7 @@ export const setup = ({
   tokenFeatures,
   transformsEnabled = false,
   transformsSetupComplete = false,
-  initialRoute,
+  initialRoute = "/",
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
     "git-sync-enabled": remoteSyncBranch != null,

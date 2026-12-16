@@ -18,6 +18,8 @@ describe("getCurrentTab", () => {
     ${"/data-studio/library/tables/42"}            | ${"library"}
     ${"/data-studio/snippets"}                     | ${"snippets"}
     ${"/data-studio/snippets/12"}                  | ${"snippets"}
+    ${"/data-studio/test-fixtures"}                | ${"test-fixtures"}
+    ${"/data-studio/test-fixtures/7"}              | ${"test-fixtures"}
     ${"/data-studio/actions"}                      | ${"actions"}
     ${"/data-studio/actions/34/run"}               | ${"actions"}
     ${"/data-studio/apps"}                         | ${"data-apps"}

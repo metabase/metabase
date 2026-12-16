@@ -31,7 +31,7 @@
              (apply mt/user-http-request :crowberto request))))))))
 
 (deftest crud-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card     {card-id :id}  {}
                    :model/CardTest {test-a :id
                                     eid-a  :entity_id} {:card_id card-id :name "A"}
@@ -79,7 +79,7 @@
             (t2/delete! :model/TestSuite :id (:id created))))))))
 
 (deftest refused-members-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card      {card-id :id}             {}
                    :model/CardTest  {test-id :id
                                      eid     :entity_id}      {:card_id card-id}
@@ -105,7 +105,7 @@
           (is (= [] (data-testing.test-util/member-refs suite-id))))))))
 
 (deftest missing-members-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card      {card-id :id}        {}
                    :model/CardTest  {test-id :id}        {:card_id card-id}
                    :model/TestSuite {suite-id :id}       {}]
@@ -149,7 +149,7 @@
                       first :members (map #(select-keys % [:test_entity_id :subject_id :table]))))))))))
 
 (deftest permissions-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection {coll-id :id}        {}
                      :model/Collection {hidden-coll-id :id} {}
@@ -234,7 +234,7 @@
   ;; Global values: each request needs its own connection and transaction, so the fixtures must be committed.
   (when (= :postgres (mdb/db-type))
     (mt/test-helpers-set-global-values!
-      (mt/with-premium-features #{:transforms-testing}
+      (data-testing.test-util/with-test-features #{:transforms-testing}
         (mt/with-temp [:model/Card     {card-id :id}                 {}
                        :model/CardTest {test-a :id eid-a :entity_id} {:card_id card-id :name "A"}
                        :model/CardTest {test-b :id eid-b :entity_id} {:card_id card-id :name "B"}
@@ -271,7 +271,7 @@
                 (t2/delete! :model/TestSuite :id [:in @suite-ids])))))))))
 
 (deftest suite-entity-id-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "GET, PUT and DELETE /api/ee/test-suite/:id accept an entity id"
       (mt/with-temp [:model/TestSuite {suite-id :id entity-id :entity_id} {:name "Entity id suite"}]
         (testing "GET"

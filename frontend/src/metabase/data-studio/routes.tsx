@@ -121,6 +121,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           </Route>
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
+          {PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)

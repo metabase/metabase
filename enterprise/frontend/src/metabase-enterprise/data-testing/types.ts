@@ -5,6 +5,7 @@ import type * as Urls from "metabase/urls";
 import type {
   ActionTest,
   CardTest,
+  DataTestDatabaseRefusal,
   DataTestId,
   DataTestRun,
   DataTestType,
@@ -22,6 +23,7 @@ export type DataTest = {
   name: string;
   expectations: readonly unknown[];
   last_run: DataTestRun | null;
+  database_refusal: DataTestDatabaseRefusal | null;
 };
 
 /** The id of the entity a test checks, such as a transform. */

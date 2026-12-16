@@ -1,12 +1,7 @@
 import { t } from "ttag";
 
 import { skipToken, useGetActionQuery } from "metabase/api";
-import {
-  hasActionsEnabled,
-  hasNativeWritePermissions,
-} from "metabase/common/utils/database";
 import { modelIconMap } from "metabase/common/utils/icon";
-import { useActionDatabase } from "metabase/data-studio/actions/hooks/use-action-database";
 import * as Urls from "metabase/urls";
 import {
   useGetActionTestQuery,
@@ -15,11 +10,8 @@ import {
 } from "metabase-enterprise/api";
 import type { ActionTest, WritebackActionId } from "metabase-types/api";
 
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { ActionLink } from "./ActionLink";
 import { ActionTestDefinition } from "./ActionTestDefinition";
@@ -32,34 +24,6 @@ function useListActionTestsBySubjectQuery(
       ? skipToken
       : { "action-id": actionId, "include-archived": true },
   );
-}
-
-function useActionReadOnly({
-  subjectId: actionId,
-}: {
-  subjectId: WritebackActionId | typeof skipToken;
-}): DataTestReadOnlyResult {
-  const {
-    data: action,
-    isLoading: isLoadingAction,
-    error: actionError,
-  } = useGetActionQuery(actionId === skipToken ? skipToken : { id: actionId });
-  const {
-    database,
-    isLoading: isLoadingDatabases,
-    error: databasesError,
-  } = useActionDatabase(action);
-
-  return {
-    readOnly:
-      action?.type !== "query" ||
-      action.archived ||
-      database === undefined ||
-      !hasNativeWritePermissions(database) ||
-      !hasActionsEnabled(database),
-    isLoading: isLoadingAction || isLoadingDatabases,
-    error: actionError ?? databasesError,
-  };
 }
 
 const ACTION_TEST_URLS: DataTestUrls<ActionTest> = {
@@ -76,7 +40,7 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   useGetTestQuery: useGetActionTestQuery,
   useListTestsQuery: useListActionTestsBySubjectQuery,
   useRunTestMutation: useRunActionTestMutation,
-  useReadOnly: useActionReadOnly,
+  useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.action_id,
   useTestUrls: () => ACTION_TEST_URLS,
   getSuiteMemberUrl: (member) =>
