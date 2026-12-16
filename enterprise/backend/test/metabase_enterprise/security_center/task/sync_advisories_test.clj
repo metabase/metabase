@@ -20,7 +20,8 @@
   `(mt/with-temporary-setting-values [~'security-center-last-synced-at         nil
                                       ~'security-center-last-sync-attempted-at nil
                                       ~'security-center-last-sync-error        nil
-                                      ~'security-center-last-evaluated-version nil]
+                                      ~'security-center-last-evaluated-version nil
+                                      ~'security-center-fetched-engine-version nil]
      ~@body))
 
 (deftest sync-and-evaluate-test
@@ -154,18 +155,27 @@
     (testing "never synced: syncs at startup"
       (mt/with-temporary-setting-values [security-center-last-synced-at nil]
         (is (= #{:sync} (run-init! "v1.64.4")))))
+    (testing "the advisories were last fetched for another matching engine: syncs at startup"
+      (doseq [engine-version [nil (dec matching/engine-version)]]
+        (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
+                                           security-center-last-evaluated-version "v1.64.4"
+                                           security-center-fetched-engine-version engine-version]
+          (is (= #{:sync} (run-init! "v1.64.4"))))))
     (testing "advisories were last evaluated on another version: re-evaluates on this node, without a sync"
       (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
-                                         security-center-last-evaluated-version "v1.64.3"]
+                                         security-center-last-evaluated-version "v1.64.3"
+                                         security-center-fetched-engine-version matching/engine-version]
         (is (= #{:evaluate} (run-init! "v1.64.4")))
         (is (= "v1.64.4" (settings/security-center-last-evaluated-version)))))
     (testing "advisories were last evaluated on this version: waits for the schedule"
       (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
-                                         security-center-last-evaluated-version "v1.64.4"]
+                                         security-center-last-evaluated-version "v1.64.4"
+                                         security-center-fetched-engine-version matching/engine-version]
         (is (= #{} (run-init! "v1.64.4")))))
     (testing "a build without a version tag: neither re-evaluates nor clears the stored version"
       (mt/with-temporary-setting-values [security-center-last-synced-at          #t "2026-01-01T00:00:00Z"
-                                         security-center-last-evaluated-version "v1.64.4"]
+                                         security-center-last-evaluated-version "v1.64.4"
+                                         security-center-fetched-engine-version matching/engine-version]
         (is (= #{} (run-init! nil)))
         (is (= "v1.64.4" (settings/security-center-last-evaluated-version)))))))
 
@@ -190,3 +200,19 @@
         (testing "a build without a version tag keeps the previous version"
           (sync-and-evaluate-on! nil)
           (is (= "v1.64.4" (settings/security-center-last-evaluated-version))))))))
+
+(deftest sync-and-evaluate-records-fetched-engine-version-test
+  (mt/with-premium-features #{:admin-security-center}
+    (with-sync-settings-restored
+      (mt/with-dynamic-fn-redefs [matching/evaluate-all-advisories!         (constantly nil)
+                                  sync-advisories/send-repeat-notifications! (constantly nil)
+                                  metrics/refresh-metrics!                   (constantly nil)]
+        (mt/with-temporary-setting-values [security-center-fetched-engine-version (dec matching/engine-version)]
+          (testing "a failed fetch keeps the previous engine, so the next sync fetches every advisory again"
+            (mt/with-dynamic-fn-redefs [fetch/sync-advisories! #(throw (Exception. "HM unreachable"))]
+              (#'sync-advisories/sync-and-evaluate!))
+            (is (= (dec matching/engine-version) (settings/security-center-fetched-engine-version))))
+          (testing "a successful fetch records the running engine"
+            (mt/with-dynamic-fn-redefs [fetch/sync-advisories! (constantly nil)]
+              (#'sync-advisories/sync-and-evaluate!))
+            (is (= matching/engine-version (settings/security-center-fetched-engine-version)))))))))

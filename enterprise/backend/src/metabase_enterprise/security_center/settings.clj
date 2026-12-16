@@ -125,6 +125,20 @@
   :include-in-list?   false
   :can-read-from-env? false)
 
+(defsetting security-center-fetched-engine-version
+  "Matching-engine version of the last complete advisory sync. While it differs from the running engine's, a sync
+  fetches every advisory, so each stores the matching query this engine runs."
+  :type               :integer
+  :default            nil
+  :encryption         :no
+  :feature            :admin-security-center
+  :visibility         :internal
+  :export?            false
+  :doc                false
+  :audit              :never
+  :include-in-list?   false
+  :can-read-from-env? false)
+
 (defsetting security-center-health-check-results
   "The last result of each background health check, keyed by check id: what its refresh returned, and when."
   :type               :json

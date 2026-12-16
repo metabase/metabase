@@ -303,6 +303,29 @@
               (matching/evaluate-advisory! advisory)
               (is (= :active (:match_status (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))))))
 
+(defn- since-sent!
+  "Run [[fetch/sync-advisories!]] against a store with no new advisories, and return the `since` param it was sent."
+  []
+  (let [sent (atom nil)]
+    (with-redefs [http/get                                                    (fn [_ {:keys [query-params]}]
+                                                                                (reset! sent query-params)
+                                                                                (fake-store-response []))
+                  premium-features/premium-embedding-token                    (constantly "fake-token")
+                  premium-features/site-uuid-for-premium-features-token-checks (constantly "fake-uuid")]
+      (fetch/sync-advisories!))
+    (:since @sent)))
+
+(deftest fetch-all-advisories-for-another-engine-test
+  (mt/with-temp [:model/SecurityAdvisory _ (make-advisory "SC-ENGINE-001" :match_status "unknown")]
+    (mt/with-premium-features #{:admin-security-center}
+      (testing "the last complete sync ran on another engine: fetches every advisory"
+        (doseq [engine-version [nil (dec matching/engine-version)]]
+          (mt/with-temporary-setting-values [security-center-fetched-engine-version engine-version]
+            (is (nil? (since-sent!))))))
+      (testing "the last complete sync ran on this engine: fetches only the advisories changed since"
+        (mt/with-temporary-setting-values [security-center-fetched-engine-version matching/engine-version]
+          (is (some? (since-sent!))))))))
+
 (deftest sync-advisories-handles-fetch-error-test
   (testing "network error is rethrown so the sync is reported as failed"
     (mt/with-dynamic-fn-redefs [fetch/fetch-advisories-from-store (fn [] (throw (Exception. "connection refused")))]
