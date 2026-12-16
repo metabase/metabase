@@ -18,31 +18,45 @@ const setup = ({ tokens }: SetupOpts) =>
     content: tokensToContent([tokens]),
   });
 
-const getPromptKind = (editor: Editor) =>
-  editor.view.dom.querySelector<HTMLElement>(".prompt")?.dataset.prompt ?? null;
+const getPrompt = (editor: Editor) => {
+  const element = editor.view.dom.querySelector<HTMLElement>(".prompt");
+  if (!element) {
+    return null;
+  }
+  return {
+    kind: element.dataset.prompt,
+    text: element.dataset.promptText,
+  };
+};
 
 describe("prompt", () => {
   it("shows the long prompt in an empty bar", () => {
     const editor = setup({ tokens: [] });
-    expect(getPromptKind(editor)).toBe("long");
+    expect(getPrompt(editor)).toEqual({
+      kind: "long",
+      text: "Start typing to add a filter…",
+    });
   });
 
   it("shows the short prompt when the caret is at the end of the bar", () => {
     const editor = setup({ tokens: [A, OR, B] });
     editor.commands.setTextSelection(editor.state.doc.content.size);
-    expect(getPromptKind(editor)).toBe("short");
+    expect(getPrompt(editor)).toEqual({
+      kind: "short",
+      text: "Add a filter…",
+    });
   });
 
   it("is not shown when the caret is not at the end of the bar", () => {
     const editor = setup({ tokens: [A, OR, B] });
     editor.commands.setTextSelection(1);
-    expect(getPromptKind(editor)).toBeNull();
+    expect(getPrompt(editor)).toBeNull();
   });
 
   it("is not shown when the last pill is selected", () => {
     const editor = setup({ tokens: [A, OR, B] });
     editor.commands.setNodeSelection(2);
-    expect(getPromptKind(editor)).toBeNull();
+    expect(getPrompt(editor)).toBeNull();
   });
 
   it("is not shown while a filter is being typed", () => {
@@ -56,6 +70,6 @@ describe("prompt", () => {
         targetTree: 0,
       },
     );
-    expect(getPromptKind(editor)).toBeNull();
+    expect(getPrompt(editor)).toBeNull();
   });
 });

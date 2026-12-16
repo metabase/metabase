@@ -40,7 +40,6 @@ export const createPrompt = (className: string) =>
                 () => {
                   const element = document.createElement("span");
                   element.className = className;
-                  element.contentEditable = "false";
                   element.dataset.prompt = kind;
                   element.dataset.promptText = getPromptText(kind);
                   return element;

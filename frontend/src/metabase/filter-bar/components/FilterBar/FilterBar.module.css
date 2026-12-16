@@ -8,6 +8,7 @@
 
   flex: 1;
   min-width: 0;
+  overflow-x: clip; /* overflow prompt instead of wrapping */
 
   & :global(.ProseMirror) {
     padding: var(
@@ -59,7 +60,10 @@
 }
 
 .prompt {
+  display: inline-block;
+  width: 0;
   color: var(--filter-bar-placeholder-color, var(--mb-color-text-disabled));
+  white-space: nowrap;
   vertical-align: top;
   pointer-events: none;
   user-select: none;
