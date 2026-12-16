@@ -33,9 +33,17 @@ In formatted .xlsx exports, Metabase writes columns formatted as a [duration](./
 
 ### Columns in exports
 
-If the results display as a table, the export includes the columns that the table shows. The table doesn't show columns with the [field visibility](../data-modeling/metadata/metadata-editing.md#field-visibility) **Only in detail views**, even if they're turned on in the table's column settings, so the export leaves them out too. Exports of other visualizations, like charts, include those columns, and so do exports of pivot tables.
+Exports include the columns shown in the table, in the same order. If you hide or move columns in the table settings, the export does too.
 
-This also applies to downloads from dashboard cards, and to the attachments of alerts and dashboard subscriptions.
+If you add columns to the question later, the export includes them at the end.
+
+When the question displays as a table, exports leave out columns set to [Only in detail views](../data-modeling/metadata/metadata-editing.md#field-visibility). Exports of charts and pivot tables include them.
+
+If you renamed a column in its formatting settings, formatted exports use the new name. Unformatted exports use the original name.
+
+If a column uses [display values](../data-modeling/metadata/metadata-editing.md#display-values), like a Product ID column that shows product names, the export includes the display values instead of the original values, even when unformatted.
+
+These rules also apply to dashboard card downloads and to alert and subscription attachments.
 
 ## Copying results of a question
 
