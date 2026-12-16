@@ -161,7 +161,9 @@
                                         :toolCallId   failed-id
                                         :state        "output-error"
                                         :input        {:query "boom"}
-                                        :errorText    "it broke"}]
+                                        :errorText    "it broke"
+                                        :errorClass   "recoverable"
+                                        :errorCode    "metabase.metabot.tools.recoverable.common/not-found"}]
                      :data_version    2})
         (let [result (slackbot.persistence/message-history conv-id #{slack-ts})
               msgs   (get result slack-ts)]
@@ -178,10 +180,13 @@
                     :tool_call_id search-id
                     :content      "<result>orders</result>"}
                    (second msgs))))
-          (testing "errored tool part replays its error text"
+          (testing "errored tool part replays its error text, marked as a failure, with its class and code"
             (is (= {:role         :tool
                     :tool_call_id failed-id
-                    :content      "it broke"}
+                    :content      "it broke"
+                    :is_error     true
+                    :error        {:class :recoverable
+                                   :code  :metabase.metabot.tools.recoverable.common/not-found}}
                    (last msgs))))
           (testing "order is preserved — call/result pairs stay adjacent"
             (is (= [search-id search-id query-id query-id failed-id failed-id]
@@ -389,3 +394,31 @@
         (insert! "assistant" {:todos [{:id "deleted"}]} :deleted? true)
         (is (= {:queries {"q1" {:database 1} "q2" {:database 2}} :todos [{:id "b"}]}
                (state-of)))))))
+
+(deftest message-history-ignores-context-part-test
+  (testing "the stored <context> part of a row does not change the history that Slack replays"
+    (let [conv-id    (str (random-uuid))
+          tool-parts [{:type "step-start"}
+                      {:type "text" :text "hi"}
+                      {:type "tool-search" :toolCallId "x" :state "output-available"
+                       :input {} :output {:output "y"}}]
+          row        (fn [slack-msg-id data]
+                       {:conversation_id conv-id
+                        :slack_msg_id    slack-msg-id
+                        :role            "assistant"
+                        :profile_id      "slackbot"
+                        :total_tokens    10
+                        :finished        true
+                        :data            data
+                        :data_version    2})]
+      (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+        (t2/insert! :model/MetabotConversation {:id conv-id :user_id (mt/user->id :rasta)})
+        (t2/insert! :model/MetabotMessage
+                    (row "1709567890.000002"
+                         (into [{:type "data-context" :data {:block "<context>\nnow\n</context>\n" :full true}}]
+                               tool-parts)))
+        (t2/insert! :model/MetabotMessage (row "1709567890.000004" tool-parts))
+        (let [history (slackbot.persistence/message-history conv-id #{"1709567890.000002" "1709567890.000004"})]
+          (is (= 2 (count (get history "1709567890.000002"))))
+          (is (= (get history "1709567890.000004")
+                 (get history "1709567890.000002"))))))))

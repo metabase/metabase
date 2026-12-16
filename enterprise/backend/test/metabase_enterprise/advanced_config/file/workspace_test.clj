@@ -402,11 +402,11 @@
               boot!  #(with-redefs-fn {#'advanced-config.file/config-from-disk (constantly config)}
                         advanced-config.file/boot-initialize!)]
           (try
-            (t2/delete! :setting :key "workspaces-enabled")
-            (t2/insert! :setting {:key            "instance-workspace"
-                                  :value          json
-                                  :value_with_aad (encryption/maybe-encrypt
-                                                   json {:aad (mdb.setting/setting-aad "instance-workspace")})})
+            (t2/delete! (t2/table-name :model/Setting) :key "workspaces-enabled")
+            (t2/insert! (t2/table-name :model/Setting) {:key            "instance-workspace"
+                                                        :value          json
+                                                        :value_with_aad (encryption/maybe-encrypt
+                                                                         json {:aad (mdb.setting/setting-aad "instance-workspace")})})
             (setting/restore-cache!)
             (t2/insert! :model/TableRemapping row)
             (boot!)
@@ -419,9 +419,25 @@
               (boot!)
               (is (= ["ws_old"] (t2/select-fn-vec :to_schema :model/TableRemapping :database_id db-id))))
             (finally
-              (t2/delete! :setting :key "instance-workspace")
+              (t2/delete! (t2/table-name :model/Setting) :key "instance-workspace")
               (setting/restore-cache!)
               (t2/delete! :model/TableRemapping :database_id db-id))))))))
+
+(deftest boot-names-the-source-database-that-the-config-file-sets-test
+  (testing "remappings stored without their source database get the one that the config file names at this boot"
+    (mt/with-premium-features #{:config-text-file :workspaces}
+      (mt/with-temp [:model/Database {db-id :id db-name :name} {:engine :mysql :details {}}]
+        (t2/insert! :model/TableRemapping {:database_id   db-id
+                                           :from_table_name "t"
+                                           :to_db         "ws"
+                                           :to_table_name "__t"})
+        (with-redefs-fn {#'advanced-config.file/config-from-disk
+                         (constantly {:version 1
+                                      :config  {:databases [{:name    db-name
+                                                             :engine  "mysql"
+                                                             :details {:host "localhost" :dbname "appdata"}}]}})}
+          advanced-config.file/boot-initialize!)
+        (is (= ["appdata"] (t2/select-fn-vec :from_db :model/TableRemapping :database_id db-id)))))))
 
 (deftest config-with-conflicting-schemas-is-refused-test
   (testing "a config whose databases[].settings and :workspace section name different schemas for one database is

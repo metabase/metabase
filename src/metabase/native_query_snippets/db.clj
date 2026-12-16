@@ -1,4 +1,4 @@
-(ns metabase.native-query-snippets.db
+(ns ^{:instrument/args true} metabase.native-query-snippets.db
   "Application database queries for the native query snippets module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -8,10 +8,9 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.native-query-snippets.schema :as native-query-snippets.schema]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.premium-features.core :refer [defenterprise-schema]]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
@@ -26,7 +25,7 @@
 (mu/defn snippets-by-archived
   "The NativeQuerySnippets whose archived flag is `archived`, in case-insensitive name order."
   [archived :- :boolean]
-  (t2/select :model/NativeQuerySnippet :archived archived {:order-by [[:%lower.name :asc]]}))
+  (t2/select :model/NativeQuerySnippet :archived archived {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn snippet
   "The NativeQuerySnippet with `id`, or nil."
@@ -72,7 +71,7 @@
   (into []
         (distinct)
         (mdb/select-batched #(t2/select [:model/NativeQuerySnippet :name :entity_id]
-                                        {:where (into [:or] (map (fn [n] [:like :name [:auto/param (str n "%")]])) %)})
+                                        {:where (into [:or] (map (fn [n] [:like :name (str n "%")])) %)})
                             snippet-names)))
 
 (mu/defn synced-snippet-items :- [:sequential ::native-query-snippets.schema/native-query-snippet]
@@ -93,8 +92,8 @@
                 (not (perms/user-has-highest-permission-anywhere? (perms/user-info user-id) :perms/create-queries)))
     (let [location (collections.listing/collection-location :collection :snippets)]
       {:select    [[:snippet.id :entity_id] [:snippet.name :name] [location :location]]
-       :from      [[:native_query_snippet :snippet]]
-       :left-join [:collection [:= :snippet.collection_id :collection.id]]
+       :from      [[(t2/table-name :model/NativeQuerySnippet) :snippet]]
+       :left-join [[(t2/table-name :model/Collection) :collection] [:= :snippet.collection_id :collection.id]]
        :where     (into [:and]
                         (remove nil?)
                         [(collections.listing/visible-in-collections-clause :snippet opts include-archived :snippets)
@@ -102,13 +101,14 @@
                          (when-not include-personal-collections?
                            (collections.listing/outside-personal-collections-clause :snippet :collection))])})))
 
-(defenterprise snippets-collection-children-query
+(defenterprise-schema snippets-collection-children-query :- :map
   "Collection children query for snippets on OSS. Returns all snippets regardless of collection, because snippet
   collections are an EE feature."
   metabase-enterprise.snippet-collections.api.native-query-snippet
-  [_collection {:keys [archived?]}]
-  {:select [:id :name :entity_id [(h2x/literal "snippet") :model]]
-   :from   [[:native_query_snippet :nqs]]
+  [_collection         :- :map
+   {:keys [archived?]} :- :map]
+  {:select [:id :name :entity_id [[:literal "snippet"] :model]]
+   :from   [[(t2/table-name :model/NativeQuerySnippet) :nqs]]
    :where  [:= :archived (boolean archived?)]})
 
 (mu/defn collection-snippet-items :- [:maybe :map]

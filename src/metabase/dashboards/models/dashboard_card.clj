@@ -23,9 +23,11 @@
    [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -35,6 +37,7 @@
 
 (doto :model/DashboardCard
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -72,6 +75,57 @@
   (-> dashcard
       validate-link-card-entity-id
       validate-click-behavior-target-ids))
+
+(defn- series-card-ids
+  "The ids of the series cards of `dashcard`, in order. Series are maps or bare ids, depending on the caller."
+  [dashcard]
+  (mapv u/the-id (:series dashcard)))
+
+(defn- touches-chart?
+  "Whether the dashcard `after` has another card, other series cards when it has no card, or another
+  [[dynamic-goals/goal-view]] than its version `before`."
+  [before after]
+  (or (not= (:card_id before) (:card_id after))
+      ;; a series card draws goals only on a dashcard without a card
+      (and (nil? (:card_id after))
+           (not= (series-card-ids before) (series-card-ids after)))
+      (not= (dynamic-goals/goal-view (:visualization_settings before))
+            (dynamic-goals/goal-view (:visualization_settings after)))))
+
+(defn- new-goal-entries
+  "The `[viz-settings previous-viz-settings]` entry of each of `after-dashcards`, the dashcards of a Dashboard whose
+  dashcards were `before-dashcards`. A dashcard is compared with its own version before, and a new one with every
+  dashcard before, whose goals were checked when saved, so that a dashboard copy needs no fresh check."
+  [before-dashcards after-dashcards]
+  (let [id->before (u/index-by :id (filter :id before-dashcards))
+        before-viz (mapv :visualization_settings before-dashcards)]
+    (mapv (fn [{:keys [id visualization_settings]}]
+            [visualization_settings (if-let [before (get id->before id)]
+                                      [(:visualization_settings before)]
+                                      before-viz)])
+          after-dashcards)))
+
+(defn check-new-goal-references
+  "Throws what [[card/check-new-goal-references]] throws for the goals that `new-dashcards`, about to be written to a
+  Dashboard whose dashcards are `existing-dashcards`, newly reference, as [[new-goal-entries]] compares them."
+  [existing-dashcards new-dashcards]
+  (card/check-new-goal-references (new-goal-entries existing-dashcards new-dashcards)))
+
+(defn check-goal-references
+  "Throws what [[card/check-new-goal-references]] throws for the goals of the dashcards of a Dashboard that were
+  `before-dashcards` and are `after-dashcards`: every rule for the goal references they newly hold, as
+  [[check-new-goal-references]], and the access rules for every goal of each dashcard that is new or
+  [[touches-chart?]]."
+  [before-dashcards after-dashcards]
+  (when api/*current-user-id*
+    (let [id->before (u/index-by :id (filter :id before-dashcards))]
+      (card/check-new-goal-references
+       (new-goal-entries before-dashcards after-dashcards)
+       (card/dashcards-goal-references
+        (filterv (fn [dashcard]
+                   (let [before (get id->before (:id dashcard))]
+                     (or (nil? before) (touches-chart? before dashcard))))
+                 after-dashcards))))))
 
 (t2/define-before-insert :model/DashboardCard
   [dashcard]
@@ -177,15 +231,20 @@
     ;; headings render without a card background, matching the frontend default
     (= display "heading") (assoc :dashcard.background false)))
 
+(defn- named-card-ids
+  "The ids of the Cards that the dashcards `new-cards` name, as their card or among their series."
+  [new-cards]
+  (into #{} (mapcat (fn [{:keys [card_id series]}] (cons card_id (map u/the-id series)))) new-cards))
+
 (defn- questions-to-unarchive
   "The ids of the dashboard questions of the Dashboard `dashboard-id` that `new-cards` name."
   [dashboard-id new-cards]
-  (set/intersection (dashboards.db/internal-dashboard-question-ids dashboard-id) (into #{} (map :card_id) new-cards)))
+  (set/intersection (dashboards.db/internal-dashboard-question-ids dashboard-id) (named-card-ids new-cards)))
 
 (defn- questions-to-archive
   "The ids of the dashboard questions of the Dashboard `dashboard-id` that `new-cards` do not name."
   [dashboard-id new-cards]
-  (set/difference (dashboards.db/internal-dashboard-question-ids dashboard-id) (into #{} (map :card_id) new-cards)))
+  (set/difference (dashboards.db/internal-dashboard-question-ids dashboard-id) (named-card-ids new-cards)))
 
 (defn- check-questions-updatable
   "Throws a 403 unless the current user may set `archived` of each of the Cards among `card-ids` that it changes."
@@ -216,12 +275,7 @@
           dashcard-id->series (when (seq dashcard-ids)
                                 (as-> (dashboards.db/series-cards-for-dashcards dashcard-ids) series
                                   (group-by :dashboardcard_id series)
-                                  ;; :result_metadata, :dimensions and :dimension_mappings are selected only so the
-                                  ;; Card schema upgrade can run; they are not part of the series payload.
-                                  (update-vals series #(map (fn [card]
-                                                              (dissoc card :dashboardcard_id :result_metadata
-                                                                      :dimensions :dimension_mappings))
-                                                            %))))]
+                                  (update-vals series #(map (fn [card] (dissoc card :dashboardcard_id)) %))))]
       (map (fn [dashcard]
              (assoc dashcard :series (get dashcard-id->series (:id dashcard) [])))
            dashcards))))
@@ -438,6 +492,20 @@
             :visualization_settings {}
             :inline_parameters      []}
            (dissoc dashboard-card :id :created_at :updated_at :entity_id :series :card :collection_authority_level))))
+
+(defn written-dashcards
+  "The dashcards as the write leaves them: the columns the write updates of each of `to-update` over its row in
+  `current-dashcards`, which keeps its series when the update has no `:series` key, and each of `to-create` as
+  [[insert-row]] builds it."
+  [current-dashcards to-update to-create]
+  (let [id->current (u/index-by :id current-dashcards)]
+    (into (mapv (fn [row]
+                  (let [stored (get id->current (:id row))]
+                    (assoc (merge stored (select-keys row updatable-columns))
+                           :series (if (contains? row :series) (or (:series row) []) (:series stored)))))
+                to-update)
+          (map #(assoc (insert-row % nil) :series (:series %)))
+          to-create)))
 
 (defn- insert-dashcards!
   "Inserts `rows`, the checked DashboardCards of one batch, with their series, and returns the new DashboardCards,

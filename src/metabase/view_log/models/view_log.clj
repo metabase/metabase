@@ -18,6 +18,7 @@
 
 (doto :model/ViewLog
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive ::mi/read-policy.always-allow)
   (derive ::mi/write-policy.always-allow))
 
@@ -25,7 +26,7 @@
 
 (t2/define-before-insert :model/ViewLog
   [log-entry]
-  (let [defaults {:timestamp :%now}]
+  (let [defaults {:timestamp [:now]}]
     (->> log-entry
          (merge defaults)
          analytics/include-sdk-info)))

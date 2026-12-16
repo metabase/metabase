@@ -54,6 +54,11 @@
            (assoc strategy :avg-execution-ms (or et 0)))
     strategy))
 
+(defn card-cache-strategy
+  "The cache strategy for running `query`, a query of `card`, on the dashboard with `dashboard-id` (nil for none)."
+  [card dashboard-id query]
+  (enrich-strategy (cache-strategy card dashboard-id) query))
+
 (mu/defn- explict-stage-references :- [:set :int]
   [parameters :- [:maybe ::parameters.schema/parameters]]
   (into #{}
@@ -126,8 +131,7 @@
                                                     :parameters  (not-empty (cond-> parameters
                                                                               filter-stage-added? add-stage-to-temporal-unit-parameters))
                                                     :middleware  (not-empty middleware)))
-          cs                      (-> (cache-strategy card (:dashboard-id ids))
-                                      (enrich-strategy query))]
+          cs                      (card-cache-strategy card (:dashboard-id ids) query)]
       (-> query
           (assoc :cache-strategy cs)
           (->> (lib/normalize ::lib.schema/query))))))
@@ -368,6 +372,8 @@
     :public-xlsx-download   nil
     :embedded-xlsx-download nil
     :dashboard-subscription nil
+    ;; Metabot reading a card for the user is not the user viewing it
+    :metabot                nil
     :pulse                  nil
     :map-tiles              nil
     context))
@@ -395,7 +401,7 @@
   transformed query is returned but not persisted to the Card."
   [card :- ::queries.schema/card
    export-format :- ::qp.schema/export-format
-   & {:keys [parameters constraints context dashboard-id dashcard middleware qp make-run ignore-cache card-transform]
+   & {:keys [parameters constraints context dashboard-id dashcard middleware qp make-run ignore-cache card-transform executed-by]
       :or   {constraints (qp.constraints/default-query-constraints)
              context     :question
              ;; param `make-run` can be used to control how the query is ran, e.g. if you need to customize the `context`
@@ -411,6 +417,7 @@
                [:qp             {:optional true} [:maybe ifn?]]
                [:make-run       {:optional true} [:maybe ifn?]]
                [:ignore-cache   {:optional true} [:maybe :boolean]]
+               [:executed-by    {:optional true} [:maybe ::lib.schema.id/user]]
                [:card-transform {:optional true} [:maybe ifn?]]]]]
   {:pre [(map? card) (pos-int? (:id card)) (u/maybe? sequential? parameters)]}
   (let [card        (api/read-check card)
@@ -442,7 +449,7 @@
                                                 :display                (or (some-> dash-viz :visualization :display keyword)
                                                                             (:display card))}
                                                middleware))))
-        info        (cond-> {:executed-by            api/*current-user-id*
+        info        (cond-> {:executed-by            (or executed-by api/*current-user-id*)
                              :context                context
                              :card-id                card-id
                              :card-name              (:name card)
@@ -457,7 +464,7 @@
     (binding [qp.perms/*card-id* card-id]
       (when-let [context (card-read-context info)]
         (events/publish-event! :event/card-read {:object-id card-id
-                                                 :user-id   (:executed-by info)
+                                                 :user-id   api/*current-user-id*
                                                  :context   context}))
       (qp.store/with-metadata-provider (:database_id card)
         (qp.results-metadata/store-previous-result-metadata! card)

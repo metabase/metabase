@@ -14,7 +14,8 @@
   (str (fs/path u/project-root-directory "bin" "bb")))
 
 ;; .github/scripts/check-preresolve-aliases.sh reads the `clojure` alias out of this file.
-;; CI runs this list from master on each target branch, so every target branch needs each command.
+;; CI runs this list from master on each target branch. A command that runs the target checkout's code must exist on
+;; that branch; a command that runs this checkout's mage need not.
 (def ^:private suites
   "Each suite and its command, in the order the bare `docs-generate` command runs them."
   [;; One JVM runs every Clojure generator, so Metabase's namespaces load once rather than once per document.
@@ -23,8 +24,8 @@
    ["usage-analytics" [bb "bin/generate-usage-analytics-docs.bb"]]
    ["embedding-sdk"   ["bun" "run" "embedding-sdk:docs:generate"]]
    ["embedding-eajs"  ["bun" "run" "embedding-eajs:docs:generate"]]
-   ;; Runs mage.docs-docker-tags from this checkout, with its own `bb.edn`, so target branches don't need it.
-   ["docker-tags"     [bb "--config" (str (fs/path u/project-root-directory "bb.edn")) "-m" "mage.docs-docker-tags"]]])
+   ;; `--config` loads this checkout's mage.
+   ["cli"             [bb "--config" (str (fs/path u/project-root-directory "bb.edn")) "-m" "mage.docs-cli"]]])
 
 (def ^:private suite->command (into {} suites))
 
@@ -55,13 +56,21 @@
       (println "Failed:" (str/join ", " failed)))
     failed))
 
+(defn- suites-to-run
+  "`suite` alone, or every suite when `suite` is nil, without the suites in `skip`.
+  Throws when `skip` names an unknown suite, so a typo doesn't generate docs the caller meant to leave out."
+  [suite skip]
+  (when-let [unknown (seq (remove suite->command skip))]
+    (throw (ex-info (str "Unknown suite to skip: " (str/join ", " unknown)) {:babashka/exit 1})))
+  (remove (set skip) (if suite [suite] suite-names)))
+
 (defn run!
-  "Generate the docs for `suite`, or for every suite when `suite` is nil.
+  "Generate the docs for `suite`, or for every suite when `suite` is nil, leaving out the suites in `skip`.
   The suites run in the checkout at `dir`, or in this checkout when `dir` is nil.
   Exits nonzero when any suite fails."
-  [suite {:keys [dir]}]
+  [suite {:keys [dir skip]}]
   (let [sh (if dir
              (partial shell/sh* {:dir dir})
              shell/sh*)]
-    (when (seq (run-suites! sh (if suite [suite] suite-names)))
+    (when (seq (run-suites! sh (suites-to-run suite skip)))
       (u/exit 1))))

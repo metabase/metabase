@@ -19,7 +19,8 @@
 (task/defjob FlushMessageOutbox
   "Republishes transactional-outbox rows orphaned by a crash."
   {:saved-class "metabase.mq.task.outbox.FlushMessageOutbox"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_]
   (let [n (outbox/recover-outbox!)]
     (when (pos? n)

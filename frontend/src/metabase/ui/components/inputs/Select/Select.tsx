@@ -8,7 +8,7 @@ import { Select as MantineSelect, defaultOptionsFilter } from "@mantine/core";
 import { mergeRefs } from "@mantine/hooks";
 import { type Ref, forwardRef, useCallback, useMemo, useRef } from "react";
 
-import type { IconName } from "metabase-types/api";
+import type { IconName } from "metabase-types/api/icon";
 
 export type { DataAttributes, InputDescriptionProps } from "@mantine/core";
 export * from "./SelectItem";
@@ -63,6 +63,7 @@ function SelectWrapper<Value extends string | null>(
   return (
     // @ts-expect-error -- our tighter types are better
     <MantineSelect
+      role="combobox"
       {...props}
       ref={combinedRef}
       filter={filterWithoutEmptyGroups}

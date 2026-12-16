@@ -23,8 +23,8 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.core :as metrics]
    [metabase.model-persistence.settings :as model-persistence.settings]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.queries.models.card :as queries.card]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
@@ -553,7 +553,9 @@
                          [:model/Collection coll-eid]
                          [:model/Document document-eid]
                          [:model/Card model-eid]
-                         [:model/Card card-eid]}
+                         [:model/Card card-eid]
+                         [:model/Database "Linked database"]
+                         [:model/Table ["Linked database" "Public" "Linked table"]]}
                        (first (serialization/import-dependencies :model/Dashboard [extracted-dashboard]))))
                 (storage/store! (seq extraction) (storage.files/file-writer dump-dir))))
             (testing "ingest and load"
@@ -894,7 +896,7 @@
                                             :no-data-model true}) (storage.files/file-writer dump-dir))
           (spit (io/file dump-dir "collections" "corrupt.yaml") "\0")
           (testing "continue-on-error false (default) — throws on ingestion errors"
-            (is (thrown-with-msg? Exception #"Failed to read 1 file\(s\) during ingestion: corrupt\.yaml"
+            (is (thrown-with-msg? Exception #"Failed to read 1 file\(s\) during ingestion: collections/corrupt\.yaml"
                                   (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))))
           (testing "continue-on-error true — collects ingestion errors without throwing"
             (let [result (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)
@@ -965,48 +967,53 @@
                           (t2/select-one :model/Card :name "Metric Consuming Question Card"))))))))))))
 
 (deftest metric-dimensions-round-trip-test
-  (testing "a metric's curated dimensions and mappings survive export to YAML files and import"
+  (testing "a metric's curated dimensions survive export to YAML files and import"
     (ts/with-random-dump-dir [dump-dir "serdesv2-"]
       (ts/with-dbs [source-db dest-db]
         (ts/with-db source-db
-          (let [dim-id "11111111-1111-4111-8111-111111111111"]
+          (let [dim-id  "11111111-1111-4111-8111-111111111111"
+                curated [{:id                    dim-id
+                          :name                  "CATEGORY"
+                          :column                "CATEGORY"
+                          :fk                    "PRODUCT_ID"
+                          :display-name          "Product category"
+                          :default               true}
+                         {:id                    "22222222-2222-4222-8222-222222222222"
+                          :name                  "CREATED_AT"
+                          :column                "CREATED_AT"
+                          :default-temporal-unit :month}]]
             (mt/with-temp
               [:model/Collection {coll-id :id} {:name "Collection"}
                :model/Card       _metric       {:name               "Metric With Dimensions"
                                                 :collection_id      coll-id
                                                 :type               :metric
                                                 :dataset_query      (mt/mbql-query orders {:aggregation [[:count]]})
-                                                :dimensions         [{:id             dim-id
-                                                                      :name           "CATEGORY"
-                                                                      :display-name   "Category"
-                                                                      :effective-type :type/Text
-                                                                      :status         :status/active
-                                                                      :sources        [{:type     :field
-                                                                                        :field-id (mt/id :products :category)}]}]
-                                                :dimension_mappings [{:type         :table
-                                                                      :table-id     (mt/id :products)
-                                                                      :dimension-id dim-id
-                                                                      :target       [:field
-                                                                                     {:lib/uuid     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
-                                                                                      :source-field (mt/id :orders :product_id)}
-                                                                                     (mt/id :products :category)]}]}]
+                                                :curated_dimensions curated}]
               (let [extraction (into [] (extract/extract {:include-h2? true}))]
                 (storage/store! (seq extraction) (storage.files/file-writer dump-dir)))
               (ts/with-db dest-db
                 (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir))
                     "successful")
-                (is (=? {:dimensions         [{:id             dim-id
-                                               :effective-type :type/Text
-                                               :status         :status/active
-                                               :sources        [{:type     :field
-                                                                 :field-id (mt/id :products :category)}]}]
-                         :dimension_mappings [{:type         :table
-                                               :table-id     (mt/id :products)
-                                               :dimension-id dim-id
-                                               :target       [:field
-                                                              {:source-field (mt/id :orders :product_id)}
-                                                              (mt/id :products :category)]}]}
-                        (t2/select-one :model/Card :name "Metric With Dimensions")))))))))))
+                (let [metric (t2/select-one :model/Card :name "Metric With Dimensions")]
+                  (is (= curated (:curated_dimensions metric)))
+                  (testing "a reader gets each dimension mapped to its column"
+                    (is (=? {:dimensions         [{:id             dim-id
+                                                   :display-name   "Product category"
+                                                   :effective-type :type/Text
+                                                   :status         :status/active
+                                                   :default        true
+                                                   :sources        [{:type     :field
+                                                                     :field-id (mt/id :products :category)}]}
+                                                  {:default-temporal-unit :month
+                                                   :status                :status/active}]
+                             :dimension_mappings [{:type         :table
+                                                   :table-id     (mt/id :products)
+                                                   :dimension-id dim-id
+                                                   :target       [:field
+                                                                  {:source-field (mt/id :orders :product_id)}
+                                                                  (mt/id :products :category)]}
+                                                  {:target [:field {} (mt/id :orders :created_at)]}]}
+                            (first (metrics/with-dimensions [metric]))))))))))))))
 
 (deftest gui-question-joined-to-native-source-card-survives-roundtrip-test
   (testing "GUI question joining a native source-card should still run after serdes export+import (GHY-3801)"
@@ -1038,7 +1045,8 @@
                                                                                                               [:field %products.category {:join-alias "Products"}]]}]})}]
             ;; Populate the native source card's result_metadata the way the app does when a user runs and
             ;; saves the query. This is the state serdes must preserve across the round-trip.
-            (let [source-cols  (-> (qp/process-query (t2/select-one-fn :dataset_query (card-schema/selection) :id native-id))
+            (let [source-cols  (-> (t2/select-one-fn :dataset_query [:model/Card :id :dataset_query] :id native-id)
+                                   qp/process-query
                                    (get-in [:data :results_metadata :columns]))
                   source-names (mapv :name source-cols)]
               (t2/update! :model/Card :id native-id {:result_metadata source-cols})
@@ -1415,9 +1423,9 @@
         (ts/with-db dest-db
           (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))
           (is (= #{"Library" "Data" "Metrics"}
-                 (t2/select-fn-set :name :collection :entity_id [:in ["librarylibrarylibrary"
-                                                                      "librarylibrarydatadat"
-                                                                      "librarylibrarymetrics"]]))))))))
+                 (t2/select-fn-set :name (t2/table-name :model/Collection) :entity_id [:in ["librarylibrarylibrary"
+                                                                                            "librarylibrarydatadat"
+                                                                                            "librarylibrarymetrics"]]))))))))
 
 (deftest translated-library-collection-name-import-test
   (testing "Library collection exported with its translated name loads with its stored name"
@@ -1432,7 +1440,7 @@
         (ts/with-db dest-db
           (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))
           (is (= "Library"
-                 (t2/select-one-fn :name :collection :entity_id "librarylibrarylibrary"))))))))
+                 (t2/select-one-fn :name (t2/table-name :model/Collection) :entity_id "librarylibrarylibrary"))))))))
 
 (deftest transform-test-expectations-round-trip-test
   (testing "A transform test's expectations come back from an import as validated records, payload intact"
@@ -1827,11 +1835,11 @@
           (load!))))
     {:revisions     (frequencies (map (juxt :model :is_creation :user_id)
                                       (t2/query {:select [:model :is_creation :user_id]
-                                                 :from   [:revision]
+                                                 :from   [(t2/table-name :model/Revision)]
                                                  :where  [:in :model ["Card" "Dashboard"]]})))
      :audit         (frequencies (map (juxt :topic :user_id)
                                       (t2/query {:select [:topic :user_id]
-                                                 :from   [:audit_log]
+                                                 :from   [(t2/table-name :model/AuditLog)]
                                                  :where  [:in :model ["Card" "Dashboard"]]})))
      :persisted     (set (t2/select-fn-vec :card_id :model/PersistedInfo))
      :syncs         @syncs}))
@@ -2059,3 +2067,149 @@
             (is (= #{test-id} (row-ids {:ids [test-id]}))))
           (testing "select-ids takes the test it names"
             (is (= #{test-id} (set (select/select-ids :model/SegmentTest {:ids [test-id]}))))))))))
+
+;;; ------------------------------------------------ Measure tests ------------------------------------------------
+
+(def ^:private measure-test-expectations
+  [{:type :empty :name "counts no adults" :sql "SELECT * FROM {{output}} WHERE result <> 1"}])
+
+(def ^:private measure-test-now
+  (t/offset-date-time "2026-10-13T09:00:00+09:00"))
+
+(defn- create-measure-with-test!
+  "Create, in the current app DB, the Database `my-db` with the table `customers`, a measure \"Minors\" on it with
+  `measure-props`, and a test named `test-name` of the measure, created by the User `creator`. Returns the Measure."
+  [creator test-name & {:as measure-props}]
+  (let [db      (ts/create! :model/Database :name "my-db")
+        table   (ts/create! :model/Table :name "customers" :db_id (:id db))
+        field   (ts/create! :model/Field :name "AGE" :table_id (:id table))
+        mp      (lib-be/application-database-metadata-provider (:id db))
+        measure (ts/create! :model/Measure
+                            (merge {:table_id   (:id table)
+                                    :name       "Minors"
+                                    :creator_id (:id creator)
+                                    :definition (-> (lib/query mp (lib.metadata/table mp (:id table)))
+                                                    (lib/aggregate (lib/count-where (lib/< (lib.metadata/field mp (:id field)) 18))))}
+                                   measure-props))]
+    (ts/create! :model/MeasureTest
+                :measure_id   (:id measure)
+                :creator_id   (:id creator)
+                :name         test-name
+                :description  "Checks the measure"
+                :inputs       [{:table   {:name "customers"}
+                                :format  :rows
+                                :columns [{:name "AGE" :cast_type "INTEGER"}]
+                                :rows    [{"AGE" 12}]}]
+                :expectations measure-test-expectations
+                :now          measure-test-now)
+    measure))
+
+(deftest measure-test-round-trip-test
+  (testing "A measure test is exported next to its measure, and imported with it"
+    (ts/with-random-dump-dir [dump-dir "serdesv2-"]
+      (ts/with-dbs [source-db dest-db]
+        (let [[measure-eid test-eid]
+              (ts/with-db source-db
+                (let [creator (ts/create! :model/User :email "creator@example.com")
+                      measure (create-measure-with-test! creator "Minors are under 18")]
+                  (storage/store! (seq (into [] (extract/extract {:include-h2? true}))) (storage.files/file-writer dump-dir))
+                  [(:entity_id measure) (t2/select-one-fn :entity_id :model/MeasureTest :measure_id (:id measure))]))
+              measure-dir (io/file dump-dir "databases" "my_db" "tables" "customers" "measures")]
+          (testing "the measure's file, and the test's file in the directory named like it"
+            (is (.isFile (io/file measure-dir "minors.yaml")))
+            (is (=? {:entity_id    test-eid
+                     :measure_id   measure-eid
+                     :creator_id   "creator@example.com"
+                     :expectations [{:type "empty"}]
+                     :now          "2026-10-13T00:00:00Z"
+                     :serdes/meta  [{:model "MeasureTest"}]}
+                    (yaml/parse-string (slurp (io/file measure-dir "minors" "minors_are_under_18.yaml"))))))
+          (ts/with-db dest-db
+            (is (serdes.load/load-metabase! (ingest/ingest-yaml dump-dir)))
+            (testing "an import with no user records no audit or revision row for the test"
+              (is (zero? (t2/count :model/AuditLog :model "MeasureTest")))
+              (is (zero? (t2/count :model/Revision :model "MeasureTest"))))
+            (is (=? {:name         "Minors are under 18"
+                     :description  "Checks the measure"
+                     :entity_id    test-eid
+                     :measure_id   (t2/select-one-pk :model/Measure :entity_id measure-eid)
+                     :creator_id   (t2/select-one-pk :model/User :email "creator@example.com")
+                     :expectations measure-test-expectations}
+                    (t2/select-one :model/MeasureTest :entity_id test-eid)))
+            (testing "the test reads the same moment"
+              (is (= (t/instant measure-test-now)
+                     (t/instant (t2/select-one-fn :now :model/MeasureTest :entity_id test-eid)))))))))))
+
+(deftest export-takes-the-tests-of-the-measures-it-takes-test
+  (testing "An export takes a measure's test with the data model, and none of an archived measure when it skips archived content"
+    (ts/with-dbs [source-db]
+      (ts/with-db source-db
+        (let [creator (ts/create! :model/User :email "creator@example.com")
+              measure (create-measure-with-test! creator "Minors are under 18" :archived true)
+              tested  (fn [opts]
+                        (into #{}
+                              (comp (filter #(= "MeasureTest" (-> % :serdes/meta last :model)))
+                                    (map :measure_id))
+                              (extract/extract (assoc opts :include-h2? true))))]
+          (testing "control: an export of the data model takes the measure's test"
+            (is (= #{(:entity_id measure)} (tested {}))))
+          (testing "an export that skips archived content takes no test of an archived measure"
+            (is (= #{} (tested {:skip-archived true})))))))))
+
+(deftest export-of-a-collection-takes-the-tests-of-the-measures-of-its-published-tables-test
+  (testing "An export of a collection takes the tests of the measures on its published tables, and no others"
+    (ts/with-dbs [source-db]
+      (ts/with-db source-db
+        (let [creator  (ts/create! :model/User :email "creator@example.com")
+              library  (ts/create! :model/Collection :name "Library")
+              measure  (create-measure-with-test! creator "Minors are under 18")
+              db-id    (t2/select-one-fn :db_id :model/Table :id (:table_id measure))
+              table    (ts/create! :model/Table :name "accounts" :db_id db-id)
+              field    (ts/create! :model/Field :name "AGE" :table_id (:id table))
+              mp       (lib-be/application-database-metadata-provider db-id)
+              other    (ts/create! :model/Measure
+                                   :table_id   (:id table)
+                                   :name       "Elsewhere"
+                                   :creator_id (:id creator)
+                                   :definition (-> (lib/query mp (lib.metadata/table mp (:id table)))
+                                                   (lib/aggregate (lib/count-where (lib/< (lib.metadata/field mp (:id field)) 18)))))
+              _        (ts/create! :model/MeasureTest
+                                   :measure_id   (:id other)
+                                   :creator_id   (:id creator)
+                                   :name         "Elsewhere is tested"
+                                   :expectations measure-test-expectations)
+              _        (ts/create! :model/TableUserSettings
+                                   :table_id (:table_id measure) :is_published true :collection_id (:id library))
+              exported (fn [opts model k]
+                         (into #{}
+                               (comp (filter #(= model (-> % :serdes/meta last :model)))
+                                     (map k))
+                               (extract/extract (assoc opts :include-h2? true))))
+              targeted {:targets [[:model/Collection (:id library)]] :no-data-model true}]
+          (testing "control: an export of the data model takes the tests of both measures"
+            (is (= #{(:entity_id measure) (:entity_id other)}
+                   (exported {} "MeasureTest" :measure_id))))
+          (testing "premise: the export of the collection takes the measure on its published table, and not the other"
+            (is (= #{(:entity_id measure)}
+                   (exported targeted "Measure" :entity_id))))
+          (testing "the export of the collection takes the test of that measure, and not the other test"
+            (is (= #{(:entity_id measure)}
+                   (exported targeted "MeasureTest" :measure_id)))))))))
+
+(deftest selection-by-ids-takes-the-measure-tests-it-names-test
+  (testing "A selection of measure tests by their ids takes those tests"
+    (ts/with-dbs [source-db]
+      (ts/with-db source-db
+        (dotimes [_ 2] (ts/create! :model/Measure))
+        (let [creator (ts/create! :model/User :email "creator@example.com")
+              measure (create-measure-with-test! creator "Minors are under 18")
+              test-id (t2/select-one-pk :model/MeasureTest :measure_id (:id measure))
+              row-ids (fn [opts] (into #{} (map :id) (select/select-rows :model/MeasureTest opts)))]
+          (testing "premise: the test's id is not its measure's id"
+            (is (not= (:id measure) test-id)))
+          (testing "control: a selection without ids takes the test"
+            (is (contains? (row-ids {}) test-id)))
+          (testing "select-rows takes the test it names"
+            (is (= #{test-id} (row-ids {:ids [test-id]}))))
+          (testing "select-ids takes the test it names"
+            (is (= #{test-id} (set (select/select-ids :model/MeasureTest {:ids [test-id]}))))))))))

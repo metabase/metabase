@@ -43,13 +43,13 @@
                       (mt/test-drivers (mt/normal-drivers-with-feature :transforms/table)
                         (thunk))))
 
-(deftest basic-ordering-test
+(deftest ^:parallel basic-ordering-test
   (mt/with-temp [:model/Transform {t1 :id} (make-transform
                                             (table-query (mt/id :orders)))]
     (is (= {t1 #{}}
            (:dependencies (ordering/transform-ordering #{t1} (t2/select :model/Transform :id t1)))))))
 
-(deftest dependency-ordering-test
+(deftest ^:parallel dependency-ordering-test
   (mt/with-temp [:model/Table {table :id} {:schema (default-schema-or-public)
                                            :name   "orders_2"}
                  :model/Field _ {:table_id table
@@ -122,7 +122,7 @@
           (finally
             (t2/delete! :model/Table :name "checkins_transform")))))))
 
-(deftest bigquery-native-transform-dependency-ordering-test
+(deftest ^:parallel bigquery-native-transform-dependency-ordering-test
   (mt/test-driver :biquery-cloud-sdk
     (let [[dataset] (sql.tx/qualified-name-components :bigquery-cloud-sdk nil)]
       (testing "dependencies are correctly identified when some transform have been run and some haven't"
@@ -161,7 +161,7 @@
                {:table (mt/id :products)}}
              (transform-deps-for-db (t2/select-one :model/Transform :id t1)))))))
 
-(deftest card-dependencies-test
+(deftest ^:parallel card-dependencies-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:transforms/table :left-join]})
     (mt/with-temp [:model/Card {card :id} {:dataset_query (orders-products-query)}
                    :model/Transform {t1 :id} (make-transform
@@ -176,13 +176,13 @@
                {:table (mt/id :products)}}
              (transform-deps-for-db (t2/select-one :model/Transform :id t1)))))))
 
-(deftest native-dependencies-test
+(deftest ^:parallel native-dependencies-test
   (mt/with-temp [:model/Transform {t1 :id} (make-transform
                                             (native-query (:query (qp.compile/compile (table-query (mt/id :orders))))))]
     (is (= #{{:table (mt/id :orders)}}
            (transform-deps-for-db (t2/select-one :model/Transform :id t1))))))
 
-(deftest native-card-dependencies-test
+(deftest ^:parallel native-card-dependencies-test
   (mt/test-drivers (mt/normal-driver-select {:+features [:transforms/table
                                                          :native-parameter-card-reference
                                                          :left-join]})
@@ -205,7 +205,7 @@
     (into #{} (map #(take n (drop % elements)))
           (range n))))
 
-(deftest find-cycle-test
+(deftest ^:parallel find-cycle-test
   (let [test-graph
         {1 #{2}
          2 #{3 5}
@@ -327,7 +327,7 @@
 ;;; These exercise the read side in isolation (no driver / SQL parser): transforms carry their deps in the
 ;;; `:table_dependencies` key the way the appdb column supplies them.
 
-(deftest stored-or-live-deps-test
+(deftest ^:parallel stored-or-live-deps-test
   (testing "prefers the stored :table_dependencies value"
     (is (= [{:table 1}] (ordering/stored-or-live-deps {:table_dependencies [{:table 1}]}))))
   (testing "an empty (non-nil) stored value means \"no dependencies\""
@@ -338,7 +338,7 @@
              (mt/with-metadata-provider (mt/id)
                (ordering/stored-or-live-deps {:id id})))))))
 
-(deftest transform-ordering-reads-stored-deps-test
+(deftest ^:parallel transform-ordering-reads-stored-deps-test
   (testing "transform-ordering resolves dependencies from :table_dependencies, never parsing SQL"
     (let [producer {:id 1 :target_table_id 100 :table_dependencies []}
           consumer {:id 2 :table_dependencies [{:table 100}]}]

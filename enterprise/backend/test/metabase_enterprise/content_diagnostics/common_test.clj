@@ -82,12 +82,10 @@
   (testing "the column registry covers every collection-resident type it feeds"
     (doseq [etype [:card :dashboard :document]]
       (is (vector? (common/context-cols etype)) (str etype " should have context-cols"))
-      (is (vector? (common/peer-select-cols etype)))
-      (is (vector? (common/candidate-cols etype))))
+      (is (vector? (common/peer-select-cols etype))))
     (testing "transform is column-based for context only - its peer/candidate reads are bespoke methods"
       (is (vector? (common/context-cols :transform)))
-      (is (nil? (common/peer-select-cols :transform)))
-      (is (nil? (common/candidate-cols :transform))))
+      (is (nil? (common/peer-select-cols :transform))))
     (testing "collection has no context-cols entry - its breadcrumb anchor comes from location, not a column"
       (is (nil? (common/context-cols :collection))))))
 
@@ -159,8 +157,8 @@
           (is (nil? (get-in row [:details :description])))
           (is (nil? (get-in row [:details :collection]))))))))
 
-(deftest hydrate-findings-attaches-can-write-test
-  (testing "can_write reflects whether the current user can trash the entity (curate its collection)"
+(deftest hydrate-findings-attaches-can-write-entity-test
+  (testing "can_write_entity reflects whether the current user can trash the entity (curate its collection)"
     (mt/with-temp [:model/Collection {coll-id :id} {}
                    :model/Card {card-id :id} {:collection_id coll-id}]
       (let [can-write? #(-> (api.common/hydrate-findings [{:id           1
@@ -170,7 +168,7 @@
                                                            :details      {}}]
                                                          nil)
                             first
-                            :can_write)]
+                            :can_write_entity)]
         (testing "an admin can"
           (mt/with-current-user (mt/user->id :crowberto)
             (is (true? (can-write?)))))

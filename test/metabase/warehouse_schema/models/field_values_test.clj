@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouse-schema.models.field-values-test
+(ns metabase.warehouse-schema.models.field-values-test
   "Tests for specific behavior related to FieldValues and functions in
   the [[metabase.warehouse-schema.models.field-values]] namespace."
   (:require
@@ -6,6 +6,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
@@ -262,7 +264,7 @@
                                              :hash_key "random-hash"}]
           (is (= :full (:type (field-values/get-or-create-full-field-values! (t2/select-one :model/Field :id (mt/id :categories :name))))))))
       (testing "if an old FieldValues Exists, make sure we still return the full FieldValues and update last_used_at"
-        (t2/query-one {:update :metabase_fieldvalues
+        (t2/query-one {:update (t2/table-name :model/FieldValues)
                        :where [:and
                                [:= :field_id (mt/id :categories :name)]
                                [:= :type "full"]]
@@ -435,7 +437,7 @@
   (testing "If FieldValues were saved as a map, normalize them to a sequence on the way out"
     (mt/with-temp [:model/FieldValues fv {:field_id (mt/id :venues :id)
                                           :values   (json/encode ["1" "2" "3"])}]
-      (is (t2/query-one {:update :metabase_fieldvalues
+      (is (t2/query-one {:update (t2/table-name :model/FieldValues)
                          :set    {:human_readable_values (json/encode {"1" "a", "2" "b", "3" "c"})}
                          :where  [:= :id (:id fv)]}))
       (is (= ["a" "b" "c"]
@@ -920,7 +922,7 @@
                   f2-id {:values [42] :raw-count 1}}
                  (distinct-batch/run-distinct-batch :h2 table fields))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-integration-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-integration-test
   (testing "run-distinct-batch returns correct distinct values for each field"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
@@ -940,7 +942,7 @@
               (is (seq values))
               (is (every? string? values)))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-matches-per-field-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-matches-per-field-test
   (testing "run-distinct-batch returns the same value set per column as the per-field DISTINCT path"
     ;; Cover Text (state), Boolean-shaped low-cardinality (source), and Float (rating). Only fields whose
     ;; distinct count is below the per-column LIMIT — for columns that hit the cap, both paths return a
@@ -965,7 +967,7 @@
                     (format "UNION distinct values differ from per-field DISTINCT for %s on %s"
                             (:name field) (name driver/*driver*)))))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-cross-driver-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-cross-driver-test
   (testing "run-distinct-batch produces correct results on every supported SQL driver"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
@@ -986,3 +988,13 @@
               (is (< raw-count field-values/*distinct-limit*)
                   "source has few enough distinct values to not hit the LIMIT")
               (is (every? string? values)))))))))
+
+(deftest display-values-are-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Display values can only be changed in the default worktree"
+                              (mt/with-temp [:model/FieldValues _ {:field_id              (mt/id :venues :price)
+                                                                   :type                  :full
+                                                                   :values                [1 2]
+                                                                   :human_readable_values ["one" "two"]}])))))))

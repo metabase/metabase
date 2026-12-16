@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import {
+  countRequests,
   findRequests,
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
@@ -8,6 +9,7 @@ import {
 } from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import type { SettingKey } from "metabase-types/api";
 import {
@@ -64,6 +66,14 @@ const setup = async (props: {
   });
 };
 
+// The inputs are disabled while a setting saves.
+const findEnabledInput = (value: string) =>
+  waitFor(() => {
+    const input = screen.getByDisplayValue(value);
+    expect(input).toBeEnabled();
+    return input;
+  });
+
 describe("EmailSettingsPage", () => {
   it("should render an EmailSettingsPage", async () => {
     await setup({});
@@ -97,13 +107,23 @@ describe("EmailSettingsPage", () => {
       await userEvent.click(elementOutside); // blur
     };
 
-    const nameInput = await screen.findByDisplayValue("Metatest");
+    const nameInput = await findEnabledInput("Metatest");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Meta Best");
+    const settingsRequestCountBeforeSave = countRequests("GET", "/api/setting");
     await blur();
     await screen.findByDisplayValue("Meta Best");
+    // The save disables every input while its refetch runs, so an input that
+    // is enabled before the refetch ends can still be disabled while the test
+    // types. Once the refetch has its response, an input only becomes enabled.
+    await waitFor(() =>
+      expect(countRequests("GET", "/api/setting")).toBeGreaterThan(
+        settingsRequestCountBeforeSave,
+      ),
+    );
+    await waitForRequestsToSettle();
 
-    const emailInput = await screen.findByDisplayValue("replies@metatest.com");
+    const emailInput = await findEnabledInput("replies@metatest.com");
     await userEvent.clear(emailInput);
     await userEvent.type(emailInput, "support@metatest.com");
     await blur();

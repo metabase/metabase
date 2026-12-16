@@ -6,7 +6,7 @@ import * as Analytics from "metabase/analytics";
 import {
   createMockCollection,
   createMockDatabase,
-  createMockRecentCollectionItem,
+  createMockRecentModel,
   createMockRecentTableItem,
   createMockSearchResult,
 } from "metabase-types/api/mocks";
@@ -115,8 +115,7 @@ describe("PaletteResults", () => {
   it("should show recent items with the same name", async () => {
     setup({
       recents: [
-        createMockRecentCollectionItem({
-          model: "dataset",
+        createMockRecentModel({
           name: "My Awesome Data",
         }),
         createMockRecentTableItem({
@@ -435,10 +434,15 @@ describe("PaletteResults", () => {
   });
 
   it("should start a new metric", async () => {
+    const trackSimpleEvent = jest.spyOn(Analytics, "trackSimpleEvent");
     const { router } = setup({ query: "new met" });
 
     await userEvent.click(await screen.findByText("New metric"));
 
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "metric_create_started",
+      triggered_from: "command_palette",
+    });
     await waitFor(() => expect(router?.location.pathname).toBe("/metric/new"));
   });
 

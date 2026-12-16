@@ -30,7 +30,7 @@ You pick which AI providers Metabase can use:
 - If you're **self-hosting Metabase** and want to use Metabot, you'll need to [connect to an AI provider](#connect-to-an-ai-provider) with your own credentials.
 - On **Metabase Cloud**, you can [connect to an AI provider](#connect-to-an-ai-provider) with your own credentials, [use the Metabase AI service](#metabase-ai-service), or both.
 
-The providers you set up here power Metabase's built-in AI features. The [MCP server](mcp.md#turn-on-the-mcp-server) doesn't use them; your MCP client brings its own model.
+The providers you set up here power Metabase's built-in AI features. The [MCP server](mcp.md#turn-the-mcp-server-on-or-off) doesn't use them; your MCP client brings its own model.
 
 ### Metabase AI service
 
@@ -116,7 +116,7 @@ If your default model supports it, you can turn on **Fast mode** to get faster r
 
 ### Mini model
 
-Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default.
+Quick, high-volume tasks run on the **Mini model**, which should be a cheaper, faster model than your default. For example, [formula generation in the summarize sidebar](./metabot.md#generate-formulas-in-the-summarize-sidebar) runs on the mini model.
 
 You don't have to pick a mini model. By default, Metabase uses the fastest model from the same connection as your default model. Some providers don't offer a smaller model; in those cases, the mini model falls back to your default model.
 
@@ -124,7 +124,7 @@ You don't have to pick a mini model. By default, Metabase uses the fastest model
 
 _Admin > AI_
 
-![Metabot settings](./images/ai-settings.png)
+![Metabot settings](https://cdn.metabase.com/docs/36b53ad149ce445ca57c61384fa540d9cf91c4a929d776b2ffa66e5ebeea44eb/ai-settings.png)
 
 The **Metabot settings** card has two tabs, **Internal** and **Embedded**, so you can configure Metabot in different contexts. Each tab has its own enable toggle, verified or curated content setting, allowed collection, and prompt suggestions.
 
@@ -170,6 +170,8 @@ The **Enable Embedded Metabot** toggle turns embedded Metabot on or off. The tog
 _Available on both the Internal and Embedded tabs, configured independently._
 
 When turned on, Metabot only uses content that's [verified](../exploration-and-organization/content-verification.md), in an [official collection](../exploration-and-organization/collections.md#official-collections), or published to the [Library](../data-modeling/semantic-layer/library.md). Published tables only count if their [visibility layer](../data-modeling/metadata/managing-tables.md#visibility-layer) is **Final**.
+
+If you use [Git integration](../data-modeling/semantic-layer/git-integration.md) with **Mark synced content as official** turned on, synced content replaces verified items and Official collections as your official content. Metabot then uses only synced content and content published to the Library. It doesn't use verified items or items in Official collections unless they're also synced. See [Marking synced content as official](../data-modeling/semantic-layer/git-integration.md#marking-synced-content-as-official).
 
 ### Collection for natural language querying
 

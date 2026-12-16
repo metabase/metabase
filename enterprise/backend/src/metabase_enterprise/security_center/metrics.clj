@@ -5,7 +5,8 @@
    when a health check fails."
   (:require
    [metabase-enterprise.security-center.db :as security-center.db]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
@@ -100,7 +101,7 @@
   refresh has stored a result."
   []
   (try
-    (when-let [^Temporal t (health-checks/last-refreshed-at)]
+    (when-let [^Temporal t (runner/last-refreshed-at)]
       (analytics/set-gauge! :metabase-security-center/health-checks-last-run-timestamp-seconds
                             (.getLong t ChronoField/INSTANT_SECONDS)))
     (catch Exception e
@@ -111,7 +112,7 @@
   []
   (when (and (init-status/complete?)
              (premium-features/security-center-enabled?))
-    (set-health-check-gauges! (health-checks/run-checks))
+    (set-health-check-gauges! (runner/run-checks))
     (set-health-checks-last-run!)))
 
 ;; The gauges live in each process, and a restart clears them. The job and the endpoints set them only on the process

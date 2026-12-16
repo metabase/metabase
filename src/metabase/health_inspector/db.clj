@@ -1,4 +1,4 @@
-(ns metabase.health-inspector.db
+(ns ^{:instrument/args true} metabase.health-inspector.db
   "Application database queries for the health inspector module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
@@ -9,7 +9,7 @@
 (mu/defn unarchived-cards-reducible
   "A reducible of the unarchived `report_card` rows."
   []
-  (t2/reducible-select :report_card {:where [:= :archived false]}))
+  (t2/reducible-select (t2/table-name :model/Card) {:where [:= :archived false]}))
 
 (mu/defn insert-run!
   "Insert the `health_inspector_runs` `row`."

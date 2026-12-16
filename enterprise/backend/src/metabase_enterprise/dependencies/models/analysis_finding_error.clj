@@ -17,6 +17,7 @@
 (methodical/defmethod t2/table-name :model/AnalysisFindingError [_model] :analysis_finding_error)
 
 (derive :model/AnalysisFindingError :metabase/model)
+(derive :model/AnalysisFindingError :hook/worktree-id)
 
 (mr/def ::analysis-finding-error
   "Schema for an AnalysisFindingError record."
@@ -55,6 +56,12 @@
   (dependencies.db/finding-errors-for-entity entity-type entity-id))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn delete-errors-for-entities!
+  "Delete the AnalysisFindingErrors of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (dependencies.db/delete-finding-errors-for-entities! entity-type entity-ids))
 
 (mu/defn replace-errors-for-entities!
   "Delete the existing errors of the entities of `entity-type` that `id->errors` maps to their new `errors`, each an

@@ -1,4 +1,4 @@
-(ns metabase.dashboards.db
+(ns ^{:instrument/args true} metabase.dashboards.db
   "Application database queries for the dashboards module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -9,9 +9,9 @@
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
-   [metabase.collections.schema :as collections.schema]
    [metabase.dashboards.schema :as dashboards.schema]
    [metabase.embedding.settings :as embed.settings]
+   [metabase.funnysql.schema :as funnysql.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.queries.core :as queries]
@@ -143,8 +143,8 @@
   "The id and Collection `authority_level` of the Dashboards with `dashboard-ids`."
   [dashboard-ids :- [:set ::lib.schema.id/dashboard]]
   (mdb/select-batched #(mdb/query {:select    [:dashboard.id :collection.authority_level]
-                                   :from      [[:report_dashboard :dashboard]]
-                                   :left-join [[:collection :collection] [:= :collection.id :dashboard.collection_id]]
+                                   :from      [[(t2/table-name :model/Dashboard) :dashboard]]
+                                   :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id :dashboard.collection_id]]
                                    :where     [:in :dashboard.id %]})
                       dashboard-ids))
 
@@ -156,9 +156,9 @@
                 (mdb/select-batched
                  #(t2/select :model/DashboardCard
                              {:select    [:dashcard.* [:collection.authority_level :collection_authority_level]]
-                              :from      [[:report_dashboardcard :dashcard]]
-                              :left-join [[:report_card :card] [:= :dashcard.card_id :card.id]
-                                          [:collection :collection] [:= :collection.id :card.collection_id]]
+                              :from      [[(t2/table-name :model/DashboardCard) :dashcard]]
+                              :left-join [[(t2/table-name :model/Card) :card] [:= :dashcard.card_id :card.id]
+                                          [(t2/table-name :model/Collection) :collection] [:= :collection.id :card.collection_id]]
                               :where     [:and
                                           [:in :dashcard.dashboard_id %]
                                           [:or
@@ -170,7 +170,7 @@
                                             [:not= :card.dashboard_id nil]
                                             [:= :card.archived_directly false]]
                                            [:= :card.archived nil]]] ; e.g. DashCards with no corresponding Card, e.g. text Cards
-                              :order-by  [[:dashcard.dashboard_id] [:dashcard.created_at :asc]]})
+                              :order-by  [[:dashcard.dashboard_id] [:dashcard.created_at :asc] [:dashcard.id :asc]]})
                  dashboard-ids))))
 
 (mu/defn internal-dashboard-question-ids
@@ -187,13 +187,13 @@
 (mu/defn questions-archived-with-dashboards
   "The unarchived Cards internal to the Dashboards with `dashboard-ids`, which archiving them archives along with them."
   [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
-  (mdb/select-batched #(t2/select :model/Card :dashboard_id [:in [:auto/param %]] :archived false) dashboard-ids))
+  (mdb/select-batched #(t2/select :model/Card :dashboard_id [:in %] :archived false) dashboard-ids))
 
 (mu/defn questions-restored-with-dashboards
   "The Cards internal to the Dashboards with `dashboard-ids` that were archived along with them, which restoring them
   restores."
   [dashboard-ids :- [:sequential {:min 1} ::lib.schema.id/dashboard]]
-  (mdb/select-batched #(t2/select :model/Card :dashboard_id [:in [:auto/param %]] :archived true :archived_directly false)
+  (mdb/select-batched #(t2/select :model/Card :dashboard_id [:in %] :archived true :archived_directly false)
                       dashboard-ids))
 
 (mu/defn question-ids-archived-with-dashboards
@@ -239,14 +239,15 @@
   [card-ids :- [:set ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :dataset_query :model/Card :id [:in %]) card-ids))
 
-(defn dashboard-question-exists?
+(mu/defn dashboard-question-exists? :- :boolean
   "Does the Dashboard with `dashboard-id` hold an unarchived Card saved inside it?"
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/exists? :model/Card :dashboard_id dashboard-id :archived false))
 
-(defn card-internal-to-other-dashboard?
+(mu/defn card-internal-to-other-dashboard? :- :boolean
   "Is any Card among `card-ids` saved inside a dashboard other than the one with `dashboard-id`?"
-  [dashboard-id card-ids]
+  [dashboard-id :- ::lib.schema.id/dashboard
+   card-ids     :- [:set :int]]
   (boolean (some #(t2/exists? :model/Card
                               {:where [:and
                                        [:not= :dashboard_id dashboard-id]
@@ -269,9 +270,9 @@
   "The series Cards of the DashboardCards with `dashcard-ids`, each with its `:dashboardcard_id`, in series order."
   [dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
   (mdb/select-batched #(t2/select [:model/Card :id :name :description :display :dataset_query :type :database_id
-                                   :visualization_settings :collection_id :card_schema :entity_id :result_metadata
-                                   :dimensions :dimension_mappings :series.dashboardcard_id]
-                                  {:left-join [[:dashboardcard_series :series] [:= :report_card.id :series.card_id]]
+                                   :visualization_settings :collection_id :entity_id
+                                   :series.dashboardcard_id]
+                                  {:left-join [[(t2/table-name :model/DashboardCardSeries) :series] [:= (u/qualified-key (t2/table-name :model/Card) :id) :series.card_id]]
                                    :where     [:in :series.dashboardcard_id %]
                                    :order-by  [[:series.position :asc]]})
                       dashcard-ids))
@@ -286,8 +287,8 @@
   with `dashboard-ids`."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
   (mdb/query {:select [[:dashcard.dashboard_id :dashboard_id] [:series.card_id :card_id]]
-              :from   [[:dashboardcard_series :series]]
-              :join   [[:report_dashboardcard :dashcard] [:= :dashcard.id :series.dashboardcard_id]]
+              :from   [[(t2/table-name :model/DashboardCardSeries) :series]]
+              :join   [[(t2/table-name :model/DashboardCard) :dashcard] [:= :dashcard.id :series.dashboardcard_id]]
               :where  [:in :dashcard.dashboard_id dashboard-ids]}))
 
 (mu/defn parameters-for-dashboards
@@ -304,10 +305,10 @@
   "The unarchived Cards added to the DashboardCard with `dashcard-id` as series (the 'add series' feature)."
   [dashcard-id :- [:maybe ::lib.schema.id/dashcard]]
   (mdb/query {:select    [:newcard.*]
-              :from      [[:report_dashboardcard :dashcard]]
-              :left-join [[:dashboardcard_series :dashcardseries]
+              :from      [[(t2/table-name :model/DashboardCard) :dashcard]]
+              :left-join [[(t2/table-name :model/DashboardCardSeries) :dashcardseries]
                           [:= :dashcard.id :dashcardseries.dashboardcard_id]
-                          [:report_card :newcard]
+                          [(t2/table-name :model/Card) :newcard]
                           [:= :dashcardseries.card_id :newcard.id]]
               :where     [:and
                           [:= :newcard.archived false]
@@ -356,41 +357,42 @@
   [series-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/DashboardCardSeries :id [:in %]) series-ids))
 
-(defn parameter-card-card-ids
+(mu/defn parameter-card-card-ids
   "The Card ids referenced by the ParameterCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/ParameterCard
                     :parameterized_object_type "dashboard"
                     :parameterized_object_id   dashboard-id))
 
-(defn dashcard-card-ids
+(mu/defn dashcard-card-ids
   "The Card ids of the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-series-card-ids
+(mu/defn dashcard-series-card-ids
   "The Card ids of the DashboardCardSeries of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/DashboardCardSeries
                     {:where [:in :dashboardcard_id
                              ^:allow-subquery {:select [:id]
                                                :from   [(t2/table-name :model/DashboardCard)]
                                                :where  [:= :dashboard_id dashboard-id]}]}))
 
-(defn dashcard-action-ids
+(mu/defn dashcard-action-ids
   "The Action ids of the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :action_id :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-parameter-mappings
+(mu/defn dashcard-parameter-mappings
   "A map of DashboardCard id to parameter mappings for the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-pk->fn :parameter_mappings :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-card-ids-by-dashcard-id
+(mu/defn dashcard-card-ids-by-dashcard-id
   "A map of DashboardCard id to Card id for the DashboardCards with `dashcard-ids` on the Dashboard with
   `dashboard-id`."
-  [dashboard-id dashcard-ids]
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-ids :- [:set ::lib.schema.id/dashcard]]
   (mdb/select-batched-map #(t2/select-pk->fn :card_id :model/DashboardCard
                                              :dashboard_id dashboard-id
                                              :id           [:in %])
@@ -447,7 +449,7 @@
           :let           [maybe-aliased-col (get model-col-alias->honeysql-clause col)]]
       (cond
         (= col :model)
-        [(h2x/literal model) :model]
+        [[:literal model] :model]
 
         maybe-aliased-col
         maybe-aliased-col
@@ -549,7 +551,7 @@
   [tab-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/PulseCard
                                   :dashboard_card_id [:in ^:allow-subquery {:select [:id]
-                                                                            :from   [:report_dashboardcard]
+                                                                            :from   [(t2/table-name :model/DashboardCard)]
                                                                             :where  [:in :dashboard_tab_id %]}])
                       tab-ids))
 
@@ -563,7 +565,7 @@
   Dashboards with `dashboard-ids`."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
   (mdb/select-batched #(t2/select [:model/DashboardCard :id :dashboard_id :card_id :action_id :parameter_mappings :visualization_settings]
-                                  :dashboard_id [:in [:auto/param %]])
+                                  :dashboard_id [:in %])
                       dashboard-ids))
 
 (mu/defn synced-dashboard-items :- [:sequential ::dashboards.schema/dashboard]
@@ -574,35 +576,35 @@
         (t2/hydrate [:collection :effective_ancestors])
         (->> (mapv #(collection.root/hydrate-root-collection % root))))))
 
-(mu/defn stale-dashboard-candidates :- ::staleness/query
+(mu/defn stale-dashboard-candidates :- ::funnysql.schema/query.select
   "The query of the Dashboards that are stale for `opts`, `{:collection-ids (:all | #{int|nil}), :cutoff-date local-date}`."
   [opts :- ::staleness/candidates-options]
-  ^:allow-subquery {:select [:report_dashboard.id
-                             [(h2x/literal "Dashboard") :model]
-                             [:report_dashboard.name :name]
+  ^:allow-subquery {:select [:dashboard.id
+                             [[:literal "Dashboard"] :model]
+                             [:dashboard.name :name]
                              [:last_viewed_at :last_used_at]
-                             :report_dashboard.collection_id]
-                    :from :report_dashboard
-                    :left-join [:pulse [:and
-                                        [:= :pulse.archived false]
-                                        [:= :pulse.dashboard_id :report_dashboard.id]]
-                                :collection [:= :collection.id :report_dashboard.collection_id]
-                                :moderation_review [:and
-                                                    [:= :moderation_review.moderated_item_id :report_dashboard.id]
-                                                    [:= :moderation_review.moderated_item_type (h2x/literal "dashboard")]
-                                                    [:= :moderation_review.most_recent true]
-                                                    [:= :moderation_review.status (h2x/literal "verified")]]]
+                             :dashboard.collection_id]
+                    :from [[(t2/table-name :model/Dashboard) :dashboard]]
+                    :left-join [[(t2/table-name :model/Pulse) :pulse] [:and
+                                                                       [:= :pulse.archived false]
+                                                                       [:= :pulse.dashboard_id :dashboard.id]]
+                                [(t2/table-name :model/Collection) :collection] [:= :collection.id :dashboard.collection_id]
+                                [(t2/table-name :model/ModerationReview) :mr] [:and
+                                                                               [:= :mr.moderated_item_id :dashboard.id]
+                                                                               [:= :mr.moderated_item_type [:literal "dashboard"]]
+                                                                               [:= :mr.most_recent true]
+                                                                               [:= :mr.status [:literal "verified"]]]]
                     :where [:and
                             [:= :pulse.id nil]
-                            [:= :moderation_review.id nil]
-                            [:= :report_dashboard.archived false]
-                            [:<= :report_dashboard.last_viewed_at (:cutoff-date opts)]
+                            [:= :mr.id nil]
+                            [:= :dashboard.archived false]
+                            [:<= :dashboard.last_viewed_at (:cutoff-date opts)]
                             [:= :collection.type nil]
                             (when (embed.settings/some-embedding-enabled?)
-                              [:= :report_dashboard.enable_embedding false])
+                              [:= :dashboard.enable_embedding false])
                             (when (setting/get :enable-public-sharing)
-                              [:= :report_dashboard.public_uuid nil])
-                            (staleness/collection-filter :report_dashboard.collection_id opts)]})
+                              [:= :dashboard.public_uuid nil])
+                            (staleness/collection-filter :dashboard.collection_id opts)]})
 
 (mu/defn stale-dashboard-items
   "The listing columns of the Dashboards with `dashboard-ids`, with the hydrations the stale content page shows."
@@ -634,8 +636,8 @@
    :- :metabase.dependencies.items/items-opts]
   (let [location (collections.listing/collection-location :collection nil)]
     {:select    [[:dashboard.id :entity_id] [:dashboard.name :name] [location :location]]
-     :from      [[:report_dashboard :dashboard]]
-     :left-join [:collection [:= :dashboard.collection_id :collection.id]]
+     :from      [[(t2/table-name :model/Dashboard) :dashboard]]
+     :left-join [[(t2/table-name :model/Collection) :collection] [:= :dashboard.collection_id :collection.id]]
      :where     (into [:and]
                       (remove nil?)
                       [(collections.listing/visible-in-collections-clause :dashboard opts include-archived nil)
@@ -653,7 +655,7 @@
                [:last_viewed_at :last_used_at]
                :d.collection_id
                :d.archived_directly
-               [(h2x/literal "dashboard") :model]
+               [[:literal "dashboard"] :model]
                [:u.id :last_edit_user]
                :d.archived
                [:u.email :last_edit_email]
@@ -661,16 +663,16 @@
                [:u.last_name :last_edit_last_name]
                [:r.timestamp :last_edit_timestamp]
                [:mr.status :moderated_status]]
-   :from      [[:report_dashboard :d]]
-   :left-join [[:moderation_review :mr] [:and
-                                         [:= :mr.moderated_item_id :d.id]
-                                         [:= :mr.most_recent true]
-                                         [:= :mr.moderated_item_type (h2x/literal "dashboard")]]
-               [:revision :r] [:and
-                               [:= :r.model_id :d.id]
-                               [:= :r.model (h2x/literal "Dashboard")]
-                               (revisions.sql/newest-revision-clause :r "Dashboard" :d.id)]
-               [:core_user :u] [:= :u.id :r.user_id]]
+   :from      [[(t2/table-name :model/Dashboard) :d]]
+   :left-join [[(t2/table-name :model/ModerationReview) :mr] [:and
+                                                              [:= :mr.moderated_item_id :d.id]
+                                                              [:= :mr.most_recent true]
+                                                              [:= :mr.moderated_item_type [:literal "dashboard"]]]
+               [(t2/table-name :model/Revision) :r] [:and
+                                                     [:= :r.model_id :d.id]
+                                                     [:= :r.model [:literal "Dashboard"]]
+                                                     (revisions.sql/newest-revision-clause :r "Dashboard" :d.id)]
+               [(t2/table-name :model/User) :u] [:= :u.id :r.user_id]]
    :where     [:and
                (collections.listing/visible-items-clause :d.collection_id archived? {:root-namespace nil})
                (if (collection/is-trash? collection)
@@ -699,14 +701,14 @@
                            [:c.name :collection_name]
                            [:c.authority_level :collection_authority_level]
                            [:mr.status :moderated-status]]
-                  :from [[:report_dashboard :dash]]
+                  :from [[(t2/table-name :model/Dashboard) :dash]]
                   :where [:in :dash.id dashboard-ids]
-                  :left-join [[:moderation_review :mr]
+                  :left-join [[(t2/table-name :model/ModerationReview) :mr]
                               [:and
                                [:= :mr.moderated_item_id :dash.id]
                                [:= :mr.moderated_item_type "dashboard"]
                                [:= :mr.most_recent true]]
-                              [:collection :c]
+                              [(t2/table-name :model/Collection) :c]
                               [:and
                                [:= :c.id :dash.collection_id]
                                [:= :c.archived false]]]}))
@@ -734,16 +736,6 @@
   [dashboard-id   :- ::lib.schema.id/dashboard
    last-viewed-at :- ms/TemporalInstant]
   (t2/update! :model/Dashboard :id dashboard-id {:last_viewed_at last-viewed-at}))
-
-(mu/defn shift-dashboard-positions! :- :int
-  "Add or subtract one from the `collection_position` of the Dashboards in the Collection with `collection-id` whose position is
-  in `positions`, `{:from n :to m}` with either bound left out, as `direction` says, returning the number updated."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions
-   direction     :- ::collections.schema/position-direction]
-  (t2/update! :model/Dashboard {:collection_id       collection-id
-                                :collection_position (collection/position-clause positions)}
-              {:collection_position [direction :collection_position 1]}))
 
 (mu/defn positioned-dashboards-in-collections :- [:sequential [:map {:closed true}
                                                                [:id                  ms/PositiveInt]

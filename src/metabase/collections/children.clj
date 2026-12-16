@@ -6,7 +6,9 @@
    [metabase.api.common :as api]
    [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
-   [metabase.permissions.core :as perms]))
+   [metabase.permissions.core :as perms]
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -47,17 +49,16 @@
   the root, if `collection-id` is `nil`) and its immediate children, to avoid reading the entire collection tree when it
   is not necessary.
 
-  For archived, we can either include only archived items (when archived is truthy) or exclude archived items (when
-  archived is falsey).
+  With `archived` true, this selects only archived collections and the Trash Collection (the container for archived
+  items); with `archived` false, it leaves out both; with `archived` nil, it leaves out archived collections and keeps
+  the Trash Collection.
 
-  The Trash Collection itself (the container for archived items) is *always* included.
-
-  This will select only collections where `personal_owner_id` is not `nil`.
+  If `personal-only` is true, this selects only personal collections, those whose `personal_owner_id` is not `nil`.
 
   To include library collections and their descendants, pass in `include-library?` as `true`.
   By default, library-type collections are excluded.
 
-  To select only collections of some types, pass them as the set `collection-types`. "
+  To select only collections of some types, pass them as the set `collection-types`."
   [{:keys [archived exclude-other-user-collections namespaces shallow collection-id personal-only include-library?
            collection-types]}]
   (cond->>
@@ -86,20 +87,20 @@
                 [:= :namespace nil])
               (when (seq namespaces)
                 [:in :namespace namespaces])]
-             (perms/visible-collections-filter-clause :collection.id (api/current-user-info) {:include-archived-items    (if archived
-                                                                                                                           :only
-                                                                                                                           :exclude)
-                                                                                              :include-trash-collection? true
-                                                                                              :permission-level          :read
-                                                                                              :archive-operation-id      nil
-                                                                                              :root-namespace            nil})]
+             (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:include-archived-items    (if archived
+                                                                                                                                                                    :only
+                                                                                                                                                                    :exclude)
+                                                                                                                                       :include-trash-collection? true
+                                                                                                                                       :permission-level          :read
+                                                                                                                                       :archive-operation-id      nil
+                                                                                                                                       :root-namespace            nil})]
      ;; Order NULL collection types first so that audit collections are last
      :order-by [[[[:case [:= :authority_level "official"] 0 :else 1]] :asc]
                 [[[:case
                    [:= :type nil] 0
                    [:= :type collection/trash-collection-type] 1
                    :else 2]] :asc]
-                [:%lower.name :asc]]})
+                [[:lower :name] :asc]]})
     exclude-other-user-collections
     (remove-other-users-personal-subcollections api/*current-user-id*)))
 
