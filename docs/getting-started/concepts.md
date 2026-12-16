@@ -144,7 +144,7 @@ Data teams also use Data Studio to curate metadata, publish vetted tables and me
 
 You can also version your changes and push them to a git repo with [Git integration](../data-modeling/semantic-layer/git-integration.md).
 
-Admins can have an AI coding agent build [data apps](../data-apps/start.md) (pro feature) on your semantic layer: custom apps with their own layout and pages, and forms that can add, edit, and delete rows in your database.
+Admins can have an AI coding agent build [data apps](../data-apps/start.md) (on Pro/Enterprise plans) on your semantic layer: custom apps with their own layout and pages, and forms that can add, edit, and delete rows in your database.
 
 ## One last tip
 
