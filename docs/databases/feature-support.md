@@ -1,6 +1,7 @@
 ---
 title: Database feature support
 summary: Which Metabase features each officially supported database can use, from joins and custom expressions to uploads, actions, and permissions.
+generated: true
 ---
 
 # Database feature support
