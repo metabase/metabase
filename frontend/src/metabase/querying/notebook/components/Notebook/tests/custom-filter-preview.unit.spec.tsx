@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  parseRequestBody,
   setupAdhocQueryEndpoint,
   setupDatabasesEndpoints,
 } from "__support__/server-mocks";
@@ -108,18 +109,6 @@ function getRequestKind(query: Lib.Query): PreviewRequestKind {
   return isExcluded ? "excluded" : "matches";
 }
 
-function getPreviewRequests(metadata: Lib.JsMetadata): PreviewRequest[] {
-  const provider = createMetadataProvider({ metadata });
-  return fetchMock.callHistory
-    .calls("path:/api/dataset")
-    .map((call): unknown => JSON.parse(String(call.options.body)))
-    .filter(isDatasetQuery)
-    .map((datasetQuery) => {
-      const query = Lib.fromJsQuery(provider, datasetQuery);
-      return { kind: getRequestKind(query), query };
-    });
-}
-
 /** A result with the query's columns. Outcome columns are integers, as in SQLite. */
 function createPreviewDataset(query: Lib.Query, rows: RowValues[]): Dataset {
   const cols = Lib.returnedColumns(query, 0).map((column) => {
@@ -152,21 +141,14 @@ const DISCOUNT_ROWS: ResponseRows = {
 };
 
 /** Answers each request when the test decides, by its kind and run order. */
-function createPreviewResponses(metadata: Lib.JsMetadata) {
+function createPreviewResponses() {
   const responses: { request: PreviewRequest; response: Deferred<Dataset> }[] =
     [];
   const answeredIndexes = new Set<number>();
   return {
-    getDataset: (body: unknown) => {
+    getDataset: (request: PreviewRequest) => {
       const response = defer<Dataset>();
-      if (isDatasetQuery(body)) {
-        const provider = createMetadataProvider({ metadata });
-        const query = Lib.fromJsQuery(provider, body);
-        responses.push({
-          request: { kind: getRequestKind(query), query },
-          response,
-        });
-      }
+      responses.push({ request, response });
       return response.promise;
     },
     getCount: () => responses.length,
@@ -189,26 +171,28 @@ function createPreviewResponses(metadata: Lib.JsMetadata) {
 type SetupOpts = {
   query: Lib.Query;
   metadata?: Lib.JsMetadata;
-  getDataset?: (body: unknown) => Dataset | Promise<Dataset>;
+  getDataset?: (request: PreviewRequest) => Dataset | Promise<Dataset>;
 };
 
-function setup({ query, metadata = SAMPLE_METADATA, getDataset }: SetupOpts) {
+function setup({
+  query,
+  metadata = SAMPLE_METADATA,
+  getDataset = ({ kind, query }) =>
+    createPreviewDataset(query, DISCOUNT_ROWS[kind]),
+}: SetupOpts) {
   const updateQuestion = jest.fn<void, [Question]>();
+  const provider = createMetadataProvider({ metadata });
+  const requests: PreviewRequest[] = [];
   setupDatabasesEndpoints([createSampleDatabase()]);
-  setupAdhocQueryEndpoint(({ options }) => {
-    const body: unknown = JSON.parse(String(options.body));
-    if (getDataset) {
-      return getDataset(body);
-    }
+  setupAdhocQueryEndpoint((call) => {
+    const body = parseRequestBody(call);
     if (!isDatasetQuery(body)) {
       return createMockDataset();
     }
-    const provider = createMetadataProvider({ metadata });
     const requestQuery = Lib.fromJsQuery(provider, body);
-    return createPreviewDataset(
-      requestQuery,
-      DISCOUNT_ROWS[getRequestKind(requestQuery)],
-    );
+    const request = { kind: getRequestKind(requestQuery), query: requestQuery };
+    requests.push(request);
+    return getDataset(request);
   });
   // the grid renders only the rows that fit its viewport
   mockGetBoundingClientRect({ height: 1000 });
@@ -235,7 +219,10 @@ function setup({ query, metadata = SAMPLE_METADATA, getDataset }: SetupOpts) {
   }
 
   renderWithProviders(<StatefulNotebook />);
-  return { updateQuestion };
+  return {
+    updateQuestion,
+    getRequestKinds: () => requests.map(({ kind }) => kind),
+  };
 }
 
 function getFilterStep() {
@@ -281,7 +268,7 @@ function getPreview() {
 
 describe("Notebook > custom filter preview", () => {
   it("should show the key, the columns that the filter reads and the filter's outcome, matching rows first, from two requests", async () => {
-    const { updateQuestion } = setup({
+    const { updateQuestion, getRequestKinds } = setup({
       query: createOrdersQuery([DISCOUNT_IS_POSITIVE]),
     });
 
@@ -298,30 +285,18 @@ describe("Notebook > custom filter preview", () => {
       ["2", "Excluded"],
       ["3", "0", "Excluded"],
     ]);
-    const requests = getPreviewRequests(SAMPLE_METADATA);
-    expect(requests.map(({ kind }) => kind).sort()).toEqual([
-      "excluded",
-      "matches",
-    ]);
+    expect(getRequestKinds().sort()).toEqual(["excluded", "matches"]);
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
   it("should show whether each row is in the result after several filters", async () => {
     setup({
       query: createOrdersQuery([DISCOUNT_IS_POSITIVE, TOTAL_ABOVE_100]),
-      getDataset: (body) => {
-        if (!isDatasetQuery(body)) {
-          return createMockDataset();
-        }
-        const provider = createMetadataProvider({ metadata: SAMPLE_METADATA });
-        const query = Lib.fromJsQuery(provider, body);
-        return createPreviewDataset(
+      getDataset: ({ kind, query }) =>
+        createPreviewDataset(
           query,
-          getRequestKind(query) === "matches"
-            ? [[1, 5, 120, 1, 1]]
-            : [[2, 5, 50, 1, 0]],
-        );
-      },
+          kind === "matches" ? [[1, 5, 120, 1, 1]] : [[2, 5, 50, 1, 0]],
+        ),
     });
 
     await openStepPreview();
@@ -341,22 +316,15 @@ describe("Notebook > custom filter preview", () => {
   });
 
   it("should preview a Run of a filter draft without changing the question, and run both requests again on Refresh", async () => {
-    const { updateQuestion } = setup({
+    const { updateQuestion, getRequestKinds } = setup({
       query: createOrdersQuery([
         DISCOUNT_IS_POSITIVE,
         SUBTOTAL_PLUS_TAX_ABOVE_100,
       ]),
-      getDataset: (body) => {
-        if (!isDatasetQuery(body)) {
-          return createMockDataset();
-        }
-        const provider = createMetadataProvider({ metadata: SAMPLE_METADATA });
-        const query = Lib.fromJsQuery(provider, body);
-        const columnCount = Lib.returnedColumns(query, 0).length;
-        return createPreviewDataset(query, [
-          Array.from({ length: columnCount }, (_, index) => index + 1),
-        ]);
-      },
+      getDataset: ({ query }) =>
+        createPreviewDataset(query, [
+          Lib.returnedColumns(query, 0).map((_, index) => index + 1),
+        ]),
     });
 
     await userEvent.click(
@@ -367,7 +335,7 @@ describe("Notebook > custom filter preview", () => {
     expect(await getPreviewHeaders()).toContain(
       "Subtotal + Tax is greater than 200",
     );
-    expect(getPreviewRequests(SAMPLE_METADATA)).toHaveLength(2);
+    expect(getRequestKinds()).toHaveLength(2);
 
     await userEvent.type(
       screen.getByTestId("custom-expression-query-editor"),
@@ -385,14 +353,14 @@ describe("Notebook > custom filter preview", () => {
         "Subtotal + Tax is greater than 2000",
       ),
     );
-    const kinds = getPreviewRequests(SAMPLE_METADATA).map(({ kind }) => kind);
+    const kinds = getRequestKinds();
     expect(kinds).toHaveLength(4);
     expect(kinds.slice(2).sort()).toEqual(["excluded", "matches"]);
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
   it("should show a failed half's error without waiting for the other half, and the rows of a Retry only when both halves load", async () => {
-    const responses = createPreviewResponses(SAMPLE_METADATA);
+    const responses = createPreviewResponses();
     setup({
       query: createOrdersQuery([DISCOUNT_IS_POSITIVE]),
       getDataset: responses.getDataset,
@@ -433,7 +401,7 @@ describe("Notebook > custom filter preview", () => {
   });
 
   it("should show Retry for a matching half whose error has no message, without waiting for the other half", async () => {
-    const responses = createPreviewResponses(SAMPLE_METADATA);
+    const responses = createPreviewResponses();
     setup({
       query: createOrdersQuery([DISCOUNT_IS_POSITIVE]),
       getDataset: responses.getDataset,
@@ -454,7 +422,7 @@ describe("Notebook > custom filter preview", () => {
   });
 
   it("should ignore the responses of a run that a newer run replaced", async () => {
-    const responses = createPreviewResponses(SAMPLE_METADATA);
+    const responses = createPreviewResponses();
     setup({
       query: createOrdersQuery([SUBTOTAL_PLUS_TAX_ABOVE_100]),
       getDataset: responses.getDataset,
@@ -490,9 +458,8 @@ describe("Notebook > custom filter preview", () => {
       databases: [createSampleDatabase()],
       segments: [segment],
     });
-    const provider = createMetadataProvider({ metadata });
-    setup({
-      query: Lib.createTestQuery(provider, {
+    const { getRequestKinds } = setup({
+      query: Lib.createTestQuery(createMetadataProvider({ metadata }), {
         stages: [
           {
             source: { type: "table", id: ORDERS_ID },
@@ -509,7 +476,7 @@ describe("Notebook > custom filter preview", () => {
 
     await openStepPreview();
 
-    await waitFor(() => expect(getPreviewRequests(metadata)).toHaveLength(1));
+    await waitFor(() => expect(getRequestKinds()).toHaveLength(1));
     expect(
       screen.queryByTestId("custom-column-preview"),
     ).not.toBeInTheDocument();

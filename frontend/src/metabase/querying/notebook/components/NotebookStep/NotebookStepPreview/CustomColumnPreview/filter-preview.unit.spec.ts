@@ -216,19 +216,7 @@ describe("getFilterPreview", () => {
           ],
         },
       ],
-      [
-        {
-          name: "filter_outcome_1",
-          value: {
-            type: "operator",
-            operator: "*",
-            args: [
-              { type: "column", name: "TAX" },
-              { type: "literal", value: 1 },
-            ],
-          },
-        },
-      ],
+      [{ name: "filter_outcome_1", value: TAX_TIMES_ONE }],
     );
 
     const preview = getPreview(query);
@@ -239,82 +227,6 @@ describe("getFilterPreview", () => {
     expect(getOutcomeTitles(preview)).toEqual([
       "filter_outcome_1 is greater than 1.5",
     ]);
-  });
-
-  it("should show the inputs of a custom column that a filter reads before the custom column", () => {
-    const doubleNet: TestNamedExpressionSpec = {
-      name: "Double net",
-      value: {
-        type: "operator",
-        operator: "*",
-        args: [
-          { type: "column", name: "Net" },
-          { type: "literal", value: 2 },
-        ],
-      },
-    };
-    const query = createOrdersQuery(
-      [
-        {
-          type: "operator",
-          operator: ">",
-          args: [
-            { type: "column", name: "Double net" },
-            { type: "column", name: "SUBTOTAL" },
-          ],
-        },
-      ],
-      [NET, doubleNet],
-    );
-
-    const preview = getPreview(query);
-
-    expect(getNames(preview.query, 0, preview.inputColumns)).toEqual([
-      "ID",
-      "Total",
-      "Tax",
-      "Net",
-      "Double net",
-      "Subtotal",
-    ]);
-  });
-
-  it("should keep a join, with only the joined columns that the filters read", () => {
-    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
-      stages: [
-        {
-          source: { type: "table", id: ORDERS_ID },
-          joins: [
-            {
-              source: { type: "table", id: PRODUCTS_ID },
-              strategy: "left-join",
-              alias: "Products",
-            },
-          ],
-          filters: [
-            {
-              type: "operator",
-              operator: "=",
-              args: [
-                { type: "column", name: "CATEGORY", joinAlias: "Products" },
-                { type: "literal", value: "Widget" },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-
-    const preview = getPreview(query);
-
-    expect(getNames(preview.query, 0, preview.inputColumns)).toEqual([
-      "ID",
-      "Products → Category",
-    ]);
-    for (const previewQuery of [preview.query, preview.excludedQuery]) {
-      const [join] = Lib.joins(previewQuery, 0);
-      expect(Lib.joinFields(join)).toEqual([expect.anything()]);
-    }
   });
 
   it("should keep the earlier stages and drop the clauses after the filters", () => {
@@ -419,45 +331,33 @@ describe("getFilterPreview", () => {
   });
 
   it.each([
-    ["without custom columns", { features: [] }],
-    ["on MongoDB", { engine: "mongo" }],
-    ["on Oracle", { engine: "oracle" }],
-    ["on SQL Server", { engine: "sqlserver" }],
-  ])("should return null for a database %s", (_, database) => {
-    const provider = createMetadataProvider({
-      metadata: createMockMetadata({
-        databases: [createSampleDatabase(database)],
-      }),
-    });
-    const query = Lib.createTestQuery(provider, {
-      stages: [
-        {
-          source: { type: "table", id: ORDERS_ID },
-          filters: [TOTAL_ABOVE_100],
-        },
-      ],
-    });
-
-    expect(getFilterPreview(query, 0)).toBeNull();
-    const postgresQuery = Lib.createTestQuery(
-      createMetadataProvider({
+    ["without custom columns", false, { features: [] }],
+    ["on MongoDB", false, { engine: "mongo" }],
+    ["on Oracle", false, { engine: "oracle" }],
+    ["on SQL Server", false, { engine: "sqlserver" }],
+    ["on PostgreSQL", true, { engine: "postgres" }],
+  ])(
+    "should preview the filters of a database %s: %s",
+    (_, hasPreview, database) => {
+      const provider = createMetadataProvider({
         metadata: createMockMetadata({
-          databases: [createSampleDatabase({ engine: "postgres" })],
+          databases: [createSampleDatabase(database)],
         }),
-      }),
-      {
+      });
+      const query = Lib.createTestQuery(provider, {
         stages: [
           {
             source: { type: "table", id: ORDERS_ID },
             filters: [TOTAL_ABOVE_100],
           },
         ],
-      },
-    );
-    expect(getFilterPreview(postgresQuery, 0)).not.toBeNull();
-  });
+      });
 
-  it("should leave out of both queries the custom columns that no filter or join reads", () => {
+      expect(getFilterPreview(query, 0) !== null).toBe(hasPreview);
+    },
+  );
+
+  it("should read a custom column's inputs before it, and leave out of both queries the custom columns that no filter or join reads", () => {
     const queryWithoutJoin = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
         {
@@ -504,7 +404,7 @@ describe("getFilterPreview", () => {
               operator: ">",
               args: [
                 { type: "column", name: "Double net" },
-                { type: "literal", value: 100 },
+                { type: "column", name: "SUBTOTAL" },
               ],
             },
           ],
@@ -516,6 +416,14 @@ describe("getFilterPreview", () => {
 
     const preview = getPreview(query);
 
+    expect(getNames(preview.query, 0, preview.inputColumns)).toEqual([
+      "ID",
+      "Total",
+      "Tax",
+      "Net",
+      "Double net",
+      "Subtotal",
+    ]);
     for (const previewQuery of [preview.query, preview.excludedQuery]) {
       expect(
         Lib.expressions(previewQuery, 0).map(
@@ -530,6 +438,7 @@ describe("getFilterPreview", () => {
         "ID",
         "Total",
         "Tax",
+        "Subtotal",
         "Product key",
         "Net",
         "Double net",
@@ -538,7 +447,7 @@ describe("getFilterPreview", () => {
     }
   });
 
-  it("should number filters with the same name", () => {
+  it("should keep each join with only the joined column that its filter reads, and number filters with the same name", () => {
     const joinProducts = (alias: string) => ({
       source: { type: "table" as const, id: PRODUCTS_ID },
       strategy: "left-join" as const,
@@ -562,7 +471,28 @@ describe("getFilterPreview", () => {
       ],
     });
 
-    expect(getOutcomeTitles(getPreview(query))).toEqual([
+    const preview = getPreview(query);
+
+    expect(getNames(preview.query, 0, preview.inputColumns)).toEqual([
+      "ID",
+      "First → Category",
+      "Second → Category",
+    ]);
+    for (const previewQuery of [preview.query, preview.excludedQuery]) {
+      expect(
+        Lib.joins(previewQuery, 0).map((join) => {
+          const fields = Lib.joinFields(join);
+          return [
+            Lib.displayInfo(previewQuery, 0, join).name,
+            Array.isArray(fields) ? getNames(previewQuery, 0, fields) : fields,
+          ];
+        }),
+      ).toEqual([
+        ["First", ["First → Category"]],
+        ["Second", ["Second → Category"]],
+      ]);
+    }
+    expect(getOutcomeTitles(preview)).toEqual([
       "Category is Widget",
       "Category is Widget (2)",
     ]);
@@ -588,15 +518,6 @@ const DISCOUNT_COLUMN = createMockColumn({
   source: "fields",
 });
 
-const TAX_COLUMN = createMockColumn({
-  id: ORDERS.TAX,
-  name: "TAX",
-  display_name: "Tax",
-  base_type: "type/Float",
-  field_ref: ["field", ORDERS.TAX, null],
-  source: "fields",
-});
-
 const TOTAL_COLUMN = createMockColumn({
   id: ORDERS.TOTAL,
   name: "TOTAL",
@@ -616,15 +537,13 @@ function createOutcomeColumn(name: string, baseType: string) {
   });
 }
 
-/** One filter on Discount, with SQLite's 1/0 outcomes or a boolean type. */
-function setupDiscountPreview({
-  outcomeType = "type/Integer",
-}: { outcomeType?: string } = {}) {
+/** One filter on Discount, with SQLite's 1/0 outcomes. */
+function setupDiscountPreview() {
   const preview = getPreview(createOrdersQuery([DISCOUNT_IS_POSITIVE]));
   const cols = [
     ID_COLUMN,
     DISCOUNT_COLUMN,
-    createOutcomeColumn("filter_outcome_1", outcomeType),
+    createOutcomeColumn("filter_outcome_1", "type/Integer"),
   ];
   const toData = (rows: RowValues[]) => createMockDatasetData({ cols, rows });
   return { preview, toData };
@@ -642,63 +561,6 @@ function getOutcomeTexts(rows: RowValues[], calculatedStart: number) {
 }
 
 describe("getFilterPreviewData", () => {
-  it("should show the filter's name over its outcome, and the rows of both results, matching first", () => {
-    const { preview, toData } = setupDiscountPreview();
-
-    const data = checkNotNull(
-      getFilterPreviewData(
-        preview,
-        toData([[1, 5, 1]]),
-        toData([
-          [2, null, null],
-          [3, 0, 0],
-        ]),
-      ),
-    );
-
-    expect(data.cols.map((col) => col.display_name)).toEqual([
-      "ID",
-      "Discount",
-      "Discount is greater than 0",
-    ]);
-    expect(data.calculatedStart).toBe(2);
-    expect(data.rows).toEqual([
-      [1, 5, true],
-      [2, null, false],
-      [3, 0, false],
-    ]);
-    expect(data.filterOutcomes).toEqual({ inResultIndex: null });
-  });
-
-  it("should give the same outcomes for 1, 0 and empty values as for true, false and empty values", () => {
-    const sqlite = setupDiscountPreview({ outcomeType: "type/Integer" });
-    const postgres = setupDiscountPreview({ outcomeType: "type/Boolean" });
-
-    const sqliteData = getFilterPreviewData(
-      sqlite.preview,
-      sqlite.toData([[1, 5, 1]]),
-      sqlite.toData([
-        [2, 0, 0],
-        [3, null, null],
-      ]),
-    );
-    const postgresData = getFilterPreviewData(
-      postgres.preview,
-      postgres.toData([[1, 5, true]]),
-      postgres.toData([
-        [2, 0, false],
-        [3, null, null],
-      ]),
-    );
-
-    expect(sqliteData?.rows).toEqual([
-      [1, 5, true],
-      [2, 0, false],
-      [3, null, false],
-    ]);
-    expect(postgresData?.rows).toEqual(sqliteData?.rows);
-  });
-
   it("should show up to 5 rows of each outcome, and the rows of the other outcome when one has none", () => {
     const { preview, toData } = setupDiscountPreview();
     const matches = toData(createRows(20, (index) => [index, 5, 1]));
@@ -748,16 +610,17 @@ describe("getFilterPreviewData", () => {
     expect(second.rows).toEqual(first.rows);
   });
 
-  it("should add In result after several filters, and match a filter of an excluded row only for true or 1", () => {
+  it("should add In result after several filters, named apart from the result columns, and match a filter of an excluded row only for true or 1", () => {
     const preview = getPreview(
       createOrdersQuery([DISCOUNT_IS_POSITIVE, TOTAL_ABOVE_100]),
     );
     const cols: DatasetColumn[] = [
       ID_COLUMN,
       DISCOUNT_COLUMN,
-      TOTAL_COLUMN,
+      // a result column can have the name that In result would take
+      { ...TOTAL_COLUMN, name: "in_result" },
       createOutcomeColumn("filter_outcome_1", "type/Integer"),
-      createOutcomeColumn("filter_outcome_2", "type/Integer"),
+      createOutcomeColumn("filter_outcome_2", "type/Boolean"),
     ];
 
     const data = checkNotNull(
@@ -771,6 +634,7 @@ describe("getFilterPreviewData", () => {
             [2, 5, 50, 1, 0],
             [3, null, 120, null, true],
             [4, 0, 50, "true", "false"],
+            [5, 0, 50, 0, false],
           ],
         }),
       ),
@@ -784,11 +648,13 @@ describe("getFilterPreviewData", () => {
       "Total is greater than 100",
       "In result",
     ]);
+    expect(data.cols.map((col) => col.name).at(-1)).toBe("in_result_2");
     expect(data.filterOutcomes).toEqual({ inResultIndex: 5 });
     expect(getOutcomeTexts(data.rows, data.calculatedStart)).toEqual([
       [true, true, true],
       [true, false, false],
       [false, true, false],
+      [false, false, false],
       [false, false, false],
     ]);
   });
@@ -818,53 +684,6 @@ describe("getFilterPreviewData", () => {
     expect(
       getFilterPreviewData(preview, matches, toData([[2, 0, 0, 9]])),
     ).toBeNull();
-  });
-
-  it("should name In result apart from the result columns", () => {
-    const preview = getPreview(
-      createOrdersQuery(
-        [
-          {
-            type: "operator",
-            operator: ">",
-            args: [
-              { type: "column", name: "in_result" },
-              { type: "literal", value: 10 },
-            ],
-          },
-          TOTAL_ABOVE_100,
-        ],
-        [{ name: "in_result", value: TAX_TIMES_ONE }],
-      ),
-    );
-    const cols: DatasetColumn[] = [
-      ID_COLUMN,
-      TAX_COLUMN,
-      createOutcomeColumn("in_result", "type/Float"),
-      TOTAL_COLUMN,
-      createOutcomeColumn("filter_outcome_1", "type/Integer"),
-      createOutcomeColumn("filter_outcome_2", "type/Integer"),
-    ];
-
-    const data = checkNotNull(
-      getFilterPreviewData(
-        preview,
-        createMockDatasetData({ cols, rows: [[1, 5, 16, 120, 1, 1]] }),
-        createMockDatasetData({ cols, rows: [] }),
-      ),
-    );
-
-    expect(data.cols.map((col) => col.name)).toEqual([
-      "ID",
-      "TAX",
-      "in_result",
-      "TOTAL",
-      "filter_outcome_1",
-      "filter_outcome_2",
-      "in_result_2",
-    ]);
-    expect(data.cols.at(-1)?.display_name).toBe("In result");
-    expect(data.rows).toEqual([[1, 5, 16, 120, true, true, true]]);
   });
 
   it("should show the remapped values of both results", () => {
