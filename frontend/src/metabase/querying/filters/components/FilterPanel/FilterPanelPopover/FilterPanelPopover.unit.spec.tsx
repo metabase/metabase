@@ -417,6 +417,48 @@ describe("FilterPanelPopover > custom filter formula", () => {
     expect(input).toHaveValue("[Subtotal] + [Tax] > 200");
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it("should ask on Back before it drops a changed formula, and go to the column list on Discard", async () => {
+    const { onChange } = setup();
+    const input = await editFormula(
+      CUSTOM_FILTER_NAME,
+      "[Subtotal] + [Tax] > 200",
+    );
+
+    await goBackToColumnList();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("[Subtotal] + [Tax] > 200");
+
+    await goBackToColumnList();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
+    expect(queryEditor()).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("should close the popover on Discard of an outside action after Keep editing on Back", async () => {
+    const { onChange, onOutsideAction } = setup();
+    await editFormula(CUSTOM_FILTER_NAME, "[Subtotal] + [Tax] > 200");
+    await goBackToColumnList();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Outside action" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitForPopoverToClose();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onOutsideAction).not.toHaveBeenCalled();
+  });
 });
 
 describe("FilterPanelPopover > standard filter", () => {

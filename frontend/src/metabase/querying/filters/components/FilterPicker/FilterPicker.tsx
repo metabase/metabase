@@ -167,7 +167,7 @@ export function FilterPicker({
         expressionMode="filter"
         clause={filter}
         availableColumns={availableColumns}
-        header={<ExpressionWidgetHeader onBack={closeExpressionEditor} />}
+        onBack={closeExpressionEditor}
         onApply={onSelect}
         onCancel={closeExpressionEditor}
         onClose={onClose ?? closeExpressionEditor}

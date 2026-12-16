@@ -1,5 +1,7 @@
 import { Suspense, lazy } from "react";
 
+import { ExpressionWidgetHeader } from "../ExpressionWidget/ExpressionWidgetHeader";
+
 import { EmptyEditorFrame } from "./EmptyEditorFrame";
 import type { FormulaDraftPopoverProps } from "./FormulaDraftPopover";
 
@@ -24,7 +26,7 @@ export const FormulaDraftPopover = (props: FormulaDraftPopoverProps) => (
   <Suspense
     fallback={
       <>
-        {props.header}
+        <ExpressionWidgetHeader onBack={props.onBack} />
         <EmptyEditorFrame variant="popover" />
       </>
     }
