@@ -38,10 +38,10 @@
 
 (mr/def ::versioned-matching-query
   "A matching query for a matching-engine version. The query is checked only for the entry chosen, since a newer engine
-  may take queries of another shape."
+  may take queries of another shape. A null query affects every instance, as a null `matching_query` does."
   [:map
    [:engine_version [:int {:min 1}]]
-   [:query :any]])
+   [:query [:maybe :any]]])
 
 (mr/def ::advisory
   [:map
@@ -107,7 +107,7 @@
                           (filter #(<= (:engine_version %) matching/engine-version))
                           not-empty
                           (apply max-key :engine_version))]
-    (mu/validate-throw ::matching-query (:query entry))
+    (mu/validate-throw [:maybe ::matching-query] (:query entry))
     matching_query))
 
 (defn- parse-advisory

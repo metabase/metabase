@@ -260,6 +260,8 @@
     (testing "an entry for a newer engine is ignored, even with a query shape this instance refuses"
       (is (= legacy-query (stored-matching-query! "SC-VQ-004" [v3-entry])))
       (is (= query-v2 (stored-matching-query! "SC-VQ-005" [(versioned-entry 2 query-v2) v3-entry]))))
+    (testing "a chosen entry with a null query is stored as no query, over the legacy query"
+      (is (nil? (stored-matching-query! "SC-VQ-009" [(versioned-entry 1 v1-query) {"engine_version" 2 "query" nil}]))))
     (testing "without matching_queries, or with none in it, matching_query is stored"
       (doseq [[advisory-id entries] [["SC-VQ-006" ::absent] ["SC-VQ-007" nil] ["SC-VQ-008" []]]]
         (testing (pr-str entries)
