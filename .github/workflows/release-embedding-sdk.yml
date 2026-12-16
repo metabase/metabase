@@ -226,6 +226,14 @@ jobs:
       - read-sdk-release-metadata
       - send-slack-notification-start
       - publish-npm
+      - tag-latest
+    # tag-latest is skipped when tagAsLatest is false, and that is still a success
+    if: |
+      !cancelled() &&
+      needs.send-slack-notification-start.result == 'success' &&
+      needs.publish-npm.result == 'success' &&
+      (needs.tag-latest.result == 'success' ||
+       (needs.tag-latest.result == 'skipped' && needs.read-sdk-release-metadata.outputs.tag_as_latest == 'false'))
     runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-successful'] }}
     timeout-minutes: 5
     env:
@@ -437,20 +445,54 @@ jobs:
 
   tag-latest:
     name: Tag npm release as latest
-    # Driven by package.template.json's sdkRelease.tagAsLatest instead of a
-    # hardcoded `if: false` that had to be hand-edited (uncommented) once a
-    # branch went gold - see sdk-version-bump-pr.yml, which is where a human
-    # sets this to true when appropriate.
+    # sdkRelease.tagAsLatest in package.template.json decides this, see
+    # sdk-version-bump-pr.yml, where a human sets it.
     if: ${{ needs.read-sdk-release-metadata.outputs.tag_as_latest == 'true' }}
-    needs:
-      - runners
-      - publish-npm
-      - read-sdk-release-metadata
-    uses: ./.github/workflows/embedding-sdk-tag-latest.yml
-    with:
-      runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-tag-latest - tag-latest'] }}
-      version: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
-    secrets: inherit
+    needs: [publish-npm, read-sdk-release-metadata]
+    # Same as publish-npm: trusted publishing needs a GitHub-hosted runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # `latest` is one tag for all the release branches
+    concurrency:
+      group: npm-dist-tag-latest
+      cancel-in-progress: false
+    permissions:
+      id-token: write # OIDC handshake for npm trusted publishing
+    env:
+      VERSION: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
+      NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
+    steps:
+      # No registry-url here: with it, setup-node writes a placeholder auth
+      # token to .npmrc.
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.4.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install npm with OIDC dist-tag support
+        run: |
+          npm install --global npm@11.21.1
+          npm --version
+          test "$(npm --version)" = 11.21.1
+
+      # We retry only on E404: the registry can take a moment to show the
+      # version that publish-npm just published.
+      - name: Add latest npm dist-tag
+        run: |
+          package="@metabase/embedding-sdk-react@$VERSION"
+          for attempt in 1 2 3 4 5; do
+            if output=$(npm dist-tag add "$package" latest 2>&1); then
+              printf '%s\n' "$output"
+              echo "Tagged $package as latest" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            printf '%s\n' "$output" >&2
+            if [[ "$attempt" == 5 ]] || ! grep -Eq '^npm (error|ERR!) code E404$' <<< "$output"; then
+              exit 1
+            fi
+            sleep 15
+          done
 
   git-tag:
     needs:
