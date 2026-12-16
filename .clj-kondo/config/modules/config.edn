@@ -4723,6 +4723,7 @@
            api-scope
            app-db
            driver
+           global-system
            metabot
            premium-features
            queries

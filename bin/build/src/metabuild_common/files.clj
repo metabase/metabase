@@ -69,11 +69,8 @@
         (shell/sh "cp" source dest))))
   (assert-file-exists dest))
 
-(defn- ->URI ^java.net.URI [filename]
-  (java.net.URI. (str "file://" filename)))
-
-(defn- ->Path ^Path [filename]
-  (Paths/get (->URI filename)))
+(defn- ->Path ^Path [^String filename]
+  (.toPath (File. filename)))
 
 (defn find-files
   "Pure Java version of `find`. Recursively find files in `dir-path` that satisfy `pred`, which has the signature
@@ -89,6 +86,21 @@
        .toArray
        (map str)
        sort))
+
+(defn relative-files
+  "`[relative-path file]` for each file under the folder `dir` whose relative path satisfies `pred`, sorted by path.
+  The parts of a relative path are separated by `/` on each OS, as in a jar entry.
+
+    (pred relative-path-string) -> Boolean"
+  [^File dir pred]
+  (let [root (.toPath dir)]
+    (->> (file-seq dir)
+         (filter #(.isFile ^File %))
+         (keep (fn [^File f]
+                 (let [path (str/replace (str (.relativize root (.toPath f))) \\ \/)]
+                   (when (pred path)
+                     [path f]))))
+         (sort-by first))))
 
 (defn filename
   "Create a filename path String by joining path components:
