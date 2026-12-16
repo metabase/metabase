@@ -142,13 +142,14 @@
   [:merge
    [:ref ::common/options]
    [:map
-    {:decode/normalize (fn [m]
-                         (when (map? m)
-                           (-> m
-                               common/normalize-options-map
-                               (cond-> (and (:base-type m)
-                                            (not (:effective-type m)))
-                                 (assoc :effective-type (:base-type m))))))}
+    {:decode/normalize (common/options-normalizer
+                        (fn [m]
+                          (when (map? m)
+                            (-> m
+                                common/normalize-options-map
+                                (cond-> (and (:base-type m)
+                                             (not (:effective-type m)))
+                                  (assoc :effective-type (:base-type m)))))))}
     [:effective-type ::common/base-type]
     [:unit {:optional true} [:maybe ::temporal-bucketing/unit]]
     [:coercion-strategy {:optional true} [:maybe ::common/coercion-strategy]]]])

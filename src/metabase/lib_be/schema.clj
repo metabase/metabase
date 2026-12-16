@@ -83,7 +83,10 @@
 
 (mr/def ::external-legacy-query
   "A legacy MBQL query as exports before MBQL 5 wrote it, which import converts to MBQL 5 once its references resolve."
-  [:map {:closed false} [:type [:enum {:decode/normalize keyword} :query :native]]])
+  [:ref {:json-schema {:type       "object"
+                       :properties {:type {:enum ["query" "native"]}}
+                       :required   ["type"]}}
+   :metabase.legacy-mbql.schema/Query])
 
 (def external-registry
   "[[lib.schema/external-registry]] for an exported query, normalized without the app DB. Older exports can have legacy
@@ -107,4 +110,5 @@
          ::lib.schema.id/collection           ms/NanoIdString
          ::lib.schema.id/document             ms/NanoIdString
          ::lib.schema.id/dashboard-tab        [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
-         ::lib.schema.id/transform-tag        ms/NanoIdString))
+         ::lib.schema.id/transform-tag        ms/NanoIdString
+         :metabase.legacy-mbql.schema/SourceTable [:or ::lib.schema.id/table ::lib.schema.id/card]))

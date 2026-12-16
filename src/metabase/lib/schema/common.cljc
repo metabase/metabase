@@ -2,6 +2,7 @@
   (:refer-clojure :exclude [mapv update-keys #?@(:clj [every? some])])
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
    [medley.core :as m]
    [metabase.types.core]
    [metabase.util :as u]
@@ -314,6 +315,26 @@
         ;; remove deprecated `:ident` key
         (dissoc :ident))))
 
+(defn- uuid-optional?
+  "Whether the options map `schema` takes a map without a `:lib/uuid`, as the schemas of exported queries do."
+  [schema]
+  (let [schema (mc/deref-all schema)]
+    (case (mc/type schema)
+      :map (boolean (some (fn [[k props]] (and (= k :lib/uuid) (:optional props))) (mc/children schema)))
+      :and (boolean (some uuid-optional? (mc/children schema)))
+      false)))
+
+(defn options-normalizer
+  "A `:decode/normalize` for an options map that runs `normalize`, which adds a missing `:lib/uuid`, and leaves it out
+  again when the schema does not require one."
+  [normalize]
+  {:compile (fn [schema _options]
+              (if (uuid-optional? schema)
+                (fn [m]
+                  (cond-> (normalize m)
+                    (not (some #(get m %) [:lib/uuid "lib/uuid"])) (dissoc :lib/uuid)))
+                normalize))})
+
 (defn- unfussy-sorted-map-compare [x y]
   (cond
     (= (type x) (type y))
@@ -413,7 +434,7 @@
   [:and
    {:default {}}
    [:map
-    {:decode/normalize   #'normalize-options-map
+    {:decode/normalize   (options-normalizer #'normalize-options-map)
      :decode/api         #'remove-internal-keys
      :encode/for-hashing #'encode-map-for-hashing
      :closed             true}

@@ -260,13 +260,6 @@
       (sequential? x) (doall (map #(update-queries f %) x))
       :else           x)))
 
-(defn exported-queries
-  "`x`, any form that may hold MBQL, with each query in it prepared for serialization and only the `:lib/uuid`s that
-  `:aggregation` refs point at kept, as an export writes it."
-  [x]
-  (let [x (update-queries lib/prepare-for-serialization x)]
-    (strip-lib-uuids (required-lib-uuids x) x)))
-
 (defn card-entity-id
   "What `visit` returns for the entity id of the Card with `card-id`, or nil when there is no such Card."
   [visit card-id]

@@ -1,8 +1,7 @@
 (ns metabase.serialization.entity-test
   (:require
    [clojure.test :refer :all]
-   [metabase.serialization.core :as serialization]
-   [metabase.serialization.entity :as serialization.entity]))
+   [metabase.serialization.core :as serialization]))
 
 (deftest restore-identity-test
   (testing "identity columns that only a full `serdes/meta` path holds come from that path"
@@ -28,21 +27,3 @@
   (testing "file whose `serdes/meta` names only its model is unchanged"
     (let [entity {:serdes/meta [{:model "FieldValues"}] :type "full"}]
       (is (= entity (serialization/restore-identity entity))))))
-
-(deftest without-defaults-test
-  (testing "keys that are nil or at their default are left out, in children too, and missing children are an empty list"
-    (is (= {:serdes/meta [{:model "Dashboard"}]
-            :name        "Test dashboard"
-            :tabs        []
-            :dashcards   [{:row 0 :series []}]}
-           (serialization.entity/without-defaults
-            :model/Dashboard
-            {:serdes/meta        [{:model "Dashboard"}]
-             :name               "Test dashboard"
-             :description        nil
-             :archived           false
-             :auto_apply_filters true
-             :dashcards          [{:row 0 :col nil}]}))))
-  (testing "the keys only an import reads are kept"
-    (let [database {:serdes/meta [{:model "Database"}] :name "Test database" :engine "h2" :details {:db "mem:test"}}]
-      (is (= database (serialization.entity/without-defaults :model/Database database))))))

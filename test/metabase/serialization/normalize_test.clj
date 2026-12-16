@@ -55,23 +55,32 @@
                                                  :source-table ["Test database" "PUBLIC" "ORDERS"]
                                                  :aggregation  [[:count {}]]}]}}
            (normalize card))))
-  (testing "a legacy query stays legacy, with its type normalized"
-    (let [query {:type     "query"
-                 :database "Test database"
-                 :query    {:source-table ["Test database" "PUBLIC" "ORDERS"]
-                            :aggregation  [["count"]]}}]
-      (is (= (assoc query :type :query)
-             (:dataset_query (normalize (assoc card :dataset_query query))))))))
+  (testing "a legacy query is normalized too, and stays legacy"
+    (is (= {:type     :query
+            :database "Test database"
+            :query    {:source-table ["Test database" "PUBLIC" "ORDERS"]
+                       :aggregation  [[:count]]
+                       :joins        [{:alias        "Question"
+                                       :source-table "CardBBBBBBBBBBBBBBBBB"
+                                       :condition    [:= 1 1]}]}}
+           (:dataset_query (normalize (assoc card :dataset_query
+                                             {:type       "query"
+                                              :database   "Test database"
+                                              :undeclared "dropped"
+                                              :query      {:source-table ["Test database" "PUBLIC" "ORDERS"]
+                                                           :aggregation  [["count"]]
+                                                           :joins        [{:alias        "Question"
+                                                                           :source-table "CardBBBBBBBBBBBBBBBBB"
+                                                                           :condition    ["=" 1 1]}]}})))))))
 
 (deftest normalize-all-children-test
-  (testing "the undeclared keys of children and of maps nested in them are dropped, and missing children are empty"
+  (testing "the undeclared keys of children and of maps nested in them are dropped"
     (is (= {:serdes/meta [{:model "Dashboard"}]
             :entity_id   "DashboardAAAAAAAAAAAA"
             :name        "Test dashboard"
             :creator_id  "user@example.com"
             :width       "fixed"
             :parameters  []
-            :tabs        []
             :dashcards   [{:entity_id              "DashcardAAAAAAAAAAAAA"
                            :card_id                "CardAAAAAAAAAAAAAAAAA"
                            :row                    0
@@ -80,7 +89,6 @@
                            :size_y                 4
                            :inline_parameters      []
                            :visualization_settings {}
-                           :series                 []
                            :parameter_mappings     [{:parameter_id "abc"
                                                      :card_id      "CardAAAAAAAAAAAAAAAAA"
                                                      :target       [:dimension

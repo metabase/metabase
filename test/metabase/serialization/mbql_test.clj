@@ -321,16 +321,3 @@
             [:aggregation {} (fake-uuid 1)]]
            (export-with-field-stub [[:field {:lib/uuid (fake-uuid 1)} "name"]
                                     [:aggregation {} (fake-uuid 1)]])))))
-
-(deftest ^:parallel exported-queries-test
-  (testing "each query in a form is prepared for serialization, with only the uuids that aggregation refs point at"
-    (let [query    (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
-                       (lib/filter (lib/= (meta/field-metadata :venues :id) 1))
-                       (lib/aggregate (-> (lib/count)
-                                          (lib/update-options assoc :lib/uuid (fake-uuid 0))))
-                       (as-> $query (lib/order-by $query (first (lib/aggregations-metadata $query)))))
-          exported (mbql/exported-queries {:name "Test card" :dataset_query query})]
-      (is (= "Test card" (:name exported)))
-      (is (not (contains? (:dataset_query exported) :lib/metadata)))
-      (is (= #{(fake-uuid 0)}
-             (into #{} (comp (filter map?) (keep :lib/uuid)) (tree-seq coll? seq exported)))))))
