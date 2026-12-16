@@ -253,10 +253,31 @@
                        out))
           (is (re-find #"(?m)^  Caused by: java\.lang\.Exception: the root cause$" out)))
         (testing "the default level is warn, so an INFO line is not shown"
-          (is (str/includes? out "Filter: level WARN and above"))
+          (is (str/includes? out "Filters: level WARN and above"))
           (is (not (str/includes? out "starting the sync"))))
         (testing "with level info, the INFO line shows too"
           (is (str/includes? (run-task-logs {:task_id sync-id :level "info"}) "starting the sync")))))))
+
+(deftest read-task-logs-filters-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-task-logs-filters"}}]
+    (mt/with-model-cleanup [:model/TaskHistory]
+      (task-history/with-task-history {:task "sync" :db_id db-id}
+        (log/warn "Error syncing Fields for affected_table")
+        (dotimes [i 51]
+          (log/warn (str "routine warning " i))))
+      (let [sync-id (t2/select-one-pk :model/TaskHistory :db_id db-id :task "sync")]
+        (testing "with more matching events than the output shows, the oldest warning is not shown"
+          (let [out (run-task-logs {:task_id sync-id})]
+            (is (str/includes? out "52 events match. These are the newest 50, oldest first. Narrow the filters"))
+            (is (not (str/includes? out "affected_table")))))
+        (testing "the text filter of read_logs reaches the oldest warning"
+          (let [out (run-task-logs {:task_id sync-id :text "AFFECTED_TABLE"})]
+            (is (str/includes? out "Filters: level WARN and above, text \"AFFECTED_TABLE\""))
+            (is (str/includes? out "1 event matches."))
+            (is (re-find #"(?m)^\S+Z WARN metabase-enterprise\.metabot\.doctor\.tools\.logs-test: Error syncing Fields for affected_table$"
+                         out))))
+        (testing "the namespace filter of read_logs applies too"
+          (is (str/includes? (run-task-logs {:task_id sync-id :namespace "metabase.sync"}) "No event matches.")))))))
 
 (deftest read-task-logs-truncated-test
   (mt/with-temp [:model/TaskHistory {id :id} {:task   "send-pulse"
