@@ -21,6 +21,14 @@ summary: Breaking changes to the Metabase API, listed by release.
   `required_filter_set_at`, the time the server last set or changed the required field. They return a
   `default_segment_id` of `null` while the default segment is archived. `PUT /api/table` does not accept the new keys.
 
+- Endpoints that save a question, model or metric return `400 Bad Request` when the new or changed query starts from a
+  table with a required field and has no first-stage filter on that field. The error message names the table and the
+  field. This applies to `POST /api/card`, `PUT /api/card/:id`, the agent API, Metabot, the MCP tools, and dashboards
+  and documents that create questions. `POST /api/card` with `source_card_id` is checked too. A question created before
+  the table's `required_filter_set_at`, whose stored query starts from that table, is not checked. Copies are not
+  checked: `POST /api/card/:id/copy`, the MCP duplicate tool, dashboard and document copies, and a saved question that
+  a document embeds.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
