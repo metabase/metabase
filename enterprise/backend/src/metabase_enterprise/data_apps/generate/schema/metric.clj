@@ -6,10 +6,12 @@
    [metabase-enterprise.data-apps.generate.schema.common :as schemas.common]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.metabot.core :as metabot]
    [metabase.metrics.core :as metrics]
    [metabase.util :as u]
-   [metabase.util.log :as log]))
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]))
 
 (set! *warn-on-reflection* true)
 
@@ -149,14 +151,15 @@
                                                    mapping-source-field-id)))
           dimensions)))
 
-(defn- sync-and-fetch-metric-dimensions!
-  "Syncs and returns persisted dimensions with mapping metadata of the metrics with `metric-ids`, by metric id."
-  [metric-ids]
-  (metrics/sync-dimensions! :metadata/metric metric-ids)
+(mu/defn- dimensions-by-metric-id :- [:map-of ::lib.schema.id/card [:sequential :map]]
+  "The dimensions of each of the metrics with `metric-ids`, by metric id, with mapping metadata: its curated list, or
+  its default list when it has none. The list is computed and not stored. A metric whose list cannot be computed is
+  logged and has no dimensions."
+  [metric-ids :- [:sequential ::lib.schema.id/card]]
   (into {}
         (map (fn [{:keys [id dimensions dimension_mappings]}]
                [id (enrich-dimensions-with-mappings dimensions dimension_mappings)]))
-        (data-apps.db/cards-dimensions metric-ids)))
+        (metrics/with-dimensions (data-apps.db/cards-dimensions metric-ids) {:skip-failures? true})))
 
 (defn- table-source-rows
   "Returns table rows for table-backed metric dimensions."
@@ -203,9 +206,10 @@
    :jsType      "unknown"})
 
 (defn- metric-dimensions
-  "Returns the dimensions of a metric: its persisted ones, else the queryable ones of its `details`."
-  [details persisted-dimensions]
-  (or (seq persisted-dimensions)
+  "Returns the dimensions of a metric: its dimension list (stored or default), else the queryable ones of its
+  `details`."
+  [details dimensions]
+  (or (seq dimensions)
       (:queryable-dimensions details)))
 
 (defn- metric-dimensions-with-table-ids
@@ -256,7 +260,7 @@
   [database-id cards]
   (let [metadata-provider (lib-be/application-database-metadata-provider database-id)
         details           (metrics-details database-id cards)
-        persisted         (sync-and-fetch-metric-dimensions! (mapv :id cards))
+        persisted         (dimensions-by-metric-id (mapv :id cards))
         dimensions        (mapv #(metric-dimensions %1 (persisted (:id %2))) details cards)
         field-table-ids   (field-table-ids (into [] cat dimensions))
         pairs             (mapv #(metric-dimensions-with-table-ids %1 (source-card-id %2) field-table-ids) dimensions cards)

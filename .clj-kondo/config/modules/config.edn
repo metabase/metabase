@@ -226,6 +226,7 @@
            appearance
            core.version
            driver
+           global-system
            lib.be
            lib.schema
            models
@@ -517,7 +518,8 @@
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
                     :model/DashboardBookmark
-                    :model/DocumentBookmark}
+                    :model/DocumentBookmark
+                    :model/ExplorationBookmark}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -631,6 +633,7 @@
                     :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
+                    :model/NotificationHandler
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
@@ -646,7 +649,9 @@
            channel
            metabot.slackbot
            models
+           notification
            permissions
+           pulse
            settings
            system
            util
@@ -976,7 +981,6 @@
 
   data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase.data-studio.api}
    :uses #{api
            app-db
@@ -1350,7 +1354,8 @@
            models
            remote-sync
            serialization
-           util}
+           util
+           util.config}
    :model-exports #{:model/Glossary}
    :model-imports #{:model/User}}
 
@@ -1578,6 +1583,7 @@
            metabase.mcp.core
            metabase.mcp.http-handler
            metabase.mcp.init
+           metabase.mcp.query-guards
            metabase.mcp.usage
            metabase.mcp.v2.api
            metabase.mcp.v2.registry}
@@ -1604,7 +1610,6 @@
            mcp.oauth-server
            measures.schema
            metabot
-           metabot.agent-api
            metabot.llm
            metabot.toolkit
            metrics
@@ -1617,6 +1622,7 @@
            queries
            query-processor
            request
+           search
            segments.schema
            server
            session
@@ -1658,7 +1664,6 @@
            events
            lib.schema
            mcp
-           metabot.agent-api
            models
            premium-features
            request
@@ -1678,7 +1683,7 @@
   measures
   {:team "UX West"
    :module-exports #{measures.schema}
-   :api  #{metabase.measures.api metabase.measures.init}
+   :api  #{metabase.measures.api metabase.measures.core metabase.measures.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -1711,7 +1716,6 @@
    :api  #{metabase.measures.schema}
    :uses #{lib
            lib.be
-           lib.metric
            lib.schema
            models
            users.schema
@@ -1831,40 +1835,8 @@
   {:team    "Metabot"
    :module-exports #{metabot.agent-api.usage}
    :ns-prefix "metabase.agent-api"
-   :api     #{metabase.agent-api.api
-              metabase.agent-api.init
-              metabase.agent-api.models.agent-api-call-log
-              metabase.agent-api.query-guards
-              metabase.agent-api.settings}
-   :uses    #{ai-tracing
-              analytics.interface
-              api
-              app-db
-              channel
-              collections
-              dashboards
-              events
-              lib
-              lib.be
-              lib.schema
-              metabot
-              metabot.llm
-              queries
-              query-permissions
-              query-processor
-              request
-              server
-              settings
-              sso.auth-identity
-              util}
-   :model-imports #{:model/Card
-                    :model/Collection
-                    :model/Dashboard
-                    :model/DashboardCard
-                    :model/DashboardTab
-                    :model/Database
-                    :model/Table
-                    :model/User}}
+   :api     #{metabase.agent-api.init metabase.agent-api.models.agent-api-call-log}
+   :uses    #{app-db lib.schema util}}
 
   metabot.agent-api.usage
   {:team "Metabot"
@@ -2385,8 +2357,7 @@
 
   queries
   {:team "Querying"
-   :api  #{metabase.queries.card-schema
-           metabase.queries.core
+   :api  #{metabase.queries.core
            metabase.queries.init
            metabase.queries.models.card
            metabase.queries.models.parameter-card
@@ -2626,7 +2597,10 @@
    :ns-prefix "metabase.query-processor.middleware.cache-backend"
    :api       #{metabase.query-processor.middleware.cache-backend.db
                 metabase.query-processor.middleware.cache-backend.interface}
-   :uses      #{cache premium-features util}
+   :uses      #{cache
+                lib.schema
+                premium-features
+                util}
    :model-imports #{:model/QueryCache}}
 
   query-processor.driver-api
@@ -2662,6 +2636,11 @@
    :ns-prefix "metabase.pivot"
    :api #{metabase.pivot.core metabase.pivot.postprocess}
    :uses #{lib util}}
+
+  queue-listener
+  {:team "UX West"
+   :api  #{metabase.queue-listener.core}
+   :uses #{global-system util}}
 
   remote-sync
   {:team       "Data Apps"
@@ -2811,6 +2790,7 @@
            premium-features
            queries
            query-processor
+           queue-listener
            request
            revisions
            settings
@@ -2833,6 +2813,7 @@
                     :model/Document
                     :model/DocumentBookmark
                     :model/Exploration
+                    :model/ExplorationBookmark
                     :model/Measure
                     :model/ModelIndex
                     :model/ModerationReview
@@ -2865,7 +2846,7 @@
   {:team "UX West"
    :module-exports #{segments.rest
                      segments.schema}
-   :api  #{metabase.segments.init}
+   :api  #{metabase.segments.core metabase.segments.init}
    :uses #{api.eid-translation
            app-db
            audit-app
@@ -2955,7 +2936,6 @@
   {:team "UX West"
    :api  #{metabase.server.core
            metabase.server.init
-           metabase.server.middleware.exceptions
            metabase.server.middleware.security
            metabase.server.settings
            metabase.server.streaming-response} ; TODO -- too many API namespaces
@@ -3539,7 +3519,8 @@
            models
            transforms.base
            transforms.indexes
-           util}
+           util
+           util.config}
    :model-imports #{:model/TransformDagRun :model/TransformJobRun}}
 
   upload
@@ -3709,7 +3690,6 @@
 
   util.graph
   {:team "Data Apps"
-   :codeowners true
    :ns-prefix "metabase.graph"
    :api #{metabase.graph.core}
    :uses #{util}}
@@ -3733,6 +3713,7 @@
            app-db
            audit-app
            change-log
+           dependencies
            driver
            events
            lib
@@ -3835,7 +3816,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync
@@ -3871,6 +3851,7 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
            funnysql
@@ -3971,6 +3952,7 @@
            lib.schema
            models
            query-processor
+           queue-listener
            sync
            util}
    :model-imports #{:model/Database
@@ -3987,11 +3969,13 @@
            api-keys
            app-db
            driver
+           global-system
            lib
            lib.schema
            permissions
            premium-features
            sample-data
+           server
            settings
            setup
            sso.auth-identity
@@ -4302,7 +4286,6 @@
            models
            permissions
            premium-features
-           queries
            remote-sync
            search
            serialization
@@ -4329,7 +4312,6 @@
 
   enterprise/data-studio
   {:team "Data Apps"
-   :codeowners true
    :api  #{metabase-enterprise.data-studio.api}
    :uses #{api
            app-db
@@ -4369,12 +4351,14 @@
            audit-app
            collections
            database-routing
+           dependencies
            driver
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           measures
            measures.schema
            model-persistence
            models
@@ -4387,16 +4371,18 @@
            request
            revisions
            run-tracking
+           segments
            segments.schema
            serialization
            settings
            sql-tools
            sql-tools.parsing
            task
+           transforms
            transforms.base
            transforms.schema
            util
-           workspaces}
+           enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
@@ -4482,6 +4468,7 @@
            util
            util.config
            util.graph
+           enterprise/data-testing
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -4602,6 +4589,7 @@
 
   enterprise/metabot
   {:team           "Metabot"
+   :codeowners     true
    :module-exports #{enterprise/metabot.agent-api
                      enterprise/metabot.analytics
                      enterprise/metabot.data-complexity-score
@@ -4624,6 +4612,7 @@
 
   enterprise/metabot.agent-api
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.agent-api"
    :api #{metabase-enterprise.agent-api.init}
    :uses #{analytics
@@ -4636,6 +4625,7 @@
 
   enterprise/metabot.analytics
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.metabot-analytics"
    :api #{metabase-enterprise.metabot-analytics.api}
    :uses #{api
@@ -4643,6 +4633,7 @@
            driver
            lib.schema
            metabot
+           metabot.llm
            metabot.slackbot
            permissions
            query-processor
@@ -4660,6 +4651,7 @@
 
   enterprise/metabot.data-complexity-score
   {:team "Metabot"
+   :codeowners true
    :ns-prefix "metabase-enterprise.data-complexity-score"
    :api #{metabase-enterprise.data-complexity-score.api metabase-enterprise.data-complexity-score.init}
    :uses #{analytics
@@ -4694,11 +4686,18 @@
   enterprise/metabot.doctor
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
-   :uses #{api-scope
+   :uses #{api
+           api-scope
+           app-db
+           driver
            metabot
            premium-features
+           queries
+           task.history
            util
-           util.config}}
+           util.config
+           warehouses
+           warehouses.schema}}
 
   enterprise/mfa
   {:team "Security"
@@ -5032,9 +5031,9 @@
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.serialization.api
-           metabase-enterprise.serialization.cmd
-           metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.init}
+          metabase-enterprise.serialization.cmd
+          metabase-enterprise.serialization.core
+          metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db
@@ -5278,9 +5277,9 @@
            query-processor
            request
            sample-data
-           server
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets

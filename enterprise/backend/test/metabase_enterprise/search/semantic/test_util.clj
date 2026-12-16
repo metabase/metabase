@@ -22,7 +22,6 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.test.initialize :as initialize]
-   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [next.jdbc :as jdbc]
@@ -48,12 +47,17 @@
 (def default-test-db "my_test_db")
 
 (defn- alt-db-name-url
+  "Return the pgvector `url`, with or without a `jdbc:` prefix, with its database name replaced by `alt-name`. The
+  host list and everything from the first `?` are kept as written. Throws, without the URL, unless `url` has the
+  form `scheme://hosts/database` with a host, a database or both, so that a truncated URL cannot reach the default
+  host."
   [url alt-name]
   (when (string? url)
-    (u/prog1 (str/replace-first url
-                                #"(^\S+//\S+/)([A-Za-z0-9_-]+)($|\?.*)"
-                                (str "$1" alt-name "$3"))
-      (when (nil? <>) (throw (Exception. "Empty pgvector url."))))))
+    (let [[_ scheme hosts database params] (re-matches #"(?s)((?:jdbc:)?[A-Za-z][A-Za-z0-9+.-]*://)([^/?]*)(?:/([^?]*))?(\?.*)?"
+                                                       url)]
+      (when (or (nil? scheme) (and (empty? (str/replace hosts #"^.*@" "")) (empty? database)))
+        (throw (ex-info "The pgvector URL does not have the form scheme://hosts/database." {})))
+      (str scheme hosts "/" alt-name params))))
 
 (defn do-with-temp-datasource!
   "Impl [[with-temp-datasource]]."

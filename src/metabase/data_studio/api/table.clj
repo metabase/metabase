@@ -212,6 +212,7 @@
         db-ids (sort (set (map :db_id tables)))]
     (doseq [database (data-studio.db/databases db-ids)]
       (try
+        (driver.u/check-not-stub database)
         (binding [driver.settings/*allow-testing-h2-connections* true
                   driver.settings/*allow-testing-sqlite-connections* true]
           (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
@@ -234,7 +235,7 @@
     (events/publish-event! :event/table-manual-scan {:objects tables :user-id api/*current-user-id*})
     (request/as-admin
       (doseq [table tables]
-        (quick-task/submit-task! #(sync/update-field-values-for-table! table))))))
+        (quick-task/submit-task! #(sync/rescan-field-values-for-table! table))))))
 
 (api.macros/defendpoint :post "/discard-values" :- :nil
   "Batch version of /table/:id/discard_values. Takes an abstract table selection as /table/edit does."

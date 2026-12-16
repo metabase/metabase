@@ -13,18 +13,20 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util.notebook-helpers :as notebook-helpers]
+   [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.models.interface :as mi]
    [metabase.notification.api.notification-test :as api.notification-test]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
-   [metabase.queries.card-schema :as card-schema]
    [metabase.queries.db :as queries.db]
    [metabase.queries.models.card :as card]
    [metabase.queries.models.parameter-card :as parameter-card]
@@ -1027,6 +1029,31 @@
                                                                                  :display_name "Old name")]}}])]
       (is (= exported (get-in item [:row :result_metadata]))))))
 
+(deftest load-metric-with-both-dimension-list-formats-keeps-curated-list-test
+  (testing "a metric whose file holds a curated list and a list in the earlier format loads the curated list, and
+            does not write the earlier one"
+    (let [mp       (mt/metadata-provider)
+          query    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                       (lib/aggregate (lib/count)))
+          tax-id   "00000000-0000-4000-8000-000000000001"
+          total-id "00000000-0000-4000-8000-000000000002"
+          total-field (mt/id :orders :total)
+          curated  [{:id tax-id, :name "TAX", :column "TAX"}]
+          [item]   (serialization/before-load :model/Card
+                                              [{:row {:type               :metric
+                                                      :dataset_query      query
+                                                      :curated_dimensions curated
+                                                      :dimensions_for_downgrade
+                                                      [{:id total-id, :name "TOTAL"}]
+                                                      :dimension_mappings_for_downgrade
+                                                      [{:type         :table
+                                                        :table-id     (mt/id :orders)
+                                                        :dimension-id total-id
+                                                        :target       [:field {} total-field]}]}}])]
+      (is (= {:curated_dimensions curated}
+             (select-keys (:row item) [:curated_dimensions :dimensions_for_downgrade
+                                       :dimension_mappings_for_downgrade :dimensions :dimension_mappings]))))))
+
 (deftest serdes-load-legacy-query-integer-literals-test
   (testing "a Card loaded from a legacy-MBQL export keeps integer literals in comparisons and runs"
     (let [db-name  (t2/select-one-fn :name :model/Database :id (mt/id))
@@ -1082,49 +1109,18 @@
                  :visualization_settings
                  json/decode+kw))))))
 
-(def ^:private complete-card
-  "A card carrying every column the schema upgrade could need. Any SELECT that reads a schema-governed
-   column must project all of these — see [[metabase.queries.card-schema/schema-upgrade-triggers]]."
-  {:id                 1
-   :type               :question
-   :entity_id          "cardcardcardcardcard1"
-   :database_id        1
-   :dataset_query      {}
-   :result_metadata    nil
-   :dimensions         nil
-   :dimension_mappings nil})
-
-(deftest ^:parallel upgrade-card-schema-after-downgrade
-  (testing "We exit the loop if a card_schema is higher than the current schema."
-    (let [card (assoc complete-card :card_schema (inc card/current-card-schema-version))]
-      (is (= card
-             (#'card/upgrade-card-schema-to-latest card))))))
-
-(deftest ^:parallel upgrade-card-schema-to-22-keeps-nil-result-metadata-test
-  (testing "Upgrade 22 keeps NULL result metadata as nil, so readers still know that the metadata is missing"
-    (is (nil? (:result_metadata (#'card/upgrade-card-schema-to complete-card 22)))))
-  (testing "Upgrade 22 removes idents from result metadata columns"
-    (is (= [{:name "ID"}]
-           (:result_metadata (#'card/upgrade-card-schema-to
-                              (assoc complete-card :result_metadata [{:name "ID", :ident "x", :model/inner_ident "y"}])
-                              22))))))
-
-(deftest ^:parallel upgrade-card-schema-requires-every-trigger-column-test
-  (testing (str "Reading a schema-governed column without the rest of the columns an upgrade needs is a "
-                "programming error in the query, not a condition to recover from at read time. It throws "
-                "unconditionally — including when this row happens to be current — so the bug surfaces on "
-                "every instance rather than only the ones holding an out-of-date card.")
-    (doseq [omitted (disj card-schema/schema-upgrade-triggers :card_schema)]
-      (testing (str "omitting " omitted)
-        (let [card (dissoc (assoc complete-card :card_schema card/current-card-schema-version) omitted)]
-          (is (thrown-with-msg?
-               clojure.lang.ExceptionInfo
-               #"Cannot SELECT a Card with card_schema columns without all columns needed for an upgrade"
-               (#'card/upgrade-card-schema-to-latest card))
-              "a current-schema row is rejected just the same, so the missing column is never latent")))))
-  (testing "a card with no schema-governed column at all is passed through untouched"
-    (let [card {:id 1 :name "no governed columns here"}]
-      (is (= card (#'card/upgrade-card-schema-to-latest card))))))
+(deftest select-reads-no-column-kept-for-downgrade-test
+  (testing "a Card read with every column holds none of the columns kept only for a downgrade"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (t2/query-one {:update (t2/table-name :model/Card)
+                     :set    {:dimensions_for_downgrade         "[]"
+                              :dimension_mappings_for_downgrade "[]"}
+                     :where  [:= :id card-id]})
+      (is (not-any? #{:dimensions_for_downgrade :dimension_mappings_for_downgrade :card_schema_for_downgrade
+                      :card_schema}
+                    (keys (t2/select-one :model/Card :id card-id))))
+      (testing "and a new Card gets the card_schema a downgrade reads as current, which the model does not write"
+        (is (= 24 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id card-id)))))))
 
 (deftest storing-metabase-version
   (testing "Newly created Card should know a Metabase version used to create it"
@@ -1638,44 +1634,6 @@
        (is (= "Orders, Metric A"
               (:query_description (t2/select-one :model/Card :id b-id))))))))
 
-(defn- stored-card-schema
-  "Read `card_schema` straight out of `report_card`. A `t2/select-one` would run the after-select schema
-   upgrade and report the current version whether or not it was ever written."
-  [card-id]
-  (:card_schema (t2/query-one {:select [:card_schema]
-                               :from   [(t2/table-name :model/Card)]
-                               :where  [:= :id card-id]})))
-
-(defn- age-card!
-  "Put `card-id`'s stored `card_schema` behind the current version. Needs a raw UPDATE because
-   before-insert forces `:card_schema` to current, so passing it to `with-temp` is silently ignored."
-  [card-id schema-version]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema schema-version}
-                 :where  [:= :id card-id]})
-  (assert (= schema-version (stored-card-schema card-id))))
-
-(deftest before-update-card-schema-test
-  (testing "card_schema moves as a unit with the columns it governs"
-    (testing "an update touching no schema-governed column leaves the vintage alone"
-      (mt/with-temp [:model/Card {card-id :id} {}]
-        (age-card! card-id 20)
-        (card/update-cards! [{:id card-id :name "Updated Name"}])
-        (is (= "Updated Name" (t2/select-one-fn :name :model/Card :id card-id))
-            "the update itself is persisted")
-        (is (= 20 (stored-card-schema card-id))
-            (str "stamping the current version here would strand the row: the columns the schema governs "
-                 "still hold their old representation, and upgrade-card-schema-to-latest would never run "
-                 "over them again."))))
-    (testing "an update touching a schema-governed column migrates the group and stamps the version"
-      (mt/with-temp [:model/Card {card-id :id} {}]
-        (age-card! card-id 20)
-        (card/update-cards! [{:id card-id :dataset_query (lib/query (mt/metadata-provider) (mt/mbql-query venues))}])
-        (is (= card/current-card-schema-version (stored-card-schema card-id))
-            (str "the bump must reach the database. t2/update! diffs changes against a baseline SELECT; if "
-                 "the after-select schema upgrade runs on that baseline it already reads as current, the "
-                 "diff drops :card_schema, and the row stays behind forever."))))))
-
 (deftest before-update-dashboard-question-updates-test
   (testing "apply-dashboard-question-updates is called"
     (mt/with-temp [:model/Collection {coll-id :id} {}
@@ -2053,18 +2011,35 @@
                 (mt/user-http-request user-kw :put 403 (str "card/" summary-card) {:name "Renamed"})
                 (is (not= "Renamed" (t2/select-one-fn :name :model/Card :id summary-card)))))))))))
 
-(deftest before-update-schema-upgrade-uses-incoming-query-test
-  (testing "a query edit to a legacy metric persists dimensions derived from the new query, not the old one"
-    (mt/with-temp [:model/Card {card-id :id} {:type          :metric
-                                              :database_id   (mt/id)
-                                              :table_id      (mt/id :venues)
-                                              :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                     :where  [:= :id card-id]})
-      (t2/update! :model/Card :id card-id {:dataset_query (mt/mbql-query categories {:aggregation [[:count]]})})
-      (is (= #{(mt/id :categories)}
-             (into #{} (map :table-id) (t2/select-one-fn :dimension_mappings :model/Card :id card-id)))))))
+(deftest query-edit-of-old-metric-stores-no-dimensions-test
+  (testing "a query edit to a metric from before v64 that stores no dimensions stores none, and its default dimensions
+            come from the new query: the columns of its own table"
+    (doseq [[writer update!] {"t2/update!"    (fn [card-id changes] (t2/update! :model/Card :id card-id changes))
+                              "update-cards!" (fn [card-id changes]
+                                                (card/update-cards! [(assoc changes :id card-id)]))}]
+      (testing writer
+        (mt/with-temp [:model/Card {card-id :id} {:type          :metric
+                                                  :database_id   (mt/id)
+                                                  :table_id      (mt/id :venues)
+                                                  :dataset_query (metrics.tu/count-metric-query :venues)}]
+          (metrics.tu/make-old-metric! card-id)
+          (update! card-id {:dataset_query (metrics.tu/count-metric-query :orders)})
+          (is (=? {:dimensions_for_downgrade         nil
+                   :dimension_mappings_for_downgrade nil}
+                  (metrics.tu/stored-dimension-list card-id)))
+          (is (= #{(mt/id :orders)}
+                 (into #{}
+                       (map :table-id)
+                       (:dimension_mappings
+                        (first (metrics/with-dimensions [(t2/select-one :model/Card :id card-id)])))))))))
+    (testing "a query edit leaves the renamed card_schema of an old metric as it is, for a downgrade"
+      (mt/with-temp [:model/Card {card-id :id} {:type          :metric
+                                                :database_id   (mt/id)
+                                                :table_id      (mt/id :venues)
+                                                :dataset_query (metrics.tu/count-metric-query :venues)}]
+        (metrics.tu/make-old-metric! card-id)
+        (card/update-cards! [{:id card-id :dataset_query (metrics.tu/count-metric-query :orders)}])
+        (is (= 23 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id card-id)))))))
 
 (defn- update-checked!
   "Updates Card `card-id` with `changes` after the update permission check of the current user, which throws when it
@@ -2253,43 +2228,86 @@
         (is (= [] (get-in (t2/select-one :model/Card :id (:id card))
                           [:visualization_settings :timeline.selected_timeline_ids])))))))
 
-(deftest skip-dimension-backfill-skips-only-upgrade-24-test
-  (testing "card-schema/*skip-dimension-backfill?* skips the 24 dimension backfill and nothing else (#83937)"
-    (mt/with-temp [:model/Card {card-id :id} {:type          :metric
-                                              :database_id   (mt/id)
-                                              :table_id      (mt/id :venues)
-                                              :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      ;; A pre-curation metric: schema 23, no stored dimensions, and a `:result_metadata` still carrying one of
-      ;; the abandoned `:ident`s that the upgrade to 22 exists to strip. Written raw because before-insert
-      ;; forces `:card_schema` to current and normalizes the card.
+(deftest select-computes-no-dimensions-test
+  (testing "selecting a metric that stores no dimensions computes none: a reader that wants them asks (#83937)"
+    (mt/with-temp [:model/Card {old-metric :id} {:type          :metric
+                                                 :database_id   (mt/id)
+                                                 :table_id      (mt/id :venues)
+                                                 :dataset_query (metrics.tu/count-metric-query :venues)}
+                   :model/Card {new-metric :id} {:type          :metric
+                                                 :database_id   (mt/id)
+                                                 :table_id      (mt/id :venues)
+                                                 :dataset_query (metrics.tu/count-metric-query :venues)}]
+      ;; A metric from before v64: schema 23 and no stored dimensions.
+      (metrics.tu/make-old-metric! old-metric)
+      ;; Count the computations rather than throw from them: a reader that catches exceptions would hide a throw.
+      (let [computations (atom 0)]
+        (mt/with-dynamic-fn-redefs [lib-metric.dimension.jvm/compute-dimension-pairs
+                                    (fn [& _] (swap! computations inc) [])]
+          (doseq [card-id [old-metric new-metric]]
+            (let [card (t2/select-one :model/Card :id card-id)]
+              (is (nil? (:dimensions card)))
+              (is (nil? (:dimension_mappings card)))))
+          (is (zero? @computations)))
+        (testing ":dataset_query is still normalized to current MBQL"
+          (is (=? {:lib/type :mbql/query} (:dataset_query (t2/select-one :model/Card :id old-metric))))))
+      (testing "the card_schema kept for a downgrade is untouched by any of this"
+        (is (= 23 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id old-metric)))))))
+
+(deftest select-drops-stored-idents-test
+  (testing "a read drops the abandoned `:ident` and `:model/inner_ident` that a stored result metadata column still
+            holds, which the removed `card_schema` upgrade to 22 used to strip, and keeps the column"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      ;; Written by table name, as a row that an earlier release stored.
       (t2/query-one {:update (t2/table-name :model/Card)
-                     :set    {:card_schema        23
-                              :dimensions         nil
-                              :dimension_mappings nil
-                              :result_metadata    (json/encode [{:name      "count"
-                                                                 :ident     "abandoned-ident"
-                                                                 :base_type "type/Integer"}])}
+                     :set    {:result_metadata (json/encode [{:name              "count"
+                                                              :ident             "abandoned-ident"
+                                                              :model/inner_ident "abandoned-inner-ident"
+                                                              :base_type         "type/Integer"}])}
                      :where  [:= :id card-id]})
-      (testing "precondition: the stored row really does carry the stale ident"
-        (is (str/includes? (:result_metadata (t2/query-one {:select [:result_metadata]
-                                                            :from   [(t2/table-name :model/Card)]
-                                                            :where  [:= :id card-id]}))
-                           "abandoned-ident")))
-      (testing "without the flag the backfill runs"
-        (is (seq (:dimensions (t2/select-one :model/Card :id card-id)))))
-      (binding [card-schema/*skip-dimension-backfill?* true]
-        (let [card (t2/select-one :model/Card :id card-id)]
-          (testing "the expensive 24 backfill is skipped"
-            (is (nil? (:dimensions card)))
-            (is (nil? (:dimension_mappings card))))
-          (testing "the other upgrades still run -- 22 strips the abandoned :ident"
-            (is (every? #(not (contains? % :ident)) (:result_metadata card))))
-          (testing ":dataset_query is still normalized to current MBQL"
-            (is (=? {:lib/type :mbql/query} (:dataset_query card))))
-          (testing "and the row still reports the current schema version"
-            (is (= card/current-card-schema-version (:card_schema card))))))
-      (testing "the stored row is untouched by any of this"
-        (is (= 23 (stored-card-schema card-id)))))))
+      (doseq [[read-description columns] {"every column"                         []
+                                          "`:id` and `:result_metadata`"         [:id :result_metadata]
+                                          "`:result_metadata` without the `:id`" [:result_metadata]}]
+        (testing (str "a read of " read-description)
+          (is (=? [{:name              "count"
+                    :ident             (symbol "nil #_\"key is not present.\"")
+                    :model/inner_ident (symbol "nil #_\"key is not present.\"")}]
+                  (:result_metadata (t2/select-one (into [:model/Card] columns) :id card-id)))))))))
+
+(deftest select-drops-stored-idents-from-lib-shaped-columns-test
+  (testing "a read drops `:ident` and `:model/inner_ident` from a stored Lib-shaped (`:lib/type`) result metadata
+            column too, and keeps the column"
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (t2/query-one {:update (t2/table-name :model/Card)
+                     :set    {:result_metadata (json/encode [{:lib/type          "metadata/column"
+                                                              :name              "count"
+                                                              :display-name      "count"
+                                                              :base-type         "type/Integer"
+                                                              :lib/source        "source/native"
+                                                              :ident             "abandoned-ident"
+                                                              :model/inner_ident "abandoned-inner-ident"}])}
+                     :where  [:= :id card-id]})
+      (doseq [[read-description columns] {"every column"                         []
+                                          "`:id` and `:result_metadata`"         [:id :result_metadata]
+                                          "`:result_metadata` without the `:id`" [:result_metadata]}]
+        (testing (str "a read of " read-description)
+          (is (=? [{:lib/type          :metadata/column
+                    :name              "count"
+                    :ident             (symbol "nil #_\"key is not present.\"")
+                    :model/inner_ident (symbol "nil #_\"key is not present.\"")}]
+                  (:result_metadata (t2/select-one (into [:model/Card] columns) :id card-id)))))))))
+
+(deftest select-of-invalid-stored-card-throws-in-dev-test
+  (testing "in dev and tests, a read of a stored Card that the Card schema rejects throws"
+    (mt/with-temp [:model/Card {valid-id :id} {}
+                   :model/Card {invalid-id :id} {}]
+      (t2/query-one {:update (t2/table-name :model/Card) :set {:type "bogus-type"} :where [:= :id invalid-id]})
+      (testing "a valid Card reads"
+        (is (=? {:id valid-id :type :question}
+                (t2/select-one :model/Card :id valid-id))))
+      (testing "a Card with an unknown `type`"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"(?s)Invalid (input|output).*bogus-type"
+                              (t2/select-one :model/Card :id invalid-id)))))))
 
 ;;; ------------------------------------------- Rules every writer holds --------------------------------------------
 

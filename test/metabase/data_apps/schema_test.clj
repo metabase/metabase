@@ -86,7 +86,11 @@
     (is (= [] (lib/normalize ::data-apps.schema/allowed-hosts nil))))
   (testing "values that normalize to valid ones are valid"
     (is (valid-as-decoded? ::data-apps.schema/external-data-app
-                           {:slug "a" :name " A " :path "./i.js" :allowed_hosts ["https://API.example.com/"]}))))
+                           {:entity_id     "aaaaaaaaaaaaaaaaaaaaa"
+                            :slug          "a"
+                            :name          " A "
+                            :path          "./i.js"
+                            :allowed_hosts ["https://API.example.com/"]}))))
 
 (deftest bundle-test
   (is (valid? ::data-apps.schema/bundle (byte-array 3)))

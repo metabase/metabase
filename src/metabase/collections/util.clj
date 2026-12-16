@@ -1,7 +1,8 @@
 (ns metabase.collections.util
   (:require
    [metabase.collections.db :as collections.db]
-   [metabase.collections.models.collection :as collection]))
+   [metabase.collections.models.collection :as collection]
+   [metabase.util :as u]))
 
 (defn annotate-dashboards
   "Populates 'here' on dashboards (`below` is impossible since they can't contain collections)"
@@ -18,26 +19,29 @@
 
 (defn with-effective-ancestors
   "Adds to each of `rows` the effective ancestors of its `:collection`, for [[present-collection]]: the ancestors the
-  user can read, fetching those that no row carries in one query. Each `:collection` is hydrated with `:effective_location`."
+  user can read, named as the user sees them, fetching those that no row carries in one query. Each `:collection` is
+  hydrated with `:effective_location`."
   [rows]
-  (let [coll-id->coll (into {} (for [{coll :collection} rows
-                                     :when (some? coll)]
-                                 [(:id coll) coll]))
-        to-fetch      (into #{} (comp (keep :effective_location)
-                                      (mapcat collection/location-path->ids)
-                                      (remove coll-id->coll))
-                            (vals coll-id->coll))
-        coll-id->coll (merge (if (seq to-fetch)
-                               (collections.db/collections-by-ids (vec to-fetch))
-                               {})
-                             coll-id->coll)]
+  (let [coll-id->coll     (into {} (for [{coll :collection} rows
+                                         :when (some? coll)]
+                                     [(:id coll) coll]))
+        ancestor-ids      (into #{} (comp (keep :effective_location)
+                                          (mapcat collection/location-path->ids))
+                                (vals coll-id->coll))
+        to-fetch          (into [] (remove coll-id->coll) ancestor-ids)
+        id->stored        (if (seq to-fetch)
+                            (merge (collections.db/collections-by-ids to-fetch) coll-id->coll)
+                            coll-id->coll)
+        ancestor-id->coll (->> (keep id->stored ancestor-ids)
+                               collection/localize-collection-names
+                               (u/index-by :id))]
     (for [row rows]
       (cond-> row
         (some? (:collection row))
         (assoc ::effective-ancestors
                (if-let [loc (:effective_location (:collection row))]
                  (->> (collection/location-path->ids loc)
-                      (map coll-id->coll)
+                      (map ancestor-id->coll)
                       (mapv #(select-keys % [:id :name :authority_level :type])))
                  []))))))
 

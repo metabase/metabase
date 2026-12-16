@@ -6,41 +6,56 @@
   present, fresh, or complete, and can't drift from the rule.
   Lives in metabot rather than collections.curation because it reads cards/dashboards/tables/reviews, which
   are higher-level models a foundational module shouldn't reference; a consistency test pins it to the
-  index's precomputed `curated` column."
+  `curated` flag of search results."
   (:require
    [clojure.set :as set]
    [metabase.audit-app.core :as audit-app]
    [metabase.collections.curation :as curation]
-   [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.walk :as lib.walk]
    [metabase.metabot.db :as metabot.db]
+   [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.models.interface :as mi]
-   [metabase.premium-features.core :as premium-features]
+   [metabase.queries.core :as queries.core]
    [metabase.util :as u]
    [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
 ;;; ----- Session -----
 
-(def curation-exempt-profiles
-  "Profiles whose tools aren't restricted by `use_verified_content`. The nlq profile discovers data through the
-  Library index, which carries its own scope; `nlq-fallback` serves the same profile with general search. The sql
-  profile writes SQL, which the product decision leaves outside the rule, and reads raw tables' columns to do it."
-  #{:nlq :nlq-fallback :sql})
+(def ^:private curation-exemptions
+  "What `use_verified_content` does not restrict for each profile: `:tools` (its tools reach content that isn't curated,
+  and its search and recent views still hold only curated content) or `:all` (its search and recent views too). A
+  profile that isn't here is restricted everywhere. The nlq profile discovers data through the Library index, which
+  carries its own scope; `nlq-fallback` serves the same profile with general search. The sql profile writes SQL, which
+  the product decision leaves outside the rule, and reads raw tables' columns to do it. The doctor troubleshoots
+  content for a superuser, and the content that fails is often not curated."
+  {:nlq          :tools
+   :nlq-fallback :tools
+   :sql          :tools
+   :doctor       :all})
+
+(defn- exemption [metabot profile-id]
+  (when (:use_verified_content metabot)
+    (get curation-exemptions (some-> profile-id name keyword) :none)))
 
 (defn curated-only?
   "Whether a Metabot tool running for the Metabot row `metabot` under `profile-id` may only reach curated content:
-  the Metabot has `use_verified_content` on and the profile isn't in [[curation-exempt-profiles]]."
+  the Metabot has `use_verified_content` on and the profile has no exemption (see [[curation-exemptions]])."
   [metabot profile-id]
-  (boolean
-   (and (:use_verified_content metabot)
-        (not (contains? curation-exempt-profiles (some-> profile-id name keyword))))))
+  (= :none (exemption metabot profile-id)))
+
+(defn curated-search?
+  "Whether a Metabot search for the Metabot row `metabot` under `profile-id` returns only curated content: the Metabot
+  has `use_verified_content` on and the profile's search is not exempt (see [[curation-exemptions]])."
+  [metabot profile-id]
+  (contains? #{:none :tools} (exemption metabot profile-id)))
 
 ;;; ----- Curation signals -----
 
@@ -49,79 +64,23 @@
   #{"card" "dataset" "metric"})
 
 (def curation-features
-  "The premium feature of each curation signal of [[feature-gates]], any one of which lets a Metabot be limited to
-  curated content."
-  {:verified?      :content-verification
-   :official?      :official-collections
-   :remote-synced? :remote-sync
-   :library?       :library})
+  "The premium feature of each curation signal, any one of which lets a Metabot be limited to curated content."
+  queries.core/curation-features)
 
-(defn- feature-gates
-  "Which curation signals the licence currently grants. The signals are read live from the source tables, where a
-  review, an official or remote-synced collection, or a Library stays after a downgrade, so each one counts only
-  while its feature is active, as in [[metabot.db/metabot-metrics-and-models]] and the in-place search filter."
+(mu/defn feature-gates :- ::metabot.schema/curation-gates
+  "Which curation signals currently count for Metabot."
   []
-  (update-vals curation-features premium-features/has-feature?))
-
-(defn- verified-item-ids
-  "Subset of `ids` whose most-recent moderation review for `item-type` is \"verified\"."
-  [ids item-type]
-  (if (empty? ids)
-    #{}
-    (metabot.db/verified-item-ids ids item-type)))
-
-(defn- collection-info
-  "`collection-id → {:authority_level :is_remote_synced :location :type}` for the given ids."
-  [coll-ids]
-  (when (seq coll-ids)
-    (update-vals (metabot.db/collection-curation-info-by-id coll-ids)
-                 #(select-keys % [:authority_level :is_remote_synced :location :type]))))
-
-(defn- root-id-of
-  "The id of the top-level ancestor in `location`, or nil for a top-level Collection."
-  [location]
-  (when (and location (not= "/" location))
-    (first (collection/location-path->ids location))))
-
-(defn- root-collection-types
-  "The type of the top-level ancestors of the Collections of `coll-id->info`, by ancestor id, read together."
-  [coll-id->info]
-  (let [root-ids (into #{} (keep (comp root-id-of :location)) (vals coll-id->info))]
-    (if (seq root-ids)
-      (into {}
-            (keep (fn [[id {:keys [location type]}]] (when (= "/" location) [id type])))
-            (metabot.db/collection-curation-info-by-id root-ids))
-      {})))
-
-(defn- root-collection-type-of
-  "The `:type` of the top-level ancestor of the Collection with `coll-id`, which is its own type when it is top-level."
-  [coll-id->info root-id->type coll-id]
-  (when coll-id
-    (let [{:keys [location type]} (get coll-id->info coll-id)]
-      (if-let [root-id (root-id-of location)]
-        (get root-id->type root-id)
-        type))))
+  (queries.core/feature-gates))
 
 (defn- moderatable-curation-signals
   "`[id signal-map]` pairs for collection-housed, moderatable models (report_card-backed and dashboards). An archived
   item, or a Card owned by a document, gets no pair: search never returns either, so neither is curated."
-  [search-model t2-model item-type ids]
-  (let [{:keys [verified? official? remote-synced? library?]} (feature-gates)
-        rows     (->> (case t2-model
-                        :model/Card      (metabot.db/card-curation-rows ids)
-                        :model/Dashboard (metabot.db/dashboard-curation-rows ids))
-                      (remove #(or (:archived %) (:document_id %))))
-        coll     (collection-info (into #{} (keep :collection_id) rows))
-        roots    (if library? (root-collection-types coll) {})
-        verified (if verified? (verified-item-ids (mapv :id rows) item-type) #{})]
-    (for [{:keys [id collection_id]} rows]
-      [id {:model                search-model
-           :verified             (contains? verified id)
-           ;; authority_level is keyword-transformed on read (collection :type is not — it stays a string,
-           ;; which is what curated? and library-root-collection-types expect)
-           :official_collection  (and official? (= :official (:authority_level (get coll collection_id))))
-           :is_remote_synced     (and remote-synced? (:is_remote_synced (get coll collection_id)))
-           :root_collection_type (when library? (root-collection-type-of coll roots collection_id))}])))
+  [search-model t2-model ids]
+  (case t2-model
+    :model/Card      (queries.core/card-curation-signals search-model ids)
+    :model/Dashboard (->> (metabot.db/dashboard-curation-rows ids)
+                          (remove :archived)
+                          (queries.core/collection-housed-curation-signals search-model "dashboard"))))
 
 (defn- table-curation-signals
   "The `[id signal-map]` pairs for tables, whose curation comes from is_published and data_layer.
@@ -133,7 +92,7 @@
   Omitting it avoids re-deriving from a possibly-stale collection_id.
   The is_published signal is coerced to a boolean here, so a Table without settings counts as unpublished."
   [ids]
-  (let [{:keys [library?]} (feature-gates)
+  (let [{:keys [library?]} (queries.core/feature-gates)
         rows          (metabot.db/table-curation-rows ids)
         destinations  (let [db-ids (into #{} (keep :db_id) rows)]
                         (if (seq db-ids) (metabot.db/destination-database-ids db-ids) #{}))]
@@ -150,8 +109,8 @@
   "`[id signal-map]` pairs for the given search-model string and ids, read from source-of-truth tables."
   [model ids]
   (cond
-    (report-card-models model) (moderatable-curation-signals model :model/Card "card" ids)
-    (= "dashboard" model)      (moderatable-curation-signals model :model/Dashboard "dashboard" ids)
+    (report-card-models model) (moderatable-curation-signals model :model/Card ids)
+    (= "dashboard" model)      (moderatable-curation-signals model :model/Dashboard ids)
     (= "table" model)          (table-curation-signals ids)))
 
 (def ^:private curation-batch-size
@@ -164,12 +123,13 @@
   Reads each item's signals from the source tables and applies [[curation/curated?]], with no search-index
   dependency. Recognizes the Metabot recent-view models: card/dataset/metric, dashboard, table."
   [model+ids]
-  (into #{}
-        (for [[model ids]  (u/group-by first second conj #{} model+ids)
-              batch        (partition-all curation-batch-size ids)
-              [id signals] (curation-signals model (vec batch))
-              :when        (curation/curated? signals)]
-          [model id])))
+  (let [counted (curation/official-signals)]
+    (into #{}
+          (for [[model ids]  (u/group-by first second conj #{} model+ids)
+                batch        (partition-all curation-batch-size ids)
+                [id signals] (curation-signals model (vec batch))
+                :when        (curation/curated? signals counted)]
+            [model id]))))
 
 ;;; ----- Query sources -----
 ;;;

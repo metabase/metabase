@@ -11,6 +11,7 @@ import type {
   SchemaName,
   SegmentId,
   TableId,
+  TestFixtureId,
   WritebackActionId,
 } from "metabase-types/api";
 
@@ -372,6 +373,18 @@ export function dataStudioSchemaViewer(args?: DataStudioSchemaViewerParams) {
 
 export function dataStudioGlossary() {
   return `${dataStudio()}/glossary`;
+}
+
+export function dataStudioTestFixtures() {
+  return `${dataStudio()}/test-fixtures`;
+}
+
+export function dataStudioTestFixture(fixtureId: TestFixtureId) {
+  return `${dataStudioTestFixtures()}/${fixtureId}`;
+}
+
+export function dataStudioTestFixtureTests(fixtureId: TestFixtureId) {
+  return `${dataStudioTestFixture(fixtureId)}/tests`;
 }
 
 export function dataStudioGitSync() {

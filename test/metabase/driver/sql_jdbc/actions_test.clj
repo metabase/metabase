@@ -49,7 +49,7 @@
 ;; A JDBC driver that doesn't support actions.
 (driver/register! ::without-actions, :parent :sql-jdbc)
 
-(deftest actions-bulk-follows-actions-test
+(deftest ^:parallel actions-bulk-follows-actions-test
   (testing "A :sql-jdbc driver supports :actions/bulk when it supports :actions"
     (is (true? (driver/database-supports? :h2 :actions/bulk nil)))
     (is (false? (driver/database-supports? ::without-actions :actions/bulk nil)))))
