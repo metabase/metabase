@@ -53,6 +53,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     `dimension_mappings`. Only admins get orphaned dimensions.
   - `GET /api/metric/:id` and `GET /api/metric/:id/dimension` no longer write to the Metric.
 
+- Serialization exports no longer hold `card_schema`, `dimensions` and `dimension_mappings` in a Card. A Metric whose
+  dimension list was edited or imported holds it in `curated_dimensions`. Exports made by earlier releases still
+  import with their dimension lists, and an import ignores their `card_schema`.
+
 - For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
   default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
   joins in its query, with no default dimension. Before, such a Metric created before 0.64 also had a dimension for

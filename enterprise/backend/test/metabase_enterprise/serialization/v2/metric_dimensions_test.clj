@@ -278,6 +278,7 @@
             (testing metric-name
               (let [metric (m/find-first #(= metric-name (:name %)) cards)]
                 (is (=? {:name               metric-name
+                         :card_schema        (symbol "nil #_\"key is not present.\"")
                          :curated_dimensions (symbol "nil #_\"key is not present.\"")
                          :dimensions         (symbol "nil #_\"key is not present.\"")
                          :dimension_mappings (symbol "nil #_\"key is not present.\"")}

@@ -26,7 +26,7 @@
   "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
   [model :- :keyword]
   (let [pk (first (t2/primary-keys model))]
-    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
+    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/select-columns model))
                {:from     [[(t2/table-name model) :entity]]
                 :where    (remote-sync/synced-filter-clause model :entity nil)
                 :order-by [[(u/qualified-key :entity pk) :asc]]})))
