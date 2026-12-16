@@ -7,6 +7,7 @@ import {
   ReadOnlyContext,
   V5Context,
   V6Context,
+  V7Context,
   setMainAppVariant,
   useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -34,7 +35,7 @@ import { v5SideBySideExample } from "../dimension_side_by_side/data";
 import { InvestigationCanvas } from "../investigation_v3/InvestigationModePrototype";
 import { FiltersInPillDefinition } from "../pill_filters_v3/MetricEditorPrototype";
 
-/** The main app's floating bar: the metric pages as they are, or Iteration 6. */
+/** The main app's floating bar: the metric pages as they are, or Iteration 6 or 7. */
 function MainAppVariantBar() {
   const variant = useMainAppVariant();
   const label = MAIN_APP_VARIANTS.find(({ value }) => value === variant)?.label;
@@ -82,10 +83,11 @@ export function withMainAppBar(Page: ComponentType) {
   };
 }
 
-/** V6's Definition as a non-admin sees it: the pills, nothing to edit. */
+/** V6's or V7's Definition as a non-admin sees it: the pills, nothing to edit. */
 function NonAdminDefinition() {
   const { cardId } = useParams<MetricPageParams>();
-  const [exampleId] = useChosenExample("v6", cardId ?? "");
+  const isV7 = useMainAppVariant() === "v7-non-admin";
+  const [exampleId] = useChosenExample(isV7 ? "v7" : "v6", cardId ?? "");
 
   return (
     <MetricPageCard cardId={cardId}>
@@ -93,15 +95,18 @@ function NonAdminDefinition() {
         <ReadOnlyContext.Provider value>
           <V5Context.Provider value>
             <V6Context.Provider value>
-              <FiltersInPillDefinition
-                card={card}
-                exampleId={exampleId}
-                sessionKey={`non-admin:${card.id}:${exampleId ?? ""}`}
-                tab="Definition"
-                renderHeader={() => (
-                  <MetricPageShell card={card} urls={metricUrls} />
-                )}
-              />
+              <V7Context.Provider value={isV7}>
+                <FiltersInPillDefinition
+                  key={isV7 ? "v7" : "v6"}
+                  card={card}
+                  exampleId={exampleId}
+                  sessionKey={`non-admin${isV7 ? "-v7" : ""}:${card.id}:${exampleId ?? ""}`}
+                  tab="Definition"
+                  renderHeader={() => (
+                    <MetricPageShell card={card} urls={metricUrls} />
+                  )}
+                />
+              </V7Context.Provider>
             </V6Context.Provider>
           </V5Context.Provider>
         </ReadOnlyContext.Provider>

@@ -205,10 +205,11 @@ export const ReadOnlyContext = createContext(false);
 
 export const useIsReadOnly = () => useContext(ReadOnlyContext);
 
-/** The main app's metric pages: as they are, or Iteration 6 for a non-admin. */
+/** The main app's metric pages: as they are, or Iteration 6 or 7 for a non-admin. */
 export const MAIN_APP_VARIANTS = [
   { value: "current", label: "Current" },
   { value: "v6-non-admin", label: "Iteration 6 as non-admin" },
+  { value: "v7-non-admin", label: "Iteration 7 as non-admin" },
 ] as const;
 
 export type MainAppVariant = (typeof MAIN_APP_VARIANTS)[number]["value"];

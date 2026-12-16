@@ -26,6 +26,7 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import {
   ReadOnlyContext,
+  useIsReadOnly,
   useIsV7,
 } from "metabase/common/metrics/definition-prototype";
 import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
@@ -1412,6 +1413,7 @@ function EmbeddedExplorer({
   onChange: (draft: MetricDraft) => void;
 }) {
   const isV7 = useIsV7();
+  const isReadOnly = useIsReadOnly();
   const viewerState = useViewerState();
   const {
     initialLoadComplete,
@@ -1605,7 +1607,7 @@ function EmbeddedExplorer({
               }}
             />
           }
-          {isV7 && <HeadlineValue />}
+          {isV7 && isReadOnly && <HeadlineValue />}
         </Box>
         {newSegment && newSegmentTerm?.kind === "term" && (
           <NewSegmentModal

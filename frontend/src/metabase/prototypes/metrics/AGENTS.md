@@ -32,7 +32,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | Definition variant (saved metric) | `useDefinitionVariant` | `DEFAULT_VARIANT` (`v7`) | `v7` `v7-tab-rework` `v7-custom-expression` `v7-custom-expression-2` `popover-c` `bar-below` `v6` `v5` `filters-in-pill` (V4) `extended-mapping` (Columns stitching) `current` |
 | New metric variant | `useNewMetricVariant` | `v7` | same, without Columns stitching and V7 tab rework, plus `v7-one-page` |
 | Dimensions-only variant | `useDimensionVariant` | `none` | `v3-side-by-side` `v4-side-by-side` `v4-alien-spaceship` |
-| Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` |
+| Main app (non-admin) | `useMainAppVariant` | `v6-non-admin` | `current` `v6-non-admin` `v7-non-admin` |
 | Metric tree iteration | `useTreeIteration` (`P/definition_variants/TreeIterationBar.tsx`) | latest | 5, 6, 7 |
 
 - V5, V6 and V7 are not separate editors. They are the V4 editor (`P/pill_filters_v3/`) with nested
@@ -76,7 +76,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
 | `…/:id/dimensions` | `EE/pages/DataStudioMetricDimensionsPage` | A dimension variant if set; else V5+ → `SideBySideDimensions variant="v5-dimensions"` → `P/dimension_side_by_side/V5SideBySide.tsx`; V4 → the editor's `ComponentDimensionsTab` |
 | `…/:id/metric-tree` | `EE/pages/DataStudioMetricTreePage` | `P/investigation_v3` `InvestigationCanvas`, keyed by tree iteration (`simpleBreakouts` from 6) |
 | `/data-studio/library/metrics/new` | `EE/pages/NewMetricPage` | `FiltersInPillNewMetric` in the V5/V6/V7 contexts. `dimensionsLayout`: V7 (`step`) has two steps, Definition then Dimensions; V7 one page (`below`) has the dimensions under the chart, remapped as the formula changes. In both, Save creates a metric and opens its Definition |
-| `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 editor, V5SideBySide and the tree in `ReadOnlyContext` |
+| `/metric/:id/…` (main app) | `P/non_admin/NonAdminMetricPages.tsx`, wired in `frontend/src/metabase/metrics/routes.tsx` | `withMainAppBar`: the real page, or the V6 or V7 editor (V7 shows `HeadlineValue`, the big number above the chart, only here), V5SideBySide and the tree in `ReadOnlyContext` |
 | Library page | `EE/../pages/LibraryPage/SeedPrototypeMetrics.tsx` | Seeds a Library, the example measures and one metric card per example on a fresh instance |
 | `/prototypes/…` (canvas) | `P/index.ts` | Older standalone iterations (`explorer`, `explorer_v2`, `investigation`, …). V5+ is only in Data Studio |
 
