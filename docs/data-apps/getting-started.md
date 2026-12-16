@@ -39,7 +39,7 @@ You do these steps once.
 
 ### 1. Install Node.js
 
-Install [Node.js](https://nodejs.org/) 22.12 or later. To check which version you have, run:
+Install [Node.js](https://nodejs.org/): version 22 (22.22.2 or later), version 24 (24.15 or later), or version 26 or later. To check which version you have, run:
 
 ```sh
 node --version
