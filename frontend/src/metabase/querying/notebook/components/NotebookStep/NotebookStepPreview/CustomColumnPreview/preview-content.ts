@@ -1,15 +1,21 @@
 import { t } from "ttag";
 
+import { extractRemappedColumns } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
 import { getPreviewErrorMessage } from "../utils";
 
 import {
-  type CustomColumnPreviewSpec,
-  getCustomColumnPreviewData,
-} from "./custom-column-preview";
-import type { LoadedContent, PreviewContent, PreviewResult } from "./types";
+  getColumnPreviewData,
+  hasOneValuePerColumn,
+} from "./column-preview-data";
+import type {
+  ColumnPreviewSpec,
+  LoadedContent,
+  PreviewContent,
+  PreviewResult,
+} from "./types";
 
 type GetContentOptions = {
   isStale: boolean;
@@ -35,7 +41,7 @@ export function getContent({
 
 /** Null until the query has a result or an error. */
 export function getLoadedContent(
-  preview: CustomColumnPreviewSpec,
+  preview: ColumnPreviewSpec,
   question: Question,
   result: Dataset | null,
   error: unknown,
@@ -47,17 +53,18 @@ export function getLoadedContent(
   if (result === null) {
     return null;
   }
-  const data = getCustomColumnPreviewData(
-    preview,
-    result.data.cols,
-    result.data.rows,
-  );
+  const isSummary = preview.type === "summary";
+  // the extraction pairs values with columns by position, so it can hide a missing value
+  // and fails on an extra one
+  if (isSummary && !hasOneValuePerColumn(result.data.cols, result.data.rows)) {
+    return getUnmappableResultError();
+  }
+  const resultData = isSummary
+    ? extractRemappedColumns(result.data)
+    : result.data;
+  const data = getColumnPreviewData(preview, resultData.cols, resultData.rows);
   if (data === null) {
-    return {
-      type: "error",
-      message: t`Could not fetch preview`,
-      isRetryable: false,
-    };
+    return getUnmappableResultError();
   }
   if (data.rows.length === 0) {
     return { type: "empty" };
@@ -69,7 +76,7 @@ export function getLoadedContent(
       {
         card: question.card(),
         data: {
-          ...result.data,
+          ...resultData,
           cols,
           rows,
           results_metadata: { columns: cols },
@@ -77,5 +84,13 @@ export function getLoadedContent(
       },
     ],
     calculatedStart,
+  };
+}
+
+function getUnmappableResultError(): LoadedContent {
+  return {
+    type: "error",
+    message: t`Could not fetch preview`,
+    isRetryable: false,
   };
 }

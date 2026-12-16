@@ -48,7 +48,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 import { isObject } from "metabase-types/guards";
 
-import * as customColumnPreviewModule from "../../NotebookStep/NotebookStepPreview/CustomColumnPreview/custom-column-preview";
+import * as columnPreviewDataModule from "../../NotebookStep/NotebookStepPreview/CustomColumnPreview/column-preview-data";
 import { Notebook } from "../Notebook";
 
 registerVisualizations();
@@ -1173,7 +1173,7 @@ describe("Notebook > step preview > recovery", () => {
     // React and the error boundary log the crash
     jest.spyOn(console, "error").mockImplementation(() => undefined);
     const crash = jest
-      .spyOn(customColumnPreviewModule, "getCustomColumnPreviewData")
+      .spyOn(columnPreviewDataModule, "getColumnPreviewData")
       .mockImplementation(() => {
         throw new Error("Preview crash");
       });

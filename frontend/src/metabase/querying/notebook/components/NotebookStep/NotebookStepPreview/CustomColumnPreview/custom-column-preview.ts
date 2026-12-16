@@ -1,30 +1,15 @@
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import type { DatasetColumn, RowValues } from "metabase-types/api";
 
-import { PREVIEW_ROWS_LIMIT } from "../constants";
-
-import { sampleRowIndexes } from "./sample-rows";
+import type { ColumnPreviewSpec } from "./types";
 
 export const PREVIEW_CANDIDATE_ROW_LIMIT = 200;
-
-export type CustomColumnPreviewSpec = {
-  query: Lib.Query;
-  stageIndex: number;
-  /** The primary key columns come first, in metadata order, when the source has a primary key. */
-  inputColumns: Lib.ColumnMetadata[];
-  calculatedColumns: Lib.ColumnMetadata[];
-};
-
-export type CustomColumnPreviewData = {
-  cols: DatasetColumn[];
-  rows: RowValues[];
-  calculatedStart: number;
-};
 
 /**
  * The query that previews the custom columns of a stage: it returns only the primary key, the
  * input columns and the custom columns, for up to 200 rows. Null without custom columns.
+ * The primary key columns come first in `inputColumns`, in metadata order, when the source
+ * has a primary key.
  *
  * `query` must end at the stage's custom columns, as the step preview query does, so that
  * earlier stages, joins and filters apply.
@@ -32,7 +17,7 @@ export type CustomColumnPreviewData = {
 export function getCustomColumnPreview(
   query: Lib.Query,
   stageIndex: number,
-): CustomColumnPreviewSpec | null {
+): ColumnPreviewSpec | null {
   const expressions = Lib.expressions(query, stageIndex);
   if (expressions.length === 0) {
     return null;
@@ -66,78 +51,12 @@ export function getCustomColumnPreview(
   );
 
   return {
+    type: "custom-column",
     query: previewQuery,
     stageIndex,
     inputColumns,
     calculatedColumns,
   };
-}
-
-/**
- * The result columns in preview order (inputs, then calculated columns), and a sample of
- * rows that shows as many different calculated values as it can. Result columns that the
- * preview doesn't list are dropped.
- *
- * Null when a calculated column is missing from the result, because the rows can't
- * explain the custom columns then.
- */
-export function getCustomColumnPreviewData(
-  preview: CustomColumnPreviewSpec,
-  cols: DatasetColumn[],
-  rows: RowValues[],
-): CustomColumnPreviewData | null {
-  const { query, stageIndex, inputColumns, calculatedColumns } = preview;
-  const previewColumns = [...inputColumns, ...calculatedColumns];
-  const positions = cols.map((col) =>
-    findPreviewColumnIndex(query, stageIndex, col, previewColumns),
-  );
-  const colIndexes = cols
-    .map((_, index) => index)
-    .filter(
-      (index) =>
-        positions[index] >= 0 && positions.indexOf(positions[index]) === index,
-    )
-    .sort((a, b) => positions[a] - positions[b]);
-  const calculatedStart = colIndexes.filter(
-    (index) => positions[index] < inputColumns.length,
-  ).length;
-  if (colIndexes.length - calculatedStart < calculatedColumns.length) {
-    return null;
-  }
-
-  const previewRows = rows.map((row) => colIndexes.map((index) => row[index]));
-  const shownIndexes = sampleRowIndexes(
-    previewRows,
-    calculatedStart,
-    PREVIEW_ROWS_LIMIT,
-  );
-
-  return {
-    cols: colIndexes.map((index) => cols[index]),
-    rows: shownIndexes.map((index) => previewRows[index]),
-    calculatedStart,
-  };
-}
-
-function findPreviewColumnIndex(
-  query: Lib.Query,
-  stageIndex: number,
-  col: DatasetColumn,
-  previewColumns: Lib.ColumnMetadata[],
-) {
-  // a result column can have a ref that the stage can't resolve, like an aggregation ref
-  // in a stage without aggregations
-  try {
-    const match = Lib.findMatchingColumn(
-      query,
-      stageIndex,
-      Lib.fromLegacyColumn(query, stageIndex, col),
-      previewColumns,
-    );
-    return match !== null ? previewColumns.indexOf(match) : -1;
-  } catch {
-    return -1;
-  }
 }
 
 /**

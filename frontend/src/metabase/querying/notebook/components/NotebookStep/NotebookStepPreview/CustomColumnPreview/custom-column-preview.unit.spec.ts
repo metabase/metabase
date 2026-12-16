@@ -17,10 +17,10 @@ import {
 
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
+import { getColumnPreviewData } from "./column-preview-data";
 import {
   PREVIEW_CANDIDATE_ROW_LIMIT,
   getCustomColumnPreview,
-  getCustomColumnPreviewData,
 } from "./custom-column-preview";
 
 const SUBTOTAL_PLUS_TAX: TestNamedExpressionSpec = {
@@ -285,7 +285,7 @@ describe("getCustomColumnPreview with saved question joins", () => {
   });
 });
 
-describe("getCustomColumnPreviewData", () => {
+describe("getColumnPreviewData", () => {
   it("should order the result columns as inputs then calculated columns, drop other columns, and show a sample of the rows", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
@@ -340,7 +340,7 @@ describe("getCustomColumnPreviewData", () => {
       index + 1,
     ]);
 
-    const data = checkNotNull(getCustomColumnPreviewData(preview, cols, rows));
+    const data = checkNotNull(getColumnPreviewData(preview, cols, rows));
 
     expect(data.cols.map((col) => col.display_name)).toEqual([
       "ID",
@@ -379,7 +379,7 @@ describe("getCustomColumnPreviewData", () => {
     ];
 
     expect(
-      getCustomColumnPreviewData(getPreview(query, 0), cols, [[1, 2]]),
+      getColumnPreviewData(getPreview(query, 0), cols, [[1, 2]]),
     ).toBeNull();
   });
 
@@ -420,13 +420,11 @@ describe("getCustomColumnPreviewData", () => {
       return [index + 1, outcome, outcome * 2];
     });
 
-    const data = checkNotNull(getCustomColumnPreviewData(preview, cols, rows));
+    const data = checkNotNull(getColumnPreviewData(preview, cols, rows));
     const outcomes = new Set(data.rows.map((row) => row[data.calculatedStart]));
 
     expect(data.rows.length).toBeLessThanOrEqual(PREVIEW_ROWS_LIMIT);
     expect(outcomes).toEqual(new Set([0, 1, 2, 3]));
-    expect(getCustomColumnPreviewData(preview, cols, rows)?.rows).toEqual(
-      data.rows,
-    );
+    expect(getColumnPreviewData(preview, cols, rows)?.rows).toEqual(data.rows);
   });
 });
