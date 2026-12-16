@@ -31,6 +31,7 @@ import {
   ReadOnlyContext,
   useIsReadOnly,
   useIsV7,
+  useIsV8NoSidebar,
   useMeasureCreateStyle,
   useV8NonAdminCardId,
 } from "metabase/common/metrics/definition-prototype";
@@ -613,6 +614,7 @@ function FormulaDefinition({
   segments: Segment[];
 }) {
   const { data: measures = [] } = useListMeasuresQuery();
+  const isNoSidebar = useIsV8NoSidebar();
   const hrefOf = (id: string) => {
     const [kind, rawId] = id.split(":");
     const numericId = Number(rawId);
@@ -625,18 +627,28 @@ function FormulaDefinition({
       ? `/data-studio/library/tables/${measure.table_id}/measures/${measure.id}`
       : undefined;
   };
-  return (
-    <MetadataCard withConnector={false}>
-      <ReadOnlyFormula
-        formula={draft.formula}
-        measureName={nameOf}
-        segmentName={segmentNameIn(segments)}
-        hrefOf={hrefOf}
-        isBare
-      />
-    </MetadataCard>
+  const formula = (
+    <ReadOnlyFormula
+      formula={draft.formula}
+      measureName={nameOf}
+      segmentName={segmentNameIn(segments)}
+      hrefOf={hrefOf}
+      isBare
+    />
+  );
+  // V8 no sidebar: already in its own Definition card, no grey card around it.
+  return isNoSidebar ? (
+    formula
+  ) : (
+    <MetadataCard withConnector={false}>{formula}</MetadataCard>
   );
 }
+
+/** V8 no sidebar: the editor sits in the one page's section, no padding or scroll of its own. */
+const pagePropsOf = (isNoSidebar: boolean) =>
+  isNoSidebar
+    ? { px: 0, pb: 0, h: "auto", style: { overflow: "visible" } }
+    : {};
 
 /**
  * The Definition or Dimensions tab of a real metric, in Data Studio: this
@@ -940,6 +952,11 @@ function MetricEditorPage({
   const { panel } = sidePanel;
   /** V8: any side panel hides About's panel beside the Definition. */
   const shownSidebar = panel == null ? sidebar : undefined;
+  /** V8 no sidebar: the sidebar's cards go under the chart, the page has no padding of its own. */
+  const isNoSidebar = useIsV8NoSidebar();
+  const [sidebarBeside, sidebarBelow] = isNoSidebar
+    ? [undefined, shownSidebar]
+    : [shownSidebar, undefined];
   const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
   const [draft, setDraft] = useSessionState(DRAFTS, `${key}:draft`, initial);
   // Remounts the name field and the bar on Cancel, so they show `base` again.
@@ -1092,7 +1109,10 @@ function MetricEditorPage({
   );
 
   const page = (
-    <PageContainer {...(renderHeader ? {} : { pt: "md", h: "auto" })}>
+    <PageContainer
+      {...(renderHeader ? {} : { pt: "md", h: "auto" })}
+      {...pagePropsOf(isNoSidebar)}
+    >
       {renderHeader ? (
         renderHeader(
           actions,
@@ -1213,9 +1233,9 @@ function MetricEditorPage({
               autoFocus={isNew}
             />
           </Card>
-          {shownSidebar && (
+          {sidebarBeside && (
             <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
-              {shownSidebar(
+              {sidebarBeside(
                 sourceTablesOf(draft, resolver, nameOf),
                 <FormulaDefinition
                   key="definition"
@@ -1227,6 +1247,19 @@ function MetricEditorPage({
             </Stack>
           )}
         </Flex>
+      )}
+      {tab === "Definition" && sidebarBelow && (
+        <Stack gap="lg">
+          {sidebarBelow(
+            sourceTablesOf(draft, resolver, nameOf),
+            <FormulaDefinition
+              key="definition"
+              draft={draft}
+              nameOf={nameOf}
+              segments={segments}
+            />,
+          )}
+        </Stack>
       )}
       {tab === "Definition" && footer && (
         // As wide as the chart above: the sidebar's column stays empty.
@@ -1684,6 +1717,7 @@ function EmbeddedExplorer({
   const isReadOnly = useIsReadOnly();
   /** V7 non-admin Overview: the number, no bar. V8 non-admin keeps the bar. */
   const v8CardId = useV8NonAdminCardId();
+  const isNoSidebar = useIsV8NoSidebar();
   const isHeadlineOnly = isV7 && isReadOnly && v8CardId == null;
   const requestPanel = useContext(CreatePanelContext);
   const measureCreateStyle = useMeasureCreateStyle();
@@ -1905,9 +1939,15 @@ function EmbeddedExplorer({
           )}
           {v8CardId != null && (
             <Group gap="sm" wrap="nowrap" align="center">
-              <Box flex={1} miw={0} className={S.compactBar}>
-                {definitionEditor}
-              </Box>
+              {isNoSidebar ? (
+                <Box flex={1} miw={0}>
+                  <HeadlineValue isInline />
+                </Box>
+              ) : (
+                <Box flex={1} miw={0} className={S.compactBar}>
+                  {definitionEditor}
+                </Box>
+              )}
               <Button
                 component={ForwardRefLink}
                 to={Urls.exploreMetric(v8CardId)}
@@ -1919,7 +1959,9 @@ function EmbeddedExplorer({
               </Button>
             </Group>
           )}
-          {(isHeadlineOnly || v8CardId != null) && <HeadlineValue />}
+          {(isHeadlineOnly || (v8CardId != null && !isNoSidebar)) && (
+            <HeadlineValue />
+          )}
         </Box>
         {newSegment && newSegmentTerm?.kind === "term" && (
           <NewSegmentModal

@@ -8,7 +8,8 @@ import type { DatasetColumn, RowValue } from "metabase-types/api";
  * The big number above the chart, in the metric tree sidebar's style: the latest period shown and its
  * change against the one before, or, for a category breakout, the biggest category and its share.
  */
-export function HeadlineValue() {
+/** `isInline`: beside a button, no space above. */
+export function HeadlineValue({ isInline = false }: { isInline?: boolean }) {
   const { series } = useMetricsViewerContext();
   const data = series[0]?.data;
   if (!data || data.rows.length === 0 || data.cols.length < 2) {
@@ -27,6 +28,7 @@ export function HeadlineValue() {
     const previous = rows.length > 1 ? rows[rows.length - 2] : null;
     return (
       <Headline
+        isInline={isInline}
         value={format(current[1], metricCol)}
         label={format(current[0], dimensionCol)}
         change={
@@ -49,6 +51,7 @@ export function HeadlineValue() {
   const total = rows.reduce((sum, row) => sum + Number(row[1]), 0);
   return (
     <Headline
+      isInline={isInline}
       value={format(top[1], metricCol)}
       label={format(top[0], dimensionCol)}
       change={
@@ -63,16 +66,18 @@ export function HeadlineValue() {
 }
 
 function Headline({
+  isInline,
   value,
   label,
   change,
 }: {
+  isInline: boolean;
   value: string;
   label: string;
   change: React.ReactNode;
 }) {
   return (
-    <Stack gap={4} pt="lg">
+    <Stack gap={4} pt={isInline ? 0 : "lg"}>
       <Group gap="sm" align="baseline">
         <Text fz={32} fw={700} lh={1.1}>
           {value}

@@ -60,6 +60,9 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   // Prototype: Iteration 8 in the main app: Definition, Overview, Metric tree.
   const isV8NonAdmin =
     !urls.hasDefinitionPrototypes && mainAppVariant === "v8-non-admin";
+  // Prototype: V8 no sidebar is one page, with its own menu on the left.
+  const isV8NoSidebar =
+    !urls.hasDefinitionPrototypes && mainAppVariant === "v8-no-sidebar";
   const tabUrls = useMemo(
     () =>
       isNonAdminPrototype
@@ -110,7 +113,7 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
       definitionVariant,
     ],
   );
-  return <PillTabNavigation tabs={tabs} />;
+  return isV8NoSidebar ? null : <PillTabNavigation tabs={tabs} />;
 }
 
 function getTabs(

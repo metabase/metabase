@@ -1,5 +1,6 @@
 /* eslint-disable boundaries/element-types -- throwaway prototype: wraps the real main-app metric pages. */
-import type { ComponentType } from "react";
+import cx from "classnames";
+import { type ComponentType, type ReactNode, useState } from "react";
 
 import { useGetMetricQuery } from "metabase/api/metric";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -9,7 +10,9 @@ import {
   V5Context,
   V6Context,
   V7Context,
+  V8NoSidebarContext,
   V8NonAdminContext,
+  isV8NonAdminVariant,
   setMainAppVariant,
   useMainAppVariant,
 } from "metabase/common/metrics/definition-prototype";
@@ -26,11 +29,14 @@ import { MetricQueryPage } from "metabase/metrics/pages/MetricQueryPage";
 import { metricUrls } from "metabase/metrics/urls";
 import { Navigate, useParams } from "metabase/router";
 import {
+  Box,
+  Button,
   FixedSizeIcon,
   Flex,
   Group,
   Menu,
   Paper,
+  Stack,
   Text,
   UnstyledButton,
 } from "metabase/ui";
@@ -52,10 +58,14 @@ import {
 import { InvestigationCanvas } from "../investigation_v3/InvestigationModePrototype";
 import { FiltersInPillDefinition } from "../pill_filters_v3/MetricEditorPrototype";
 
-/** The main app's floating bar: the metric pages as they are, or Iteration 6 or 7. */
+import { V8OnePage } from "./V8OnePage";
+
+/** The main app's floating bar: an iteration, then its variants, as in Data Studio. */
 function MainAppVariantBar() {
   const variant = useMainAppVariant();
-  const label = MAIN_APP_VARIANTS.find(({ value }) => value === variant)?.label;
+  const group = MAIN_APP_VARIANTS.find(({ value }) => value === variant)?.group;
+  const groups = [...new Set(MAIN_APP_VARIANTS.map((option) => option.group))];
+  const variants = MAIN_APP_VARIANTS.filter((option) => option.group === group);
 
   return (
     <Group className={S.controls} gap="xs" wrap="nowrap">
@@ -64,26 +74,52 @@ function MainAppVariantBar() {
           <UnstyledButton className={S.bar} px="md" py={9}>
             <Group gap="xs" wrap="nowrap">
               <Text size="sm" fw={700}>
-                {label}
+                {group}
               </Text>
               <FixedSizeIcon name="chevronup" c="text-secondary" />
             </Group>
           </UnstyledButton>
         </Menu.Target>
         <Menu.Dropdown>
-          {MAIN_APP_VARIANTS.map((option) => (
+          {groups.map((value) => (
             <Menu.Item
-              key={option.value}
-              rightSection={
-                option.value === variant && <FixedSizeIcon name="check" />
-              }
-              onClick={() => setMainAppVariant(option.value)}
+              key={value}
+              rightSection={value === group && <FixedSizeIcon name="check" />}
+              onClick={() => {
+                const first = MAIN_APP_VARIANTS.find(
+                  (option) => option.group === value,
+                );
+                if (value !== group && first) {
+                  setMainAppVariant(first.value);
+                }
+              }}
             >
-              {option.label}
+              {value}
             </Menu.Item>
           ))}
         </Menu.Dropdown>
       </Menu>
+      {variants.length > 1 && (
+        <Group className={S.bar} gap={2} p={3} wrap="nowrap">
+          <Text size="sm" pl="md">
+            Variant:
+          </Text>
+          {variants.map(({ value, label }) => (
+            <UnstyledButton
+              key={value}
+              className={cx(S.option, { [S.selected]: value === variant })}
+              px="md"
+              py={6}
+              aria-pressed={value === variant}
+              onClick={() => setMainAppVariant(value)}
+            >
+              <Text size="sm" c="inherit" fw={value === variant ? 700 : 400}>
+                {label}
+              </Text>
+            </UnstyledButton>
+          ))}
+        </Group>
+      )}
     </Group>
   );
 }
@@ -150,56 +186,104 @@ function OverviewCharts({ cardId }: { cardId: CardId }) {
 function NonAdminDefinition() {
   const { cardId } = useParams<MetricPageParams>();
   const variant = useMainAppVariant();
-  const isV8 = variant === "v8-non-admin";
+  const isV8 = isV8NonAdminVariant(variant);
   const isV7 = variant === "v7-non-admin" || isV8;
+  const isNoSidebar = variant === "v8-no-sidebar";
   const version = isV8 ? "v8" : isV7 ? "v7" : "v6";
   const [exampleId] = useChosenExample(version, cardId ?? "");
 
   return (
     <MetricPageCard cardId={cardId}>
       {(card) => (
-        <ReadOnlyContext.Provider value>
-          <V5Context.Provider value>
-            <V6Context.Provider value>
-              <V7Context.Provider value={isV7}>
-                <V8NonAdminContext.Provider value={isV8 ? card.id : null}>
-                  <FiltersInPillDefinition
-                    key={version}
-                    card={card}
-                    exampleId={exampleId}
-                    sessionKey={`non-admin-${version}:${card.id}:${exampleId ?? ""}`}
-                    tab="Definition"
-                    renderHeader={() => (
-                      <MetricPageShell card={card} urls={metricUrls} />
-                    )}
-                    sidebar={
-                      isV7
-                        ? (sourceTables, definition) => (
-                            <DescriptionSection
-                              card={card}
-                              urls={metricUrls}
-                              sourceTables={sourceTables}
-                              definition={isV8 ? undefined : definition}
-                              withAboutTitle={isV8}
-                              isNonAdmin
-                              isCompact
-                            />
-                          )
-                        : undefined
-                    }
-                    footer={
-                      isV7 && !isV8 ? (
-                        <OverviewCharts cardId={card.id} />
-                      ) : undefined
-                    }
-                  />
-                </V8NonAdminContext.Provider>
-              </V7Context.Provider>
-            </V6Context.Provider>
-          </V5Context.Provider>
-        </ReadOnlyContext.Provider>
+        <V8NoSidebarContext.Provider value={isNoSidebar}>
+          <ReadOnlyContext.Provider value>
+            <V5Context.Provider value>
+              <V6Context.Provider value>
+                <V7Context.Provider value={isV7}>
+                  <V8NonAdminContext.Provider value={isV8 ? card.id : null}>
+                    <FiltersInPillDefinition
+                      key={version}
+                      card={card}
+                      exampleId={exampleId}
+                      sessionKey={`non-admin-${version}:${card.id}:${exampleId ?? ""}`}
+                      tab="Definition"
+                      renderHeader={() =>
+                        isNoSidebar ? null : (
+                          <MetricPageShell card={card} urls={metricUrls} />
+                        )
+                      }
+                      sidebar={
+                        isNoSidebar
+                          ? (_sourceTables, definition) => (
+                              <AboutCard
+                                description={card.description}
+                                definition={definition}
+                              />
+                            )
+                          : isV7
+                            ? (sourceTables, definition) => (
+                                <DescriptionSection
+                                  card={card}
+                                  urls={metricUrls}
+                                  sourceTables={sourceTables}
+                                  definition={isV8 ? undefined : definition}
+                                  withAboutTitle={isV8}
+                                  isNonAdmin
+                                  isCompact
+                                />
+                              )
+                            : undefined
+                      }
+                      footer={
+                        isV7 && !isV8 ? (
+                          <OverviewCharts cardId={card.id} />
+                        ) : undefined
+                      }
+                    />
+                  </V8NonAdminContext.Provider>
+                </V7Context.Provider>
+              </V6Context.Provider>
+            </V5Context.Provider>
+          </ReadOnlyContext.Provider>
+        </V8NoSidebarContext.Provider>
       )}
     </MetricPageCard>
+  );
+}
+
+/** V8 no sidebar: the description under the chart, the definition behind a button. */
+function AboutCard({
+  description,
+  definition,
+}: {
+  description: string | null;
+  definition: ReactNode;
+}) {
+  const [isDefinitionOpen, setDefinitionOpen] = useState(false);
+  return (
+    <Paper withBorder shadow="none" p="lg">
+      <Stack gap="md" align="flex-start">
+        {description && (
+          <Stack gap="sm">
+            <Text fw={700}>Description</Text>
+            <Text>{description}</Text>
+          </Stack>
+        )}
+        <Button
+          variant="subtle"
+          px={0}
+          rightSection={
+            <FixedSizeIcon
+              name={isDefinitionOpen ? "chevronup" : "chevrondown"}
+            />
+          }
+          onClick={() => setDefinitionOpen(!isDefinitionOpen)}
+        >
+          {isDefinitionOpen ? "Hide definition" : "View definition"}
+        </Button>
+        {isDefinitionOpen && <Box w="100%">{definition}</Box>}
+      </Stack>
+    </Paper>
   );
 }
 
@@ -255,7 +339,10 @@ function NonAdminMetricTree() {
 
 export const MainMetricAboutPage = withMainAppBar(function MetricAbout() {
   const variant = useMainAppVariant();
-  return variant === "v7-non-admin" || variant === "v8-non-admin" ? (
+  if (variant === "v8-no-sidebar") {
+    return <V8OnePage definition={<NonAdminDefinition />} />;
+  }
+  return variant === "v7-non-admin" || isV8NonAdminVariant(variant) ? (
     <NonAdminDefinition />
   ) : (
     <MetricAboutPage />
@@ -265,7 +352,7 @@ export const MainMetricAboutPage = withMainAppBar(function MetricAbout() {
 export const MainMetricQueryPage = withMainAppBar(function MetricQuery() {
   const { cardId } = useParams<MetricPageParams>();
   const variant = useMainAppVariant();
-  if (variant === "v7-non-admin" || variant === "v8-non-admin") {
+  if (variant === "v7-non-admin" || isV8NonAdminVariant(variant)) {
     // V7 folds the Definition into the Overview (the About URL).
     return <Navigate to={`/metric/${cardId}`} replace />;
   }

@@ -205,13 +205,33 @@ export const ReadOnlyContext = createContext(false);
 
 export const useIsReadOnly = () => useContext(ReadOnlyContext);
 
-/** The main app's metric pages: as they are, or Iteration 6 or 7 for a non-admin. */
+/**
+ * The main app's metric pages: as they are, or an iteration for a non-admin.
+ * `label` names the variant within its `group` (the iteration).
+ */
 export const MAIN_APP_VARIANTS = [
-  { value: "current", label: "Current" },
-  { value: "v6-non-admin", label: "Iteration 6 as non-admin" },
-  { value: "v7-non-admin", label: "Iteration 7 as non-admin" },
-  { value: "v8-non-admin", label: "Iteration 8 as non-admin" },
+  { value: "current", label: "Current", group: "Current" },
+  { value: "v6-non-admin", label: "V6", group: "Iteration 6 as non-admin" },
+  { value: "v7-non-admin", label: "V7", group: "Iteration 7 as non-admin" },
+  { value: "v8-non-admin", label: "V8", group: "Iteration 8 as non-admin" },
+  {
+    value: "v8-no-sidebar",
+    label: "One pager",
+    group: "Iteration 8 as non-admin",
+  },
 ] as const;
+
+/** V8 as a non-admin, in either variant. */
+export const isV8NonAdminVariant = (variant: string) =>
+  variant === "v8-non-admin" || variant === "v8-no-sidebar";
+
+/**
+ * V8 no sidebar: one page. The Overview card has no bar and no About panel;
+ * the description and definition sit in cards under the chart.
+ */
+export const V8NoSidebarContext = createContext(false);
+
+export const useIsV8NoSidebar = () => useContext(V8NoSidebarContext);
 
 /**
  * Iteration 8 as a non-admin: the Definition keeps the read-only bar and the
