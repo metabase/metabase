@@ -511,6 +511,16 @@
   (u/prog1 (mdb/insert-returning-instances! :model/NotificationHandler handlers)
     (change-log/log-changes! :model/NotificationHandler :insert <>)))
 
+(mu/defn notification-ids-for-legacy-pulse
+  "The set of IDs of the dashboard Notifications migrated from the Pulse with `pulse-id`; a Pulse with several
+  schedules became several."
+  [pulse-id :- ms/PositiveInt]
+  (t2/select-fn-set :id :model/Notification
+                    :payload_type :notification/dashboard
+                    :payload_id [:in ^:allow-subquery {:select [:id]
+                                                       :from   (t2/table-name :model/NotificationDashboard)
+                                                       :where  [:= :legacy_pulse_id pulse-id]}]))
+
 (mu/defn recipients-for-handlers
   "The NotificationRecipients of the NotificationHandlers with `handler-ids` (nil entries are ignored)."
   [handler-ids :- [:sequential [:maybe ms/PositiveInt]]]

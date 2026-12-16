@@ -1,6 +1,8 @@
 (ns metabase.notification.payload.impl.dashboard-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.channel.email.messages :as messages]
    [metabase.config.core :as config]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
@@ -98,3 +100,28 @@
               (notification.tu/test-send-notification! (into {} info) {:channel/email (constantly nil)})
               (is (=? {:model "Pulse" :model_id pulse-id}
                       (mt/latest-audit-log-entry "subscription-send" pulse-id))))))))))
+
+(defn- send-and-collect-emails!
+  "Send the stored `notification` as [[send-and-collect!]] does, returning the emails of the send."
+  [notification]
+  (let [result (atom nil)]
+    (notification.tu/test-send-notification!
+     (models.notification/hydrate-notification
+      (t2/select-one :model/Notification :id (:id notification)))
+     {:channel/email #(reset! result %)})
+    @result))
+
+(deftest stored-notification-unsubscribe-link-test
+  (testing "a stored dashboard notification links an external recipient to the notification unsubscribe endpoint (GDGT-3652)"
+    (notification.tu/with-dashboard-notification
+      [notification {:handlers [(email-handler [(raw-recipient "external@metabase.com")])]}]
+      (let [handler-id (-> notification :handlers first :id)
+            hash       (messages/generate-notification-unsubscribe-hash handler-id "external@metabase.com")
+            body       (->> (send-and-collect-emails! notification)
+                            (filter #(= ["external@metabase.com"] (:recipients %)))
+                            first
+                            pr-str)]
+        (is (str/includes? body "Unsubscribe"))
+        (is (re-find (re-pattern (str "notification-handler-id(?:&#x3D;|=|&amp;#x3D;)" handler-id)) body))
+        (is (str/includes? body hash))
+        (is (not (re-find #"pulse-id" body)))))))

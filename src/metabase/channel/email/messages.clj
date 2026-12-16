@@ -390,21 +390,29 @@
 (def ^:private unsubscribe-undo-token-ttl-seconds (* 5 60))
 
 (mu/defn unsubscribe-undo-token :- :string
-  "Sign a short-lived Undo token for the removed recipient of a notification or pulse."
-  [audience :- :string, id :- ms/PositiveInt, email :- :string]
-  (jwt/sign {:aud   audience
-             :id    id
-             :email email
-             :exp   (+ (quot (t/to-millis-from-epoch (t/instant)) 1000) unsubscribe-undo-token-ttl-seconds)}
-            (channel.settings/site-uuid-for-unsubscribing-url)
-            {:alg :hs256}))
+  "Sign a short-lived Undo token for the removed recipient of a notification or pulse. `handler-ids`, when given, are
+  the NotificationHandlers that lost the recipient, so that an Undo restores only those."
+  ([audience :- :string, id :- ms/PositiveInt, email :- :string]
+   (unsubscribe-undo-token audience id email nil))
+  ([audience :- :string, id :- ms/PositiveInt, email :- :string, handler-ids :- [:maybe [:sequential ms/PositiveInt]]]
+   (jwt/sign (cond-> {:aud   audience
+                      :id    id
+                      :email email
+                      :exp   (+ (quot (t/to-millis-from-epoch (t/instant)) 1000) unsubscribe-undo-token-ttl-seconds)}
+               (seq handler-ids) (assoc :handler_ids (vec handler-ids)))
+             (channel.settings/site-uuid-for-unsubscribing-url)
+             {:alg :hs256})))
 
-(mu/defn unsubscribe-undo-claims :- [:map {:closed true} [:id ms/PositiveInt] [:email :string]]
-  "Return the target ID and email authorized by an Undo token for the given audience, or throw a 400."
+(mu/defn unsubscribe-undo-claims :- [:map {:closed true}
+                                     [:id ms/PositiveInt]
+                                     [:email :string]
+                                     [:handler_ids {:optional true} [:sequential ms/PositiveInt]]]
+  "Return the target ID, email and, if the token has them, handler IDs authorized by an Undo token for the given
+  audience, or throw a 400."
   [audience :- :string, token :- :string]
   (let [secret (channel.settings/site-uuid-for-unsubscribing-url)]
     (or (try
-          (select-keys (jwt/unsign token secret {:alg :hs256 :aud audience}) [:id :email])
+          (select-keys (jwt/unsign token secret {:alg :hs256 :aud audience}) [:id :email :handler_ids])
           (catch Exception _
             nil))
         (throw (ex-info (tru "Invalid undo token.") {:status-code 400})))))
