@@ -4,9 +4,9 @@
     It filters them here on the server, and returns at most [[max-entries]] events.
   - `read_task_logs` reads the log lines that one task history row keeps, from any node, with the same limits.
 
-  Their output holds log messages and the stack traces of their exceptions, as the buffer keeps them. A log message can
-  hold data of the instance, for example a table name, a query, a setting value or a driver error. A driver error can
-  quote a password.
+  Their output holds log messages and the stack traces of their exceptions, as the buffer or the task history row
+  keeps them. A log message can hold data of the instance, for example a table name, a query, a setting value or a
+  driver error. A driver error can quote a password.
   [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
   (:require
    [clojure.string :as str]
@@ -243,7 +243,8 @@
 ;;; ------------------------------------------------ read_task_logs -------------------------------------------------
 
 (def ^:private task-log-levels
-  "The levels that a task history row keeps its log lines at, from the least severe. The row keeps no DEBUG line."
+  "The levels that `read_task_logs` filters at, from the least severe. A row keeps lines at INFO, WARN, ERROR and
+  FATAL, and no DEBUG line. Level error also shows FATAL lines."
   ["info" "warn" "error"])
 
 (defn- task-events
@@ -265,6 +266,17 @@
                           (str n " " (u/upper-case-en (name level)))))
          ").")))
 
+(defn- not-ended-line
+  "The line that tells that a task history row with `status` has no log lines because its task did not end, or nil when
+  the task ended. A task stores its log lines only when it ends."
+  [status]
+  (case (keyword status)
+    :started (str "This task has not ended, so it has no log lines yet. Read the rows of its steps that ended, or call "
+                  "read_logs.")
+    :unknown (str "This task did not end: the node that ran it stopped. So it has no log lines. Read the rows of its "
+                  "steps that ended, or call read_logs.")
+    nil))
+
 (defn- task-header-lines
   "The lines that tell which task the task history row `row` is, and which log lines it covers."
   [{:keys [id task db_id status started_at ended_at logs]}]
@@ -274,8 +286,10 @@
            ", started " (doctor.common/format-time started_at)
            ", ended " (doctor.common/format-time ended_at) ".")
       (str "A task keeps the last " task-history/max-captured-log-lines " log lines at level INFO and above that it "
-           "logged while it ran, on the node that ran it" (when node (str " (process " node ")")) ". A sync "
-           "operation also keeps the lines of its steps.")]
+           "logged while it ran, on the node that ran it" (when node (str " (process " node ")")) ". It stores "
+           "them when it ends. A line below the level of its namespace at that time was not logged, so it is not "
+           "kept. A sync operation also keeps the lines of its steps.")]
+     (some-> (not-ended-line status) vector)
      (keep #(dropped-lines-line (:trunc %)) logs))))
 
 (defn- task-logs-text
@@ -298,15 +312,17 @@
      :description (str "Read the log lines that one task kept, by its task id from database_status. A task keeps "
                        "the lines that it logged while it ran, on the node that ran it, so they also cover other "
                        "nodes and older runs than read_logs. A sync operation keeps the lines of its steps too, "
-                       "also of a step that failed for one table while the sync says success. It returns the "
-                       "newest lines that match all filters, oldest first: at most " max-entries " lines and "
-                       "about " max-output-chars " characters, in the format of read_logs.")
+                       "also of a step that failed for one table while the sync says success. A task stores its "
+                       "lines when it ends, so a task that is still running (status started) or that its node left "
+                       "(status unknown) has none. It returns the newest events that match all filters, oldest "
+                       "first: at most " max-entries " events (a log line with its stack trace) and about "
+                       max-output-chars " characters, in the format of read_logs.")
      :scope       doctor.common/agent-doctor-read
      :args        [:map {:closed true}
                    [:task_id [:int {:min         1
                                     :description "The task id, from database_status."}]]
                    [:level {:optional true}
-                    [:maybe (into [:enum {:description "Only lines at this level or more severe. The default is warn."}]
+                    [:maybe (into [:enum {:description "Only events at this level or more severe. The default is warn."}]
                                   task-log-levels)]]
                    namespace-arg
                    text-arg]})

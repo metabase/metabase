@@ -189,8 +189,10 @@
       (auto-sync-lines)
       ["Each sync step has its own row. A `sync` row can say success while one of its steps failed."
        (str "A task keeps the log lines that it logged while it ran, and a sync operation also keeps those of its "
-            "steps. So the ERROR and WARN lines of a `sync` row that says success show a step that failed for one "
-            "table or field. To read them, call read_task_logs with the task id.")
+            "steps. So the ERROR and WARN lines of a `sync` row that says success can show a step that failed for "
+            "one table or field. A sync also logs WARN lines when nothing failed, for example when it repairs the "
+            "metadata of a field or when a table has too many fields. To read them, call read_task_logs with the "
+            "task id.")
        "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."]))))
 
 (defrecord DatabaseStatusTool []
