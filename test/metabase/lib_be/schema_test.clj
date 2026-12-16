@@ -3,7 +3,8 @@
    [clojure.test :refer :all]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
-   [metabase.lib.schema.visualization :as lib.schema.visualization]))
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.util.json :as json]))
 
 (defn- normalize-external
   "`x` normalized by `schema` in [[lib-be.schema/external-registry]]."
@@ -27,6 +28,22 @@
 
 (deftest ^:parallel normalize-external-visualization-settings-test
   (testing "the portable references in exported visualization settings are kept"
-    (let [settings {:click_behavior  {:type "link", :linkType "question", :targetId "CardAAAAAAAAAAAAAAAAA"}
-                    :column_settings {(keyword "[\"name\",\"ID\"]") {:column_title "Id"}}}]
+    (let [field    ["field" ["Test database" "PUBLIC" "ORDERS" "ID"] nil]
+          settings {:click_behavior  {:type "link", :linkType "question", :targetId "CardAAAAAAAAAAAAAAAAA"}
+                    :link            {:entity {:id ["Test database" "PUBLIC" "ORDERS"], :model "table"}}
+                    :scalar.segments [{:min 0, :max {:type "card", :id "CardAAAAAAAAAAAAAAAAA", :column "count"}}]
+                    :column_settings {(json/encode ["ref" field])
+                                      {:column_title   "Id"
+                                       :click_behavior {:type "link", :linkType "dashboard", :targetId "DashboardAAAAAAAAAAAA"}}}}]
       (is (= settings (normalize-external ::lib.schema.visualization/visualization-settings settings))))))
+
+(deftest ^:parallel normalize-external-legacy-query-test
+  (testing "the portable references of an exported legacy query are kept"
+    (let [query {:type     :query
+                 :database "Test database"
+                 :query    {:source-table "CardAAAAAAAAAAAAAAAAA"
+                            :filter       [:= [:field ["Test database" "PUBLIC" "ORDERS" "ID"] nil] 1]
+                            :joins        [{:alias        "Products"
+                                            :source-table ["Test database" "PUBLIC" "PRODUCTS"]
+                                            :condition    [:= 1 1]}]}}]
+      (is (= query (normalize-external ::lib-be.schema/maybe-legacy-query query))))))

@@ -101,11 +101,6 @@
   "[[lib.schema.common/external-options]] that normalizes without adding a `:lib/uuid`."
   (assoc-in (mr/schema ::lib.schema.common/external-options) [2 1 :decode/normalize] normalize-external-options))
 
-(mr/def ::external-visualization-settings
-  "Visualization settings as serialization writes them, kept as they are: import normalizes them once their references
-  resolve."
-  [:map {:closed false, :description "visualization settings"}])
-
 (mr/def ::external-parameter-mapping
   "A `:metabase.parameters.schema/parameter-mapping` whose `:card_id` is the portable reference of a Card."
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
@@ -122,6 +117,7 @@
                                                [false [:ref ::lib.schema/query]]]
          ::lib.schema.common/options          ::external-options
          ::lib.schema.id/card                 ms/NanoIdString
+         ::lib.schema.id/legacy-source-card   ms/NanoIdString
          ::lib.schema.id/segment              ms/NanoIdString
          ::lib.schema.id/measure              ms/NanoIdString
          ::lib.schema.id/metric               ms/NanoIdString
@@ -137,6 +133,4 @@
          ::lib.schema.id/document             ms/NanoIdString
          ::lib.schema.id/dashboard-tab        [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
          ::lib.schema.id/transform-tag        ms/NanoIdString
-         ::lib.schema.visualization/visualization-settings ::external-visualization-settings
-         :metabase.parameters.schema/parameter-mapping     ::external-parameter-mapping
-         :metabase.legacy-mbql.schema/SourceTable          [:or ::lib.schema.id/table ::lib.schema.id/card]))
+         :metabase.parameters.schema/parameter-mapping ::external-parameter-mapping))
