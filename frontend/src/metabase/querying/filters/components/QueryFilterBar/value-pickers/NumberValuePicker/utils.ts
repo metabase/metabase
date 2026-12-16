@@ -21,6 +21,15 @@ export const getSliderValues = (
     .otherwise(() => [values.at(-1) ?? min]);
 };
 
+export const getChangedValues = (
+  operator: string,
+  values: readonly unknown[],
+  sliderValues: readonly number[],
+): unknown[] =>
+  operator === "between"
+    ? [...sliderValues]
+    : [...values.slice(0, -1), ...sliderValues];
+
 const hasValue = ({ start, end, isLast }: Bin, value: number) =>
   value >= start && (value < end || (isLast && value === end));
 

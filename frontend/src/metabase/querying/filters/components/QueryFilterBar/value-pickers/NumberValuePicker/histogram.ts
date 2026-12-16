@@ -43,8 +43,10 @@ export const roundToStep = (
   return Number((round(value / step) * step).toFixed(decimals));
 };
 
-const getStep = (min: number, max: number, isInteger: boolean) =>
-  isInteger ? 1 : 10 ** Math.floor(Math.log10((max - min) / 1000));
+const getStep = (min: number, max: number, isInteger: boolean) => {
+  const step = 10 ** Math.floor(Math.log10((max - min) / 1000));
+  return isInteger ? Math.max(step, 1) : step;
+};
 
 export const parseRange = (
   rows: RowValue[][],

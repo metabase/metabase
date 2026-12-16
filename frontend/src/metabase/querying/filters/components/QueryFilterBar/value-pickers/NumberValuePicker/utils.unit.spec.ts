@@ -1,4 +1,9 @@
-import { getSliderValues, isBinSelected, toNumber } from "./utils";
+import {
+  getChangedValues,
+  getSliderValues,
+  isBinSelected,
+  toNumber,
+} from "./utils";
 
 const HISTOGRAM = { min: 0, max: 100, step: 1, counts: [1, 2, 3, 4] };
 
@@ -32,6 +37,17 @@ describe("getSliderValues", () => {
   it("shows the last value of a filter with one thumb", () => {
     expect(getSliderValues("=", [20, 30], HISTOGRAM)).toEqual([30]);
     expect(getSliderValues(">", [], HISTOGRAM)).toEqual([0]);
+  });
+});
+
+describe("getChangedValues", () => {
+  it("replaces both ends of a range", () => {
+    expect(getChangedValues("between", [10, 20], [15, 30])).toEqual([15, 30]);
+  });
+
+  it("replaces only the last value of a filter with one thumb", () => {
+    expect(getChangedValues("=", [10, 20], [30])).toEqual([10, 30]);
+    expect(getChangedValues(">", [], [30])).toEqual([30]);
   });
 });
 

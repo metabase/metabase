@@ -59,8 +59,13 @@ describe("parseRange", () => {
     });
   });
 
-  it("uses a step of 1 for an integer column", () => {
+  it("uses a step of at least 1 for an integer column", () => {
     expect(parseRange([[0, 100]], true)).toEqual({ min: 0, max: 100, step: 1 });
+    expect(parseRange([[1234, 5_000_000]], true)).toEqual({
+      min: 1000,
+      max: 5_000_000,
+      step: 1000,
+    });
   });
 
   it("returns nothing without two different numbers", () => {

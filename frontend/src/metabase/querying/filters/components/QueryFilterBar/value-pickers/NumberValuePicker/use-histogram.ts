@@ -39,10 +39,12 @@ export const useHistogram = ({
     [query, stageIndex, column, range],
   );
   const histogramData = useStatsData(histogramQuery);
-  const counts = useMemo(
-    () => (histogramData ? parseHistogramCounts(histogramData.rows) : []),
-    [histogramData],
-  );
 
-  return useMemo(() => (range ? { ...range, counts } : null), [range, counts]);
+  return useMemo(
+    () =>
+      range && histogramData
+        ? { ...range, counts: parseHistogramCounts(histogramData.rows) }
+        : null,
+    [range, histogramData],
+  );
 };

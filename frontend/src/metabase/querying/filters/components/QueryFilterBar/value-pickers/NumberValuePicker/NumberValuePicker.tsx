@@ -3,7 +3,12 @@ import type * as Lib from "metabase-lib";
 
 import { HistogramSlider } from "./HistogramSlider";
 import { useHistogram } from "./use-histogram";
-import { getSliderValues, isBinSelected, toNumber } from "./utils";
+import {
+  getChangedValues,
+  getSliderValues,
+  isBinSelected,
+  toNumber,
+} from "./utils";
 
 type NumberValuePickerProps = ValuePickerProps<Lib.FilterClause> & {
   column: Lib.ColumnMetadata;
@@ -32,7 +37,10 @@ export const NumberValuePicker = ({
       values={getSliderValues(operator, values, histogram)}
       isBinSelected={(bin) => isBinSelected(operator, values, bin)}
       onChange={(newValues) =>
-        onChange({ values: newValues, shouldCommit: false })
+        onChange({
+          values: getChangedValues(operator, parts.values, newValues),
+          shouldCommit: false,
+        })
       }
     />
   );
