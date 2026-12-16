@@ -7,6 +7,7 @@ import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-sug
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
 import { createDraftPlaceholders } from "./draft/plugins/placeholders";
 import { createDraftSuggestion } from "./draft/plugins/suggestion";
+import { createDraftTyping } from "./draft/plugins/typing";
 import { createDraftValuePicker } from "./draft/plugins/value-picker";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
@@ -16,10 +17,13 @@ import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
 import { createParens } from "./plugins/parens";
+import { createPrompt } from "./plugins/prompt";
+import { createSelectionHighlight } from "./plugins/selection-highlight";
 import { createTrailingThens } from "./plugins/trailing-thens";
 
 type EditorExtensionsOptions<F> = {
   caretClassName: string;
+  promptClassName: string;
   inputClassName?: string;
   nodeViews?: NodeViews;
   context: EditorContext<F>;
@@ -27,6 +31,7 @@ type EditorExtensionsOptions<F> = {
 
 export const createEditorExtensions = <F>({
   caretClassName,
+  promptClassName,
   inputClassName,
   nodeViews,
   context,
@@ -38,11 +43,14 @@ export const createEditorExtensions = <F>({
     createFilterBarKeys(),
     createParens(),
     createErrorHighlight(),
+    createSelectionHighlight(),
     createHiddenThen(),
     createTrailingThens(),
     createBlankClick(),
     createCaret(caretClassName),
+    createPrompt(promptClassName),
     createDraftLifecycle(),
+    createDraftTyping(),
     createDraftPlaceholders(),
     createDraftKeys(),
     createDraftSuggestion<F>(),

@@ -1,11 +1,10 @@
 import type { Editor, Range } from "@tiptap/core";
-import { match } from "ts-pattern";
+import type { Transaction } from "@tiptap/pm/state";
 
-import { pillToken } from "../../model";
 import type { FilterColumn, FilterOperator } from "../../types";
 import { getContext } from "../context";
-import { getTreeIndexAt, placePill } from "../document";
-import { getPillToken } from "../nodes/nodes";
+import { getTreeIndexAt, insertPill, placePill } from "../document";
+import { getEditedPill, getPillToken, pillContent } from "../nodes/nodes";
 import { isPillNode } from "../nodes/types";
 
 import {
@@ -13,91 +12,78 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { abandonDraft } from "./plugins/lifecycle";
+import { getDraftPill, toPillToken } from "./pill";
 import {
   findDraftAt,
   findDraftStartingAt,
+  getCompleteParts,
   getDraftRange,
+  isEmptyDraft,
   readDraft,
 } from "./read";
 import type {
   ColumnPart,
   DraftPos,
-  DraftState,
   DraftStep,
   ExternalEditorRequest,
 } from "./types";
-
-const splitList = (text: string) =>
-  text
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "");
-
-export const addListValues = (values: readonly unknown[], text: string) => {
-  const texts = new Set(values.map(String));
-  const added = splitList(text).filter((value) => !texts.has(value));
-  return [...values, ...new Set(added)];
-};
 
 export const commitFilter = <F>(
   editor: Editor,
   range: Range,
   filter: F,
   targetTree: number,
-) => {
-  const adapter = getContext<F>(editor).getAdapter();
-  const token = pillToken(filter, adapter.tree(targetTree).toPill(filter));
-  placePill(editor, range, token, targetTree);
-};
-
-const getCompleteParts = (draft: DraftState) => {
-  const {
-    column,
-    operator: operatorPart,
-    step,
-    allowedSteps,
-    text,
-    values,
-  } = draft;
-  const isAtLastStep = step === allowedSteps.at(-1);
-  if (!column || !operatorPart || !isAtLastStep) {
-    return null;
-  }
-  const { operator } = operatorPart;
-  return {
-    column: column.column,
-    targetTree: column.targetTree,
-    operator,
-    values:
-      operator.valueKind === "multi" ? addListValues(values, text) : values,
-  };
-};
-
-export const getValueStep = (draft: DraftState) =>
-  draft.step === "value" ? getCompleteParts(draft) : null;
+) =>
+  placePill(editor, range, toPillToken(editor, filter, targetTree), targetTree);
 
 export const commitDraft = (editor: Editor, draft: DraftPos) => {
-  const adapter = getContext(editor).getAdapter();
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
     return false;
   }
-  const { column, targetTree, operator, values } = parts;
-  const hasValues = match(operator.valueKind)
-    .with("none", () => true)
-    .with(
-      "range",
-      () => values.length === 2 && values.every((value) => value !== ""),
-    )
-    .otherwise(() => values.length > 0);
-  const filter = hasValues
-    ? adapter.tree(targetTree).toFilter({ column, operator, values })
-    : null;
-  if (filter) {
-    commitFilter(editor, getDraftRange(draft), filter, targetTree);
+  const pill = getDraftPill(editor, draft, parts);
+  if (pill) {
+    placePill(editor, getDraftRange(draft), pill, parts.targetTree);
   }
   return true;
+};
+
+type ExitDraftMode = "rollback" | "commit";
+
+/**
+ * Exits the draft state. In commit mode, a valid draft becomes a pill.
+ * In rollback mode, the old pill version is restored (if available).
+ * If neither is possible, the draft is deleted completely.
+ */
+export const exitDraft = (
+  editor: Editor,
+  transaction: Transaction,
+  draft: DraftPos,
+  mode: ExitDraftMode,
+) => {
+  const range = getDraftRange(draft);
+  const parts = mode === "commit" ? getCompleteParts(readDraft(draft)) : null;
+  const pill = parts ? getDraftPill(editor, draft, parts) : null;
+  if (parts && pill) {
+    insertPill(transaction, range, pill, parts.targetTree);
+    return transaction;
+  }
+  const editedPill = getEditedPill(draft.node);
+  if (!editedPill || isEmptyDraft(draft.node)) {
+    return transaction.delete(range.from, range.to);
+  }
+  return transaction.replaceWith(
+    range.from,
+    range.to,
+    transaction.doc.type.schema.nodeFromJSON(pillContent(editedPill)),
+  );
+};
+
+export const exitDraftAtCaret = (editor: Editor, mode: ExitDraftMode) => {
+  const draft = findDraftAt(editor.state.selection.$from);
+  if (draft) {
+    editor.view.dispatch(exitDraft(editor, editor.state.tr, draft, mode));
+  }
 };
 
 export const pickColumn = (
@@ -148,7 +134,9 @@ export const pickExternalEditor = <F>(
   const { tr } = editor.state;
   const draft = findDraftStartingAt(tr.doc, range.from);
   editor.view.dispatch(
-    draft ? abandonDraft(tr, draft) : tr.delete(range.from, range.to),
+    draft
+      ? exitDraft(editor, tr, draft, "rollback")
+      : tr.delete(range.from, range.to),
   );
   // the deletion can also remove `then`s left at the end of the document
   const pos = Math.min(range.from, editor.state.doc.content.size);

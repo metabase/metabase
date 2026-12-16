@@ -8,10 +8,10 @@ export {
   tokensToContent,
   replaceDocument,
 } from "./document";
+export { exitDraftAtCaret } from "./draft/actions";
 export { handleNodeClick } from "./draft/click";
 export { findDraftAt, findDraftStartingAt, readDraft } from "./draft/read";
 export {
-  abandonPickerDraft,
   hasFocusedValuePicker,
   returnToOperator,
   updateDraftValues,
@@ -35,6 +35,7 @@ export {
   clearErrors,
   highlightErrors,
 } from "./plugins/error-highlight";
+export { hasSelectionDecoration } from "./plugins/selection-highlight";
 export type { DraftSuggestion } from "./draft/plugins/suggestion";
 export type { DraftPick } from "./draft/types";
 export { createEditorExtensions } from "./extensions";

@@ -120,21 +120,26 @@ export const insertAtTree = (
   return target.pos + thens.reduce((size, then) => size + then.nodeSize, 0);
 };
 
+/** Puts the pill in its tree in place of `range`. Returns the position after it */
+export const insertPill = <F>(
+  transaction: Transaction,
+  range: Range,
+  token: PillToken<F>,
+  targetTree: number,
+) => {
+  const pill = transaction.doc.type.schema.nodeFromJSON(pillContent(token));
+  return insertAtTree(transaction, range, pill, targetTree) + pill.nodeSize;
+};
+
 export const placePill = <F>(
   editor: Editor,
   range: Range,
   token: PillToken<F>,
   targetTree: number,
 ) => {
-  const { state } = editor;
-  const pill = state.schema.nodeFromJSON(pillContent(token));
-  const transaction = state.tr;
-  const pos = insertAtTree(transaction, range, pill, targetTree);
-  editor.view.dispatch(
-    transaction.setSelection(
-      TextSelection.create(transaction.doc, pos + pill.nodeSize),
-    ),
-  );
+  const { tr } = editor.state;
+  const end = insertPill(tr, range, token, targetTree);
+  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end)));
   return true;
 };
 

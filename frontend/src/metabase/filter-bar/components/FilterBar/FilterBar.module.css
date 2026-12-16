@@ -8,6 +8,7 @@
 
   flex: 1;
   min-width: 0;
+  overflow-x: clip; /* overflow prompt instead of wrapping */
 
   & :global(.ProseMirror) {
     padding: var(
@@ -49,6 +50,26 @@
   & :global(.ProseMirror:not(.ProseMirror-focused)) .caret,
   & :global(.ProseMirror:active) .caret {
     visibility: hidden;
+  }
+
+  &
+    :global(.ProseMirror:not(.ProseMirror-focused))
+    .prompt[data-prompt="short"] {
+    display: none;
+  }
+}
+
+.prompt {
+  display: inline-block;
+  width: 0;
+  color: var(--filter-bar-placeholder-color, var(--mb-color-text-disabled));
+  white-space: nowrap;
+  vertical-align: top;
+  pointer-events: none;
+  user-select: none;
+
+  &::after {
+    content: attr(data-prompt-text);
   }
 }
 

@@ -11,6 +11,7 @@ import {
   getNodeViewTreeIndex,
   getPillToken,
   hasErrorDecoration,
+  hasSelectionDecoration,
   isDraftNode,
 } from "../../editor";
 import {
@@ -26,7 +27,7 @@ import { PillPart } from "../pill/PillPart/PillPart";
 import { useNodeClick } from "./use-node-click";
 
 export const PillNodeView = (props: NodeViewProps) => {
-  const { node, selected, decorations, deleteNode } = props;
+  const { node, decorations, deleteNode } = props;
   const nodeClick = useNodeClick(props);
 
   if (isDraftNode(node)) {
@@ -50,7 +51,7 @@ export const PillNodeView = (props: NodeViewProps) => {
   return (
     <NodeViewWrapper as="span" {...nodeClick}>
       <PillFrame
-        isSelected={selected}
+        isSelected={hasSelectionDecoration(decorations)}
         hasError={hasErrorDecoration(decorations)}
         isOpaqueContent={isOpaque}
         onRemove={deleteNode}
