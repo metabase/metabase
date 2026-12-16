@@ -34,7 +34,7 @@ To build a gauge chart, you'll need:
 
   In this case, the gauge chart will use the metric in the first column ("Sum of quantity"). To change the metric, go to the editor and drag the metric you want to the first position in the Summarize block.
 
-- One or more ranges for the metric, for example "Low", "Medium", "High". A range boundary can be a number, a value from another column of the same query, or a value from another question. See [Gauge chart settings](#gauge-chart-settings).
+- One or more ranges for the metric, for example "Low", "Medium", "High". A range boundary can be a number, a value from another column of the same query, or a value from another question. See [Gauge chart ranges](#gauge-chart-ranges).
 
 ![Gauge chart](https://cdn.metabase.com/docs/2f5bb1f46b01a2af7fa5aa5a05b27aeac1ab51b0e45c6c0ce4a669ff7fe8855a/gauge-labeled.png)
 
@@ -52,7 +52,7 @@ You can set ranges based on:
 
 Using values from a different question is useful when your thresholds are computed based on another metric, or when you reuse thresholds in several charts.
 
-To take a range boundary from your data instead of typing a number, hover over the **Min** or **Max** field of the range, and click the **hexagon** icon (**Pick a dynamic value**). Then select a column with **Value from this question**, or pick a metric, a measure, or a saved question with **Value from another question**. Not every question can be a source: the rules are the same as for [goal lines](./visualization-settings/goal-lines.md#sources-that-can-be-a-goal). If Metabase can't get a boundary's value from another question, the gauge leaves out that range.
+To take a range boundary from your data instead of typing a number, hover over the **Min** or **Max** field of the range, and click the **hexagon** icon (**Pick a dynamic value**). Then select a column with **Value from this question**, or pick a metric, a measure, or a saved question with **Value from another question**. Not every question can be a source: the rules are the same as for [goal lines](./visualization-settings/goal-lines.md#sources-that-can-be-used-for-a-goal). If Metabase can't get a boundary's value from another question, the gauge leaves out that range.
 
 Metabase gets a boundary from another question each time it loads the gauge. It runs that question without dashboard filters, so a filter changes the gauge's value, but not its ranges.
 
