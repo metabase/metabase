@@ -9,6 +9,7 @@
    [metabase.channel.email.messages :as messages]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.api.notification :as api.notification]
@@ -19,6 +20,7 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.notification.write :as notification.write]
    [metabase.permissions.core :as perms]
+   [metabase.request.db :as request.db]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -1558,6 +1560,41 @@
             (testing "every deactivated recipient is notified"
               (is (= (into #{"user@example.com" "rasta@metabase.com"} (map :email) users)
                      (:bcc six))))))))))
+
+(defn- times-restriction-asked
+  "How many times `thunk` asks whether a sandbox or a connection impersonation applies to the current user."
+  [thunk]
+  (let [asked    (atom 0)
+        original (mt/original-fn #'perms/sandboxed-or-impersonated-user?)]
+    (mt/with-dynamic-fn-redefs [perms/sandboxed-or-impersonated-user? (fn [] (swap! asked inc) (original))]
+      (thunk))
+    @asked))
+
+(deftest actor-is-read-only-for-a-check-that-needs-it-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [body (fn [user-id]
+                   {:payload_type  "notification/card"
+                    :payload       {:card_id card-id :send_condition "has_result"}
+                    :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 9 * * ? *"}]
+                    :handlers      [{:channel_type "channel/email"
+                                     :recipients   [{:type "notification-recipient/user" :user_id user-id}]}]})]
+        (testing "a non-admin's create that adds another user asks once whether a sandbox or an impersonation applies,
+                  for the write's check and the response's filter alike"
+          (is (= 1 (times-restriction-asked
+                    #(mt/user-http-request :rasta :post 200 "notification" (body (mt/user->id :lucky)))))))
+        (testing "a non-admin's create that adds only themselves never asks"
+          (is (= 0 (times-restriction-asked
+                    #(mt/user-http-request :rasta :post 200 "notification" (body (mt/user->id :rasta)))))))
+        (testing "an admin's read of an alert reads no row of the admin and never asks"
+          (let [id    (:id (mt/user-http-request :crowberto :post 200 "notification" (body (mt/user->id :rasta))))
+                read! #(mt/user-http-request :crowberto :get 200 (format "notification/%d" id))
+                row   (request.db/current-user (mt/user->id :crowberto))]
+            (read!)
+            (is (= (events.tu/real-statement-count! read!)
+                   (mt/with-dynamic-fn-redefs [request.db/current-user (constantly row)]
+                     (events.tu/real-statement-count! read!))))
+            (is (= 0 (times-restriction-asked read!)))))))))
 
 (deftest validate-email-domains-test
   (mt/when-ee-evailable

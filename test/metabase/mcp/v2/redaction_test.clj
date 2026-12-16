@@ -6,7 +6,6 @@
    in OSS `sandboxed-or-impersonated-user?` is always false."
   (:require
    [clojure.test :refer [deftest is testing]]
-   [metabase.api.common :as api]
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.redaction :as redaction]
    [metabase.models.interface :as mi]
@@ -15,8 +14,9 @@
 
 (set! *warn-on-reflection* true)
 
-(def ^:private cross-tenant-recipient
-  {:type :notification-recipient/user :user_id 200 :user {:id 200 :tenant_id 42}})
+(def ^:private unknown-user-recipient
+  "A user recipient whose id no user has."
+  {:type :notification-recipient/user :user_id Integer/MAX_VALUE})
 
 (def ^:private email-recipient
   "A raw email address: no `user_id`, so no tenant to compare against."
@@ -47,14 +47,6 @@
    :payload      {:card_id card-id}
    :handlers     [{:id 10 :channel_type :channel/email :recipients recipients}]})
 
-(defn- as-tenant-caller
-  "Run `thunk` with the current user belonging to tenant `tenant-id`. The predefined test users are all
-   tenantless, and the tenant filter only engages for a caller who has one."
-  [tenant-id thunk]
-  (let [me @api/*current-user*]
-    (binding [api/*current-user* (delay (assoc me :tenant_id tenant-id))]
-      (thunk))))
-
 (defn- visible-user-ids
   [notification]
   (->> (redaction/redact-notification notification)
@@ -76,18 +68,22 @@
             /api/pulse."
      (mt/with-premium-features #{:tenants}
        (mt/with-temp [:model/Tenant {tenant-id :id} {:name "MCP redaction T0" :slug "mcp-redaction-t0"}
+                      :model/User   {caller-id :id} {:tenant_id tenant-id}
                       :model/User   {same-id :id}   {}
                       :model/User   {cross-id :id}  {:tenant_id tenant-id}
                       :model/Card   {card-id :id}   {}]
-         (let [notification (card-notification card-id
-                                               [(user-recipient same-id nil)
-                                                (user-recipient cross-id tenant-id)
-                                                email-recipient])]
+         (let [recipients   [(user-recipient same-id nil)
+                             (user-recipient cross-id tenant-id)
+                             email-recipient]
+               notification (card-notification card-id recipients)]
            (mt/with-test-user :rasta
              (testing "a tenantless caller sees only tenantless user recipients"
-               (is (= [same-id nil] (visible-user-ids notification))))
-             (testing "a tenant caller sees only its own tenant"
-               (as-tenant-caller tenant-id #(is (= [cross-id nil] (visible-user-ids notification))))))
+               (is (= [same-id nil] (visible-user-ids notification)))))
+           (testing "a tenant caller sees only its own tenant"
+             ;; a tenant user cannot read the card, so the payload-readable strip would remove every list
+             (mt/with-current-user caller-id
+               (is (= [cross-id nil] (visible-user-ids (testing-notification
+                                                        [{:id 10 :channel_type :channel/email :recipients recipients}]))))))
            (testing "a superuser sees every recipient"
              (mt/with-test-user :crowberto
                (is (= [same-id cross-id nil] (visible-user-ids notification)))))))))))
@@ -142,20 +138,17 @@
             out of the window entirely. The recipient ids need not resolve to real users: only the
             shape of the lookup is under test."
     (mt/with-test-user :rasta
-      (as-tenant-caller
-       42
-       (fn []
-         ;; The first redaction pays one-off caching the sandbox check does; leave it out of the
-         ;; measured counts.
-         (redaction-query-count [(email-handler 10 [email-recipient])])
-         (testing "one handler: the same queries however many recipients need looking up"
-           (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2]))])
-                  (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))]))))
-         (testing "handlers share the one lookup rather than each running their own"
-           (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
-                                          (email-handler 11 [email-recipient])])
-                  (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
-                                          (email-handler 11 (deactivated-recipients [4 5 6]))]))))))
+      ;; The first redaction that judges a user recipient pays one-off caching the sandbox check does; leave it out
+      ;; of the measured counts.
+      (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2]))])
+      (testing "one handler: the same queries however many recipients need looking up"
+        (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2]))])
+               (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3 4 5 6]))]))))
+      (testing "handlers share the one lookup rather than each running their own"
+        (is (= (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
+                                       (email-handler 11 [email-recipient])])
+               (redaction-query-count [(email-handler 10 (deactivated-recipients [1 2 3]))
+                                       (email-handler 11 (deactivated-recipients [4 5 6]))]))))
       (testing "a superuser sees every recipient, so it needs no lookup at all"
         (mt/with-test-user :crowberto
           (redaction-query-count [(email-handler 10 [email-recipient])])
@@ -233,18 +226,16 @@
     (mt/with-temp [:model/Card {card-id :id} {}]
       (mt/with-test-user :rasta
         (testing "filtered to empty projects as an empty list"
-          ;; A tenant caller, so the cross-tenant recipient is filtered rather than shown.
-          (as-tenant-caller 99
-                            (fn []
-                              (let [handler (-> (card-notification card-id [cross-tenant-recipient])
-                                                redaction/redact-notification
-                                                projections/notification-row
-                                                :handlers
-                                                first)]
-                                (is (contains? handler :recipients))
-                                (is (= [] (:recipients handler)))))))
+          ;; No user has the recipient's id, so the filter hides it rather than showing it.
+          (let [handler (-> (card-notification card-id [unknown-user-recipient])
+                            redaction/redact-notification
+                            projections/notification-row
+                            :handlers
+                            first)]
+            (is (contains? handler :recipients))
+            (is (= [] (:recipients handler)))))
         (testing "stripped projects without the key at all"
-          (let [handler (-> (card-notification card-id [cross-tenant-recipient])
+          (let [handler (-> (card-notification card-id [unknown-user-recipient])
                             ;; What `redact-notification` does when the caller cannot read the
                             ;; payload; done by hand here so the assertion needs no extra fixture.
                             (update :handlers (partial mapv #(dissoc % :recipients)))
