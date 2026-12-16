@@ -11,7 +11,6 @@ summary: Changes to the Metabase driver interface, listed by release.
   the integers 0 to `:count` - 1 in one column. Defaults to `false`. A `:sql` driver that supports it implements
   `metabase.driver.sql.query-processor/sequence->honeysql` `[driver row-count column-name]`, a new multimethod with no
   default, which returns a HoneySQL relation of those integers, in any order, in a column named `column-name`.
-  Postgres and ClickHouse support it.
 
 ## Metabase 0.66.0
 

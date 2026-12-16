@@ -183,8 +183,8 @@
     {:keys [column-name]} :- [:maybe [:map [:column-name {:optional true} ::lib.schema.common/non-blank-string]]]]
    (query-with-stages metadata-providerable
                       [{:lib/type        :mbql.stage/mbql
-                        :source-sequence (cond-> {:count row-count}
-                                           column-name (assoc :column-name column-name))}])))
+                        :source-sequence (-> {:count row-count}
+                                             (m/assoc-some :column-name column-name))}])))
 
 (defn- query-from-legacy-query
   [metadata-providerable legacy-query]
