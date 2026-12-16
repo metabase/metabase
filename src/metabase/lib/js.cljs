@@ -2979,13 +2979,31 @@
   [analysis]
   (clj->js analysis))
 
+(defn ^:export analysis-from-table-metadata
+  "idk lol"
+  [metadata-provider table-id kind event-settings]
+  (let [{person "columns.person" timestamp "columns.timestamp"} (js->clj event-settings)
+        base-query (lib.core/query metadata-provider table-id)
+        person-column (lib.metadata.column/column-with-unique-key base-query person)
+        timestamp-column (lib.metadata.column/column-with-unique-key base-query timestamp)]
+    (doto {:kind (keyword kind)
+           :date-range "past90days"
+           :counting :person
+           :granularity :day
+           :columns.person person-column
+           :columns.timestamp timestamp-column
+           :display.settings {}
+           :display.colors {}
+           :habit.values :count
+           :base-query base-query}
+      (lib.analysis/validate!))))
+
 (defn ^:export analysis-display-info
   "Return display info for analysis."
   [analysis]
   #js {"kind" (name (:kind analysis))
        "date_range" (:date-range analysis)
-       ;; unclear what it's expecting here; we don't have anything like this
-       ;; "counting" "???"
+       "counting" (name (:counting analysis))
        "granularity" (name (:granularity analysis))
        "columns.person" (:columns.person analysis)
        "columns.timestamp" (:columns.timestamp analysis)
@@ -3022,4 +3040,3 @@
   [analysis]
   (update (:base-query analysis) :stages
           (fn _remove-filters [stages] (map #(dissoc % :filters) stages))))
-
