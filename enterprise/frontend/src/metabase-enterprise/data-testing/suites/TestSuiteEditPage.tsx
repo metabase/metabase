@@ -202,7 +202,7 @@ function SuiteEditor({
       <PaneHeader
         breadcrumbs={
           <DataStudioBreadcrumbs>
-            <Link to={Urls.dataStudioTestSuites()}>{t`Test suites`}</Link>
+            <Link to={Urls.dataStudioTestSuites()}>{t`Tests`}</Link>
             {suite === undefined ? t`New suite` : t`Edit ${suite.name}`}
           </DataStudioBreadcrumbs>
         }

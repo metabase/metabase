@@ -892,3 +892,14 @@
                     (t2/delete! :model/Transform :id transform-id))
                   (t2/delete! :model/Table :db_id (mt/id) :name [:in ["WS_SYNC_RACE" copy-name]])
                   (ws.table-remapping/clear-mappings-for-db! (mt/id)))))))))))
+
+(deftest rewrite-native-sql-for-workspace-names-without-a-schema-test
+  (mt/with-temp [:model/Database {db-id :id} {:engine :postgres :default_schema "public"}]
+    (ws.table-remapping/add-mapping! db-id {:schema "public" :table "orders"} {:schema "ws" :table "public__orders"})
+    (ws.table-remapping/add-mapping! db-id {:schema "sales" :table "people"} {:schema "ws" :table "sales__people"})
+    (let [rewritten #(ws.transform-hooks/rewrite-native-sql-for-workspace :postgres db-id %)]
+      (testing "a table of the default schema is its copy"
+        (is (= "SELECT id FROM \"ws\".\"public__orders\"" (rewritten "SELECT id FROM orders"))))
+      (testing "a name that may be a copied table of another schema is refused"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"people without its schema"
+                              (rewritten "SELECT id FROM people")))))))

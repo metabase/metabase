@@ -5,6 +5,7 @@ type TabName =
   | "data"
   | "library"
   | "snippets"
+  | "tests"
   | "actions"
   | "data-apps"
   | "transforms"
@@ -13,8 +14,7 @@ type TabName =
   | "glossary"
   | "git-sync"
   | "worktrees"
-  | "settings"
-  | "test-suites";
+  | "settings";
 
 export const getCurrentTab = (pathname: string): TabName => {
   switch (true) {
@@ -32,6 +32,9 @@ export const getCurrentTab = (pathname: string): TabName => {
       return "schema-viewer";
     case pathname.startsWith(Urls.dataStudioSnippets()):
       return "snippets";
+    case pathname.startsWith(Urls.dataStudioTestFixtures()):
+    case pathname.startsWith(Urls.dataStudioTestSuites()):
+      return "tests";
     case pathname.startsWith(Urls.dataStudioActions()):
       return "actions";
     case pathname.startsWith(Urls.dataStudioDataApps()):
@@ -44,8 +47,6 @@ export const getCurrentTab = (pathname: string): TabName => {
       return "data";
     case pathname.startsWith(Urls.dataStudioSettings()):
       return "settings";
-    case pathname.startsWith(Urls.dataStudioTestSuites()):
-      return "test-suites";
     default:
       return "guide";
   }

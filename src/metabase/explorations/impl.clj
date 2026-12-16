@@ -212,13 +212,15 @@
    annotated with its Field's interestingness, restricted to `:metric-ids` (or all visible when
    nil). Dimension targets are not resolved and `:result_column_name` is not computed.
 
-   A metric that stores no dimensions gets its default ones, computed on each call and not stored. A
-   metric whose default dimensions cannot be computed, because the computation throws, is logged and
-   returned without any."
+   The dimensions of a metric are its curated ones, without those whose column is gone, or its default ones when it
+   has none. They are computed on each call and not stored. A metric whose dimensions cannot be computed, because the
+   computation throws, is logged and returned without any."
   [{:keys [metric-ids]}]
   (let [library-ids (or (library-metrics-collection-ids) #{})
         card-ids    (accessible-metric-ids metric-ids library-ids)
-        cards       (metrics/with-dimensions (load-metric-cards card-ids) {:skip-failures? true})
+        ;; An orphaned dimension has no mapping, so nothing below would tell that it cannot be broken out by.
+        cards       (mapv metrics/without-orphaned-dimensions
+                          (metrics/with-dimensions (load-metric-cards card-ids) {:skip-failures? true}))
         ;; Filter dimensions by user permissions for all metrics at once (one set of queries
         ;; for the whole batch, rather than per metric).
         permitted   (metrics/filter-dimensions-for-user-batch cards)]

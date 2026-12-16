@@ -1,7 +1,7 @@
 (ns metabase.test.util.random
   (:refer-clojure :exclude [rand rand-int rand-nth])
   (:import
-   [java.util Random]))
+   (java.util Random)))
 
 (set! *warn-on-reflection* true)
 

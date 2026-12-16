@@ -6,12 +6,7 @@ import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import {
-  PaneHeader,
-  PanelHeaderTitle,
-} from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useNavigate } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
@@ -23,6 +18,7 @@ import type { TestSuite } from "metabase-types/api";
 
 import { DataTestRunStatus } from "../components/DataTestRunStatus";
 import { SearchableTable } from "../components/SearchableTable";
+import { TestsHeader } from "../components/TestsHeader";
 import { MB_CLI_NAME } from "../constants";
 import { formatDataTestRunStatus } from "../utils";
 
@@ -45,15 +41,8 @@ export function TestSuiteListPage() {
   });
 
   return (
-    <PageContainer data-testid="test-suite-list">
-      <PaneHeader
-        title={<PanelHeaderTitle>{t`Test suites`}</PanelHeaderTitle>}
-        icon="test_tube"
-        actions={<NewSuiteButton />}
-        breadcrumbs={
-          <DataStudioBreadcrumbs>{t`Test suites`}</DataStudioBreadcrumbs>
-        }
-      />
+    <PageContainer data-testid="test-suite-list" gap={0}>
+      <TestsHeader selectedTab="suites" actions={<NewSuiteButton />} />
       {suites === undefined ? (
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
       ) : (

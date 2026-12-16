@@ -198,6 +198,15 @@
     (format "\"%s\".\"%s\"" schema table)
     (format "`%s`.%s" schema table)))
 
+(defn- fetch-table-name
+  "Name to create the fetch case's `table` under. BigQuery's test dataset is static (`sha_` + a hash of its
+  definition), so every concurrent CI job shares it; a per-run suffix keeps jobs from dropping and re-creating each
+  other's table and from exhausting BigQuery's per-table update quota."
+  [driver table]
+  (if (= driver :bigquery-cloud-sdk)
+    (str table "_" (mt/random-name))
+    table))
+
 (defn- run-fetch-ddl!
   "Run raw fetch-case DDL through execute-raw-queries! (both sql-jdbc and bigquery implement it). Each statement is
   wrapped as `[sql]` because the seam expects `[sql & params]` vectors, not bare strings."
@@ -219,13 +228,14 @@
         (doseq [{:keys [label table create expected definition-contains]} cases]
           (testing label
             ;; most sql-jdbc drivers create in the connection default (schema nil, bare name); the rest qualify.
-            (let [qualified (if schema (qualify-fetch-table driver/*driver* schema table) table)
-                  drop-sql  (str "DROP TABLE IF EXISTS " qualified)
-                  creates   (cond->> create schema (mapv #(str/replace-first % table qualified)))]
+            (let [fetch-table (fetch-table-name driver/*driver* table)
+                  qualified   (if schema (qualify-fetch-table driver/*driver* schema fetch-table) fetch-table)
+                  drop-sql    (str "DROP TABLE IF EXISTS " qualified)
+                  creates     (cond->> create (not= qualified table) (mapv #(str/replace-first % table qualified)))]
               (run-fetch-ddl! driver/*driver* db [drop-sql])
               (try
                 (run-fetch-ddl! driver/*driver* db creates)
-                (let [indexes (driver/fetch-table-indexes driver/*driver* db schema table)]
+                (let [indexes (driver/fetch-table-indexes driver/*driver* db schema fetch-table)]
                   (is (nil? (mr/explain :metabase.driver/fetch-table-indexes.result indexes))
                       "result conforms to ::fetch-table-indexes.result")
                   (is (= expected (into #{} (map #(dissoc % :definition)) indexes)))

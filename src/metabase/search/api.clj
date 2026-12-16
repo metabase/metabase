@@ -327,7 +327,8 @@
     Library cards and dashboards.
 
   Supported item types vary by filter."
-  {:scope api-scope/data-app}
+  {:paging [:limit :offset]
+   :scope api-scope/data-app}
   [_route-params
    query-params :- search-request-schema
    _body-params :- nil
@@ -368,6 +369,7 @@
     as that user, so a `not-permitted` result means *they* can't see the item.
 
   Not supported for `indexed-entity` (its id is compound)."
+  {:paging [:limit :offset]}
   [_route-params
    {expected-result-type :expected_result_type
     expected-result-id   :expected_result_id

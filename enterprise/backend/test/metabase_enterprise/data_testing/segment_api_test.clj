@@ -42,7 +42,7 @@
 
 (deftest crud-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/Segment {other-id :id}   (data-testing.test-util/from-google-segment)]
         (let [segment-table (into {} (t2/select-one [:model/Table :id :db_id :schema]
@@ -65,7 +65,7 @@
                       :error-code "segment-test.duplicate-name"}
                      (mt/user-http-request :crowberto :post 400 "ee/segment-test" (body segment-id)))))
             (testing "GET returns the test with the Table of its segment, its newest run and whether the user may run it"
-              (is (= (assoc created :table segment-table :last_run nil :can_run true)
+              (is (= (assoc created :table segment-table :last_run nil :database_refusal nil :can_run true)
                      (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by segment, and gives each test the Table of its segment"
               (is (= [[(:id created) segment-table]]
@@ -105,7 +105,7 @@
 
 (deftest a-test-of-a-missing-segment-is-refused-as-forbidden-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/Segment     {other-id :id}   (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    (body segment-id)]
@@ -122,7 +122,7 @@
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    (body segment-id)]
         (testing "POST refuses a test missing an input, under the segment-test error prefix"
@@ -147,7 +147,7 @@
           (is (= 1 (count (:inputs (t2/select-one :model/SegmentTest :id test-id))))))))))
 
 (deftest segment-test-of-segment-with-no-definition-is-forbidden-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                    :model/SegmentTest {test-id :id}    {:segment_id   segment-id
                                                         :inputs       data-testing.test-util/google-segment-inputs
@@ -168,7 +168,7 @@
 
 (deftest a-test-of-a-segment-with-no-table-to-read-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Table       {table-id :id}   {:db_id (mt/id) :name "DROPPED" :active true}
                      :model/Segment     {segment-id :id} (data-testing.test-util/segment-on table-id "On a dropped table")
                      :model/SegmentTest {test-id :id}    {:segment_id   segment-id
@@ -187,7 +187,7 @@
                   (is (=? refusal (mt/user-http-request :crowberto :post 422 (str path "/run")))))
                 (testing "an edit of the data-testing.test-util/google-segment-inputs of a saved test of it is refused the same way, and changes nothing"
                   (let [before (t2/select-one :model/SegmentTest :id test-id)]
-                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs data-testing.test-util/google-segment-inputs})))
+                    (is (=? refusal (mt/user-http-request :crowberto :put 422 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-segment-inputs)})))
                     (is (= before (t2/select-one :model/SegmentTest :id test-id)))))))
             (testing "a segment whose definition names no table"
               ;; A raw write: the model refuses a definition with no source table.
@@ -204,7 +204,7 @@
 
 (deftest a-revert-cannot-move-a-test-onto-an-archived-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment {archived-id :id} (data-testing.test-util/from-google-segment)
                      :model/Segment {active-id :id}   (data-testing.test-util/from-google-segment)]
         (let [test-id     (:id (mt/user-http-request :crowberto :post 200 "ee/segment-test" (body archived-id)))
@@ -231,7 +231,7 @@
 
 (deftest run-saved-test-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       ;; A run counts as the test's run only if it started after the test was created. The with-temp default for
       ;; `created_at` is the JVM's clock and the run's start time is the app DB's, so the test is dated in the past.
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
@@ -256,7 +256,7 @@
               (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
 
 (deftest list-needs-data-studio-access-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
@@ -270,7 +270,7 @@
               (is (contains? (set (map :id (mt/user-http-request :lucky :get 200 "ee/segment-test"))) test-id)))))))))
 
 (deftest run-history-without-a-test-id-lists-segment-test-runs-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (perms.tu/with-no-data-perms-for-all-users!
       (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                     :perms/create-queries :query-builder}
@@ -296,7 +296,7 @@
 
 (deftest permissions-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                        :model/SegmentTest {test-id :id}    (body segment-id)]
@@ -343,7 +343,7 @@
 
 (deftest can-run-follows-the-run-endpoint-permission-checks-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                        :model/SegmentTest {test-id :id}    (body segment-id)
@@ -378,7 +378,7 @@
 
 (deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
       (mt/with-temp [:model/Segment     {one-test-segment-id :id}    (data-testing.test-util/from-google-segment)
                      :model/Segment     {three-tests-segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/TestFixture {eid-1 :entity_id}           (people-fixture "people 1")
@@ -393,7 +393,7 @@
 
 (deftest tests-of-an-archived-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/Segment     {active-id :id}  (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    {:segment_id   segment-id
@@ -448,7 +448,7 @@
 
 (deftest can-run-is-false-for-a-test-of-an-archived-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    (body segment-id)]
         (let [path    (str "ee/segment-test/" test-id)
@@ -465,7 +465,7 @@
 
 (deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment     {segment-id :id}                        (data-testing.test-util/from-google-segment)
                      :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
                      :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
@@ -490,7 +490,7 @@
 
 (deftest now-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
         (mt/with-model-cleanup [:model/SegmentTest]
           (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test"
@@ -513,7 +513,7 @@
 
 (deftest put-of-only-now-validates-the-test-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [runnable (select-keys (body-of-driver nil) [:inputs :expectations])]
         (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                        :model/SegmentTest {bad-id :id}     (assoc runnable :segment_id segment-id)
@@ -534,7 +534,7 @@
                                                           {:now "2026-10-13T00:00:00Z"})))))))))))
 
 (deftest put-refuses-a-now-without-an-offset-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                    :model/SegmentTest {test-id :id}    {:segment_id   segment-id
                                                         :inputs       data-testing.test-util/google-segment-inputs
@@ -553,7 +553,7 @@
 
 (deftest a-revert-to-a-state-that-an-edit-would-refuse-is-refused-segment-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Segment {subject-id :id} (data-testing.test-util/from-google-segment)]
         ;; Created through the model, which does not validate, so that its creation revision has no data-testing.test-util/google-segment-inputs. A revision is
         ;; recorded only under a current user.
@@ -590,7 +590,7 @@
                                                        (lib/= (lib.metadata/field mp (mt/id :people :name)) "abc")))})
                 (testing "premise: an edit of the data-testing.test-util/google-segment-inputs is refused"
                   (is (=? {:error-code "segment-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs data-testing.test-util/google-segment-inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs data-testing.test-util/google-segment-inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "segment-test" :id test-id :revision_id revision-id})
                 (is (= "No data-testing.test-util/google-segment-inputs" (t2/select-one-fn :name :model/SegmentTest :id test-id)))))
@@ -600,7 +600,7 @@
 (deftest a-test-with-an-expectation-that-is-a-statement-the-parser-keeps-as-text-is-refused-test
   ;; A segment's query is compiled from its filter, so only an expectation of a segment test can hold such a statement.
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [call    "CALL data_test_no_such_procedure()"
             calls   (fn [sql]
                       [{:type "empty" :name "calls" :sql sql}])
@@ -636,7 +636,7 @@
 
 (deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [one     "SELECT * FROM public.people WHERE source = 'Google' LIMIT 2"
             calling (str one "; CALL data_test_no_such_procedure()")
             refused {:error-code "segment-test.unreadable-statement"
@@ -669,7 +669,7 @@
 (deftest segment-test-on-audit-database-table-is-forbidden-test
   (mt/test-driver :postgres
     (audit-test/with-audit-db-restoration!
-      (mt/with-premium-features #{:audit-app :transforms-testing}
+      (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
         (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
               view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
               inputs       [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]
@@ -698,7 +698,7 @@
                 (is (not (t2/exists? :model/DataTestRun :test_type "segment" :test_id audit-test-id)))))))))))
 
 (deftest segment-test-entity-id-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (testing "GET, PUT and DELETE /api/ee/segment-test/:id accept an entity id"
       (mt/with-temp [:model/Segment     {segment-id :id}                    (data-testing.test-util/segment-on
                                                                              (mt/id :people) "A segment")

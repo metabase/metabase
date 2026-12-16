@@ -18,7 +18,8 @@
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (mr/def ::future
   [:fn {:error/message "A future"} future?])
@@ -58,7 +59,7 @@ saved later when it is ready."
    [:metadata          {:optional true} analyze/ResultsMetadata]
    [:original-metadata {:optional true} analyze/ResultsMetadata]
    [:model?            {:optional true} [:maybe :boolean]]
-   [:entity-id         {:optional true} [:maybe :string]]
+   [:entity-id         {:optional true} [:maybe ms/NanoIdString]]
    [:valid-metadata?   {:optional true} [:maybe :boolean]]])
 
 (mu/defn- maybe-async-model-result-metadata :- ::maybe-async-result-metadata
@@ -132,7 +133,7 @@ saved later when it is ready."
        [:metadata          {:optional true} analyze/ResultsMetadata]
        [:original-metadata {:optional true} analyze/ResultsMetadata]
        [:model?            {:optional true} [:maybe :boolean]]
-       [:entity-id         {:optional true} [:maybe :string]]]]
+       [:entity-id         {:optional true} [:maybe ms/NanoIdString]]]]
   (let [valid-metadata? (and metadata
                              (mr/validate analyze/ResultsMetadata metadata))]
     (cond

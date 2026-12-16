@@ -61,7 +61,7 @@ export function SuiteHeader({
       }
       renderBreadcrumbs={(suiteBreadcrumbs) => (
         <DataStudioBreadcrumbs>
-          <Link to={Urls.dataStudioTestSuites()}>{t`Test suites`}</Link>
+          <Link to={Urls.dataStudioTestSuites()}>{t`Tests`}</Link>
           {suiteBreadcrumbs}
         </DataStudioBreadcrumbs>
       )}

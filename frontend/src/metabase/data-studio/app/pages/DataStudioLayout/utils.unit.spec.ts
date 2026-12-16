@@ -18,6 +18,8 @@ describe("getCurrentTab", () => {
     ${"/data-studio/library/tables/42"}            | ${"library"}
     ${"/data-studio/snippets"}                     | ${"snippets"}
     ${"/data-studio/snippets/12"}                  | ${"snippets"}
+    ${"/data-studio/test-fixtures"}                | ${"tests"}
+    ${"/data-studio/test-fixtures/7"}              | ${"tests"}
     ${"/data-studio/actions"}                      | ${"actions"}
     ${"/data-studio/actions/34/run"}               | ${"actions"}
     ${"/data-studio/apps"}                         | ${"data-apps"}
@@ -32,10 +34,12 @@ describe("getCurrentTab", () => {
     ${"/data-studio/schema-viewer"}                | ${"schema-viewer"}
     ${"/data-studio"}                              | ${"guide"}
     ${"/data-studio/settings"}                     | ${"settings"}
-    ${"/data-studio/test-suites"}                  | ${"test-suites"}
-    ${"/data-studio/test-suites/3"}                | ${"test-suites"}
-    ${"/data-studio/test-suites/3/runs"}           | ${"test-suites"}
-    ${"/data-studio/test-suites/3/runs/9"}         | ${"test-suites"}
+    ${"/data-studio/test-suites"}                  | ${"tests"}
+    ${"/data-studio/test-suites/3"}                | ${"tests"}
+    ${"/data-studio/test-suites/3/runs"}           | ${"tests"}
+    ${"/data-studio/test-suites/3/runs/9"}         | ${"tests"}
+    ${"/data-studio/test-suites/new"}              | ${"tests"}
+    ${"/data-studio/test-suites/3/edit"}           | ${"tests"}
   `(
     "should return '$expectedTab' for pathname '$pathname'",
     ({ pathname, expectedTab }) => {

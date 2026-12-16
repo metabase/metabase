@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.collections.core :as collections]
    [metabase.database-routing.core :as database-routing]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -111,7 +112,9 @@
             :owner-email                owner-email
             :orphan-only?               orphan-only
             :published-only?            published-only
-            :check-unused?              (and unused-only (premium-features/has-feature? :dependencies))
+            ;; an edge from a saved test does not make a Table used
+            :use-types                  (when (and unused-only (premium-features/has-feature? :dependencies))
+                                          (vec (sort (dependencies/use-types :table))))
             :include-transform-targets? include-transform-targets})
           tables
       (apply t2/hydrate tables hydrations)
@@ -389,7 +392,7 @@
       ;; async so as not to block the UI
       (quick-task/submit-task!
        (fn []
-         (sync/update-field-values-for-table! table))))
+         (sync/rescan-field-values-for-table! table))))
     {:status :success}))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API

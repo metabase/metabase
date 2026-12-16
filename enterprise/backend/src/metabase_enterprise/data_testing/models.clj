@@ -3,6 +3,7 @@
    [java-time.api :as t]
    [medley.core :as m]
    [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.dependencies :as data-testing.dependencies]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
@@ -13,9 +14,11 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
    [metabase-enterprise.data-testing.util :as data-testing.util]
+   [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.dependencies.core :as dependencies]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
@@ -26,6 +29,7 @@
    [metabase.revisions.core :as revisions]
    [metabase.serialization.core :as serialization]
    [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms.core :as transforms]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -100,11 +104,6 @@
   [query]
   (some-> (not-empty query) lib/database-id))
 
-(def ^:private native-columns
-  "The columns of a saved test holding SQL or rows that a run sends to the subject's Database: a change to them needs
-  native queries there."
-  [:inputs :expectations])
-
 (defn- run-check
   "A predicate on one of `subjects`, which the caller has hydrated with `:can_query`: whether the current user may run
   a test of it. They must be able to run the subject and to run native SQL against its Database, whose id
@@ -136,19 +135,33 @@
                  (t2/hydrate subject :can_query))
                 (subject-writable-where-read-only? subject))))
 
+(defn- comparable
+  "`v` as [[changed-keys]] compares it: a moment as its instant, since the app DB can read back another offset."
+  [v]
+  (cond-> v
+    (instance? java.time.OffsetDateTime v) t/instant))
+
+(defn changed-keys
+  "The keys of `changes` whose values differ from those of the saved test `current`."
+  [current changes]
+  (into []
+        (remove #(= (comparable (get current %)) (comparable (get changes %))))
+        (keys changes)))
+
 (defn- can-update-test?
   "Whether the current user may apply `changes` to the saved `test`, whose subject `subject-key` names and
-  `load-subject` loads by id: `writable?` holds; a change to its inputs or expectations needs native SQL on the
-  Database, which `subject->db-id` gives, of the subject it has after the change; and a change of subject needs
-  [[can-create-test?]] of the new one."
+  `load-subject` loads by id: `writable?` holds; a change to one of the [[data-testing.runner/definition-keys]] needs
+  native SQL on the Database, which `subject->db-id` gives, of the subject it has after the change; and a change of
+  subject needs [[can-create-test?]] of the new one. A key changes as [[changed-keys]] says."
   [test changes {:keys [subject-key load-subject subject->db-id writable?]}]
-  (let [changes?    #(and (contains? changes %) (not= (get changes %) (get test %)))
+  (let [changes?    (set (changed-keys test changes))
         new-subject (delay (some-> (get changes subject-key (get test subject-key)) load-subject))]
     (boolean
      (and writable?
           (cond
             (changes? subject-key)         (can-create-test? @new-subject subject->db-id)
-            (some changes? native-columns) (some-> @new-subject subject->db-id can-run-native-query?)
+            (some changes? data-testing.runner/definition-keys)
+            (some-> @new-subject subject->db-id can-run-native-query?)
             :else                          true)))))
 
 (defn assoc-subject-answers
@@ -203,14 +216,27 @@
    [:database-id
     {:description "A function from a subject to the id of the Database a run of its tests sends SQL to, or nil."}
     ifn?]
+   [:database-columns
+    {:description "The columns of the subject's table whose update can change what `:database-id` returns."}
+    [:set :keyword]]
+   [:database-columns-via
+    {:optional    true
+     :description (str "By the type of an entity that the subject depends on, the columns of that entity whose "
+                       "update can change what `:database-id` returns.")}
+    [:map-of :keyword [:set :keyword]]]
+   [:subject-ids-of-databases
+    {:description (str "A function from Database ids to the ids of the subjects whose tests' runs send SQL to one of "
+                       "those Databases.")}
+    ifn?]
    [:validate-test
     {:description (str "A function of a subject id and a test definition that throws the typed refusal of a test "
                        "that could not run.")}
     ifn?]
    [:check-testable
     {:optional    true
-     :description (str "A function of a subject that throws the typed refusal of a subject no test could run, such "
-                       "as a card with no query.")}
+     :description (str "A function of a subject, and optionally of a fn of a table id that says which tables are "
+                       "active, that throws the typed refusal of a subject no test could run, "
+                       "such as a card with no query.")}
     ifn?]
    [:refuses-archived?
     {:optional    true
@@ -278,20 +304,41 @@
                            :subjects       (subjects-of model saved-tests)
                            :subject->db-id database-id}))))
 
+(defn- database-refusal-fn
+  "A function from a subject of a test of `model` to the [[data-testing.runner/database-refusal]] of its Database, or
+  nil when it has none, which checks each Database once."
+  [model]
+  (let [{:keys [test-type database-id]} (saved-test-spec model)
+        refusal                         (memoize #(data-testing.runner/database-refusal test-type %))]
+    #(some-> % database-id refusal)))
+
+(methodical/defmethod t2/batched-hydrate [::saved-test :database_refusal]
+  "Add to each saved test the [[data-testing.runner/database-refusal]] of its subject's Database, or nil."
+  [model k saved-tests]
+  (let [{:keys [subject-key]} (saved-test-spec model)
+        id->subject           (u/index-by :id (subjects-of model saved-tests))
+        refusal               (database-refusal-fn model)]
+    (into []
+          (map #(some-> % (assoc k (some-> (id->subject (subject-key %)) refusal))))
+          saved-tests)))
+
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
   "Add whether the current user passes these checks of a run of each saved test: the test's own model answers
-  `:can_query` true for it, its subject is not archived, and [[data-testing.fixture/runnable-flags]] accepts its
-  inputs. A `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A
-  run of a test that passes these checks can still be refused for other reasons, such as an input that lacks a column
-  the subject reads, or a subject whose query cannot be compiled for a test."
+  `:can_query` true for it, its subject is not archived, its subject's Database has no
+  [[data-testing.runner/database-refusal]], and [[data-testing.fixture/runnable-flags]] accepts its inputs. A
+  `:can_query` already on the row is ignored, and a row loaded without its `:inputs` column gets false. A run of a
+  test that passes these checks can still be refused for other reasons, such as a default login that may change a
+  table, an input that lacks a column the subject reads, or a subject whose query cannot be compiled for a test."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
         queried               (vec (t2/hydrate (map #(some-> % (dissoc :can_query)) saved-tests) :can_query))
         queryable?            #(and (:can_query %) (contains? % :inputs))
-        archived-subject?     (into #{}
-                                    (comp (filter :archived) (map :id))
-                                    (subjects-of model (filter queryable? queried)))
-        eligible?             #(and (queryable? %) (not (archived-subject? (subject-key %))))
+        id->subject           (u/index-by :id (subjects-of model (filter queryable? queried)))
+        refusal               (database-refusal-fn model)
+        eligible?             #(and (queryable? %)
+                                    (when-let [subject (id->subject (subject-key %))]
+                                      (and (not (:archived subject))
+                                           (nil? (refusal subject)))))
         eligible-indexes      (into [] (keep-indexed (fn [i queried-test] (when (eligible? queried-test) i))) queried)
         index->runnable?      (zipmap eligible-indexes
                                       (data-testing.fixture/runnable-flags
@@ -508,23 +555,10 @@
   [subject-key edited-keys]
   (boolean (some (set (cons subject-key data-testing.runner/definition-keys)) edited-keys)))
 
-(defn- comparable
-  "`v` as compared for a revert: a moment as its instant, since the app DB can read back another offset."
-  [v]
-  (cond-> v
-    (instance? java.time.OffsetDateTime v) t/instant))
-
-(defn- reverted-keys
-  "The keys of `snapshot` whose values a revert of the saved test `current` to `snapshot` changes."
-  [current snapshot]
-  (into []
-        (remove #(= (comparable (get current %)) (comparable (get snapshot %))))
-        (keys snapshot)))
-
 (mu/defn check-edit :- :nil
-  "Throws the typed refusal of an edit that sets the keys `edited-keys` of a saved test of `model` and leaves it as
-  `edited`. An edit that sets the subject or what a run reads is refused when a new test equal to `edited` would be. Any
-  other edit is refused when the subject is archived, for a model that refuses tests of an archived subject."
+  "Throws the typed refusal of an edit that changes the keys `edited-keys` of a saved test of `model` and leaves it as
+  `edited`. An edit that changes the subject or what a run reads is refused when a new test equal to `edited` would
+  be. Any other edit is refused when the subject is archived, for a model that refuses tests of an archived subject."
   [model       :- :keyword
    edited      :- :map
    edited-keys :- [:sequential :keyword]]
@@ -543,12 +577,15 @@
 
 (defn check-revert
   "Returns `snapshot`, after refusing a revert of the saved test `id` of `model` to it as an edit to the same state
-  would be refused."
+  would be refused. A revert that changes the subject or what a run reads also needs native SQL on the Database of the
+  subject in `snapshot`, as such an edit does, and is refused with a 403 without it."
   [model id _user-id snapshot]
   (check-revert-available)
-  (data-testing.errors/refusing
-   (str (name (:test-type (saved-test-spec model))) "-test")
-   #(check-edit model snapshot (reverted-keys (first (data-testing.db/saved-tests-where model :id [id])) snapshot)))
+  (let [{:keys [test-type subject-key subject database-id]} (saved-test-spec model)
+        reverted (changed-keys (first (data-testing.db/saved-tests-where model :id [id])) snapshot)]
+    (when (validates-edit? subject-key reverted)
+      (api/check-403 (some-> (subject (subject-key snapshot)) database-id can-run-native-query?)))
+    (data-testing.errors/refusing (str (name test-type) "-test") #(check-edit model snapshot reverted)))
   snapshot)
 
 (defn- revert-transform-test!
@@ -563,13 +600,15 @@
   (data-testing.runner/validate-test :transform (data-testing.db/transform transform-id) definition))
 
 (defmethod saved-test-spec :model/TransformTest [_model]
-  {:test-type          :transform
-   :subject-key        :transform_id
-   :subject            data-testing.db/transform
-   :subjects           data-testing.db/transforms
-   :database-id        transforms-base.i/source-db-id
-   :validate-test      validate-test
-   :remote-sync-guard? true})
+  {:test-type                :transform
+   :subject-key              :transform_id
+   :subject                  data-testing.db/transform
+   :subjects                 data-testing.db/transforms
+   :database-id              transforms-base.i/source-db-id
+   :database-columns         #{:source}
+   :subject-ids-of-databases transforms/transform-ids-for-source-databases
+   :validate-test            validate-test
+   :remote-sync-guard?       true})
 
 (defmethod app-db-copy/spec :model/TransformTest [_model]
   {:skip? false})
@@ -607,3 +646,6 @@
   {:track          [:transform_id :name :description :now]
    :track-redacted [:creator_id :expectations :inputs]
    :skip           [:entity_id]})
+
+(defmethod dependencies/spec :model/TransformTest [model]
+  (data-testing.dependencies/saved-test-spec model (saved-test-spec model)))
