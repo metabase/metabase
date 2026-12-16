@@ -9,12 +9,13 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - `PUT /api/table/:id` and `PUT /api/table/by-name` accept `required_filter_field_id`, `required_filter_default` and
   `default_segment_id`. `required_filter_default` is `{"type": "relative-date", "value": -30, "unit": "day"}`, where
-  `unit` is a datetime interval unit. The default can also hold `offset_value` and `offset_unit`, together, and
-  `include_current`. These endpoints return `400 Bad Request` for a required field that is inactive, sensitive, retired
-  or on another table, for a default segment that is archived or on another table, for a default of another type, with a
-  missing part or with only one part of an offset, and for a default without a required field or on a field that is not
-  a date or time field. `null` clears the required field or the default segment. Clearing the required field, or
-  deleting its field, also clears the default.
+  `unit` is a datetime interval unit. The default can also hold `offset_value` and `offset_unit`, together, or
+  `include_current`, but not both an offset and `include_current`. These endpoints return `400 Bad Request` for a
+  required field that is inactive, sensitive, retired or on another table, for a default segment that is archived or on
+  another table, for a default of another type, with a missing part, with only one part of an offset or with an offset
+  and `include_current`, and for a default without a required field or on a field that is not a date or datetime field.
+  `null` clears the required field or the default segment. Clearing the required field, or deleting its field, also
+  clears the default.
   Table responses, such as `GET /api/table/:id`, `GET /api/table/:id/query_metadata`, `GET /api/database/:id/metadata`
   and the Tables of `GET /api/database` and `GET /api/database/:id` with `include=tables`, return these keys and
   `required_filter_set_at`, the time the server last set or changed the required field. They return a

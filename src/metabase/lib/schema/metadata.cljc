@@ -1043,7 +1043,7 @@
 
 (mr/def ::table.required-filter-default
   "The default value of a Table's required filter: a relative date, as the parts that Lib's relative date filter
-  builder takes. An offset has both its value and its unit."
+  builder takes. An offset has both its value and its unit, and cannot go with `include_current`."
   [:and
    [:map {:closed true}
     [:type            [:= "relative-date"]]
@@ -1054,7 +1054,10 @@
     [:include_current {:optional true} :boolean]]
    [:fn
     {:error/message "An offset needs both offset_value and offset_unit."}
-    #(= (contains? % :offset_value) (contains? % :offset_unit))]])
+    #(= (contains? % :offset_value) (contains? % :offset_unit))]
+   [:fn
+    {:error/message "include_current cannot go with an offset."}
+    #(not (and (contains? % :include_current) (contains? % :offset_value)))]])
 
 (mr/def ::table
   "Schema for metadata about a specific [[metabase.warehouse-schema.models.table]]. More or less the same but with
