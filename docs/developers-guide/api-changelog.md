@@ -36,6 +36,10 @@ summary: Breaking changes to the Metabase API, listed by release.
   `GET` and `PUT /api/setting/:key` treat both keys as unknown settings, and the env vars
   `MB_DEPRECATED_AGENT_API_ENABLED` and `MB_AGENT_API_ENABLED` have no effect.
 
+  A serialization export made by Metabase 66 lists `deprecated-agent-api-enabled?`, and one made by Metabase 65 lists
+  `agent-api-enabled?`. Its import stores the content and then fails with "Unknown setting". Remove the line from
+  `settings.yaml`, or import with `continue_on_error`.
+
 - The OAuth server no longer advertises the scopes of the Agent API endpoints, for example `agent:search` and
   `agent:question:create`, in `scopes_supported`. No endpoint accepts these scopes. A client registration or token
   from before 0.67 that holds one stays valid, and the scope gives no access.
