@@ -7,12 +7,14 @@ import {
 } from "metabase-lib/test-helpers";
 import type {
   Card,
+  DatabaseFeature,
   DatetimeUnit,
   JsBreakoutClause,
   RowValue,
   Table,
 } from "metabase-types/api";
 import {
+  COMMON_DATABASE_FEATURES,
   createMockCard,
   createMockColumn,
   createMockSegment,
@@ -76,6 +78,16 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
     ],
   }),
 });
+
+/** What a database needs to run a Cohorts analysis. The mock databases lack it. */
+export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
+  ...COMMON_DATABASE_FEATURES,
+  "expressions/datetime",
+  "now",
+  "row-generators",
+  "stage-ctes",
+  "window-functions",
+];
 
 /** The unique key of the column `query` returns with this name. */
 export function getColumnUniqueKey(

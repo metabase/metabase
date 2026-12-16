@@ -1,12 +1,17 @@
+import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type { ProductAnalysisEvent } from "metabase-types/api";
 import { createMockColumn } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
   PEOPLE_ID,
   PRODUCTS_ID,
+  createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
 import type { CohortsSettings, HabitSettings } from "./analyses/types";
@@ -18,7 +23,12 @@ import {
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "./event-definition";
-import { getColumnUniqueKey, getHabitDrill, getJsBreakout } from "./test-utils";
+import {
+  COHORTS_DATABASE_FEATURES,
+  getColumnUniqueKey,
+  getHabitDrill,
+  getJsBreakout,
+} from "./test-utils";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -354,6 +364,17 @@ describe("getAnalysisState", () => {
 });
 
 describe("getAnalysisState for Cohorts", () => {
+  const COHORTS_TABLE_QUERY = getTableQuery(
+    createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [
+          createSampleDatabase({ features: COHORTS_DATABASE_FEATURES }),
+        ],
+      }),
+    }),
+    ORDERS_ID,
+  );
+
   const COHORTS_SETTINGS: CohortsSettings = {
     base_query: SETTINGS.base_query,
     "columns.person": SETTINGS["columns.person"],
@@ -374,7 +395,7 @@ describe("getAnalysisState for Cohorts", () => {
     getAnalysisState({
       kind: "cohorts",
       settings: { ...COHORTS_SETTINGS, ...settings },
-      baseQuery: TABLE_QUERY,
+      baseQuery: COHORTS_TABLE_QUERY,
     });
 
   const buildQuery = (settings: Partial<CohortsSettings> = {}) =>

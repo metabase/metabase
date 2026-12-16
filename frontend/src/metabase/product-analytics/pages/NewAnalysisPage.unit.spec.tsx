@@ -53,7 +53,11 @@ import {
   toJsEventDefinition,
 } from "../event-definition";
 import { getRoutes } from "../routes";
-import { getHabitDrill, getHabitQuery } from "../test-utils";
+import {
+  COHORTS_DATABASE_FEATURES,
+  getHabitDrill,
+  getHabitQuery,
+} from "../test-utils";
 import { decodeSettings, encodeSettings } from "../url-state";
 
 registerVisualizations();
@@ -116,7 +120,7 @@ const SIGNED_UP_SEGMENT = createMockSegment({
 const SET_UP_TABLE = createMockTable({
   id: 1,
   db_id: 1,
-  db: createMockDatabase({ id: 1 }),
+  db: createMockDatabase({ id: 1, features: COHORTS_DATABASE_FEATURES }),
   schema: "public",
   name: "events",
   display_name: "Events",
