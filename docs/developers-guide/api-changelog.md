@@ -7,6 +7,29 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- Users with Settings access who are not admins can no longer read or write the following settings through the
+  settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
+  these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
+  settings must use an admin's credentials. This change is backported to 0.58, 0.64, 0.65, and 0.66; see the
+  per-version entries below.
+  - `enable-password-login`
+  - `google-auth-client-id`
+  - `google-auth-enabled`
+  - `ldap-enabled`
+  - `mfa-enforcement`
+  - `mfa-requirement-deadline`
+  - `session-cookie-samesite`
+  - `session-cookies`
+
+- `GET /api/session/properties` no longer returns `mfa-enforcement` or `mfa-requirement-deadline` without a session,
+  and no longer returns `session-cookie-samesite` to users with Settings access who are not admins. Clients that read
+  the MFA settings must send a session; clients that read `session-cookie-samesite` must use an admin's credentials.
+  This change is backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
+
+- With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
+  with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled". This change is
+  backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
@@ -46,27 +69,33 @@ summary: Breaking changes to the Metabase API, listed by release.
     ranges of tables that it describes in full, and each of its entries has a `hash`.
   - `POST /api/warehouse/metadata/apply` returns `more` and `progress` in place of `next`.
 
-- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, return `null` for the `dimensions`
-  and `dimension_mappings` of a Metric that stores no dimension list. Before, these endpoints returned a computed
-  list for a Metric created before 0.64. A Metric's list is now stored only when a user edits its dimensions or an
-  import carries one: `GET /api/metric/:id` and the other readers of a Metric no longer store it. Use
-  `GET /api/metric/:id` to get the dimensions of a Metric whether it stores a list or not.
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, no longer return `dimensions` and
+  `dimension_mappings`. Before, these endpoints returned a Metric's stored dimension list, or a computed list for a
+  Metric created before 0.64. `GET /api/metric/:id` and the other readers of a Metric no longer store the list that
+  they compute. Use `GET /api/metric/:id` to get the dimensions of a Metric whether it stores a list or not.
 
 - A Metric now stores the dimension list that a user edited as a list of curated dimensions, each naming its column,
-  in place of `dimensions` and `dimension_mappings`. Endpoints that return a Card do not return the curated list, and
-  return `null` for the `dimensions` and `dimension_mappings` of a Metric whose list was edited or imported in this
-  release or later. A list stored before this release is still returned by these endpoints until it is edited or
-  imported again. `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return `dimensions` and
-  `dimension_mappings` in the same shape as before, computed from the curated list on each request:
+  in place of `dimensions` and `dimension_mappings`, and the upgrade converts each list stored before this release to
+  one. Endpoints that return a Card do not return the curated list.
+  `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return `dimensions` and `dimension_mappings` in the same
+  shape as before, computed from the curated list on each request:
 
   - A dimension shows the display name of its column unless a user or an import gave it one, and the types, group
     and field values setting that its column has now. Before, these were copies made when the list was stored. A
-    list stored before this release keeps the display names it stored until it is edited or imported again.
+    list stored before this release keeps the display names it stored until a user renames a dimension or an import
+    replaces the list.
   - With `include-orphaned=true`, a dimension whose column is gone or hidden has its `id`, `name`, `status` and
     `status_message`, and the display name, description, default temporal unit and default flag that were set for
     it. Its `effective_type` and `semantic_type` are `null`, it has no `sources` or `group`, and it has no entry in
     `dimension_mappings`. Only admins get orphaned dimensions.
   - `GET /api/metric/:id` and `GET /api/metric/:id/dimension` no longer write to the Metric.
+
+- Endpoints that return a Card, such as `GET /api/card/:id` and `GET /api/card`, no longer return `card_schema`.
+  It was the version of the format that Metabase stored the Card in, so nothing replaces it. It was removed without a
+  deprecation period: a client that reads it must stop now. A request may still send `card_schema`, for example a
+  `PUT /api/card/:id` whose body is a Card in the form that an earlier release returned. Such a request is accepted,
+  and the value is ignored.
+  Serialization exports no longer hold `card_schema`, and an import ignores it in an export made before this release.
 
 - For a Metric that stores no dimension list, `GET /api/metric/:id` and `GET /api/metric/:id/dimension` return its
   default dimensions, computed by one rule whatever the Metric's age: the columns of the Metric's own table and of the
@@ -85,6 +114,29 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Where remote sync keeps synced content read-only, `POST /api/collection` returns `403 Forbidden` for a new
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
+
+- `GET /api/ee/dependencies/graph/breaking` without `types` now returns every type of entity that an error can name as
+  its cause, such as segments, measures and transforms, not only cards and tables. To keep the old result, pass
+  `types` with `card` and `table`. `GET /api/ee/dependencies/counts` without `breaking-types` counts the same way.
+
+- `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` now return saved data tests and
+  test fixtures, as nodes of the new types `transform-test`, `card-test`, `segment-test`, `measure-test`,
+  `action-test` and `test-fixture`. To leave them out of `/graph/dependents`, pass `dependent-types` without them.
+
+- `POST /api/ee/lint` now reports saved data tests that can no longer run as written, such as a test whose subject
+  reads a column that the test's inputs do not declare. Each such test adds a result with the rule `test-refusal`,
+  whose severity is `error`, so a report that passed before can now have `status` `failed`.
+
+## Metabase 0.66.2
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
+
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 ## Metabase 0.66.0
 
@@ -107,9 +159,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   they change its `inputs` or `expectations`.
 
 - The tests that `GET /api/ee/<type>-test` and `GET /api/ee/<type>-test/:id` return, for every type, carry a new key,
-  `database_refusal`. Its value is `null`, or the `message` and `error-code` that every run of the test gets because
-  of how its subject's database is configured: no writable connection of its own, database routing, a driver that
-  does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
+  `database_refusal`. Its value is `null`, or the `message`, `error_code` and `database_id` that every run of the test
+  gets because of how its subject's database is configured: no writable connection of its own, database routing, a
+  driver that does not run data tests, or, for an action test, actions turned off. `can_run` is `false` whenever
   `database_refusal` is not `null`. Neither key accounts for the default login's table privileges, so a run can still
   be refused with `<type>-test.writable-default-login`. Transform tests and action tests also carry `can_run` now, with the
   meaning it has on card, segment and measure tests; on an action test it is also `false` when the action is not a
@@ -368,11 +420,37 @@ summary: Breaking changes to the Metabase API, listed by release.
   from the corresponding successful unsubscribe response. Send that token within five minutes. The email
   link's `hash` can still be used to unsubscribe.
 
+- An `entity_id` in a request must be a 21-character NanoID, as Metabase generates them. Requests with any other value,
+  such as `POST /api/card` with a made-up `entity_id`, or a `test_entity_id` in a data testing suite, return
+  `400 Bad Request`.
+
+## Metabase 0.65.11
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
+
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
+
 ## Metabase 0.65.0
 
 - `POST /api/transform` and `PUT /api/transform/:id` answer a target table that already exists with
   `409 Conflict` instead of `403 Forbidden`. The message, "A table with that name already exists.", is unchanged.
   `403` remains the answer when the user lacks permission.
+
+## Metabase 0.64.13
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry.
+
+- `GET /api/session/properties` no longer returns the MFA settings without a session, or `session-cookie-samesite` to
+  non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 ## Metabase 0.64.0
 
@@ -467,6 +545,17 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - `POST /api/slack/bug-report`: `diagnosticInfo.reporter` is now a boolean and bug reporting must be enabled. See the
   0.64.0 entry.
+
+## Metabase 0.58.47
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting`, and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write the authentication settings listed in the 0.67.0 entry,
+  except `mfa-enforcement` and `mfa-requirement-deadline`, which 0.58 does not have.
+
+- `GET /api/session/properties` no longer returns `session-cookie-samesite` to non-admins. See the 0.67.0 entry.
+
+- `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
+  `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
 ## Metabase 0.58.32
 

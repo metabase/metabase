@@ -936,7 +936,7 @@
   "Return a map of Card IDs to stored metric definitions for `card-ids`.
 
   Each row contains the `:dataset_query` for [[metabase.metabot.tools.util/metric-required-source]].
-  Queries are returned with the model's output transform, without running card-schema upgrades."
+  Queries are returned with the model's output transform, without the rest of the Card model's after-select."
   ;; The first stage's `:source_card_id` cannot distinguish single-stage and multi-stage card metrics.
   [card-ids :- [:or [:set ::lib.schema.id/card] [:sequential ::lib.schema.id/card]]]
   (let [query-out (:out lib-be/transform-query)]
@@ -1164,6 +1164,8 @@
   Select only the ID, collection ID and exploration ID used for permission checks."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
+  ;; An archived search validates its hits against the archived set. A hardcoded `false` would drop every archived
+  ;; hit while the caller's total still counts it (GHY-4137).
   (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
                                   :id [:in %] :archived (boolean archived?))
                       document-ids))

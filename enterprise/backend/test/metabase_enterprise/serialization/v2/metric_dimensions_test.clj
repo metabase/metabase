@@ -15,6 +15,7 @@
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util.json :as json]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
 
@@ -96,27 +97,6 @@
     (metrics.tu/store-curated-dimensions! (:id card) curated-dimensions)
     card))
 
-(defn- store-list-in-earlier-format!
-  "Store a dimension list for the metric Card with `card-id` in the earlier format, in `dimensions` and
-  `dimension_mappings`: the dimensions of [[curated-dimensions]], with the copies of column properties that format
-  held. Returns the stored `{:dimensions … :dimension-mappings …}`."
-  [card-id]
-  (let [{entity-id :entity_id, query :dataset_query} (t2/select-one :model/Card :id card-id)
-        {:keys [dimensions dimension-mappings]} (metrics.tu/every-reachable-dimension-list entity-id query)
-        stored (mapv (fn [{:keys [column fk], :as curated-dimension}]
-                       (let [dimension (m/find-first #(and (= column (:name %))
-                                                           (= (if fk "connection" "main") (-> % :group :type)))
-                                                     dimensions)
-                             mapping   (m/find-first #(= (:id dimension) (:dimension-id %)) dimension-mappings)]
-                         {:dimension (merge dimension (dissoc curated-dimension :column :fk))
-                          :mapping   (assoc mapping :dimension-id (:id curated-dimension))}))
-                     curated-dimensions)
-        dimension-list {:dimensions         (mapv :dimension stored)
-                        :dimension-mappings (mapv :mapping stored)}]
-    (t2/update! :model/Card :id card-id {:dimensions         (:dimensions dimension-list)
-                                         :dimension_mappings (:dimension-mappings dimension-list)})
-    dimension-list))
-
 (defn- prepare-destination! []
   (let [other-db    (ts/create! :model/Database :name "other-db")
         other-table (ts/create! :model/Table :name "junk" :db_id (:id other-db))]
@@ -141,7 +121,7 @@
   [expected]
   (let [card (t2/select-one :model/Card :name "Total Amount")]
     (is (= expected (:curated_dimensions card)))
-    (is (=? {:dimensions nil, :dimension_mappings nil}
+    (is (=? {:dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
             (stored-dimension-columns "Total Amount")))
     (let [{:keys [dimensions], mappings :dimension_mappings} (first (metrics/with-dimensions [card]))]
       (is (= (mapv #(-> (select-keys % [:id :name :description :default :default-temporal-unit])
@@ -241,10 +221,7 @@
     (ts/create! :model/Field :name "product_id" :table_id (:id sales)
                 :base_type :type/Integer :semantic_type :type/FK :fk_target_field_id (:id product-pk))
     (ts/create! :model/Field :name "title" :table_id (:id products))
-    ;; A raw UPDATE, because before-insert stamps the current `card_schema`.
-    (t2/query-one {:update (t2/table-name :model/Card)
-                   :set    {:card_schema 23}
-                   :where  [:= :id (:id old-metric)]})
+    (metrics.tu/make-old-metric! (:id old-metric))
     {:old-metric old-metric, :new-metric new-metric}))
 
 (defn- dimension-names
@@ -261,7 +238,7 @@
   (doseq [metric-name ["Old Metric" "New Metric"]]
     (testing metric-name
       (testing "stores no dimensions"
-        (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+        (is (= {:curated_dimensions nil, :dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
                (stored-dimension-columns metric-name))))
       (testing "has the columns of its own table, and none that a foreign key reaches"
         (is (= #{"amount" "category" "product_id"}
@@ -304,21 +281,49 @@
 
 (deftest metric-without-dimensions-import-clears-stored-dimensions-test
   (testing "importing a metric with no curated dimensions leaves none stored on a destination that stored some"
-    (doseq [[label store-on-destination!]
-            {"as curated dimensions"  #(metrics.tu/store-curated-dimensions! % curated-dimensions)
-             "in the earlier format" store-list-in-earlier-format!}]
-      (testing label
-        (ts/with-dbs [source-db dest-db]
-          (let [extract-source #(ts/with-db source-db (extract-all))]
-            (ts/with-db source-db (create-source-metric!))
-            (ts/with-db dest-db
-              (prepare-destination!)
-              (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
-              (store-on-destination! (t2/select-one-pk :model/Card :name "Total Amount"))
-              (is (some some? (vals (stored-dimension-columns "Total Amount"))))
-              (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
-              (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
-                     (stored-dimension-columns "Total Amount"))))))))))
+    (ts/with-dbs [source-db dest-db]
+      (let [extract-source #(ts/with-db source-db (extract-all))]
+        (ts/with-db source-db (create-source-metric!))
+        (ts/with-db dest-db
+          (prepare-destination!)
+          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+          (metrics.tu/store-curated-dimensions! (t2/select-one-pk :model/Card :name "Total Amount") curated-dimensions)
+          (is (some some? (vals (stored-dimension-columns "Total Amount"))))
+          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+          (is (= {:curated_dimensions nil, :dimensions_for_downgrade nil, :dimension_mappings_for_downgrade nil}
+                 (stored-dimension-columns "Total Amount"))))))))
+
+(deftest metric-without-dimensions-import-onto-converted-list-test
+  (testing "importing a metric with no curated dimensions onto a converted metric, whose old columns still hold its
+            list in the earlier format, stores no curated list, and no reader gets the list of the old columns"
+    (ts/with-dbs [source-db dest-db]
+      (let [extract-source #(ts/with-db source-db (extract-all))]
+        (ts/with-db source-db (create-source-metric!))
+        (ts/with-db dest-db
+          (prepare-destination!)
+          (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+          (let [metric-id (t2/select-one-pk :model/Card :name "Total Amount")
+                {:keys [dimensions], dimension-mappings :dimension_mappings}
+                (metrics.tu/store-every-reachable-dimension! metric-id)]
+            (t2/query-one {:update (t2/table-name :model/Card)
+                           :set    {:dimensions_for_downgrade         (json/encode dimensions)
+                                    :dimension_mappings_for_downgrade (json/encode dimension-mappings)}
+                           :where  [:= :id metric-id]})
+            (is (=? {:curated_dimensions               seq
+                     :dimensions_for_downgrade         string?
+                     :dimension_mappings_for_downgrade string?}
+                    (stored-dimension-columns "Total Amount")))
+            (serdes.load/load-metabase! (ingestion-in-memory (extract-source)))
+            (testing "the import stores no curated list"
+              (is (=? {:curated_dimensions nil}
+                      (stored-dimension-columns "Total Amount"))))
+            (testing "a reader of the metric gets its default list"
+              (is (= #{"amount" "category" "created_at" "product_id"}
+                     (dimension-names "Total Amount"))))
+            (testing "GET /api/card/:id returns no list in the earlier format"
+              (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
+                       :dimension_mappings (symbol "nil #_\"key is not present.\"")}
+                      (mt/user-http-request :crowberto :get 200 (str "card/" metric-id)))))))))))
 
 ;;; A dimension list in the earlier format: `dimensions`, each with a copy of the properties of its column, and
 ;;; `dimension_mappings`, each with a field reference.
@@ -330,25 +335,6 @@
           (assoc curated-dimension :display-name display-name))
         curated-dimensions
         ["Created At" "Product title" "Category"]))
-
-(deftest metric-list-in-earlier-format-exports-as-curated-dimensions-test
-  (testing "a metric that still stores its dimension list in the earlier format exports it as curated dimensions"
-    (ts/with-dbs [source-db dest-db]
-      (let [serialized (ts/with-db source-db
-                         (store-list-in-earlier-format! (:id (create-source-metric!)))
-                         (is (=? {:curated_dimensions nil, :dimensions some?, :dimension_mappings some?}
-                                 (stored-dimension-columns "Total Amount")))
-                         (extract-all))
-            metric     (metric-entity serialized)]
-        (is (= curated-dimensions-of-earlier-format (:curated_dimensions metric)))
-        (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")
-                 :dimension_mappings (symbol "nil #_\"key is not present.\"")}
-                metric))
-        (testing "and imports as curated dimensions"
-          (ts/with-db dest-db
-            (prepare-destination!)
-            (serdes.load/load-metabase! (ingestion-in-memory serialized))
-            (check-curated-metric curated-dimensions-of-earlier-format)))))))
 
 (defn- metric-exported-before-curated-dimensions
   "The entity of the metric of [[create-source-metric!]] as the release before `curated_dimensions` exported it, with
@@ -382,11 +368,7 @@
                (fn []
                  (metrics.tu/store-curated-dimensions!
                   (t2/select-one-pk :model/Card :name "Total Amount")
-                  [{:id (str (random-uuid)), :name "amount", :column "amount"}]))
-
-               "onto a metric that stores the list in the earlier format"
-               (fn []
-                 (store-list-in-earlier-format! (t2/select-one-pk :model/Card :name "Total Amount")))}]
+                  [{:id (str (random-uuid)), :name "amount", :column "amount"}]))}]
         (testing label
           (ts/with-dbs [source-db dest-db]
             (let [serialized     (ts/with-db source-db

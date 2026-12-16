@@ -10,7 +10,6 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.eid-translation.core :as eid-translation]
-   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.util.malli :as mu]
@@ -43,11 +42,11 @@
 
 (mr/def ::create-request
   "What a client sends to create a test."
-  (data-testing.schema/test-create :transform_id ::lib.schema.id/transform))
+  (data-testing.schema/test-create :transform_id :now))
 
 (mr/def ::update-request
   "What a client sends to update a test. Omitted fields are left unchanged."
-  (data-testing.schema/test-update :transform_id ::lib.schema.id/transform))
+  (data-testing.schema/test-update :transform_id :now))
 
 (api.macros/defendpoint :post "/" :- ::data-testing.schema/transform-test
   "Create a transform test.
