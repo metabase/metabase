@@ -126,6 +126,7 @@
     (auth-identity/force-password-resets! [user-id] (mt/user->id :crowberto))
     (let [out (user-status "kite.red@example.com")]
       (is (str/includes? out "  - Password reset forced by an admin: yes."))
+      (is (str/includes? out "`notification_channels` shows whether Metabase can email that link"))
       (is (re-find #"  - Two-factor authentication \(authenticator app\): set up \S+\. Unless two-factor" out))
       (is (str/includes? out "a recovery code, or a code by email when Metabase can send email"))
       (testing "it never shows the two-factor secret or the recovery codes"
@@ -425,12 +426,14 @@
                                          saml-enabled                       true]
         (testing "it gives the end of validity of the identity provider certificate"
           (is (str/includes? (status-out) "SAML identity provider certificate: valid until 2032-02-05T21:00:23Z\n")))
-        (testing "after that time, it says that the certificate expired, but not that the expiry stops sign-in"
+        (testing (str "after that time, it says that the certificate expired, and ties it to a failed sign-in only "
+                      "through a new certificate of the identity provider")
           (mt/with-clock #t "2032-03-01T00:00:00Z"
             (let [out (status-out)]
-              (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check the dates"))
-              (is (str/includes? out "so the expiry alone does not stop sign-in"))
-              (is (not (str/includes? out "signs with a new one"))))))))))
+              (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check this date"))
+              (is (str/includes? out "when SAML sign-in fails since about that date, that new certificate"))
+              (is (str/includes? out "\"SAML response validation failed\""))
+              (is (not (str/includes? out "signs with a new one now"))))))))))
 
 (deftest sign-in-status-unreadable-saml-certificate-test
   (testing "a certificate that Metabase cannot read"
