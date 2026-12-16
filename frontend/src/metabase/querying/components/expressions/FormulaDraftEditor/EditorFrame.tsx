@@ -1,4 +1,3 @@
-import cx from "classnames";
 import type { ComponentPropsWithoutRef } from "react";
 
 import { Box, type BoxProps } from "metabase/ui";
@@ -14,13 +13,12 @@ type EditorFrameProps = BoxProps &
 
 export function EditorFrame({
   variant = "inline",
-  className,
   ...props
 }: EditorFrameProps) {
   const isInline = variant === "inline";
   return (
     <Box
-      className={cx(isInline ? S.frame : S.popoverFrame, className)}
+      className={isInline ? S.frame : S.popoverFrame}
       mt={isInline ? "sm" : undefined}
       bg="background_page-primary"
       {...props}

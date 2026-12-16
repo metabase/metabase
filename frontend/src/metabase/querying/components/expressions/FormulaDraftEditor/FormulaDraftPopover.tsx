@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import { Box } from "metabase/ui";
@@ -8,7 +8,11 @@ import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpre
 import { CloseModal, useCloseModal } from "../Editor/CloseModal";
 
 import { FormulaDraftEditor } from "./FormulaDraftEditor";
-import { type FormulaDraft, useFormulaDraft } from "./use-formula-draft";
+import {
+  type FormulaDraft,
+  getUnchangedQuery,
+  useFormulaDraft,
+} from "./use-formula-draft";
 
 export type FormulaDraftPopoverProps = {
   query: Lib.Query;
@@ -53,6 +57,7 @@ export function FormulaDraftPopover({
     initialClause: clause,
     availableColumns,
     database,
+    getDraftQuery: getUnchangedQuery,
     hasRunStep: false,
     onApply: handleApply,
     onClose,
@@ -68,24 +73,38 @@ export function FormulaDraftPopover({
     allowPopoverExit: !hasUnappliedText,
   });
 
+  // the header is outside the editor, so Escape on its Back button reaches only this handler
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const isUnhandledEscape =
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing;
+    if (isUnhandledEscape && hasUnappliedText) {
+      event.preventDefault();
+      event.stopPropagation();
+      openModal();
+    }
+  };
+
   return (
-    <Box data-ignore-editor-clicks="true">
-      {header}
-      <FormulaDraftEditor
-        draft={draft}
-        query={query}
-        stageIndex={stageIndex}
-        expressionMode={expressionMode}
-        availableColumns={availableColumns}
-        database={database}
-        askAi={{ generation: aiGeneration, isNewClause: false }}
-        variant="popover"
-        onCancel={onCancel}
-        onUnhandledEscape={hasUnappliedText ? openModal : undefined}
-      />
+    <>
+      <Box data-ignore-editor-clicks="true" onKeyDown={handleKeyDown}>
+        {header}
+        <FormulaDraftEditor
+          draft={draft}
+          query={query}
+          stageIndex={stageIndex}
+          expressionMode={expressionMode}
+          availableColumns={availableColumns}
+          database={database}
+          askAi={{ generation: aiGeneration, isNewClause: false }}
+          variant="popover"
+          onCancel={onCancel}
+        />
+      </Box>
       {showModal && (
         <CloseModal onKeepEditing={closeModal} onDiscardChanges={onClose} />
       )}
-    </Box>
+    </>
   );
 }

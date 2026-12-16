@@ -24,7 +24,10 @@ export function FilterPanelPopover({
   onChange,
 }: FilterPanelPopoverProps) {
   const [isOpened, setIsOpened] = useState(false);
-  const [openedTarget, setOpenedTarget] = useState({ filter, stageIndex });
+  const [openedFilterItem, setOpenedFilterItem] = useState({
+    filter,
+    stageIndex,
+  });
   const stablePositionProps = useStablePopoverPosition("bottom-start");
   const tc = useTranslateContent();
   const { locale } = useLocale();
@@ -36,7 +39,7 @@ export function FilterPanelPopover({
 
   const handleToggle = () => {
     if (!isOpened) {
-      setOpenedTarget({ filter, stageIndex });
+      setOpenedFilterItem({ filter, stageIndex });
     }
     setIsOpened(!isOpened);
   };
@@ -45,15 +48,15 @@ export function FilterPanelPopover({
    * Pills are keyed by position, so another filter can take this pill's place while the
    * popover is open. The opened filter is found by its clause.
    */
-  const openedFilterIndex = getFilterIndex(query, openedTarget);
+  const openedFilterIndex = getFilterIndex(query, openedFilterItem);
 
   const handleChange = (newFilter: Lib.Clause | Lib.SegmentMetadata) => {
     if (openedFilterIndex >= 0) {
       onChange(
         Lib.replaceClause(
           query,
-          openedTarget.stageIndex,
-          openedTarget.filter,
+          openedFilterItem.stageIndex,
+          openedFilterItem.filter,
           newFilter,
         ),
       );
@@ -84,8 +87,8 @@ export function FilterPanelPopover({
         <Popover.Dropdown data-testid="filter-picker-dropdown">
           <FilterPicker
             query={query}
-            stageIndex={openedTarget.stageIndex}
-            filter={openedTarget.filter}
+            stageIndex={openedFilterItem.stageIndex}
+            filter={openedFilterItem.filter}
             filterIndex={openedFilterIndex >= 0 ? openedFilterIndex : undefined}
             withFormulaEditor
             onSelect={handleChange}

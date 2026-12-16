@@ -153,13 +153,13 @@ export function FilterPicker({
     [onSelect, onClose],
   );
 
-  const isEditingFilterFormula =
+  const usesFormulaEditor =
     withFormulaEditor &&
     !readOnly &&
     filter != null &&
     initialExpressionClause === null;
 
-  if (isEditingExpression && isEditingFilterFormula) {
+  if (isEditingExpression && usesFormulaEditor) {
     return (
       <FormulaDraftPopover
         query={query}

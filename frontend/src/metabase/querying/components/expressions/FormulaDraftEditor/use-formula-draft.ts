@@ -62,10 +62,9 @@ type UseFormulaDraftOptions = {
   database: Pick<Database, "features"> | undefined;
   /**
    * The query with the draft in place of the edited clause, or `undefined` when that
-   * clause is gone. `initialFormula` is the formula of the edited clause. The default
-   * returns the query unchanged, for a host that applies the clause itself in `onApply`.
+   * clause is gone. `initialFormula` is the formula of the edited clause.
    */
-  getDraftQuery?: (
+  getDraftQuery: (
     query: Lib.Query,
     draft: FormulaDraft,
     initialFormula: string | undefined,
@@ -101,7 +100,7 @@ export function useFormulaDraft({
   availableColumns,
   availableMetrics,
   database,
-  getDraftQuery = getUnchangedQuery,
+  getDraftQuery,
   hasRunStep = true,
   preview,
   onApply,
@@ -414,7 +413,8 @@ function getCurrentRun(source: string, lastRun: DraftRun | null) {
   return lastRun?.source === source ? lastRun : null;
 }
 
-function getUnchangedQuery(query: Lib.Query): FormulaDraftQuery {
+/** The `getDraftQuery` of a host without a Run step that applies the clause itself in `onApply`. */
+export function getUnchangedQuery(query: Lib.Query): FormulaDraftQuery {
   return { query };
 }
 

@@ -185,7 +185,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
   });
 
   it("should edit a custom filter of a later stage", async () => {
-    const { query, getUpdatedQuery } = setup();
+    const { query, onChange, getUpdatedQuery } = setup();
     const [name] = getFilterNames(query, 1);
 
     const input = await openFilter(name);
@@ -193,11 +193,12 @@ describe("FilterPanelPopover > custom filter formula", () => {
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onChange).toHaveBeenCalledTimes(1);
     const updatedQuery = getUpdatedQuery();
     expect(getFilterNames(updatedQuery, 0)).toEqual(getFilterNames(query, 0));
-    expect(getFilterNames(updatedQuery, 1)).not.toEqual(
-      getFilterNames(query, 1),
-    );
+    expect(getFilterNames(updatedQuery, 1)).toEqual([
+      "Count × 2 is greater than 20",
+    ]);
   });
 
   it("should format and apply an unformatted formula on the first Done", async () => {
@@ -252,7 +253,9 @@ describe("FilterPanelPopover > custom filter formula", () => {
     const { onChange } = setup();
 
     await openFilter("Subtotal + Tax is greater than 100");
-    await userEvent.click(screen.getByText("Custom Expression"));
+    await userEvent.click(
+      screen.getByRole("button", { name: /Custom Expression/ }),
+    );
 
     expect(await screen.findByPlaceholderText("Find...")).toBeInTheDocument();
     expect(queryEditor()).not.toBeInTheDocument();
@@ -260,7 +263,7 @@ describe("FilterPanelPopover > custom filter formula", () => {
   });
 
   it("should apply to the opened filter after the host moves another filter into its pill", async () => {
-    const { query, setHostQuery, getUpdatedQuery } = setup();
+    const { query, onChange, setHostQuery, getUpdatedQuery } = setup();
     const input = await openFilter("Subtotal + Tax is greater than 100");
     await typeFormula(input, "[Subtotal] + [Tax] > 200");
 
@@ -268,10 +271,30 @@ describe("FilterPanelPopover > custom filter formula", () => {
     setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onChange).toHaveBeenCalledTimes(1);
     expect(getFilterNames(getUpdatedQuery(), 0)).toEqual([
       "Subtotal + Tax is greater than 200",
       "Quantity is greater than 2",
     ]);
+  });
+
+  it("should open a function template from the column list in the expression widget", async () => {
+    setup();
+    await openFilter("Subtotal + Tax is greater than 100");
+    await userEvent.click(
+      screen.getByRole("button", { name: /Custom Expression/ }),
+    );
+
+    await userEvent.type(
+      await screen.findByPlaceholderText("Find..."),
+      "contains",
+    );
+    await userEvent.click(await screen.findByText("contains"));
+
+    expect(
+      await screen.findByRole("button", { name: "Function browser" }),
+    ).toBeInTheDocument();
   });
 
   it("should keep the picker on the opened filter after the host moves another filter into its pill", async () => {
@@ -280,13 +303,17 @@ describe("FilterPanelPopover > custom filter formula", () => {
 
     const [quantityFilter, customFilter] = Lib.filters(query, 0);
     setHostQuery(Lib.swapClauses(query, 0, quantityFilter, customFilter));
-    await userEvent.click(screen.getByText("Custom Expression"));
+    await userEvent.click(
+      screen.getByRole("button", { name: /Custom Expression/ }),
+    );
 
     expect(await screen.findByLabelText("Quantity")).toHaveAttribute(
       "aria-selected",
       "false",
     );
-    await userEvent.click(screen.getByText("Custom Expression"));
+    await userEvent.click(
+      screen.getByRole("button", { name: /Custom Expression/ }),
+    );
     expect(
       await screen.findByTestId("custom-expression-query-editor"),
     ).toHaveValue("[Subtotal] + [Tax] > 100");
@@ -393,7 +420,11 @@ describe("FilterPanelPopover > standard filter", () => {
       screen.getByRole("button", { name: "Update filter" }),
     );
 
-    expect(queryEditor()).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("filter-picker-dropdown"),
+      ).not.toBeInTheDocument(),
+    );
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(getFilterNames(getUpdatedQuery(), 0)).toEqual([
       "Quantity is greater than 5",
