@@ -11,6 +11,8 @@
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
+   [metabase.global-system.test-util :as global-system.tu]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.task.impl :as task.impl]
@@ -174,20 +176,24 @@
                      (Thread/sleep 100)
                      (swap! attaches conj (some? (task/scheduler))))
           go       (promise)]
-      (mc/with-bindings {(task.impl/scheduler-handle) nil}
-        (mt/with-dynamic-fn-redefs [qs/initialize                               (constantly quartz)
-                                    task.impl/set-jdbc-backend-properties!      (constantly nil)
-                                    task.impl/delete-unreadable-jobs!           (constantly nil)
-                                    task.impl/check-triggers-at-startup!        (constantly nil)
-                                    task.impl/init-tasks!                       (constantly nil)
-                                    job-factory/add-to-scheduler                attach]
-          (let [racers (mapv (fn [_] (future @go (task/init-scheduler!))) (range 4))]
-            (deliver go true)
-            (run! deref racers))
-          (is (= {:attaches-before-publishing [false]
-                  :published?                 true}
-                 {:attaches-before-publishing @attaches
-                  :published?                 (identical? quartz (task/scheduler))})))))))
+      (global-system.tu/with-root (task.impl/scheduler-handle) nil
+        (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                    task.impl/set-jdbc-backend-properties! (constantly nil)
+                                    task.impl/delete-unreadable-jobs!      (constantly nil)
+                                    task.impl/check-triggers-at-startup!   (constantly nil)
+                                    task.impl/init-tasks!                  (constantly nil)
+                                    task.impl/shut-down-scheduler!         (constantly nil)
+                                    job-factory/add-to-scheduler           attach]
+          (try
+            (let [racers (mapv (fn [_] (future @go (task/init-scheduler!))) (range 4))]
+              (deliver go true)
+              (run! deref racers))
+            (is (= {:attaches-before-publishing [false]
+                    :published?                 true}
+                   {:attaches-before-publishing @attaches
+                    :published?                 (identical? quartz (task/scheduler))}))
+            (finally
+              (task/stop-scheduler!))))))))
 
 (defn- init-with-failing-setup!
   "Run [[task/init-scheduler!]] with a job factory that throws and a scheduler whose shutdown throws
@@ -200,7 +206,7 @@
                       (swap! shutdowns inc)
                       (some-> shutdown-error throw)))
         failure   (ex-info "attach failed" {})]
-    (mc/with-bindings {(task.impl/scheduler-handle) nil}
+    (global-system.tu/with-root (task.impl/scheduler-handle) nil
       (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
                                   task.impl/set-jdbc-backend-properties! (constantly nil)
                                   job-factory/add-to-scheduler           (fn [_] (throw failure))]
@@ -954,15 +960,19 @@
                    (standby [_]))
           calls  (atom [])
           record (fn [step] (fn [& _] (swap! calls conj step)))]
-      (mc/with-bindings {(task.impl/scheduler-handle) nil}
+      (global-system.tu/with-root (task.impl/scheduler-handle) nil
         (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
                                     task.impl/set-jdbc-backend-properties! (constantly nil)
                                     task.impl/delete-unreadable-jobs!      (record :delete-jobs)
                                     task.impl/check-triggers-at-startup!   (record :check-triggers)
                                     task.impl/init-tasks!                  (constantly nil)
+                                    task.impl/shut-down-scheduler!         (constantly nil)
                                     job-factory/add-to-scheduler           (constantly nil)]
-          (task/init-scheduler!)
-          (is (= [:delete-jobs :check-triggers] @calls)))))))
+          (try
+            (task/init-scheduler!)
+            (is (= [:delete-jobs :check-triggers] @calls))
+            (finally
+              (task/stop-scheduler!))))))))
 
 (deftest ^:parallel read-trigger-job-data-test
   (testing "refusals and malformed bytes are unreadable everywhere; classpath failures may read elsewhere"
@@ -1074,3 +1084,105 @@
                    :resets  @resets
                    :default (filterv #(re-find #"DEFAULT\.\S+ (to|in) ERROR" %) (map :message (messages)))
                    :left    (filterv #(re-find #"current state" %) (map :message (messages)))})))))))
+
+(deftest standby-scheduler-test
+  (testing "standby stops the scheduler firing triggers without shutting it down"
+    (mt/with-temp-scheduler!
+      (task/standby-scheduler!)
+      (is (= {:standby? true, :shutdown? false}
+             {:standby?  (.isInStandbyMode (task/scheduler))
+              :shutdown? (.isShutdown (task/scheduler))})))))
+
+(deftest init-scheduler-registers-with-the-global-system-test
+  (testing "the scheduler starts through the global system, so a halt stops it, and stopping it unregisters it"
+    (let [quartz (reify Scheduler
+                   (standby [_]))
+          halts? #(global-system.tu/halts? (task.impl/scheduler-handle))]
+      (global-system.tu/with-root (task.impl/scheduler-handle) nil
+        (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                    task.impl/set-jdbc-backend-properties! (constantly nil)
+                                    task.impl/delete-unreadable-jobs!      (constantly nil)
+                                    task.impl/check-triggers-at-startup!   (constantly nil)
+                                    task.impl/init-tasks!                  (constantly nil)
+                                    task.impl/shut-down-scheduler!         (constantly nil)
+                                    job-factory/add-to-scheduler           (constantly nil)]
+          (try
+            (task/init-scheduler!)
+            (let [after-init (halts?)]
+              (task/stop-scheduler!)
+              (is (= {:after-init true, :after-stop false}
+                     {:after-init after-init, :after-stop (halts?)})))
+            (finally
+              (task/stop-scheduler!))))))))
+
+(deftest with-root-restores-the-running-component-test
+  (let [handle (system/mutable-component-handle ::test-scheduler (constantly nil))
+        stops  (atom [])]
+    (try
+      (system/start! handle (constantly :original) #(swap! stops conj %))
+      (global-system.tu/with-root handle nil
+        (system/start! handle (constantly :replacement) #(swap! stops conj %))
+        (is (system/stop! handle)))
+      (is (= :original @handle))
+      (is (global-system.tu/halts? handle))
+      (is (system/stop! handle))
+      (is (= [:replacement :original] @stops))
+      (finally
+        (system/stop! handle)))))
+
+(deftest init-scheduler-waits-for-another-init-to-finish-test
+  (testing "a second init returns only once the first has defined its tasks, so it cannot start Quartz before then"
+    (let [quartz   (reify Scheduler
+                     (standby [_]))
+          defining (promise)
+          finish   (promise)
+          events   (atom [])]
+      (global-system.tu/with-root (task.impl/scheduler-handle) nil
+        (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
+                                    task.impl/set-jdbc-backend-properties! (constantly nil)
+                                    task.impl/delete-unreadable-jobs!      (constantly nil)
+                                    task.impl/check-triggers-at-startup!   (constantly nil)
+                                    task.impl/init-tasks!                  (fn []
+                                                                             (deliver defining true)
+                                                                             @finish
+                                                                             (swap! events conj :tasks-defined))
+                                    task.impl/shut-down-scheduler!         (constantly nil)
+                                    job-factory/add-to-scheduler           (constantly nil)]
+          (try
+            (let [first-init  (future (task/init-scheduler!))
+                  _           (deref defining 5000 nil)
+                  second-init (future (task/init-scheduler!)
+                                      (swap! events conj :second-returned))]
+              ;; long enough for a second init that does not wait to return first
+              (Thread/sleep 100)
+              (deliver finish true)
+              @first-init
+              @second-init
+              (is (= [:tasks-defined :second-returned] @events)))
+            (finally
+              (deliver finish true)
+              (task/stop-scheduler!))))))))
+
+(deftest shut-down-scheduler-logs-running-jobs-test
+  (let [shutdowns  (atom 0)
+        quartz     (fn [running-jobs]
+                     (reify Scheduler
+                       (getCurrentlyExecutingJobs [_] (running-jobs))
+                       (shutdown [_] (swap! shutdowns inc))))
+        running    (reify JobExecutionContext
+                     (getJobDetail [_]
+                       (reify JobDetail
+                         (getKey [_] (JobKey. "a-job")))))]
+    (testing "the jobs still running are logged, and the scheduler is shut down"
+      (reset! shutdowns 0)
+      (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
+        (#'task.impl/shut-down-scheduler! (quartz (constantly [running])))
+        (is (= {:messages  ["Stopping the scheduler while 1 jobs are still running: DEFAULT.a-job"]
+                :shutdowns 1}
+               {:messages  (map :message (messages))
+                :shutdowns @shutdowns}))))
+    (testing "the scheduler is shut down even when listing its running jobs throws"
+      (reset! shutdowns 0)
+      (is (thrown? SchedulerException
+                   (#'task.impl/shut-down-scheduler! (quartz #(throw (SchedulerException. "listing failed"))))))
+      (is (= 1 @shutdowns)))))

@@ -5,6 +5,7 @@ import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmM
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useParams } from "metabase/router";
 import { Alert, Box, Card, Stack } from "metabase/ui";
@@ -14,7 +15,6 @@ import {
   useGetPythonLibraryQuery,
   useUpdatePythonLibraryMutation,
 } from "metabase-enterprise/api/python-transform-library";
-import { getIsCurrentWorktreeReadOnly } from "metabase-enterprise/remote_sync/selectors";
 
 import { PythonEditor } from "../../components/PythonEditor";
 

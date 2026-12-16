@@ -92,6 +92,21 @@
   [{:keys [status task]} :- [:maybe FilterAndSortParams]]
   (task-history.db/task-history-count status task))
 
+(mu/defn sync-summaries-for-databases :- [:map-of ms/PositiveInt ::task-history.schema/database-sync-summary]
+  "The sync state of each of the Databases with `db-ids`, by Database id: when its newest successful TaskHistory row
+  named `sync-task` ended, and how many of its rows failed at `failed-since` or later and when the newest of those
+  started. A Database with no TaskHistory row has no entry. It does not check the current user: the caller makes sure
+  that the user may read task history."
+  [db-ids       :- [:sequential ms/PositiveInt]
+   sync-task    :- ms/NonBlankString
+   failed-since :- ms/TemporalInstant]
+  (into {}
+        (map (fn [{:keys [db_id last_sync_ended_at failed_count newest_failed_at]}]
+               [db_id {:last_sync_ended_at last_sync_ended_at
+                       :failed_count       (long failed_count)
+                       :newest_failed_at   newest_failed_at}]))
+        (task-history.db/database-sync-summaries db-ids sync-task failed-since)))
+
 (defn unique-tasks
   "Return _vector_ of all unique tasks' names in alphabetical order."
   []

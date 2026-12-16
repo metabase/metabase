@@ -3,6 +3,11 @@ import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
+import {
+  getCanPush,
+  getCurrentBranch,
+  getIsSyncUiVisible,
+} from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import {
   useImportChangesMutation,
@@ -10,11 +15,6 @@ import {
 } from "metabase-enterprise/api";
 
 import { trackPullChanges } from "../../analytics";
-import {
-  getCanPush,
-  getCurrentBranch,
-  getIsSyncUiVisible,
-} from "../../selectors";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { PullModal } from "./PullModal";

@@ -34,6 +34,7 @@ const MODEL_ICONS: Record<RemoteSyncItemModel, IconName> = {
   card: "table2",
   cardtest: "list",
   collection: "folder",
+  customvizplugin: "lineandbar",
   dashboard: "dashboard",
   dataapp: "app",
   dimension: "field",
@@ -41,6 +42,7 @@ const MODEL_ICONS: Record<RemoteSyncItemModel, IconName> = {
   fieldusersettings: "field",
   glossary: "glossary",
   measure: "sum",
+  measuretest: "list",
   nativequerysnippet: "snippet",
   pythonlibrary: "code_block",
   segment: "segment",
@@ -89,6 +91,8 @@ export function getItemCollections(
       return getCollectionPath(item.data?.table?.collection);
     case "segmenttest":
       return getCollectionPath(item.data?.segment?.table?.collection);
+    case "measuretest":
+      return getCollectionPath(item.data?.measure?.table?.collection);
     case "fieldusersettings":
     case "dimension":
       return getCollectionPath(item.data?.field?.table?.collection);
@@ -100,6 +104,7 @@ export function getItemCollections(
       return getCollectionPath(
         item.data?.action?.model?.collection ?? item.data?.action?.collection,
       );
+    case "customvizplugin":
     case "dataapp":
     case "glossary":
     case "pythonlibrary":
@@ -125,6 +130,8 @@ export function getItemTable(
       return item.data?.table ?? null;
     case "segmenttest":
       return item.data?.segment?.table ?? null;
+    case "measuretest":
+      return item.data?.measure?.table ?? null;
     case "fieldusersettings":
     case "dimension":
       return item.data?.field?.table ?? null;
@@ -160,6 +167,7 @@ export function getItemSection(
     case "segment":
     case "segmenttest":
     case "measure":
+    case "measuretest":
       return { ...DATA_SECTION, name: t`Data` };
     case "transform":
     case "transformtag":
@@ -175,6 +183,12 @@ export function getItemSection(
       return { key: "actions", icon: "bolt", name: t`Actions` };
     case "dataapp":
       return { key: "data-apps", icon: "app", name: t`Data apps` };
+    case "customvizplugin":
+      return {
+        key: "custom-viz-plugins",
+        icon: "lineandbar",
+        name: t`Custom visualizations`,
+      };
     case "card":
     case "cardtest":
     case "collection":
@@ -193,6 +207,8 @@ export function getItemName(item: RemoteSyncItem): string {
       return item.data.path;
     case "dataapp":
       return item.data.name ?? item.data.slug;
+    case "customvizplugin":
+      return item.data.display_name;
     case "tableusersettings":
       return (
         item.data.display_name ??
@@ -245,6 +261,7 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
     case "cardtest":
     case "actiontest":
     case "segmenttest":
+    case "measuretest":
       return null;
     case "action":
       return item.data?.model_id != null
@@ -252,6 +269,8 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
         : Urls.dataStudioAction(item.id);
     case "dataapp":
       return item.data ? Urls.dataStudioDataApp(item.data.slug) : null;
+    case "customvizplugin":
+      return Urls.customViz();
     case "nativequerysnippet":
       return Urls.dataStudioSnippet(item.id);
     case "glossary":

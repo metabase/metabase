@@ -3,11 +3,15 @@
    [clj-http.fake :as http-fake]
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [clojurewerkz.quartzite.scheduler :as qs]
+   [java-time.api :as t]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
+   [metabase.app-db.quartz :as app-db.quartz]
    [metabase.cloud-migration.models.cloud-migration :as cloud-migration]
    [metabase.cloud-migration.settings :as cloud-migration.settings]
    [metabase.cmd.copy :as copy]
+   [metabase.cmd.dump-to-h2 :as dump-to-h2]
    [metabase.config.core :as config]
    [metabase.task.core :as task]
    [metabase.test :as mt]
@@ -113,6 +117,68 @@
       (is (< (:progress (t2/select-one :model/CloudMigration :id (:id migration))) 100))
       (is (not (cloud-migration.settings/read-only-mode))))))
 
+(defn- scheduler-started? []
+  (boolean (some-> (task/scheduler) qs/started?)))
+
+(deftest migrate!-restarts-scheduler-when-interrupted-test
+  (let [orig-set-progress (mt/original-fn #'cloud-migration/set-cloud-migration-progress!)]
+    (testing "a migration cancelled after the scheduler stopped restarts it"
+      (let [migration (start-migration!)]
+        (mt/with-dynamic-fn-redefs [cloud-migration/cluster?                     (constantly false)
+                                    cloud-migration/set-cloud-migration-progress! (fn [id state n]
+                                                                                    (when (= state :dump)
+                                                                                      (cloud-migration/cancel-cloud-migrations!))
+                                                                                    (orig-set-progress id state n))]
+          (task/start-scheduler!)
+          (try
+            (#'cloud-migration/migrate! migration)
+            (is (= :cancelled (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+            (is (scheduler-started?))
+            (finally
+              (task/stop-scheduler!))))))
+    (testing "a failed migration restarts the scheduler"
+      (let [migration (start-migration!)]
+        (mt/with-dynamic-fn-redefs [cloud-migration/cluster? (constantly false)]
+          (http-fake/with-fake-routes-in-isolation {(:upload_url migration) (constantly {:status 500})}
+            (task/start-scheduler!)
+            (try
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
+                                    (#'cloud-migration/migrate! migration)))
+              (is (= :error (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+              (is (scheduler-started?))
+              (finally
+                (task/stop-scheduler!)))))))))
+
+(deftest migrate!-scheduler-restart-failure-test
+  (testing "a cloud migration whose scheduler restart fails is marked as an error and retries the restart once"
+    (let [migration     (start-migration!)
+          restart-calls (atom 0)]
+      (mt/with-dynamic-fn-redefs [cloud-migration/cluster?                   (constantly false)
+                                  dump-to-h2/dump-to-h2!                     (fn [path & _] (spit path "dump"))
+                                  app-db.quartz/set-jdbc-backend-properties! (fn [_db-type]
+                                                                               (swap! restart-calls inc)
+                                                                               (throw (ex-info "restart failed" {})))]
+        (http-fake/with-fake-routes-in-isolation (fake-upload-route-handler migration)
+          (try
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Error performing migration"
+                                  (#'cloud-migration/migrate! migration)))
+            (is (= :error (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+            (is (= 2 @restart-calls))
+            (finally
+              (task/stop-scheduler!))))))))
+
+(deftest migrate!-cancelled-during-dump-test
+  (testing "a cloud migration cancelled during the h2 dump stays cancelled"
+    (let [migration (start-migration!)]
+      (mt/with-dynamic-fn-redefs [cloud-migration/cluster? (constantly false)
+                                  dump-to-h2/dump-to-h2!   (fn [& _]
+                                                             (mt/user-http-request :crowberto :put 200 "cloud-migration/cancel"))]
+        (try
+          (#'cloud-migration/migrate! migration)
+          (is (= :cancelled (t2/select-one-fn :state :model/CloudMigration :id (:id migration))))
+          (finally
+            (task/stop-scheduler!)))))))
+
 (deftest read-only-login-test
   (let [identity-id (t2/select-one-pk :model/AuthIdentity :user_id (mt/user->id :rasta) :provider "password")
         before      (t2/select-one-fn :last_used_at :model/AuthIdentity :id identity-id)]
@@ -152,8 +218,9 @@
       (is (not (#'cloud-migration/update-exempted? :report_card args)))))
   (testing "A full exception permits inserts and deletes"
     (is (#'cloud-migration/update-exempted? :login_history {})))
-  (testing "FieldValues allow only the last_used_at touch"
+  (testing "FieldValues allow only the last_used_at and last_scanned_at stamps"
     (is (#'cloud-migration/update-exempted? :metabase_fieldvalues {:changes {:last_used_at nil :updated_at nil}}))
+    (is (#'cloud-migration/update-exempted? :metabase_fieldvalues {:changes {:last_scanned_at nil}}))
     (is (not (#'cloud-migration/update-exempted? :metabase_fieldvalues {:changes {:values []}})))))
 
 (deftest read-only-field-values-test
@@ -162,7 +229,16 @@
       (mt/user-http-request :crowberto :get 200 url)
       (mt/with-temporary-setting-values [read-only-mode true]
         (is (=? {:values seq}
-                (mt/user-http-request :crowberto :get 200 url)))))))
+                (mt/user-http-request :crowberto :get 200 url))))))
+  (testing "Reading the filter values of an inactive list, which reads the warehouse again, works in read-only mode"
+    (let [field-id (mt/id :categories :name)
+          url      (format "field/%d/values" field-id)]
+      (mt/user-http-request :crowberto :get 200 url)
+      (let [fv-id (t2/select-one-pk :model/FieldValues :field_id field-id :type :full)]
+        (mt/with-temp-vals-in-db :model/FieldValues fv-id {:last_used_at (t/minus (t/offset-date-time) (t/days 30))}
+          (mt/with-temporary-setting-values [read-only-mode true]
+            (is (=? {:values seq}
+                    (mt/user-http-request :crowberto :get 200 url)))))))))
 
 (def ^:private read-only-mode-blocked-models
   "Models in [[copy/entities]] that are NOT in [[cloud-migration/read-only-mode-exceptions]].
@@ -218,6 +294,7 @@
           :model/MetabotSourceFeedback
           :model/MetabotToolCall
           :model/MetabotUsedTable
+          :model/MetadataSyncMergedHash
           :model/ModelIndex
           :model/ModelIndexValue
           :model/ModerationReview
@@ -264,6 +341,7 @@
            :model/ContentDiagnosticsFinding
            :model/CustomVizPlugin
            :model/DataTestRun
+           :model/MeasureTest
            :model/MetabotGroupLimit
            :model/MetabotInstanceLimit
            :model/Sandbox
@@ -295,18 +373,19 @@
                  :archived_directly
                  :cache_invalidated_at
                  :cache_ttl
-                 :card_schema
+                 :card_schema_for_downgrade
                  :collection_id
                  :collection_position
                  :created_at
                  :creator_id
+                 :curated_dimensions
                  :dashboard_id
                  :database_id
                  :dataset_query
                  :dataset_query_metrics_v2_migration_backup
                  :description
-                 :dimension_mappings
-                 :dimensions
+                 :dimension_mappings_for_downgrade
+                 :dimensions_for_downgrade
                  :display
                  :document_id
                  :embedding_params

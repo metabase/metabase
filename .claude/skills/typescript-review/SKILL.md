@@ -16,6 +16,7 @@ metadata:
 
 @./../_shared/typescript-commands.md
 @./../_shared/react-redux-patterns.md
+@./../_shared/react-component-structure.md
 
 ## Main Focus
 

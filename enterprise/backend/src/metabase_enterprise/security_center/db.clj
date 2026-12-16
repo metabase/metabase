@@ -1,4 +1,4 @@
-(ns metabase-enterprise.security-center.db
+(ns ^{:instrument/args true} metabase-enterprise.security-center.db
   "Application database queries for the security-center module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions and hydration methods."
   (:require
@@ -102,6 +102,11 @@
   (mdb/select-batched-map #(t2/select-fn->fn :id identity [:model/User :id :first_name :last_name :email]
                                              :id [:in %])
                           user-ids))
+
+(mu/defn active-user-ids :- [:maybe [:set ::lib.schema.id/user]]
+  "The IDs of the active Users among `user-ids`, or nil when there are none."
+  [user-ids :- [:set ::lib.schema.id/user]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/User :id [:in %] :is_active true) user-ids))
 
 (mu/defn group-queryable-databases :- [:sequential [:map [:id ms/PositiveInt] [:name :string]]]
   "The id and name, in name order, of the databases other than the Sample Database that the group with `group-id` can

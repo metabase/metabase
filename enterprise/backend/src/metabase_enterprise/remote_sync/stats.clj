@@ -10,6 +10,7 @@
 
 (def ^:private model-count-keys
   {:model/Action             :remote-sync-action-count
+   :model/CustomVizPlugin    :remote-sync-custom-viz-plugin-count
    :model/Dashboard          :remote-sync-dashboard-count
    :model/DataApp            :remote-sync-data-app-count
    :model/Document           :remote-sync-document-count
@@ -26,7 +27,7 @@
   "Counts of the synced content, by model and in total, empty when remote sync is off."
   :feature :remote-sync
   []
-  (if (remote-sync.settings/remote-sync-enabled)
+  (if (remote-sync.settings/git-sync-enabled)
     (let [counts      (into {}
                             (map (fn [model]
                                    [model (remote-sync.db/synced-count model)]))

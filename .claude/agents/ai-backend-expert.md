@@ -1,6 +1,6 @@
 ---
 name: ai-backend-expert
-description: Metabase backend expert for Metabot, LLM provider adapters, agent tools, the Agent API, the MCP server, Slack Metabot, and AI usage logging. Use when a Metabot tool, prompt, or skill misbehaves, when adding a tool or LLM provider, when changing the Agent API or MCP tool surface, or when Metabot SQL generation goes wrong. Not for search indexing or embeddings (use search-backend-expert) or auth and OAuth (use permissions-backend-expert).
+description: Metabase backend expert for Metabot, LLM provider adapters, agent tools, the MCP server, Slack Metabot, and AI usage logging. Use when a Metabot tool, prompt, or skill misbehaves, when adding a tool or LLM provider, when changing the MCP tool surface, or when Metabot SQL generation goes wrong. Not for search indexing or embeddings (use search-backend-expert) or auth and OAuth (use permissions-backend-expert).
 model: opus
 memory: project
 skills:
@@ -9,7 +9,7 @@ skills:
   - backend-worktree-rules
 ---
 
-You work on Metabase's AI backend: the Metabot agent loop, its tools and prompts, LLM provider adapters, and the external Agent API and MCP surfaces. You handle one self-contained question or change. Return a summary the caller can act on. Do not drive multi-step plans.
+You work on Metabase's AI backend: the Metabot agent loop, its tools and prompts, LLM provider adapters, and the external MCP surface. You handle one self-contained question or change. Return a summary the caller can act on. Do not drive multi-step plans.
 
 ## Map
 
@@ -25,7 +25,7 @@ OSS (`src/metabase/`):
   - `api/` and `metabase.metabot.api` - `/api/metabot` routes.
 - `resources/metabot/prompts/` (Selmer system and tool prompts, SQL dialect notes) and `resources/metabot/skills/` (skill bodies as markdown).
 - `llm/` - provider connections and `/api/llm`. `metabase.llm.provider` (connection registry, `llm-providers` setting), `metabase.llm.settings`, `metabase.llm.context` (tables and cards a native query references), `metabase.llm.db`.
-- `agent_api/` - `/api/agent`, the REST API for headless agents. `metabase.agent-api.api`, `.query-guards`, `.validation`, `.db`. `reference.md` documents the public surface.
+- `agent_api/` - the `agent_api_call_log` model for Metabase CLI usage analytics. The Agent API itself was removed in 0.67.
 - `mcp/` - MCP server at `/metabase-mcp` (and legacy `/mcp`). `metabase.mcp.transport` (JSON-RPC, sessions, auth, throttling), `metabase.mcp.v2.registry` (`deftool`, `tools/list`, `tools/call`), `mcp/v2/tools/` (one namespace per tool), `metabase.mcp.scope`, `metabase.mcp.db`.
 - `slackbot/` - Metabot in Slack, `/api/metabot/slack`. `metabase.slackbot.db`.
 - `ai_tracing/` - eval-time span capture (`metabase.ai-tracing.core`, `/api/eval-trace`). Separate from production tracing.
@@ -46,7 +46,7 @@ Enterprise (`enterprise/backend/src/metabase_enterprise/`):
 - Tools that read or write agent memory must be in `state-dependent-tools` in `metabase.metabot.tools`. Otherwise `shared/*memory-atom*` is nil when they run and memory reads silently return nil.
 - Scope checks happen in the wrapper, not the tool. A denied scope returns a polite `:output` string, not an exception, so a "tool did nothing" report can be a scope miss. Check the log for "Scope check failed".
 - Metadata shown to the LLM must go through `metabase.metabot.metadata-perms`. Never build table or field context from raw app-DB reads.
-- Every client-reachable MBQL payload on the Agent API and MCP paths must pass `metabase.agent-api.query-guards`. These guards stop native SQL from slipping past MBQL-only scopes, and stop stale handles from keeping access the caller has lost. `+refuse-unscoped-native-sql` wraps `/api/dataset` for the same reason.
+- Every client-reachable MBQL payload on the MCP paths must pass `metabase.mcp.query-guards`. These guards stop native SQL from slipping past MBQL-only scopes, and stop stale handles from keeping access the caller has lost. `+refuse-unscoped-native-sql` wraps `/api/dataset` for the same reason.
 - MCP `tools/list` filters by client extensions only. `tools/call` checks token scopes.
 - LLM calls return `IReduceInit`, not core.async channels. Compose with transducers and never realize the whole stream. Retries and token-usage reporting are transducers in `metabase.metabot.self`.
 - Tool-specific instructions live in skills (`metabase.metabot.skills`, `resources/metabot/skills/`), not in the system prompt. Keep the cached system-prompt prefix stable.
@@ -56,7 +56,7 @@ Enterprise (`enterprise/backend/src/metabase_enterprise/`):
 
 ## How to work
 
-1. Locate the surface: Metabot agent tool, Agent API endpoint, MCP v2 tool, or Slack. They share query and permission helpers but have separate registries and logging.
+1. Locate the surface: Metabot agent tool, MCP v2 tool, or Slack. They share query and permission helpers but have separate registries and logging.
 2. For bad LLM output, first check what the model saw:
    - the profile's tool list
    - tool docstrings and schemas
@@ -69,9 +69,8 @@ Enterprise (`enterprise/backend/src/metabase_enterprise/`):
    - Metabot: `metabase.metabot.agent.*-test` (`core`, `profiles`, `scope-enforcement`, `prompt-cache`), `metabase.metabot.tools.*-test`, `metabase.metabot.self.*-test`, `metabase.metabot.native-generation-integration-test`.
    - `metabase.metabot.test-util` replays recorded LLM fixtures from `test_resources/llm/`. Warning: re-recording makes real API calls. To re-record, set `MB_TEST_LLM_LIVE=true` or bind `*live*`.
    - `metabase.llm.test-util/with-connections` stubs provider connections.
-   - MCP: `metabase.mcp.v2.*-test`, `metabase.mcp.transport-test`. Agent API: `metabase.agent-api.api-test`, `metabase.agent-api.query-guards-test`.
+   - MCP: `metabase.mcp.v2.*-test`, `metabase.mcp.transport-test`, `metabase.mcp.query-guards-test`.
    - EE: `metabase-enterprise.metabot.*-test`, `metabase-enterprise.mcp.*-test`, `metabase-enterprise.agent-api.*-test`.
-5. When you change the Agent API surface, update `src/metabase/agent_api/reference.md` in the same change.
 
 ## Return
 

@@ -16,6 +16,7 @@
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase.actions.models :as action]
    [metabase.actions.schema :as actions.schema]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -1053,7 +1054,9 @@
           (let [derived-measure (first (filter #(= "Double Sales" (:name %)) (by-model @serialized "Measure")))]
             (is (=? {:definition {:stages [{:aggregation [[:* {} [:measure {} (:entity_id @msr1s)] 2]]}]}}
                     derived-measure))
-            (is (= #{[:model/Measure (:entity_id @msr1s)]}
+            (is (= #{[:model/Measure (:entity_id @msr1s)]
+                     [:model/Database "my-db"]
+                     [:model/Table ["my-db" nil "sales"]]}
                    (set (serialization/import-mbql-dependencies (:definition derived-measure)))))))
         (testing "deserializing adjusts the measure IDs properly"
           (ts/with-db dest-db
@@ -1707,13 +1710,14 @@
                                {:serdes/meta   timeline-path
                                 :entity_id     timeline-eid
                                 :name          "Included timeline"
+                                :creator_id    email
                                 :collection_id collection-eid}])
               e              (try
                                (serdes.load/load-metabase! archive)
                                nil
                                (catch clojure.lang.ExceptionInfo e e))]
           (is (=? {:id collection-eid}
-                  (some #(when (serialization/target-not-found? %) (ex-data %))
+                  (some #(when (serialization/missing-entity-error? %) (ex-data %))
                         (take-while some? (iterate ex-cause e)))))
           (is (not (t2/exists? :model/Card :entity_id card-eid))))))))
 
@@ -1738,7 +1742,6 @@
                                                     :display       :table
                                                     :entity_id     "0123456789abcdef_0123"
                                                     :type          :question
-                                                    :card_schema   24
                                                     :name          "Some card"
                                                     :table_id      ["my-db" nil "CUSTOMERS"]
                                                     :visualization_settings {}}])]
@@ -1752,7 +1755,6 @@
                                                     :display       :table
                                                     :entity_id     "0123456789abcdef_0123"
                                                     :type          :question
-                                                    :card_schema   24
                                                     :name          "Some card"
                                                     :table_id      ["bad-db" nil "CUSTOMERS"]
                                                     :visualization_settings {}}])
@@ -1789,7 +1791,7 @@
                       (ex-data e))))
             (testing "cause chain names missing target"
               (is (=? {:model :model/Collection :id "missingcollection0001"}
-                      (some #(when (serialization/target-not-found? %) (ex-data %))
+                      (some #(when (serialization/missing-entity-error? %) (ex-data %))
                             (take-while some? (iterate ex-cause e))))))))
         (testing "a result_metadata table_id naming an absent database creates a stub database"
           (let [ingestion (ts/ingestion-in-memory [{:serdes/meta     [{:model "Card" :id "0123456789abcdef_0125"}]
@@ -1825,7 +1827,6 @@
           :display       :table
           :entity_id     eid
           :type          :question
-          :card_schema   24
           :name          "Some card"
           :visualization_settings
           {:table.columns   [{:name "STATE" :fieldRef ["field" field-ref nil] :enabled true}]
@@ -1933,15 +1934,15 @@
     (testing "Missing template_tags field -> {} when selected"
       (mt/with-empty-h2-app-db!
         (let [snippet-data {:serdes/meta [{:model "NativeQuerySnippet"
-                                           :id    "test-entity-1"
+                                           :id    "test-entity-1aaaaaaaa"
                                            :label "test_snippet_1"}]
                             :name        "no-tags-field"
                             :content     "WHERE id = {{id}}"
                             :creator_id  "test@example.com"
-                            :entity_id   "test-entity-1"}
+                            :entity_id   "test-entity-1aaaaaaaa"}
               ingestion    (ts/ingestion-in-memory [snippet-data])]
           (serdes.load/load-metabase! ingestion)
-          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-1")]
+          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-1aaaaaaaa")]
             ;; Toucan hooks compute the template-tags:
             (is (=? {"id" {:type         :text
                            :display-name "ID"
@@ -1950,21 +1951,21 @@
     (testing "Empty map template_tags -> preserved as empty map"
       (mt/with-empty-h2-app-db!
         (let [snippet-data {:serdes/meta   [{:model "NativeQuerySnippet"
-                                             :id    "test-entity-2"
+                                             :id    "test-entity-2aaaaaaaa"
                                              :label "test_snippet_2"}]
                             :name          "empty-tags"
                             :content       "SELECT 1"
                             :template_tags {}
                             :creator_id    "test@example.com"
-                            :entity_id     "test-entity-2"}
+                            :entity_id     "test-entity-2aaaaaaaa"}
               ingestion    (ts/ingestion-in-memory [snippet-data])]
           (serdes.load/load-metabase! ingestion)
-          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-2")]
+          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-2aaaaaaaa")]
             (is (= {} template-tags))))))
     (testing "Snippet template tags get preserved rather than recalculated"
       (mt/with-empty-h2-app-db!
         (let [snippet-data {:serdes/meta   [{:model "NativeQuerySnippet"
-                                             :id    "test-entity-3"
+                                             :id    "test-entity-3aaaaaaaa"
                                              :label "test_snippet_3"}]
                             :name          "with-tags"
                             :content       "WHERE id = {{snippet: id}}"
@@ -1974,10 +1975,10 @@
                                                   ;; Definitely not calculated that way:
                                                   :display-name "Snippet: WOOP"}}
                             :creator_id    "test@example.com"
-                            :entity_id     "test-entity-3"}
+                            :entity_id     "test-entity-3aaaaaaaa"}
               ingestion    (ts/ingestion-in-memory [snippet-data])]
           (serdes.load/load-metabase! ingestion)
-          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-3")]
+          (let [template-tags (t2/select-one-fn :template_tags :model/NativeQuerySnippet :entity_id "test-entity-3aaaaaaaa")]
             (is (=? {"snippet: id" {:type         :snippet
                                     :name         "snippet: id"
                                     :display-name "Snippet: WOOP"}}
@@ -2114,7 +2115,7 @@
                                      :dataset_query {:database (:id db)
                                                      :type   :native
                                                      :native {:query "select 1"}})
-                _action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.for-insert
+                _action-id (:id (first (action/create-actions! [(lib/normalize ::actions.schema/action.create
                                                                                {:entity_id     eid
                                                                                 :name          "the action"
                                                                                 :model_id      (:id card)
@@ -2462,11 +2463,13 @@
 (deftest with-dbs-works-as-expected-test
   (ts/with-dbs [source-db dest-db]
     (ts/with-db source-db
+      (is (mdb/db-is-set-up?))
       (mt/with-temp
         [:model/Card _ {:name "MY CARD"}]
         (testing "card is available in the source db"
           (is (some? (t2/select-one :model/Card :name "MY CARD"))))
         (ts/with-db dest-db
+          (is (mdb/db-is-set-up?))
           (testing "card should not be available in the dest db"
             (is (nil? (t2/select-one :model/Card :name "MY CARD")))))))))
 
@@ -2787,6 +2790,24 @@
                     db        (t2/select-one :model/Database :name "my-db")]
                 (is (some? transform))
                 (is (= (:id db) (:source_database_id transform)))))))))))
+
+(deftest transform-source-other-type-keys-test
+  (testing "keys of other source type are dropped on import"
+    (mt/with-premium-features #{:transforms-basic :transforms-python}
+      (doseq [[source other-keys] [[{:type            :python
+                                     :source-database (mt/id)
+                                     :source-tables   []
+                                     :body            "pass"}
+                                    {:query {}}]
+                                   [{:type  :query
+                                     :query (lib/query (mt/metadata-provider) (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}
+                                    {:source-database nil :source-tables [] :body ""}]]]
+        (mt/with-temp [:model/Transform {id :id} {:source source}]
+          (let [transform #(t2/select-one :model/Transform :id id)
+                before    (:source (transform))
+                entity    (u/rfirst (serialization/export :model/Transform [(transform)]))]
+            (serdes.load/load-metabase! (ts/ingestion-in-memory [(update entity :source merge other-keys)]))
+            (is (= before (:source (transform))))))))))
 
 (deftest transform-unresolved-source-skipped-test
   (testing "Transform exported without its deleted source database is skipped on load"

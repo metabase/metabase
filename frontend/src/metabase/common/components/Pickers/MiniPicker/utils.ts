@@ -4,6 +4,7 @@ import { useDeepCompareEffect } from "react-use";
 import { t } from "ttag";
 
 import { cardApi, collectionApi, databaseApi, tableApi } from "metabase/api";
+import { isLibrarySubCollection } from "metabase/common/collections/utils";
 import { getCollectionItemsOptions } from "metabase/common/components/Pickers/utils";
 import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { DispatchFn } from "metabase/redux";
@@ -159,7 +160,7 @@ async function getCollectionPathFromValue(
 
   const collection = table?.collection ?? card?.collection;
 
-  const location = PLUGIN_LIBRARY.isLibrarySubCollectionType(collection?.type)
+  const location = isLibrarySubCollection({ type: collection?.type })
     ? collection?.location
     : (collection?.effective_location ?? collection?.location);
 
@@ -205,7 +206,8 @@ async function getCollectionPathFromValue(
     if (!nextItem) {
       if (
         collectionId === collectionItem?.id &&
-        PLUGIN_LIBRARY.isLibrarySubCollectionType(collection?.type)
+        collection != null &&
+        isLibrarySubCollection(collection)
       ) {
         const promotedItem = collectionItems.data.find(
           (item) =>

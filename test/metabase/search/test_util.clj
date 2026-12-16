@@ -54,8 +54,9 @@
          ~@body))))
 
 (defn index-labelled-documents!
-  "Insert `docs`, a map from a label to card attributes, into the active app-db search index.
-  Each document becomes a card, with the id that `label->id` gives its label."
+  "Insert `docs` into the active app-db search index, in order. `docs` is a map or an ordered seq of
+  `[label attrs]` pairs. Each document is a card unless its `attrs` set another `:model`, and `attrs` override the
+  id that `label->id` gives its label."
   [docs label->id]
   (#'specialization/batch-upsert!
    (search.index/active-table)
@@ -138,13 +139,10 @@
          (request/with-current-user user-id# ~@body)
          (binding [*user-ctx* (merge {:current-user-id       user-id#
                                       :is-superuser?         true
-                                      :is-sandboxed-user?    false
                                       :is-impersonated-user? false
+                                      :is-sandboxed-user?    false
                                       :is-routed-user?       false}
-                                     (select-keys raw-ctx# [:is-superuser?
-                                                            :is-sandboxed-user?
-                                                            :is-impersonated-user?
-                                                            :is-routed-user?]))]
+                                     (select-keys raw-ctx# [:is-superuser? :is-impersonated-user? :is-sandboxed-user? :is-routed-user?]))]
            ~@body))
        (mt/with-test-user :crowberto ~@body))))
 
@@ -162,10 +160,9 @@
                              :is-impersonated-user? (perms-util/impersonated-user?)
                              :is-sandboxed-user?    (perms-util/sandboxed-user?)
                              :is-routed-user?       (perms-util/routed-user?)})
-                        {:archived         false
-                         :context          :default
-                         :search-string    search-string
-                         :models           search.config/all-models
-                         :model-ancestors? false}
+                        {:archived?     false
+                         :context       :default
+                         :search-string search-string
+                         :models        search.config/all-models}
                         raw-ctx))]
        (search.engine/results search-ctx)))))

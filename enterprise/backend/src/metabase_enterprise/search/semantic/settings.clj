@@ -143,7 +143,7 @@
        "`brute-force` (exact, applies non-vector filters first then computes cosine distance over the "
        "survivors), or `hnsw-iterative-relaxed`/`hnsw-iterative-strict` (HNSW-index-backed iterative scans "
        "with inline filters). Defaults to `brute-force`, which needs no index; selecting `hnsw` builds the "
-       "HNSW index just-in-time. Individual requests may override this via the `vector_search_strategy` API "
+       "HNSW index just-in-time. Admins may override this per request via the `vector_search_strategy` API "
        "parameter.")
   :type       :keyword
   :default    :brute-force

@@ -14,7 +14,7 @@ If you don't have Metabase yet, you'll need to install it first. The easiest way
 
 Once Metabase is installed, start it up for the first time and you’ll see this screen:
 
-![Welcome Screen](images/WelcomeScreen.png)
+![Welcome Screen](https://cdn.metabase.com/docs/5c930e90ea6a5494df59d469d0e3ba00849bb346a2c972235c9dc798259643ae/WelcomeScreen.png)
 
 Go ahead and click **Let’s get started**.
 
@@ -24,13 +24,13 @@ The first thing you'll need to do is set up an admin account. The account you cr
 
 For now, let's just create an account for ourselves to explore Metabase. Type in your info, and when you’re ready to continue, click the **Next** button.
 
-![Account Setup](images/AccountSetup.png)
+![Account Setup](https://cdn.metabase.com/docs/03e04064b99cbb10665526ee0b462e3db4a9f60709f0f9e4b16167686374a7d1/AccountSetup.png)
 
 ## What will you use Metabase for?
 
 Let us know your plans with Metabase so that we can best guide you.
 
-![What will you use Metabase for?](./images/what-will-you-use-metabase-for.png)
+![What will you use Metabase for?](https://cdn.metabase.com/docs/cdfe51e25a2d950ffbe3c646cf896944a00c10e57bc5ef7d69c98f06e29c4160/what-will-you-use-metabase-for.png)
 
 - Self-service analytics for my own company
 - Embedding analytics into my application
@@ -57,7 +57,7 @@ If you don't have this information handy, the person responsible for administeri
 
 Now that you have your database info you can connect to your database. Sweet, sweet data at last. Just go ahead and put your info into this form and click **Next**.
 
-![Add database form](images/AddDatabaseInfo.png)
+![Add database form](https://cdn.metabase.com/docs/9b73d0a859b6b1b3cf7ac1d2260ccbc9502d621e4e7277d04dc7a8352f304340/AddDatabaseInfo.png)
 
 For more on connecting to databases, see [Adding and managing databases](../databases/connecting.md).
 
@@ -75,7 +75,7 @@ One last quick thing that you’ll have to decide is if it’s okay for us to co
 - All collection is completely anonymous.
 - Collection can be turned off at any point in your admin settings.
 
-![Usage data preferences](images/UsageData.png)
+![Usage data preferences](https://cdn.metabase.com/docs/2485d26cd029221c8deaef09a74babb76e2f2c66aff4ddee9cb1c4e06a108948/UsageData.png)
 
 If you’re ready to start using Metabase, go ahead and click **Next**.
 
@@ -83,7 +83,7 @@ If you’re ready to start using Metabase, go ahead and click **Next**.
 
 At this point you are all set and ready to use Metabase. Since we like keeping in touch with our friends we made it easy to sign up for our newsletter (infrequent emails) with a single click!
 
-![Metabase Newsletter](images/NewsletterSignup.png)
+![Metabase Newsletter](https://cdn.metabase.com/docs/99bc76d155a7954a64714eb681f419d1700f5bf0264302142a256210fb1eb3e3/NewsletterSignup.png)
 
 Once you're done here simply follow the link to **Take me to Metabase**. And if you decided to skip the newsletter sign-up, it's cool, we still like you :)
 

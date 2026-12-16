@@ -27,7 +27,7 @@ import type { SearchQuery } from "metabase/utils/browser";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import { getName } from "metabase/utils/name";
 import {
-  type RecentCollectionItem,
+  type BaseRecentCollectionItem,
   type RecentItem,
   isRecentTableItem,
 } from "metabase-types/api";
@@ -423,5 +423,5 @@ const SubtitleText = ({ children }: PropsWithChildren) => (
 
 const isRecentCollectionItem = (
   item: OmniPickerItem,
-): item is RecentCollectionItem =>
+): item is BaseRecentCollectionItem =>
   ["collection", "dashboard", "card", "dataset", "metric"].includes(item.model);

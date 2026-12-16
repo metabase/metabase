@@ -4,6 +4,8 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncHasSyncedContentEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
@@ -32,6 +34,7 @@ interface SetupOpts {
   tokenFeatures?: Partial<TokenFeatures>;
   transformsEnabled?: boolean;
   transformsSetupComplete?: boolean;
+  initialRoute?: string;
 }
 
 export const setup = ({
@@ -43,11 +46,12 @@ export const setup = ({
   tokenFeatures,
   transformsEnabled = false,
   transformsSetupComplete = false,
+  initialRoute = "/",
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
-    "remote-sync-enabled": remoteSyncBranch != null,
-    "remote-sync-branch": remoteSyncBranch,
-    "remote-sync-type": "read-write",
+    "git-sync-enabled": remoteSyncBranch != null,
+    "git-sync-branch": remoteSyncBranch,
+    "git-sync-type": "read-write",
     "transforms-enabled": transformsEnabled,
     "transforms-setup-complete": transformsSetupComplete,
     "token-features": createMockTokenFeatures(tokenFeatures),
@@ -71,6 +75,8 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
+  setupRemoteSyncHasSyncedContentEndpoint();
+  setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({
@@ -92,8 +98,9 @@ export const setup = ({
   renderWithProviders(
     <Route path="/" element={<DataStudioLayout />}>
       <Route index element={<div data-testid="content">{"Content"}</div>} />
+      <Route path="*" element={<div data-testid="content">{"Content"}</div>} />
     </Route>,
-    { storeInitialState: state, withRouter: true },
+    { storeInitialState: state, withRouter: true, initialRoute },
   );
 };
 
