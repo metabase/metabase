@@ -199,12 +199,6 @@
                     :from   [[(t2/table-name :model/Dashboard) :d]]
                     :where  [:= :d.id dashboard-id]})
 
-(mu/defn update-pulse!
-  "Apply `changes` to the Pulse with `pulse-id`."
-  [pulse-id :- ::lib.schema.id/pulse
-   changes  :- (mut/dissoc ::pulse.schema/pulse.update :id)]
-  (t2/update! :model/Pulse :id pulse-id changes))
-
 (mu/defn update-pulses!
   "Apply to the Pulse rows their changes in `updates`, each the `:id` of a row and the columns to change."
   [updates :- [:sequential ::pulse.schema/pulse.update]]
