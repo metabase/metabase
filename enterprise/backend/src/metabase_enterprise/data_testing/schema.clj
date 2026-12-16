@@ -691,14 +691,17 @@
 
 (mr/def ::test-suite.member.response
   "A test in a suite as the API returns it. `:status` says whether the test exists and the caller can read it; only a
-  `:readable` member has its `:test_id` and `:name`."
+  `:readable` member has its `:test_id`, `:name` and `:subject_id`, the id of the thing the test checks. A readable
+  Segment or Measure test also has the `:table` of its Segment or Measure, or nil."
   [:map {:closed true}
    [:test_type      :keyword]
    [:test_entity_id :string]
    [:position       :int]
    [:status         [:enum :readable :unreadable :missing]]
    [:test_id        {:optional true} ms/PositiveInt]
-   [:name           {:optional true} :string]])
+   [:name           {:optional true} :string]
+   [:subject_id     {:optional true} ms/PositiveInt]
+   [:table          {:optional true} [:maybe ::subject-table]]])
 
 (mr/def ::test-suite.response
   "A test suite as the API returns it, with its members in order, and its newest run, or nil when it has never run."
