@@ -59,6 +59,13 @@
    [:depended-on-only? {:optional true} :boolean]
    [:synced-only?      {:optional true} :boolean]])
 
+(mr/def ::pending-analysis-opts
+  "The `::job-opts` of an analysis batch, and which pending statuses it takes: `:edited` those that count a write,
+  `:backlog` the missing and outdated ones, both when absent."
+  [:merge ::job-opts
+   [:map {:closed true}
+    [:pending {:optional true} [:enum :edited :backlog]]]])
+
 (mr/def ::findings-opts
   "Options of a drain and of the findings it makes current: `synced-only?` narrows them to the entities remote sync
   syncs."
