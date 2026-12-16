@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.version :as version]
    [metabase.app-db.core :as mdb]
@@ -544,19 +545,17 @@
                       :match_status      "active"
                       :published_at      #t "2026-03-24T00:00:00Z"
                       :updated_at        #t "2026-03-24T00:00:00Z"})]
-      (mt/with-temp [:model/SecurityAdvisory _ (advisory "SC-3584-THROW-OUT" [{:min "1.52.0" :fixed "1.58.42"}
-                                                                              {:min "1.59.0" :fixed "1.64.8"}
-                                                                              {:min "1.65.0" :fixed "1.65.6"}])
-                     :model/SecurityAdvisory _ (advisory "SC-3584-THROW-IN" [{:min "1.65.0" :fixed "1.65.9"}])]
-        (let [evaluate-advisory! matching/evaluate-advisory!]
-          (with-redefs [config/mb-version-info       {:tag "v1.65.8"}
-                        matching/evaluate-advisory! (fn [advisory instance-version]
-                                                      (if (#{"SC-3584-THROW-OUT" "SC-3584-THROW-IN"} (:advisory_id advisory))
-                                                        (throw (Exception. "boom"))
-                                                        (evaluate-advisory! advisory instance-version)))]
-            (matching/evaluate-all-advisories!)))
+      (mt/with-temp [:model/SecurityAdvisory out (advisory "SC-3584-THROW-OUT" [{:min "1.65.0" :fixed "1.65.6"}])
+                     :model/SecurityAdvisory in  (advisory "SC-3584-THROW-IN" [{:min "1.65.0" :fixed "1.65.9"}])]
         (let [status (fn [id] (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id id))]
-          (testing "out of range: stored as not_affected"
-            (is (= :not_affected (status "SC-3584-THROW-OUT"))))
-          (testing "in range: stored as error"
-            (is (= :error (status "SC-3584-THROW-IN")))))))))
+          (mt/with-dynamic-fn-redefs [security-center.db/advisories-reducible (constantly [out in])
+                                      matching/evaluate-advisory!             (fn [_ _] (throw (Exception. "boom")))]
+            (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
+              (matching/evaluate-all-advisories!)
+              (is (= :not_affected (status "SC-3584-THROW-OUT")))
+              (is (= :error (status "SC-3584-THROW-IN"))))
+            (testing "an unparseable version cannot rule out either advisory"
+              (with-redefs [config/mb-version-info {:tag "vUNKNOWN"}]
+                (matching/evaluate-all-advisories!)
+                (is (= :error (status "SC-3584-THROW-OUT")))
+                (is (= :error (status "SC-3584-THROW-IN")))))))))))

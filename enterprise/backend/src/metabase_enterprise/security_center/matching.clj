@@ -144,6 +144,5 @@
                  (log/warnf "Error evaluating advisory %s: %s" (:advisory_id advisory) (ex-message e))
                  (security-advisory/record-advisory-evaluation!
                   (:id advisory)
-                  {:match_status (if (version/affected-by-version? instance-version (:affected_versions advisory))
-                                   :error
-                                   :not_affected)}))))))))
+                  {:match_status (version/effective-match-status (assoc advisory :match_status :error)
+                                                                 instance-version)}))))))))
