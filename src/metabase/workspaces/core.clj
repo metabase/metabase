@@ -70,16 +70,6 @@
   [_database-id]
   false)
 
-(defenterprise delete-worktree-workspaces!
-  "Tear down the workspaces of the remote sync worktrees with `worktree-ids`, then call `delete-worktrees!`, which
-  deletes the worktrees, so that no transform run of a worktree makes a workspace in between. Throws, calling nothing,
-  when a teardown fails, and then the worktrees must stay. The OSS fallback only calls `delete-worktrees!`, since OSS
-  has no workspaces."
-  metabase-enterprise.workspaces.core
-  [_worktree-ids delete-worktrees!]
-  (delete-worktrees!)
-  nil)
-
 (defenterprise call-refingerprinting-field
   "Make a new fingerprint of `field`, usually after its type changed, and return its stats, or the Exception or
   `:sync/no-connection` of a failure. Calls `refingerprint!`, which makes it from the table in the warehouse, unless a

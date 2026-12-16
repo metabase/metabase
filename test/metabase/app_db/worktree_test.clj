@@ -450,11 +450,6 @@
                                                (mdb/with-worktree-scope 8 (fact [:a 1]))
                                                (mdb/with-stored-rows-scope (fact [:a 1]))
                                                (fact [:a 1]))))))
-    (testing "a change makes the scope read again"
-      (is (= [[:a 1] [:a 1]] (reads! #(mdb/with-worktree-scope 7
-                                        (fact [:a 1])
-                                        (mdb/scope-facts-changed!)
-                                        (fact [:a 1]))))))
     (testing "the scope of every worktree, and a thread that bound no scope, read at each use"
       (is (= [[:a 1] [:a 1] [:a 1] [:a 1]] (reads! #(do (mdb/with-all-worktrees-scope (fact [:a 1]) (fact [:a 1]))
                                                         (fact [:a 1])

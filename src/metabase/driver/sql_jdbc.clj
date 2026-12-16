@@ -126,12 +126,6 @@
   [_ database]
   (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database)))
 
-(defn invalidate-worktree-pools!
-  "Close the connection pools of this process that connect with the workspace login of the remote sync worktree with
-  `worktree-id`, to any Database. The pools of other worktrees and of the Databases themselves stay open."
-  [worktree-id]
-  (sql-jdbc.conn/invalidate-worktree-pools! worktree-id))
-
 (defmethod driver/dbms-version :sql-jdbc
   [driver database]
   (sql-jdbc.sync/dbms-version driver (sql-jdbc.conn/db->pooled-connection-spec database)))

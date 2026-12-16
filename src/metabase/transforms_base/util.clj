@@ -619,19 +619,10 @@
 
 (mu/defn worktree-runs-transforms? :- :boolean
   "Whether a transform can run in the remote sync worktree of this thread, other than the default one, through a
-  workspace of the worktree. A run on a database still throws when the worktree can't have a workspace for it
-  ([[ensure-target-workspace!]])."
+  workspace of the worktree. A run on a database that the worktree has no workspace for is refused by its write
+  connections."
   []
   (boolean (transforms-base.workspace-hooks/worktree-runs-transforms?)))
-
-(mu/defn ensure-target-workspace! :- :nil
-  "Make sure, before a run of `transform`, that the remote sync worktree of this thread has a workspace for its target
-  database, which the run writes to: a worktree other than the default one gets one at its first run on the database.
-  Throws when it can't. Does nothing in the default worktree, or when the transform has no target database."
-  [transform :- ::transforms-base.schema/transform]
-  (when-let [db-id (transforms-base.i/target-db-id transform)]
-    (transforms-base.workspace-hooks/ensure-workspace! db-id))
-  nil)
 
 (mu/defn resolve-workspace-target :- ::transforms-base.schema/transform
   "Rewrite `transform`'s `:target` to the table it writes to. On a workspaced database that is the

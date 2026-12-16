@@ -4920,7 +4920,6 @@
            transforms.schema
            util
            warehouses.schema
-           workspaces
            enterprise/custom-viz-plugin
            enterprise/data-testing
            enterprise/dependencies
@@ -4941,7 +4940,7 @@
                     :model/Timeline
                     :model/Transform
                     :model/User}
-   :model-exports #{:model/RemoteSyncTask :model/RemoteSyncWorktree}}
+   :model-exports #{:model/RemoteSyncTask}}
 
   enterprise/search
   {:team "Metabot"
@@ -5315,7 +5314,6 @@
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}
    :model-imports #{:model/Database
                     :model/Field
-                    :model/RemoteSyncWorktree
                     :model/Table
                     :model/User}}}
 

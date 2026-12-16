@@ -131,21 +131,6 @@
   [worktree-id :- ms/PositiveInt]
   (t2/select-one-pk :model/Workspace :worktree_id worktree-id))
 
-(mu/defn workspace-worktree-id :- [:maybe ms/PositiveInt]
-  "The id of the remote sync worktree of the Workspace with `workspace-id`, or nil when it has none or does not exist."
-  [workspace-id :- ms/PositiveInt]
-  (t2/select-one-fn :worktree_id :model/Workspace :id workspace-id))
-
-(mu/defn worktree-exists? :- :boolean
-  "Whether the remote sync worktree with `worktree-id` exists."
-  [worktree-id :- ms/PositiveInt]
-  (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
-
-(mu/defn worktree-workspace-ids :- [:sequential ms/PositiveInt]
-  "The ids of the Workspaces of the remote sync worktrees with `worktree-ids`, ordered by id."
-  [worktree-ids :- [:sequential ms/PositiveInt]]
-  (vec (sort (app-db/select-batched #(t2/select-pks-vec :model/Workspace :worktree_id [:in %]) worktree-ids))))
-
 (mu/defn workspace-id-by-idempotency-key :- [:maybe ms/PositiveInt]
   "The id of the Workspace that `creator-id` created with `idempotency-key`, or nil."
   [creator-id      :- ::lib.schema.id/user
@@ -154,15 +139,13 @@
 
 (mu/defn insert-workspace!
   "Insert a Workspace and return its id. Throws a duplicate-key error when `creator-id` already has a Workspace with
-  `idempotency-key`, or when the remote sync worktree with `worktree-id` already has a Workspace."
+  `idempotency-key`."
   [workspace-name  :- :string
    creator-id      :- [:maybe ::lib.schema.id/user]
-   idempotency-key :- [:maybe :string]
-   worktree-id     :- [:maybe ms/PositiveInt]]
+   idempotency-key :- [:maybe :string]]
   (t2/insert-returning-pk! :model/Workspace {:name            workspace-name
                                              :creator_id      creator-id
-                                             :idempotency_key idempotency-key
-                                             :worktree_id     worktree-id}))
+                                             :idempotency_key idempotency-key}))
 
 (mu/defn update-workspace-name!
   "Rename the Workspace with `workspace-id`."

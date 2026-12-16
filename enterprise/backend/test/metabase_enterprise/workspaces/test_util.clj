@@ -4,7 +4,8 @@
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (defn driver-loadable?
   "True iff `engine`'s driver class is on the test classpath. Wraps
@@ -29,6 +30,21 @@
   [worktree-id thunk]
   (mt/with-current-user (mt/user->id :crowberto)
     (mdb/do-with-worktree-scope {:type :worktree :worktree-id worktree-id} thunk)))
+
+(defn insert-worktree-workspace!
+  "Give the remote sync worktree with `worktree-id` a workspace that is already provisioned, as the instance that made
+  it hands it over: insert its Workspace row, and a `:provisioned` WorkspaceDatabase row for each of
+  `workspace-databases`, maps with `:database_id`, `:output_namespace` and `:database_details`, and optionally
+  `:input_schemas`. Returns the id of the Workspace. The delete of the worktree deletes the rows."
+  [worktree-id workspace-databases]
+  (let [workspace-id (t2/insert-returning-pk! :model/Workspace {:name        (str "Worktree " worktree-id)
+                                                                :creator_id  (mt/user->id :crowberto)
+                                                                :worktree_id worktree-id})]
+    (doseq [wsd workspace-databases]
+      (t2/insert! :model/WorkspaceDatabase (merge {:input_schemas []}
+                                                  wsd
+                                                  {:workspace_id workspace-id :status :provisioned})))
+    workspace-id))
 
 (defn with-workspace-db!
   "Run `thunk` in workspace mode, as `MB_WORKSPACES_ENABLED=true` gives it, with the Database `db-id` writing to

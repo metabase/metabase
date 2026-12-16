@@ -109,7 +109,7 @@
 
 (defn- check-manager-workspace
   "Return `id`, or throw a 404 unless it is the id of a Workspace that this instance made for another instance. The
-  workspace of a remote sync worktree is not this API's: its worktree makes it and tears it down, and a delete here
+  workspace of a remote sync worktree is not this API's: it belongs to its worktree, and a delete here
   would leave the worktree's remappings pointing at a dropped schema."
   [id]
   (api/check-404 (ws/workspace-of-another-instance? id))

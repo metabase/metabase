@@ -1,8 +1,7 @@
 ## Adds workspace.worktree_id: the remote sync worktree that works through the workspace, at most one workspace for
-## each worktree. Null for a workspace that a parent made for another instance. The foreign key has no ON DELETE
-## action: a worktree's delete tears its workspace down first, and a cascade would leave the warehouse login and the
-## output schema of the workspace behind. The unique key is created before the foreign key, so that MySQL makes no
-## index of its own for the key.
+## each worktree. Null for a workspace that a parent made for another instance. The foreign key deletes the workspace
+## row, and with it its workspace_database rows, with the worktree. The unique key is created before the foreign key,
+## so that MySQL makes no index of its own for the key.
 
 databaseChangeLog:
   - changeSet:
@@ -33,7 +32,7 @@ databaseChangeLog:
   - changeSet:
       id: h8vkr2
       author: nvoxland
-      comment: Add the foreign key of workspace.worktree_id, with no ON DELETE action
+      comment: Add the foreign key of workspace.worktree_id, which deletes a workspace with its worktree
       changes:
         - addForeignKeyConstraint:
             baseTableName: workspace
@@ -41,3 +40,4 @@ databaseChangeLog:
             referencedTableName: remote_sync_worktree
             referencedColumnNames: id
             constraintName: fk_workspace_worktree_id
+            onDelete: CASCADE

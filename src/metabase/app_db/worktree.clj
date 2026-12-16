@@ -212,8 +212,8 @@
 (mu/defn scope-fact :- :any
   "What `read` returns for the fact `k` about the worktree this thread works in: `k` is a keyword, or a keyword and the
   id of what the fact is about. Read from the app DB at its first use in a scope of one worktree, then kept for that
-  scope and the scopes of the same worktree inside it, until [[scope-facts-changed!]]; read at each use in the scope of
-  every worktree, and in a thread that bound no scope."
+  scope and the scopes of the same worktree inside it; read at each use in the scope of every worktree, and in a thread
+  that bound no scope."
   [k    :- [:or :keyword [:tuple :keyword pos-int?]]
    read :- ifn?]
   (if-let [cell (facts-cell)]
@@ -224,13 +224,6 @@
           (swap! cell assoc k value)
           value)))
     (read)))
-
-(mu/defn scope-facts-changed! :- :nil
-  "Make the scope of this thread read again, at their next use, the facts that [[scope-fact]] kept in it. Whoever writes
-  what such a fact is read from calls this."
-  []
-  (some-> (facts-cell) (reset! {}))
-  nil)
 
 (mu/defn copies-worktree-id :- [:maybe pos-int?]
   "The id of the worktree whose copies of tables in workspaces, and whose remappings, this thread follows, or nil when

@@ -72,7 +72,6 @@
   read-copies?
   reads-field-view?
   scope-fact
-  scope-facts-changed!
   with-all-worktrees-scope
   with-copy-rows-scope
   with-default-worktree-scope
