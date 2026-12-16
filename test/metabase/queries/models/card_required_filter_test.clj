@@ -296,3 +296,22 @@
           (run (fn []
                  (counted 1)
                  (is (= (counted 2) (counted 6))))))))))
+
+(deftest ^:synchronized no-rule-save-runs-no-extra-statement-test
+  (testing "with no rule, the check adds no app DB statement to POST /api/card or PUT /api/card/:id"
+    (mt/with-model-cleanup [:model/Card]
+      (let [counts (fn []
+                     (let [card    (volatile! nil)
+                           created (t2/with-call-count [call-count]
+                                     (vreset! card (mt/user-http-request :crowberto :post 200 "card"
+                                                                         (card-body (orders) :type :question :display :table)))
+                                     (call-count))
+                           updated (t2/with-call-count [call-count]
+                                     (mt/user-http-request :crowberto :put 200 (str "card/" (:id @card))
+                                                           {:dataset_query (body-query (lib/limit (orders) 10))})
+                                     (call-count))]
+                       {:create created :update updated}))]
+        (counts)
+        (is (= (mt/with-dynamic-fn-redefs [card/check-required-filters (constantly nil)]
+                 (counts))
+               (counts)))))))
