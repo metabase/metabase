@@ -54,9 +54,11 @@
   execute-action!
   execute-dashcard!
   fetch-values
+  parameter-defaults
   parameter-values
   query-with-parameter-values
-  remap-parameter-keys]
+  remap-parameter-keys
+  visible-parameter-ids]
  [metabase.actions.models
   adhoc-action
   adhoc-actions

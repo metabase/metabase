@@ -96,9 +96,10 @@ summary: Breaking changes to the Metabase API, listed by release.
     `contents`. It no longer takes `collection` or `defineQuery` definitions, and no longer returns the questions'
     YAML files.
   - `POST /api/ee/apps/generate/actions` takes `actions`, the app's implicit actions, each with the `name` to export
-    it under, its `entity_id`, its `kind` and its `table_id`. It returns `src/metabase.actions.ts` as one object with
-    `path` and `contents`. It no longer takes `collection` or `defineAction` definitions, and no longer returns the
-    actions' YAML files.
+    it under, its `entity_id`, its `kind`, its `table_id` and optionally its `visualization_settings`, whose hidden
+    fields it leaves out of the parameters and whose defaults make a parameter optional, as a run of the action does.
+    It returns `src/metabase.actions.ts` as one object with `path` and `contents`. It no longer takes `collection` or
+    `defineAction` definitions, and no longer returns the actions' YAML files.
 
 ## Metabase 0.66.0
 

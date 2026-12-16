@@ -444,6 +444,21 @@
                (generate :crowberto 200 [(action "updateCategory" "row/update")
                                          (action "createCategory" "row/create")
                                          (action "deleteCategory" "row/delete")]))))
+      (testing "an action's form settings shape its parameters as they shape its runs"
+        (testing "a hidden field is no parameter, since a run refuses a value for it"
+          (is (str/includes?
+               (:contents (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                           :visualization_settings
+                                                           {:fields {:name {:id "name" :hidden true}}})]))
+               (str "  parameters: {\n"
+                    "    \"id\": { jsType: \"number\", required: true },\n"
+                    "  },\n"))))
+        (testing "a field with a default is optional, since a run writes the default when it is left out"
+          (is (str/includes?
+               (:contents (generate :crowberto 200 [(assoc (action "createCategory" "row/create")
+                                                           :visualization_settings
+                                                           {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
+               "    \"name\": { jsType: \"string\", required: false },\n"))))
       (testing "an unknown kind is refused"
         (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
                 (generate :crowberto 400 [(action "upsertCategory" "row/upsert")]))))

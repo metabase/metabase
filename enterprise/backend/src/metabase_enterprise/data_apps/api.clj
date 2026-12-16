@@ -17,6 +17,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.server.middleware.security :as mw.security]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
@@ -131,7 +132,8 @@
                [:name      ExportName]
                [:entity_id ms/NanoIdString]
                [:kind      ::actions.schema/implicit-action.kind]
-               [:table_id  ::lib.schema.id/table]])]])
+               [:table_id  ::lib.schema.id/table]
+               [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]])]])
 
 (def ^:private AddGroupsRequest
   [:map {:closed true}

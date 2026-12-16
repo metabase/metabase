@@ -74,30 +74,35 @@
                                               :jsType      (column-js-type column)}]))}]))))
 
 (defn actions
-  "The `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with its parameters. An
-  action that updates a row requires only its row key, since it leaves alone the columns it is not given."
+  "The `metabase.actions.ts` file with a `defineAction` export for each of `implicit-actions`, with the parameters its
+  runs take as its form settings leave them: none for a field they hide, and an optional one for a field they give a
+  default. An action that updates a row requires only its row key, since it leaves alone the columns it is not given."
   [implicit-actions]
-  (let [adhoc (for [{:keys [name kind table_id]} implicit-actions]
-                {:name name, :type :implicit, :kind kind, :table_id table_id})]
+  (let [adhoc (for [{:keys [name kind table_id visualization_settings]} implicit-actions]
+                (cond-> {:name name, :type :implicit, :kind kind, :table_id table_id}
+                  visualization_settings (assoc :visualization_settings visualization_settings)))]
     (actions/check-implicit-actions-table-pk adhoc)
     (file "src/metabase.actions.ts"
           "generate-actions"
           "action"
           "defineAction"
-          (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters]}]
+          (map (fn [{export-name :name, :keys [entity_id kind]} {:keys [parameters], :as action}]
                  (when (empty? parameters)
                    (throw (ex-info (tru (str "The action {0} has no parameters: its table has no column it can write, or "
                                              "two columns whose names differ only in case or punctuation.")
                                         export-name)
                                    {:status-code 400})))
-                 [export-name
-                  {:entityId   entity_id
-                   :kind       (u/qualified-name kind)
-                   :parameters (into (ordered-map/ordered-map)
-                                     (for [{:keys [id required], param-type :type, :as parameter} parameters]
-                                       [id {:jsType   (parameter-js-types param-type "unknown")
-                                            :required (if (= :row/update kind)
-                                                        (actions/row-key-parameter? parameter)
-                                                        (boolean required))}]))}])
+                 (let [visible-ids (actions/visible-parameter-ids action)
+                       defaults    (actions/parameter-defaults action)]
+                   [export-name
+                    {:entityId   entity_id
+                     :kind       (u/qualified-name kind)
+                     :parameters (into (ordered-map/ordered-map)
+                                       (for [{:keys [id required], param-type :type, :as parameter} parameters
+                                             :when (contains? visible-ids id)]
+                                         [id {:jsType   (parameter-js-types param-type "unknown")
+                                              :required (if (= :row/update kind)
+                                                          (actions/row-key-parameter? parameter)
+                                                          (and (boolean required) (not (contains? defaults id))))}]))}]))
                implicit-actions
                (actions/adhoc-actions adhoc)))))
