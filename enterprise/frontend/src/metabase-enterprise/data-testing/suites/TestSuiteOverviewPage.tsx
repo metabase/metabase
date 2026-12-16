@@ -12,8 +12,9 @@ import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 import { DataTestRunSection } from "../components/DataTestOverview/DataTestRunSection";
 
 import { SuiteMenu } from "./SuiteEditActions";
-import { type SuiteMemberRow, SuiteMemberTable } from "./SuiteMemberTable";
+import { SuiteMemberTable } from "./SuiteMemberTable";
 import { RunSuiteButton, SuiteHeader } from "./components";
+import type { SuiteMemberRow } from "./types";
 import {
   useRouteTestSuite,
   useTestSuiteRunWithPolling,
