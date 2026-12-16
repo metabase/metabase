@@ -1,0 +1,14 @@
+## Moves dashboard subscriptions, the pulses with a dashboard, to dashboard notifications: one notification for each
+## distinct schedule of a pulse's channels, with the pulse id as notification_dashboard.legacy_pulse_id. The pulse rows
+## stay as they are, and running it again migrates nothing twice. It deletes the SendPulse triggers of the schedules it
+## migrated, so it ships in the same release as the cutover that removes the job that recreates them at startup.
+
+databaseChangeLog:
+  - changeSet:
+      id: d3byyt
+      author: bronsa
+      comment: Migrate dashboard subscriptions from pulse to dashboard notifications
+      changes:
+        - customChange:
+            class: metabase.app_db.custom_migrations.MigrateDashboardSubscriptionsToNotifications
+      rollback:
