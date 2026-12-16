@@ -31,6 +31,28 @@ summary: Breaking changes to the Metabase API, listed by release.
   `true`, the user can move the entity to the trash. A user can dismiss a finding that they can see, also when the
   value is `false`.
 
+## Metabase 0.65.11
+
+- Users with Settings access who are not admins can no longer read or write the following settings through the
+  settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
+  these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
+  settings must use an admin's credentials.
+  - `enable-password-login`
+  - `google-auth-client-id`
+  - `google-auth-enabled`
+  - `ldap-enabled`
+  - `mfa-enforcement`
+  - `mfa-requirement-deadline`
+  - `session-cookie-samesite`
+  - `session-cookies`
+
+- `GET /api/session/properties` no longer returns `mfa-enforcement` or `mfa-requirement-deadline` without a session,
+  and no longer returns `session-cookie-samesite` to users with Settings access who are not admins. Clients that read
+  the MFA settings must send a session; clients that read `session-cookie-samesite` must use an admin's credentials.
+
+- With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
+  with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled".
+
 ## Metabase 0.65.0
 
 - `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`

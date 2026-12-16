@@ -87,6 +87,13 @@
     (binding [i18n/*user-locale* "fr"]
       (is (= "fr" (:language (#'index/template-parameters false {})))))))
 
+(deftest bootstrap-json-includes-admin-write-public-read-settings-test
+  (testing "the entrypoint's bootstrap settings include `:admin-write-public-read` settings, which the login page reads"
+    (mt/with-temporary-setting-values [google-auth-client-id "pretend-client-id.apps.googleusercontent.com"]
+      (let [bootstrap (json/decode+kw (:bootstrapJSON (#'index/template-parameters false {})))]
+        (is (true? (:enable-password-login bootstrap)))
+        (is (= "pretend-client-id.apps.googleusercontent.com" (:google-auth-client-id bootstrap)))))))
+
 (defn- data-app-response
   "What the `/embed/apps` entrypoint responds to `request`."
   [request]
