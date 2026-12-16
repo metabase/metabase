@@ -2262,3 +2262,70 @@
                            (notification-api/assoc-payload-dashboards notifications [:id :name]))))
               (testing "and none without dashboard notifications"
                 (is (= 0 (calls (filter #(= :notification/card (:payload_type %)) notifications))))))))))))
+
+(deftest dashboard-notification-shape-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Channel         {http-channel-id :id} {:type    :channel/http
+                                                                 :details {:url "https://metabase.com/testhttp" :auth-method "none"}}
+                   :model/ChannelTemplate {template-id :id}     notification.tu/channel-template-email-with-handlebars-body]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [dashboard   (dashboard-body dashboard-id dashcards)
+               email       (first (:handlers dashboard))
+               with-handler (fn [handler] (assoc dashboard :handlers [(merge email handler)]))
+               bad-bodies  {"an http handler"       (assoc dashboard :handlers [{:channel_type "channel/http" :channel_id http-channel-id}])
+                            "a template recipient"  (update-in dashboard [:handlers 0 :recipients] conj
+                                                               {:type "notification-recipient/template" :details {:pattern "{{x}}"}})
+                            "a template_id"         (with-handler {:template_id template-id})
+                            "an inline template"    (with-handler {:template (-> notification.tu/channel-template-email-with-handlebars-body
+                                                                                 (update :channel_type u/qualified-name)
+                                                                                 (update-in [:details :type] u/qualified-name))})
+                            "a system-event subscription"
+                            (update dashboard :subscriptions conj {:type "notification-subscription/system-event" :event_name "event/user-invited"})}
+               send!       (fn [status body]
+                             (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _] {:status :sent})]
+                               (mt/user-http-request :crowberto :post status "notification/send" body)))
+               created     (mt/user-http-request :crowberto :post 200 "notification" dashboard)]
+           (doseq [[desc body] bad-bodies]
+             (testing desc
+               (testing "POST"
+                 (mt/user-http-request :crowberto :post 400 "notification" body))
+               (testing "PUT"
+                 (mt/user-http-request :crowberto :put 400 (format "notification/%d" (:id created))
+                                       (merge created (select-keys body [:handlers :subscriptions]))))
+               (testing "POST /send"
+                 (send! 400 body))))
+           (testing "the notification is as it was"
+             (is (= 1 (count (:handlers (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id created))))))))
+           (testing "a dashboard notification that keeps to the options is fine"
+             (send! 200 dashboard))))))))
+
+(deftest card-notification-system-event-subscription-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}]
+      (let [body (update (card-body card-id) :subscriptions conj
+                         {:type "notification-subscription/system-event" :event_name "event/user-invited"})]
+        (testing "a card notification cannot have a system-event subscription"
+          (mt/user-http-request :crowberto :post 400 "notification" body)
+          (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _] {:status :sent})]
+            (mt/user-http-request :crowberto :post 400 "notification/send" body))
+          (let [created (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))]
+            (mt/user-http-request :crowberto :put 400 (format "notification/%d" (:id created))
+                                  (assoc created :subscriptions (:subscriptions body)))))))))
+
+(deftest testing-and-system-event-notifications-are-superuser-only-test
+  (mt/with-model-cleanup [:model/Notification]
+    (let [bodies {"notification/testing"      {:payload_type "notification/testing" :payload {} :subscriptions [] :handlers []}
+                  "notification/system-event" {:payload_type  "notification/system-event"
+                                               :payload       {}
+                                               :subscriptions [{:type "notification-subscription/system-event" :event_name "event/user-invited"}]
+                                               :handlers      []}}]
+      (mt/with-dynamic-fn-redefs [notification/send-notification! (fn [& _] {:status :sent})]
+        (doseq [[payload-type body] bodies]
+          (testing payload-type
+            (testing "a non-superuser is refused"
+              (mt/user-http-request :rasta :post 403 "notification/send" body)
+              (mt/user-http-request :rasta :post 403 "notification" body))
+            (testing "a superuser sends"
+              (mt/user-http-request :crowberto :post 200 "notification/send" body))))))))
