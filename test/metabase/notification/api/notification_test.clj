@@ -2008,9 +2008,9 @@
                                                        (f (-> created (update :subscriptions vec) (update :handlers vec)))))]
              (testing "POST records one subscription-create row of the Notification"
                (is (=? [[:subscription-create "Notification" {:id           id
-                                                               :payload_type "notification/dashboard"
-                                                               :dashboard_id dashboard-id
-                                                               :parameters   [{:id "p1" :value "x"}]}]]
+                                                              :payload_type "notification/dashboard"
+                                                              :dashboard_id dashboard-id
+                                                              :parameters   [{:id "p1" :value "x"}]}]]
                        (audit-rows id))))
              (testing "PUT of the recipients and schedule records subscription-update with :previous and :new"
                (put! #(-> %
