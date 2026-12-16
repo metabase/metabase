@@ -70,8 +70,8 @@
     (mut/merge NotificationBase
                [:map {:closed true}
                 [:creator_id ms/PositiveInt]
-                ;; replacement of pulse
-                [:payload
+                ;; replacement of pulse. A stored notification has only `:payload_id` until the send hydrates it.
+                [:payload {:optional true}
                  [:map {:closed true}
                   [:id             {:optional true} [:maybe ms/PositiveInt]]
                   [:dashboard_id ms/PositiveInt]
@@ -184,6 +184,17 @@
 
 (defmethod skip-reason :default
   [_notification-payload]
+  nil)
+
+(defmulti handler-skip-reason
+  "Determine whether the send to one `handler` should be skipped although the notification as a whole is sent. Default
+  to nil. The handler is hydrated, and `notification-payload` is the output of [[notification-payload]]."
+  {:arglists '([notification-payload handler])}
+  (fn [notification-payload _handler]
+    (:payload_type notification-payload)))
+
+(defmethod handler-skip-reason :default
+  [_notification-payload _handler]
   nil)
 
 (def skip-reason->message

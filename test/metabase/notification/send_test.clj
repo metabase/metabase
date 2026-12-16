@@ -111,11 +111,17 @@
             (is (false? (has-link? (assoc-in notification [:payload :disable_links] true))))))))))
 
 (defn- latest-task-history-entry
-  [task-name]
-  (t2/select-one-fn #(dissoc % :id :started_at :ended_at :duration)
-                    :model/TaskHistory
-                    {:order-by [[:started_at :desc]]
-                     :where [:= :task (name task-name)]}))
+  "The latest TaskHistory row of `task-name` for the notification with `notification-id`. Tests run in parallel, so a
+  row of another test's notification can be the latest of all."
+  [task-name notification-id]
+  (->> (t2/select :model/TaskHistory
+                  :task (name task-name)
+                  {:order-by [[:started_at :desc] [:id :desc]]})
+       ;; a row that failed keeps its own details under :original-info
+       (filter #(= notification-id (or (-> % :task_details :notification_id)
+                                       (-> % :task_details :original-info :notification_id))))
+       first
+       (#(some-> % (dissoc :id :started_at :ended_at :duration)))))
 
 (deftest send-notification-record-task-history-test
   (mt/with-temp [:model/Channel chn notification.tu/default-can-connect-channel]
@@ -169,7 +175,7 @@
                                       :retry_errors      (mt/malli=? [:sequential [:map {:closed true}
                                                                                    [:timestamp :string]
                                                                                    [:message :string]]])}}
-                      (latest-task-history-entry "channel-send"))))))))))
+                      (latest-task-history-entry "channel-send" (:id n)))))))))))
 
 (deftest notification-send-skip-retry-still-report-failed-task-history-test
   (notification.tu/with-notification-testing-setup!
@@ -195,7 +201,7 @@
                                       :retry_errors      (mt/malli=? [:sequential [:map {:closed true}
                                                                                    [:timestamp :string]
                                                                                    [:message :string]]])}}
-                      (latest-task-history-entry "channel-send"))))))))))
+                      (latest-task-history-entry "channel-send" (:id n)))))))))))
 
 (deftest notification-send-inactive-channel-humanized-error-test
   (notification.tu/with-notification-testing-setup!
@@ -216,7 +222,7 @@
                    :status       :failed
                    :task_details {:message           #"The channel this notification is set to send to no longer exists or is inactive\."
                                   :attempted_retries 0}}
-                  (latest-task-history-entry "channel-send"))))))))
+                  (latest-task-history-entry "channel-send" (:id n)))))))))
 
 (deftest notification-send-channel-failure-fails-notification-send-test
   (testing "a channel failure fails the notification-send row, the run and the caller (GDGT-3144)"
@@ -243,13 +249,13 @@
           (testing "the channel-send row records the failure"
             (is (=? {:status       :failed
                      :task_details {:message "channel is down"}}
-                    (latest-task-history-entry "channel-send"))))
+                    (latest-task-history-entry "channel-send" (:id n)))))
           (testing "the notification-send row is failed and names the handler"
             (is (=? {:status       :failed
                      :task_details {:message #"Failed to deliver to channel/metabase-test \d+: channel is down"
                                     :ex-data {:error-code      "notification/delivery-failed"
                                               :failed-handlers [{:channel_id (:id chn) :message "channel is down"}]}}}
-                    (latest-task-history-entry "notification-send"))))
+                    (latest-task-history-entry "notification-send" (:id n)))))
           (testing "the run is failed"
             (is (=? {:status :failed}
                     (t2/select-one :model/TaskRun :notification_id (:id n))))))))))
@@ -274,7 +280,7 @@
             (is (=? {:status       :failed
                      :task_details {:ex-data {:failed-handlers [{:channel_id (:id chn)
                                                                  :message    "cannot build the message"}]}}}
-                    (latest-task-history-entry "notification-send"))))
+                    (latest-task-history-entry "notification-send" (:id n)))))
           (testing "the run is failed"
             (is (=? {:status :failed}
                     (t2/select-one :model/TaskRun :notification_id (:id n))))))))))
@@ -366,7 +372,7 @@
             (#'notification.send/channel-send-retrying! 1 :notification/card {:channel_type :channel/email} fake-email-notification)
             (is (= {:success true, :retries 0} @state))
             (testing "no retry errors recorded"
-              (is (zero? (-> (latest-task-history-entry "channel-send") :task_details :retry_errors count))))
+              (is (zero? (-> (latest-task-history-entry "channel-send" 1) :task_details :retry_errors count))))
             (is (= 1 (count @mt/inbox))))))))
   (testing "send email succeeds hiding SMTP host not set error"
     (let [[hook state] (rt/retry-analytics-config-hook)]
@@ -483,7 +489,7 @@
                      :db_id        nil
                      :status       :success
                      :task_details default-task-details}
-                    (latest-task-history-entry :channel-send)))))
+                    (latest-task-history-entry :channel-send pulse-id)))))
         (testing "retry errors are recorded when the task eventually succeeds"
           (with-redefs [channel/send! (tu/works-after 2 (constantly nil))]
             (send!)
@@ -497,7 +503,7 @@
                                                                 [:map
                                                                  [:message :string]
                                                                  [:timestamp :string]]])})}
-                    (latest-task-history-entry :channel-send)))))
+                    (latest-task-history-entry :channel-send pulse-id)))))
         (testing "retry errors are recorded when the task eventually fails"
           (with-redefs [channel/send! (tu/works-after 5 (constantly nil))]
             (send!)
@@ -511,7 +517,7 @@
                                                          [:map
                                                           [:message :string]
                                                           [:timestamp :string]]])}}
-                    (latest-task-history-entry :channel-send)))))))))
+                    (latest-task-history-entry :channel-send pulse-id)))))))))
 
 (deftest send-notification-record-prometheus-metrics-test
   (mt/with-prometheus-system! [_ system]
@@ -1180,3 +1186,149 @@
              (u/for-map [value (keys expected)]
                (mt/with-temp-env-var-value! ["MB_NOTIFICATION_SHUTDOWN_TIMEOUT_SECONDS" value]
                  [value (notification.settings/notification-shutdown-timeout-seconds)])))))))
+
+;;; ------------------------------- stored dashboard notifications (GDGT-3645) -------------------------------
+
+(defn- sent-email-recipients
+  "The set of addresses `messages`, as `with-captured-channel-send!` returns them, were sent to."
+  [messages]
+  (into #{} (mapcat :recipients) (:channel/email messages)))
+
+(defn- send-stored!
+  "Send the stored notification with `notification-id` as the job does: read from the database, not hydrated."
+  [notification-id]
+  (notification.tu/with-captured-channel-send!
+    (notification/send-notification! (t2/select-one :model/Notification :id notification-id) :notification/sync? true)))
+
+(defn- email-handler
+  [recipient-values & [details]]
+  (cond-> {:channel_type :channel/email
+           :recipients   (mapv (fn [v]
+                                 (if (string? v)
+                                   {:type :notification-recipient/raw-value :details {:value v}}
+                                   {:type :notification-recipient/user :user_id v}))
+                               recipient-values)}
+    details (assoc :details details)))
+
+(deftest send-stored-dashboard-notification-test
+  (testing "a stored dashboard notification is sent with its parameters, attachments and handler options"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-premium-features #{:dashboard-subscription-filters}
+        (notification.tu/with-dashboard-notification
+          [n {:dashboard              {:parameters [{:name "Category" :slug "category" :id "p1" :type :string/= :sectionId "string"}]}
+              :notification-dashboard {:parameters [{:id "p1" :type :string/= :value ["Gizmo"]}]}
+              :handlers               [(email-handler [(mt/user->id :rasta) "outsider@example.com"]
+                                                      {:subject "A custom subject" :attachment_only false :include_pdf false})]}]
+          (t2/update! :model/NotificationDashboardCard :notification_dashboard_id (-> n :payload :id) {:include_csv true})
+          (let [messages (send-stored! (:id n))
+                emails   (:channel/email messages)
+                content  (fn [message] (-> message :message first :content))]
+            (testing "one email for the users and one for the external address"
+              (is (= #{"rasta@metabase.com" "outsider@example.com"} (sent-email-recipients messages)))
+              (is (= 2 (count emails))))
+            (testing "the handler's subject"
+              (is (every? #(= "A custom subject" (:subject %)) emails)))
+            (testing "the subscription's parameter value is shown"
+              (is (str/includes? (content (first emails)) "Gizmo")))
+            (testing "the card is attached as CSV"
+              (is (some #(= "text/csv" (:content-type %)) (rest (:message (first emails))))))))))))
+
+(deftest send-stored-dashboard-notification-skips-deactivated-users-test
+  (testing "a user deactivated after the notification was created is not emailed, and sending resumes on reactivation"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/User {user-id :id email :email} {}]
+        (notification.tu/with-dashboard-notification
+          [n {:handlers [(email-handler [user-id (mt/user->id :rasta)])]}]
+          (is (contains? (sent-email-recipients (send-stored! (:id n))) email))
+          (t2/update! :model/User :id user-id {:is_active false})
+          (let [recipients (sent-email-recipients (send-stored! (:id n)))]
+            (is (= #{"rasta@metabase.com"} recipients)))
+          (t2/update! :model/User :id user-id {:is_active true})
+          (is (contains? (sent-email-recipients (send-stored! (:id n))) email)))))))
+
+(deftest send-pulse-built-dashboard-notification-is-not-hydrated-test
+  (testing "a notification built in memory by the pulse send is sent as it is, although its :id is a pulse id"
+    (notification.tu/with-notification-testing-setup!
+      (notification.tu/with-dashboard-notification
+        ;; the stored notification stands for the one a pulse id collides with
+        [stored {:handlers [(email-handler ["stored@example.com"])]}]
+        (let [transient {:id           (:id stored)
+                         :payload_type :notification/dashboard
+                         :creator_id   (mt/user->id :crowberto)
+                         :payload      (-> (:payload stored)
+                                           (select-keys [:dashboard_id :dashboard_subscription_dashcards]))
+                         :handlers     [(assoc (email-handler ["transient@example.com"]) :details {})]}]
+          (testing "the guard leaves it alone"
+            (is (identical? transient (#'notification.send/hydrate-notification transient))))
+          (testing "only the recipients it carries are emailed"
+            (is (= #{"transient@example.com"}
+                   (sent-email-recipients
+                    (notification.tu/with-captured-channel-send!
+                      (notification/send-notification! transient :notification/sync? true)))))))))))
+
+(deftest send-notification-skips-inactive-handlers-test
+  (notification.tu/with-notification-testing-setup!
+    (doseq [[payload-type with-notification] [[:dashboard (fn [props f] (notification.tu/do-with-dashboard-notification props f))]
+                                              [:card      (fn [props f] (notification.tu/do-with-card-notification props f))]]]
+      (testing (str "a " (name payload-type) " notification")
+        (with-notification {:handlers [(email-handler ["active@example.com"])
+                                       (email-handler ["inactive@example.com"])]}
+          (fn [n]
+            (let [[active inactive] (:handlers n)]
+              (is (= #{"active@example.com" "inactive@example.com"} (sent-email-recipients (send-stored! (:id n)))))
+              (testing "an inactive handler never sends"
+                (t2/update! :model/NotificationHandler :id (:id inactive) {:active false})
+                (is (= #{"active@example.com"} (sent-email-recipients (send-stored! (:id n))))))
+              (testing "a notification whose handlers are all inactive is skipped"
+                (t2/update! :model/NotificationHandler :id (:id active) {:active false})
+                (let [result (volatile! nil)]
+                  (with-redefs [notification.send/do-after-notification-sent
+                                (fn [_ _ skipped? _] (vreset! result skipped?))]
+                    (is (empty? (send-stored! (:id n)))))
+                  (is (true? @result)))))))))))
+
+(deftest send-notification-hydration-failure-fails-notification-send-test
+  (testing "a failure while hydrating the notification fails the notification-send row and the run"
+    (notification.tu/with-notification-testing-setup!
+      (notification.tu/with-dashboard-notification
+        [n {:handlers [(email-handler ["someone@example.com"])]}]
+        (mt/with-dynamic-fn-redefs [models.notification/hydrate-notification (fn [_] (throw (ex-info "cannot hydrate" {})))]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"cannot hydrate"
+                                (send-stored! (:id n)))))
+        (is (=? {:status       :failed
+                 :task_details {:message "cannot hydrate"}}
+                (latest-task-history-entry "notification-send" (:id n))))
+        (is (=? {:status :failed}
+                (t2/select-one :model/TaskRun :notification_id (:id n))))))))
+
+(deftest send-dashboard-notification-skips-empty-attachment-only-handler-test
+  (testing "an attachment-only email is skipped when its attached cards are empty, although other cards are not"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/Card {full-card-id :id} {:dataset_query (mt/mbql-query products {:limit 1})}]
+        (notification.tu/with-dashboard-notification
+          [n {:card                   {:dataset_query (mt/mbql-query products {:filter [:= $id -1]})}
+              :notification-dashboard {:skip_if_empty true}
+              :handlers               [(email-handler ["attachments@example.com"] {:attachment_only true})
+                                       (email-handler ["everything@example.com"] {:attachment_only false})]}]
+          (let [dashboard-id (-> n :payload :dashboard_id)
+                nd-id        (-> n :payload :id)
+                attached-id  (-> n :payload :dashboard_subscription_dashcards first :card_id)]
+            (mt/with-temp [:model/DashboardCard {full-dashcard-id :id} {:dashboard_id dashboard-id :card_id full-card-id}]
+              (t2/insert! :model/NotificationDashboardCard
+                          {:notification_dashboard_id nd-id :card_id full-card-id :dashboard_card_id full-dashcard-id
+                           :position 1 :include_csv false :include_xls false})
+              (t2/update! :model/NotificationDashboardCard :notification_dashboard_id nd-id :card_id attached-id
+                          {:include_csv true})
+              (testing "the empty attached card keeps the attachment-only email back, the other handler sends"
+                (is (= #{"everything@example.com"} (sent-email-recipients (send-stored! (:id n))))))
+              (testing "control: without the per-handler skip both are sent"
+                (with-redefs [notification.payload/handler-skip-reason (constantly nil)]
+                  (is (= #{"everything@example.com" "attachments@example.com"}
+                         (sent-email-recipients (send-stored! (:id n)))))))
+              (testing "an attached card with rows sends the attachment-only email"
+                (t2/update! :model/NotificationDashboardCard :notification_dashboard_id nd-id :card_id attached-id
+                            {:include_csv false})
+                (t2/update! :model/NotificationDashboardCard :notification_dashboard_id nd-id :card_id full-card-id
+                            {:include_csv true})
+                (is (= #{"everything@example.com" "attachments@example.com"}
+                       (sent-email-recipients (send-stored! (:id n)))))))))))))

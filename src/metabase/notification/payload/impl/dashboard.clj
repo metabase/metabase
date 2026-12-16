@@ -110,6 +110,21 @@
                (every? notification.execute/is-card-empty? dashboard_parts))
       :empty)))
 
+(mu/defmethod notification.payload/handler-skip-reason :notification/dashboard
+  [{:keys [payload] :as _noti-payload} {:keys [details] :as _handler}]
+  (let [{:keys [dashboard_parts dashboard_subscription]} payload]
+    ;; an attachment-only email sends the attached cards only, so only those can make it worth sending. The payload's
+    ;; skip reason covers a handler that sends the whole dashboard.
+    (when (and (:skip_if_empty dashboard_subscription)
+               (:attachment_only details)
+               (not (:include_pdf details)))
+      (let [attached-ids (attached-card-ids dashboard_subscription)]
+        (when (every? notification.execute/is-card-empty?
+                      (filter #(and (= :card (:type %))
+                                    (contains? attached-ids (-> % :dashcard :card_id)))
+                              dashboard_parts))
+          :empty)))))
+
 (defn handlers->audit-recipients
   "Given an handlers, return a list of recipients that can be used for auditing."
   [handlers]
@@ -127,10 +142,14 @@
       (log/warn "Error cleaning up temp files for notification" id (ex-message e))))
   (when-not skipped?
     (events/publish-event! :event/subscription-send
-                           {:id      id
-                            :user-id creator_id
-                            :object  (m/assoc-some
-                                      {:recipients (handlers->audit-recipients handlers)
-                                       :filters    (-> notification-info :payload :parameters)
-                                       :status     delivery-status}
-                                      :run_id (task-history/current-run-id))})))
+                           (m/assoc-some
+                            {:id      id
+                             :user-id creator_id
+                             :object  (m/assoc-some
+                                       {:recipients (handlers->audit-recipients handlers)
+                                        :filters    (-> notification-info :payload :parameters)
+                                        :status     delivery-status}
+                                       :run_id (task-history/current-run-id))}
+                            ;; A stored notification is audited under its own model and id; one built from a pulse
+                            ;; leaves :model out and keeps the pulse's. This branch goes at cutover (GDGT-3668).
+                            :model (when (t2/instance? notification-info) :model/Notification)))))

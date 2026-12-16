@@ -4,7 +4,6 @@ import fetchMock from "fetch-mock";
 import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
-  setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetActionEndpointError,
   setupGetDataTestEndpoint,
@@ -37,7 +36,6 @@ import {
   createMockDataTestRowsData,
   createMockDataTestRun,
   createMockDatabase,
-  createMockImplicitQueryAction,
   createMockQueryAction,
 } from "metabase-types/api/mocks";
 
@@ -48,9 +46,6 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: ActionTest;
-  canRunNativeQueries?: boolean;
-  hasActionsEnabled?: boolean;
-  hasDatabaseListError?: boolean;
   actionParameters?: WritebackParameter[];
   action?: WritebackAction;
   runError?: { status: number; body: Record<string, unknown> };
@@ -63,9 +58,6 @@ function setup({
     action_id: 1,
     name: "Refund marks only that order",
   }),
-  canRunNativeQueries = true,
-  hasActionsEnabled = true,
-  hasDatabaseListError = false,
   actionParameters = [],
   action = createMockQueryAction({
     id: 1,
@@ -77,20 +69,7 @@ function setup({
   initialRoute = Urls.dataStudioActionTest(1, test.id),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  if (hasDatabaseListError) {
-    setupDatabaseListEndpointError({
-      status: 500,
-      body: { message: "Databases are unavailable" },
-    });
-  } else {
-    setupDatabasesEndpoints([
-      createMockDatabase({
-        id: 1,
-        native_permissions: canRunNativeQueries ? "write" : "none",
-        settings: { "database-enable-actions": hasActionsEnabled },
-      }),
-    ]);
-  }
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
@@ -177,14 +156,26 @@ describe("ActionTestOverviewPage", () => {
     );
   });
 
-  it("disables running when the action's database is not in the database list", async () => {
+  it("disables running when the database refuses every run, and says why", async () => {
     setup({
-      action: createMockQueryAction({ id: 1, database_id: 99 }),
+      test: createMockActionTest({
+        id: 2,
+        action_id: 1,
+        can_run: false,
+        database_refusal: {
+          message: "Data tests on this database require a writable connection.",
+          error_code: "action-test.shared-write-login",
+          database_id: 1,
+        },
+      }),
     });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+    expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
+      "Data tests on this database require a writable connection.",
+    );
   });
 
   it("shows the error when the action can't be loaded", async () => {
@@ -284,16 +275,10 @@ describe("ActionTestOverviewPage", () => {
     });
   });
 
-  it("disables running for users who can't run native queries on the database", async () => {
-    setup({ canRunNativeQueries: false });
-
-    expect(
-      await screen.findByRole("button", { name: /Run now/ }),
-    ).toBeDisabled();
-  });
-
-  it("disables running when actions are disabled for the database", async () => {
-    setup({ hasActionsEnabled: false });
+  it("disables running for users who can't run the test", async () => {
+    setup({
+      test: createMockActionTest({ id: 2, action_id: 1, can_run: false }),
+    });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
@@ -426,17 +411,6 @@ describe("ActionTestOverviewPage", () => {
     expect(screen.queryByText("NullPointerException")).not.toBeInTheDocument();
   });
 
-  it("shows the error when the databases can't be loaded", async () => {
-    setup({ hasDatabaseListError: true });
-
-    expect(
-      await screen.findByText("Databases are unavailable"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Run now/ }),
-    ).not.toBeInTheDocument();
-  });
-
   it("tells a null value from text that could be mistaken for one", async () => {
     setup({
       test: createMockActionTest({
@@ -519,35 +493,6 @@ describe("ActionTestOverviewPage", () => {
         fetchMock.callHistory.calls("path:/api/ee/action-test/2"),
       ).toHaveLength(2);
     });
-  });
-
-  it("disables running for an archived action", async () => {
-    setup({
-      action: createMockQueryAction({
-        id: 1,
-        name: "Refund order",
-        database_id: 1,
-        archived: true,
-      }),
-    });
-
-    expect(
-      await screen.findByRole("button", { name: /Run now/ }),
-    ).toBeDisabled();
-  });
-
-  it("disables running for a test of an action that is not a query action", async () => {
-    setup({
-      action: createMockImplicitQueryAction({
-        id: 1,
-        name: "Update order",
-        database_id: 1,
-      }),
-    });
-
-    expect(
-      await screen.findByRole("button", { name: /Run now/ }),
-    ).toBeDisabled();
   });
 
   it("says when the test sets no parameter values", async () => {

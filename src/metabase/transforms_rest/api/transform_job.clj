@@ -45,7 +45,7 @@
    [:id pos-int?]
    [:job_id pos-int?]
    [:job_name {:optional true} [:maybe :string]]
-   [:job_entity_id {:optional true} [:maybe :string]]
+   [:job_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:run_method :keyword]
    [:status [:enum :started :succeeded :failed :timeout :canceled]]
    [:is_active [:maybe :boolean]]
@@ -67,7 +67,7 @@
    [:schedule :string]
    [:ui_display_type [:enum :cron/raw :cron/builder]]
    [:active :boolean]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:created_at :any]
    [:updated_at :any]
    [:built_in_type {:optional true} [:maybe :string]]
@@ -98,7 +98,7 @@
    [:source :any]
    [:target :any]
    [:source_type :keyword]
-   [:entity_id [:maybe :string]]
+   [:entity_id [:maybe ms/NanoIdString]]
    [:created_at :any]
    [:updated_at :any]
    [:creator_id pos-int?]
@@ -288,7 +288,7 @@
    [:id pos-int?]
    [:job_id pos-int?]
    [:job_name {:optional true} [:maybe :string]]
-   [:job_entity_id {:optional true} [:maybe :string]]
+   [:job_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:run_method :keyword]
    [:status [:enum :started :succeeded :failed :timeout :canceled]]
    [:is_active [:maybe :boolean]]
@@ -304,6 +304,7 @@
                                                  [:offset :int]
                                                  [:total :int]]
   "Get paginated run history for a transform job."
+  {:paging [:limit :offset]}
   [{:keys [job-id]} :- [:map {:closed true} [:job-id ms/PositiveInt]]
    query-params :- [:map {:closed true}
                     [:status {:optional true} [:maybe [:enum "started" "succeeded" "failed" "timeout" "canceled"]]]

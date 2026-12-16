@@ -328,6 +328,11 @@
                                   {:order-by [[:notification_dashboard_id :asc] [:position :asc] [:id :asc]]})
                       notification-dashboard-ids))
 
+(mu/defn notification-dashboard-dashboard-id
+  "The `:dashboard_id` of the NotificationDashboard with `notification-dashboard-id`, or nil."
+  [notification-dashboard-id :- ms/PositiveInt]
+  (t2/select-one-fn :dashboard_id :model/NotificationDashboard :id notification-dashboard-id))
+
 (mu/defn insert-notification-dashboards!
   "Insert the NotificationDashboard `rows` with one statement per distinct set of columns and return the inserted
   instances in their order."
@@ -902,6 +907,11 @@
   "The Dashboard with `dashboard-id`, or nil."
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one :model/Dashboard :id dashboard-id))
+
+(mu/defn dashboard-archived? :- :boolean
+  "Whether the Dashboard with `dashboard-id` exists and is archived."
+  [dashboard-id :- [:maybe ::lib.schema.id/dashboard]]
+  (t2/exists? :model/Dashboard :id dashboard-id :archived true))
 
 (mu/defn dashboards
   "The Dashboards with `dashboard-ids`, a non-empty collection."

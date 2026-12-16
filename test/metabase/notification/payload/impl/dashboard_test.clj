@@ -1,6 +1,7 @@
 (ns metabase.notification.payload.impl.dashboard-test
   (:require
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
@@ -75,3 +76,25 @@
         [notification {:handlers [(email-handler [(user-recipient user-id)
                                                   (user-recipient user-2-id)])]}]
         (is (= #{} (or (send-and-collect! notification) #{})))))))
+
+(deftest subscription-send-audit-row-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-model-cleanup [:model/AuditLog]
+        (notification.tu/with-dashboard-notification
+          [notification {:handlers [(email-handler [(raw-recipient "external@metabase.com")])]}]
+          (testing "sending a stored, hydrated dashboard notification records subscription-send under the Notification"
+            (send-and-collect! notification)
+            (is (=? {:topic    :subscription-send
+                     :model    "Notification"
+                     :model_id (:id notification)
+                     :details  {:recipients some?}}
+                    (mt/latest-audit-log-entry "subscription-send" (:id notification)))))
+          (testing "a pulse-built (plain map) notification keeps the Pulse model and the pulse id"
+            (let [pulse-id (+ 1000000 (:id notification))
+                  info     (-> (models.notification/hydrate-notification
+                                (t2/select-one :model/Notification :id (:id notification)))
+                               (assoc :id pulse-id))]
+              (notification.tu/test-send-notification! (into {} info) {:channel/email (constantly nil)})
+              (is (=? {:model "Pulse" :model_id pulse-id}
+                      (mt/latest-audit-log-entry "subscription-send" pulse-id))))))))))
