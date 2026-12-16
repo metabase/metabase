@@ -167,14 +167,24 @@
                                                                     :trunc {:levels {:warn 2 :info 5}})
                                                              (task-log :warn "Error syncing Fields for orders")
                                                              (task-log :error "could not read a table")
+                                                             (task-log :fatal "the sync stopped")
                                                              (task-log :info "done")]}
                  :model/TaskHistory {quiet-id :id} {:db_id  db-id
                                                     :task   "analyze"
                                                     :status :success
-                                                    :logs   [(task-log :info "done")]}]
+                                                    :logs   [(task-log :info "done")]}
+                 :model/TaskHistory {step-id :id}  {:db_id        db-id
+                                                    :task         "sync-fields"
+                                                    :status       :failed
+                                                    :task_details {:message "could not sync the fields"}
+                                                    :logs         [(task-log :warn "Error syncing Fields for orders")]}]
     (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
-      (testing "a row shows its task id and the counts of its ERROR and WARN lines, also of the older lines"
-        (is (re-find (re-pattern (str "(?m)^- sync: success, .*, task " sync-id ", log lines: 1 ERROR, 3 WARN$")) out)))
+      (testing "a row shows its task id and the counts of its ERROR and WARN lines, also of the older lines; FATAL counts as ERROR"
+        (is (re-find (re-pattern (str "(?m)^- sync: success, .*, task " sync-id ", log lines: 2 ERROR, 3 WARN$")) out)))
+      (testing "a row of the failed tasks list shows its task id and its counts too"
+        (is (re-find (re-pattern (str "(?m)^- sync-fields: failed, .*, task " step-id
+                                      ", log lines: 1 WARN: could not sync the fields$"))
+                     out)))
       (testing "a row with no ERROR or WARN line shows only its task id"
         (is (re-find (re-pattern (str "(?m)^- analyze: success, .*, task " quiet-id "$")) out)))
       (testing "it tells how to read the lines"
