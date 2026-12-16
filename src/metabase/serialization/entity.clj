@@ -151,8 +151,8 @@
                    (let [entity (external-entity model entity)]
                      (if (or (:nested? opts) (:skip-schema-validation? opts))
                        (lib/normalize (serialization.spec/schema model) (apply dissoc entity raw-keys))
-                       (apply dissoc (check-entity model (apply dissoc entity query-keys) query-keys) raw-keys))))
-        entities (mapv #(merge (check %) (select-keys % raw-keys)) entities)
+                       (check-entity model (apply dissoc entity query-keys) query-keys))))
+        entities (mapv #(into (check %) (filter (comp some? val)) (select-keys % raw-keys)) entities)
         columns  (concat (for [k (serialization.spec/copy-columns model)]
                            [k true (mapv #(get % k) entities)])
                          (for [[k transform] transforms
