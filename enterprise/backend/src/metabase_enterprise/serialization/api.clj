@@ -360,14 +360,15 @@
       (io/delete-file (:tempfile file)))))
 
 (api.macros/defendpoint :post "/lint" :- ::v2.schema/lint-report
-  "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one file: it does not read as an entity of a model that serialization supports (`read-error`), its
-  entity does not match the schema of its model (`schema-error`), or its entity refers to an entity by an entity id
-  that no file in the archive has (`missing-entity`), even if the instance has that entity. The schema
-  check is the one every export passes: it includes queries and references, and rejects unknown keys. References to
-  databases, tables, fields and users are not looked up. /lint reads the files as /import does, so of several
-  files that hold the same entity it checks one, and it does not check `settings.yaml`.
-  `summary.files` counts the entity files checked.
+  "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is an
+  error or a warning of one file. The errors: it does not read as an entity of a model that serialization supports
+  (`read-error`), its entity does not match the schema of its model (`schema-error`), or its entity refers to an entity
+  by an entity id that no file in the archive has (`missing-entity`), even if the instance has that entity. The
+  warnings: its entity refers to a database, table or field that no file in the archive has (`missing-database`,
+  `missing-table`, `missing-field`), which the instance can have or a transform can create. Only errors make `status`
+  `failed`. The schema check is the one every export passes: it includes queries and references, and rejects unknown
+  keys. References to users are not looked up. /lint reads the files as /import does, so of several files that hold the
+  same entity it checks one, and it does not check `settings.yaml`. `summary.files` counts the entity files checked.
 
   Parameters:
   - `file`: archive encoded as `multipart/form-data` (required)."

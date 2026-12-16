@@ -8,17 +8,22 @@
 
 (use-fixtures :once (fixtures/initialize :db))
 
-(defn- lint
-  "The ex-data of the errors that [[serialization/lint-all]] finds in `entities`, a map from key to entity, or to the error of
-  reading it."
+(defn- lint-all
+  "What [[serialization/lint-all]] returns for `entities`, a map from key to entity, or to the error of reading it, with
+  the ex-data of each error in its place."
   [entities]
-  (map (comp ex-data second)
-       (serialization/lint-all (keys entities)
-                               (partial mapv (fn [k]
-                                               (let [entity (entities k)]
-                                                 (if (instance? Exception entity)
-                                                   (throw entity)
-                                                   entity)))))))
+  (update-vals (serialization/lint-all (keys entities)
+                                       (partial mapv (fn [k]
+                                                       (let [entity (entities k)]
+                                                         (if (instance? Exception entity)
+                                                           (throw entity)
+                                                           entity)))))
+               (partial mapv (fn [[k e]] [k (ex-data e)]))))
+
+(defn- lint
+  "The ex-data of the errors, without the warnings, that [[lint-all]] finds in `entities`."
+  [entities]
+  (map second (:errors (lint-all entities))))
 
 (def ^:private serialized-collection
   {:serdes/meta [{:model "Collection"}] :entity_id (u/generate-nano-id) :name "coll" :slug "coll"})
@@ -94,7 +99,7 @@
              (set (lint-entities [(assoc card :collection_id missing-id)]))))
       (is (= [(not-found :model/DashboardTab tab-id)] (lint-entities [(assoc dashboard :tabs []) link-to-tab])))
       (is (= [(serialization/key-of card)]
-             (map first (serialization/lint-all [(serialization/key-of card)] (constantly [card]))))))
+             (map first (:errors (lint-all {(serialization/key-of card) card}))))))
     (testing "an entity whose child entities are malformed has only a schema error"
       (doseq [tabs [42 [42]]]
         (is (=? [{:type ::serialization.schema/schema-error}]
@@ -110,3 +115,13 @@
                               :schedule    "0 0 0 * * ? *"
                               :job_tags    [{:tag_id "wYLcUPbtF7jVPO0duGGHR" :position 0}
                                             {:tag_id missing-id :position 1}]}]))))))
+
+(deftest lint-data-model-test
+  (testing "references to databases, tables and fields that no entity has are warnings"
+    (let [card-key  (serialization/key-of serialized-card)
+          database  {:serdes/meta [{:model "Database" :id "db"}] :name "db" :engine :h2}
+          not-found (fn [model ref] [card-key {:type ::serialization.schema/missing-entity :model model :id ref}])]
+      (is (= {:errors [] :warnings [(not-found :model/Database "db")]}
+             (lint-all {card-key serialized-card})))
+      (is (= [(not-found :model/Table ["db" "PUBLIC" "ORDERS"])]
+             (:warnings (lint-all {card-key serialized-card, [:model/Database "db"] database})))))))

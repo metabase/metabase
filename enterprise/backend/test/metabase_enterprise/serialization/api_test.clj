@@ -746,6 +746,27 @@
                                "collections/child.yaml"  (linted-collection-yaml {"parent_id" parent-id})
                                "collections/orphan.yaml" (linted-collection-yaml {"parent_id" missing-id})})))))))))
 
+(deftest lint-missing-data-model-test
+  (testing "a file that refers to a database no file in the archive has gets a warning, and the lint passes"
+    (mt/with-premium-features #{:serialization}
+      (is (=? {:status  "passed"
+               :summary {:errors 0 :warnings 1 :files 1}
+               :rules   {:missing-database {:severity "warning"}}
+               :results [{:rule_id "missing-database"
+                          :file    "databases/db/schemas/public/tables/t/t.yaml"
+                          :message "Database \"db\" was not found"
+                          :detail  nil}]}
+              (lint! 200 (archive-bytes
+                          {"databases/db/schemas/public/tables/t/t.yaml"
+                           (u.yaml/generate-string {"name"         "t"
+                                                    "display_name" "T"
+                                                    "schema"       "public"
+                                                    "db_id"        "db"
+                                                    "active"       true
+                                                    "serdes/meta"  [{"model" "Database" "id" "db"}
+                                                                    {"model" "Schema" "id" "public"}
+                                                                    {"model" "Table" "id" "t"}]})})))))))
+
 (deftest lint-invalid-archive-test
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
     (mt/with-premium-features #{:serialization}

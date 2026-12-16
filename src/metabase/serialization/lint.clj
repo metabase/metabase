@@ -24,9 +24,13 @@
         e
         (throw e)))))
 
-(defn- checked-reference?
-  "Whether a lint reports a reference to the row with the key `[model ref]`: when `ref` is an entity id, and not of an
-  entity that every instance has."
+(def ^:private data-models
+  "The models whose missing rows an import creates."
+  #{:model/Database :model/Table :model/Field})
+
+(defn- missing-entity?
+  "Whether the dependency with the key `[model ref]`, which no entity has, is an error: when `ref` is an entity id, and
+  not of an entity that every instance has."
   [[model ref]]
   (and (mbql/entity-id? ref)
        (= [:entity_id] (protocol.util/ref-columns model))
@@ -37,25 +41,34 @@
   not one of them or their child entities to the set of the keys of the entities referring to it."
   [ks read-batch]
   (serialization.dependencies/import-escapes
-   (update-vals (group-by first ks) (fn [ks] (eduction (mapcat #(read-batch [%])) ks)))))
+   (update-vals (group-by first ks) (fn [ks] (eduction (mapcat #(read-batch [%])) ks)))
+   {:data-model? true}))
 
 (defn lint-all
   "Checks the entities with the `[model ref]` keys `ks` without loading them. `read-batch` is a fn of a batch of keys
   returning their entities, as for [[metabase.serialization.load/load-all]], which throws a
-  [[serialization.error/read-error]] for an entity that does not read. Returns a `[k e]` for each error `e` of the
-  entity with the key `k`:
+  [[serialization.error/read-error]] for an entity that does not read. Returns `{:errors [[k e] ...] :warnings [[k e]
+  ...]}` with each error `e` of the entity with the key `k`.
+
+  The errors are:
 
   - a [[serialization.error/read-error]] when it does not read
   - a [[serialization.error/schema-error]] when it does not match the whole schema of its model, as every export is
     checked: its queries and references included, and with no other keys
   - otherwise a [[serialization.error/missing-entity-error]] for each entity id it refers to that neither the entities
-    nor their child entities have, unless every instance has it. References to Databases, Tables, Fields and Users are
-    not checked."
+    nor their child entities have, unless every instance has it.
+
+  The warnings are a [[serialization.error/missing-entity-error]] for each Database, Table and Field it refers to that
+  is not among the entities, but only for the outermost missing one. The instance can have it, or a transform can
+  create it. References to Users are not checked."
   [ks read-batch]
-  (let [errors  (into [] (keep (fn [k] (some->> (lint-entity k read-batch) (vector k)))) ks)
-        invalid (into #{} (map first) errors)]
-    (into errors
-          (for [[[model ref :as reference] referrers] (missing-references (remove invalid ks) read-batch)
-                :when                                 (and (checked-reference? reference) (not (invalid reference)))
-                k                                     referrers]
-            [k (serialization.error/missing-entity-error model ref)]))))
+  (let [invalid (into [] (keep (fn [k] (some->> (lint-entity k read-batch) (vector k)))) ks)
+        exists? (into #{} (map first) invalid)
+        missing (remove (comp exists? key) (missing-references (remove exists? ks) read-batch))
+        lint    (fn [reported?]
+                  (for [[[model ref :as reference] referrers] missing
+                        :when                                 (reported? reference)
+                        k                                     referrers]
+                    [k (serialization.error/missing-entity-error model ref)]))]
+    {:errors   (into invalid (lint missing-entity?))
+     :warnings (vec (lint (comp data-models first)))}))
