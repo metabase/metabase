@@ -1,5 +1,5 @@
 import { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 
 import type { Token } from "../../model";
 import {
@@ -256,6 +256,64 @@ describe("draft", () => {
       const { editor } = createWithDraft([A], 1, "x");
       editor.commands.deleteRange({ from: 3, to: 4 });
       expect(findDraft(editor)).toBeNull();
+    });
+  });
+
+  describe("selecting", () => {
+    it.each([
+      {
+        name: "select all",
+        select: (editor: Editor) => editor.commands.selectAll(),
+        text: "x",
+      },
+      {
+        // what ProseMirror reads from the DOM after Edit › Select All
+        name: "the browser's select all",
+        select: (editor: Editor) =>
+          selectText(editor, 0, editor.state.doc.content.size),
+        text: "x",
+      },
+      {
+        name: "a selection extended back",
+        select: (editor: Editor) => selectText(editor, 5, 0),
+        text: "xt",
+      },
+      {
+        name: "a selection extended forward",
+        select: (editor: Editor) => selectText(editor, 5, 9),
+        text: "sx",
+      },
+    ])("cuts $name at the edges of the draft", ({ select, text }) => {
+      const { editor } = createWithDraft([A, AND, B], 2, "st");
+      select(editor);
+      type(editor, "x");
+      expect(findDraft(editor)).toMatchObject({ text });
+      expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
+    });
+
+    it("selects only the end of a range with the caret on select all", () => {
+      const { editor, read, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
+      editor.commands.setTextSelection(inputs()[1].from);
+      editor.commands.selectAll();
+      type(editor, "5");
+      expect(read()).toMatchObject({ texts: ["20", "5"] });
+    });
+
+    it("keeps a new filter with no text on select all", () => {
+      const { editor } = setup({ tokensByTree: [[]] });
+      insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
+      editor.commands.selectAll();
+      expect(readDraft(getCaretDraft(editor))).toMatchObject({
+        step: "operator",
+        column: COLUMN_PART,
+      });
+    });
+
+    it("leaves the draft when a pill is selected", () => {
+      const { editor } = createWithDraft([A, AND, B], 2, "x");
+      editor.commands.setNodeSelection(0);
+      expect(findDraft(editor)).toBeNull();
+      expect(editor.state.selection).toBeInstanceOf(NodeSelection);
     });
   });
 
