@@ -54,6 +54,7 @@ const getValueKind = (operator: string) =>
     .with("is-empty", "not-empty", "is-null", "not-null", () => "none")
     .otherwise(() => "single");
 
+// Own lower case labels: Lib.describeFilterOperator labels are still needed for legacy filters in embedding and dashboards
 const getDisplayName = (operator: string, variant: DisplayVariant) =>
   match(operator)
     .with("=", () => (variant === "number" ? t`equal to` : t`is`))
