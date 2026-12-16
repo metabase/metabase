@@ -114,6 +114,7 @@
 
 (def ^:private LlmCallTiming
   "Schema for the timing of one LLM call attempt of a reply. `:duration_ms` is nil while the attempt runs.
+   `:provider` is the type of the connection that served the attempt, `metabase` for the managed connection.
    `:trace_id` is the OpenTelemetry trace the attempt ran in, nil when tracing was off. `:tokens` are the input and
    output tokens not served from the provider cache, `:cached_tokens` the cache read tokens, the same split as the
    conversation's `:uncached_tokens` and `:cache_read_tokens`; both are nil when the attempt has no usage record."

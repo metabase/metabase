@@ -714,6 +714,29 @@
                                      :wait_ms nil :duration_ms nil :trace_id nil}]}]
                     timings))))))))
 
+(deftest get-conversation-detail-llm-call-provider-test
+  (testing "the provider of an LLM call attempt is the type of the connection that served it"
+    (with-detail-conversation!
+      (fn [{:keys [insert! fetch]}]
+        (let [at       #(offset-date-time (format "2026-01-02T00:00:%sZ" %))
+              reply-id (insert! {:created-at (at "01") :finished-at (at "09") :role "assistant"
+                                 :profile-id "internal" :total-tokens 1 :external-id "reply-1"
+                                 :data [{:type "text" :text "a"}]})
+              call     (fn [attempt provider model]
+                         {:message_id reply-id :iteration 1 :attempt attempt :provider provider :model model
+                          :status "ok" :started_at (at (format "0%d" attempt))
+                          :finished_at (at (format "0%d" (inc attempt)))})]
+          ;; the record of a managed attempt holds the adapter type, here `anthropic`
+          (t2/insert! :model/MetabotLlmCall [(call 1 "anthropic" "metabase/anthropic/claude-sonnet-4-6")
+                                             (call 2 "anthropic" "anthropic/claude-sonnet-4-6")
+                                             (call 3 "openrouter" "openrouter/anthropic/claude-sonnet-4-6")
+                                             (call 4 nil nil)])
+          (is (=? [{:attempt 1 :provider "metabase" :model "metabase/anthropic/claude-sonnet-4-6"}
+                   {:attempt 2 :provider "anthropic"}
+                   {:attempt 3 :provider "openrouter"}
+                   {:attempt 4 :provider nil}]
+                  (-> (fetch) :timings first :llm_calls))))))))
+
 (deftest get-conversation-detail-llm-call-tokens-test
   (testing "each LLM call attempt has the tokens of its usage row, split as the conversation's token sums"
     (with-detail-conversation!

@@ -95,7 +95,7 @@ export type LlmCallTiming = {
   id: number;
   iteration: number | null;
   attempt: number;
-  /** The type of the provider connection that served the call. */
+  /** The type of the provider connection that served the call; `metabase` for the managed connection. */
   provider: LlmProviderTypeName | null;
   model: string | null;
   status: "running" | "ok" | "error" | "aborted";
