@@ -2,6 +2,7 @@ import {
   type Channel,
   DataPermissionValue,
   type DraftDashboardSubscription,
+  type Parameter,
   type SubscriptionSupportingCard,
 } from "metabase-types/api";
 import {
@@ -14,6 +15,7 @@ import {
   createMockNotificationHandlerDetails,
   createMockNotificationHandlerSlack,
   createMockNotificationRecipientUser,
+  createMockParameter,
   createMockUser,
   createMockUserInfo,
 } from "metabase-types/api/mocks";
@@ -490,5 +492,89 @@ describe("getDashboardNotificationUpdate", () => {
     const notification = createMockDashboardNotification({ subscriptions: [] });
 
     expect(() => getDashboardNotificationUpdate(notification)).toThrow();
+  });
+});
+
+describe("filter values", () => {
+  const savedParameter = createMockParameter({
+    id: "p1",
+    name: "Category",
+    slug: "category",
+    type: "string/=",
+    value: ["Gizmo"],
+    default: ["Widget"],
+  });
+  const otherParameter = createMockParameter({
+    id: "p2",
+    name: "Count",
+    slug: "count",
+    type: "number/>=",
+    value: [10],
+  });
+  const opts = {
+    dashboardName: "Dashboard",
+    dashboardCards: [createSupportingCard()],
+    users: [],
+  };
+  const getNotification = (parameters: Parameter[] | null) =>
+    createMockDashboardNotification({
+      id: 5,
+      payload: createMockNotificationDashboardPayload({
+        dashboard_id: DASHBOARD_ID,
+        parameters,
+      }),
+    });
+
+  it.each<[string, Parameter[] | null, Parameter[]]>([
+    ["saved filter values", [savedParameter], [savedParameter]],
+    ["an empty list", [], []],
+    ["no list", null, []],
+  ])("loads %s", (_name, parameters, expected) => {
+    expect(
+      getDashboardSubscription(getNotification(parameters), opts).parameters,
+    ).toEqual(expected);
+  });
+
+  it.each<[string, Parameter[]]>([
+    ["filter values", [savedParameter, otherParameter]],
+    ["an empty list", []],
+  ])("creates a notification with %s", (_name, parameters) => {
+    const request = getCreateDashboardNotificationRequest(
+      createDraft({ parameters }),
+      DASHBOARD_ID,
+    );
+
+    expect(request.payload.parameters).toEqual(parameters);
+  });
+
+  it.each<[string, Parameter[], Parameter[]]>([
+    [
+      "a changed filter value",
+      [savedParameter],
+      [{ ...savedParameter, value: ["Doohickey"] }],
+    ],
+    ["an added filter value", [], [savedParameter]],
+    [
+      "a cleared filter value",
+      [savedParameter, otherParameter],
+      [otherParameter],
+    ],
+    ["every filter value cleared", [savedParameter], []],
+  ])("updates a notification with %s", (_name, saved, edited) => {
+    const notification = getNotification(saved);
+    const subscription = getDashboardSubscription(notification, opts);
+
+    const request = getUpdateDashboardNotificationRequest(
+      { ...subscription, parameters: edited },
+      notification,
+    );
+
+    expect(request.payload.parameters).toEqual(edited);
+    expect(
+      getDashboardSubscription(
+        { ...notification, ...request, creator: notification.creator },
+        opts,
+      ).parameters,
+    ).toEqual(edited);
   });
 });
