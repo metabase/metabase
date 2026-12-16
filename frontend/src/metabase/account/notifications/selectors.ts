@@ -5,11 +5,3 @@ export const getAlertId = (rawAlertId: unknown): number | null => {
 
   return null;
 };
-
-export const getPulseId = ({
-  params: { pulseId },
-}: {
-  params: { pulseId?: string };
-}): number | null => {
-  return pulseId ? parseInt(pulseId, 10) : null;
-};
