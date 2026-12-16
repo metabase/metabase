@@ -54,11 +54,9 @@ If your app needs a table that isn't published, your agent stops and tells you w
 
 A data app runs with the permissions of the person who opens it. Their [data permissions](../permissions/data.md), including [row and column security](../permissions/row-and-column-security.md), apply to everything the app reads from Metabase. If row and column security applies to a person on any table in a database, that person can't run the app's actions on that database.
 
-An app can read:
+A live app can read only the questions in its own collection. The app's code can also run queries that start from those questions. The app can't query tables, [segments](../data-modeling/semantic-layer/segments.md), [measures](../data-modeling/semantic-layer/measures.md), or metrics directly. Tables and the metrics in your [semantic layer](../data-modeling/semantic-layer/library.md) can be sources for the app's questions.
 
-- Tables, with their [segments](../data-modeling/semantic-layer/segments.md) and [measures](../data-modeling/semantic-layer/measures.md).
-- The metrics in your [semantic layer](../data-modeling/semantic-layer/library.md), but no other metrics.
-- The questions in the app's own collection, but no other questions.
+The [preview on your computer](#preview-the-app-on-your-computer) runs the app's questions from the app's code, not from the app's collection. So the preview can query tables directly, with their segments, measures, and metrics, but can't run saved questions.
 
 An app can write data only through the actions in its own collection.
 
