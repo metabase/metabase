@@ -687,7 +687,7 @@
                  (fn [existing _n] (assoc existing :handlers []))]]]
          (testing part-kind
            (counted handler change 1)
-           (if (#{"changing the template of each handler" "changing the recipient of each handler"} part-kind)
+           (if (= "changing the recipient of each handler" part-kind)
              (is (<= (counted handler change 6) (+ (counted handler change 2) per-part-update-growth)))
              (is (= (counted handler change 1) (counted handler change 3))))))))))
 

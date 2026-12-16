@@ -971,12 +971,16 @@
 (defn- updated-notification
   "The Notification that `write`, a NotificationWrite of an existing notification, makes of it: each subscription with
   nil for the one of `:cron_schedule` and `:event_name` that its type has no value for, which a stored notification
-  leaves out, so that an update that changes the type of a subscription clears the other column. Throws a 500 for a
-  write of a new notification."
+  leaves out, so that an update that changes the type of a subscription clears the other column; and each handler with
+  the id of its inline template, when the template has one, as its `:template_id`, which a stored notification also
+  leaves out, so that a handler that keeps its template compares equal to its row. Throws a 500 for a write of a new
+  notification."
   [write]
   (notification.write/check-existing! write true)
-  (update (notification.stored/stored-notification->map (notification.write/stored write)) :subscriptions
-          (fn [subscriptions] (mapv #(merge {:cron_schedule nil :event_name nil} %) subscriptions))))
+  (-> (notification.stored/stored-notification->map (notification.write/stored write))
+      (update :subscriptions (fn [subscriptions] (mapv #(merge {:cron_schedule nil :event_name nil} %) subscriptions)))
+      (update :handlers (fn [handlers]
+                          (mapv #(cond-> % (:id (:template %)) (assoc :template_id (:id (:template %)))) handlers)))))
 
 (mu/defn update-notification! :- :nil
   "Make the existing Notification of `write`, a sealed [[metabase.notification.write/NotificationWrite]], the one it
