@@ -2,10 +2,15 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
    [metabase.notification.api :as notification.api]
+   [metabase.notification.api.admin :as api.admin]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
+   [metabase.notification.task.send :as task.notification]
+   [metabase.notification.test-util :as notification.tu]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -77,20 +82,22 @@
   (testing "GET /api/notification/admin returns 403 for non-superuser"
     (mt/user-http-request :rasta :get 403 "notification/admin")))
 
-(deftest list-returns-only-card-notifications-test
-  (testing "GET /api/notification/admin only returns :notification/card rows"
-    (mt/with-temp [:model/Card             {card-id :id}  {}
-                   :model/NotificationCard {ncard-id :id} {:card_id card-id}
-                   :model/Notification     card-notif    {:payload_type :notification/card
-                                                          :payload_id   ncard-id
-                                                          :creator_id   (mt/user->id :crowberto)}
-                   :model/Notification     sys-notif     {:payload_type :notification/system-event
-                                                          :creator_id   (mt/user->id :crowberto)}]
-      (let [{:keys [data total]} (mt/user-http-request :crowberto :get 200 "notification/admin")
-            ids                  (set (map :id data))]
-        (is (contains? ids (:id card-notif)))
-        (is (not (contains? ids (:id sys-notif))))
-        (is (pos? total))))))
+(deftest list-returns-card-and-dashboard-notifications-test
+  (testing "GET /api/notification/admin returns card and dashboard notifications, not system-event ones"
+    (notification.tu/with-dashboard-notification [dash-notif {}]
+      (mt/with-temp [:model/Card             {card-id :id}  {}
+                     :model/NotificationCard {ncard-id :id} {:card_id card-id}
+                     :model/Notification     card-notif    {:payload_type :notification/card
+                                                            :payload_id   ncard-id
+                                                            :creator_id   (mt/user->id :crowberto)}
+                     :model/Notification     sys-notif     {:payload_type :notification/system-event
+                                                            :creator_id   (mt/user->id :crowberto)}]
+        (let [{:keys [data total]} (mt/user-http-request :crowberto :get 200 "notification/admin" :limit 1000)
+              ids                  (set (map :id data))]
+          (is (contains? ids (:id card-notif)))
+          (is (contains? ids (:id dash-notif)))
+          (is (not (contains? ids (:id sys-notif))))
+          (is (pos? total)))))))
 
 (deftest list-pagination-test
   (testing "limit + offset paginate the result"
@@ -1788,7 +1795,7 @@
                                                                      :recipients   [{:type    :notification-recipient/user
                                                                                      :user_id (mt/user->id :rasta)}]}]})))
                                    ids     (mapv :id created)
-                                   before  (vec (models.notification/hydrate-notification (notification.db/card-notifications ids)))
+                                   before  (vec (models.notification/hydrate-notification (notification.db/notifications-by-id ids)))
                                    pairs   (mapv (fn [b] [(assoc b :active false) b]) before)
                                    stmts   (events.tu/real-statement-count!
                                             #(notification.api/publish-notification-updates! pairs))]
@@ -1800,3 +1807,204 @@
                     large (publish! 40)]
                 (is (= (:count small) (:count large)))
                 (is (= [10 40] [(:audits small) (:audits large)]))))))))))
+
+;; ---------------------------------------------------------------------------------------------
+;; Dashboard notifications (GDGT-3650)
+;; ---------------------------------------------------------------------------------------------
+
+(defn- list-ids
+  [& params]
+  (set (map :id (:data (apply mt/user-http-request :crowberto :get 200 "notification/admin" :limit 1000 params)))))
+
+(deftest filter-by-payload-type-test
+  (testing "?payload_type= partitions the list into card and dashboard notifications"
+    (notification.tu/with-dashboard-notification [dash-notif {}]
+      (mt/with-temp [:model/Card             {card-id :id} {}
+                     :model/NotificationCard {nc :id}      {:card_id card-id}
+                     :model/Notification     card-notif    {:payload_type :notification/card
+                                                            :payload_id   nc
+                                                            :creator_id   (mt/user->id :crowberto)}]
+        (let [dash-ids (list-ids :payload_type "notification/dashboard")
+              card-ids (list-ids :payload_type "notification/card")]
+          (is (contains? dash-ids (:id dash-notif)))
+          (is (not (contains? dash-ids (:id card-notif))))
+          (is (contains? card-ids (:id card-notif)))
+          (is (not (contains? card-ids (:id dash-notif)))))
+        (testing "system-event is not an accepted payload_type"
+          (mt/user-http-request :crowberto :get 400 "notification/admin" :payload_type "notification/system-event"))))))
+
+(deftest filter-query-and-sort-by-dashboard-test
+  (testing "?dashboard_id=, ?query= on the dashboard name and sort_column=dashboard_name cover dashboard notifications"
+    (let [dash-name (str "Admin dashboard " (random-uuid))]
+      (notification.tu/with-dashboard-notification [notif-b {:dashboard {:name (str dash-name " B")}}]
+        (notification.tu/with-dashboard-notification [notif-a {:dashboard {:name (str dash-name " A")}}]
+          (let [dashboard-a (-> notif-a :payload :dashboard_id)]
+            (testing "dashboard_id"
+              (is (= #{(:id notif-a)} (list-ids :dashboard_id dashboard-a))))
+            (testing "query matches the dashboard name"
+              (is (= #{(:id notif-a) (:id notif-b)} (list-ids :query dash-name))))
+            (testing "sort by dashboard_name, with the name on each row"
+              (is (= [[(:id notif-a) (str dash-name " A")]
+                      [(:id notif-b) (str dash-name " B")]]
+                     (->> (mt/user-http-request :crowberto :get 200 "notification/admin"
+                                                :query dash-name :sort_column "dashboard_name" :sort_direction "asc")
+                          :data
+                          (mapv (juxt :id :dashboard_name))))))))))))
+
+(deftest dashboard-last-check-and-last-send-test
+  (testing "a dashboard notification's last_check and last_send come from its :subscription TaskRuns"
+    (notification.tu/with-dashboard-notification [{nid :id :as notif} {}]
+      (mt/with-temp [:model/TaskRun     {run-id :id} {:run_type        :subscription
+                                                      :entity_type     :dashboard
+                                                      :entity_id       (-> notif :payload :dashboard_id)
+                                                      :notification_id nid
+                                                      :status          :failed
+                                                      :started_at      (t/instant)
+                                                      :ended_at        (t/instant)}
+                     :model/TaskHistory _            {:task         "channel-send"
+                                                      :run_id       run-id
+                                                      :status       :failed
+                                                      :started_at   (t/instant)
+                                                      :ended_at     (t/instant)
+                                                      :task_details {:channel_type    "channel/email"
+                                                                     :message         "SMTP down"
+                                                                     :notification_id nid}}]
+        (let [row (->> (mt/user-http-request :crowberto :get 200 "notification/admin"
+                                             :payload_type "notification/dashboard" :limit 1000)
+                       :data
+                       (some #(when (= nid (:id %)) %)))]
+          (is (=? {:last_check {:status "failing" :at some?}
+                   :last_send  {:status "failing" :error "SMTP down" :at some?}}
+                  row))
+          (testing "the failing filters find it"
+            (is (contains? (list-ids :last_check_status "failing") nid))
+            (is (contains? (list-ids :last_send_status "failing") nid))))))))
+
+(deftest dashboard-detail-test
+  (testing "GET /:id returns a dashboard notification with its dashboard and run histories"
+    (mt/with-temp [:model/Collection {coll-id :id} {}]
+      (notification.tu/with-dashboard-notification [{nid :id :as notif} {:dashboard {:name          "Detail dashboard"
+                                                                                     :collection_id coll-id}}]
+        (let [dashboard-id (-> notif :payload :dashboard_id)]
+          (mt/with-temp [:model/TaskRun     {run-id :id} {:run_type        :subscription
+                                                          :entity_type     :dashboard
+                                                          :entity_id       dashboard-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
+                         :model/TaskHistory _            {:task         "channel-send"
+                                                          :run_id       run-id
+                                                          :status       :success
+                                                          :started_at   (t/instant)
+                                                          :ended_at     (t/instant)
+                                                          :task_details {:channel_type    "channel/email"
+                                                                         :notification_id nid}}]
+            (let [detail (mt/user-http-request :crowberto :get 200 (str "notification/admin/" nid))]
+              (is (=? {:id             nid
+                       :payload_type   "notification/dashboard"
+                       :dashboard_name "Detail dashboard"
+                       :card_name      nil
+                       :payload        {:dashboard_id dashboard-id}
+                       :last_check     {:status "successful"}
+                       :last_send      {:status "successful"}
+                       :check_history  [{:status "successful"}]
+                       :send_history   [{:status "successful" :channels [{:channel_type "channel/email"}]}]}
+                      detail))
+              (is (= {:id dashboard-id :name "Detail dashboard" :collection_id coll-id :archived false}
+                     (-> detail :payload :dashboard))))))))))
+
+(deftest bulk-on-dashboard-notifications-test
+  (testing "POST /bulk archives and changes the creator of dashboard notifications"
+    (mt/with-temp-scheduler!
+      (task/init! ::task.notification/SendNotifications)
+      (mt/with-premium-features #{:audit-app}
+        (notification.tu/with-dashboard-notification
+          [{nid :id} {:subscriptions [{:type          :notification-subscription/cron
+                                       :cron_schedule "0 0 9 * * ? *"}]
+                      :handlers      [{:channel_type :channel/email
+                                       :recipients   [{:type    :notification-recipient/user
+                                                       :user_id (mt/user->id :rasta)}]}]}]
+          (testing "change-creator"
+            (is (= {:updated 1}
+                   (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
+                                         {:notification_ids [nid] :action "change-creator"
+                                          :creator_id (mt/user->id :rasta)})))
+            (is (= (mt/user->id :rasta) (t2/select-one-fn :creator_id :model/Notification :id nid))))
+          (testing "archive"
+            (is (seq (notification.tu/notification-triggers nid)))
+            (is (= {:updated 1}
+                   (mt/user-http-request :crowberto :post 200 "notification/admin/bulk"
+                                         {:notification_ids [nid] :action "archive"})))
+            (is (false? (t2/select-one-fn :active :model/Notification :id nid)))
+            (is (empty? (notification.tu/notification-triggers nid)))
+            (when config/ee-available?
+              (is (=? {:topic    :subscription-update
+                       :model    "Notification"
+                       :model_id nid
+                       :details  {:previous {:active true} :new {:active false}}}
+                      (mt/latest-audit-log-entry :subscription-update nid))))))))))
+
+(deftest counts-include-dashboard-notifications-test
+  (testing "/counts counts dashboard notifications, and ?payload_type= restricts the counts"
+    (mt/with-temp [:model/User {deactivated-id :id} {:is_active false}]
+      (let [counts (fn [& params] (apply mt/user-http-request :crowberto :get 200 "notification/admin/counts" params))
+            before {:all  (counts)
+                    :dash (counts :payload_type "notification/dashboard")
+                    :card (counts :payload_type "notification/card")}]
+        (notification.tu/with-dashboard-notification [{nid :id :as notif} {}]
+          (t2/query {:update (t2/table-name :model/Notification) :set {:creator_id deactivated-id} :where [:= :id nid]})
+          (mt/with-temp [:model/TaskRun _ {:run_type        :subscription
+                                           :entity_type     :dashboard
+                                           :entity_id       (-> notif :payload :dashboard_id)
+                                           :notification_id nid
+                                           :status          :failed
+                                           :started_at      (t/instant)
+                                           :ended_at        (t/instant)}]
+            (let [delta (fn [after before] (merge-with - after before))]
+              (is (= {:all 1 :failing 1 :ownerless 1} (delta (counts) (:all before))))
+              (is (= {:all 1 :failing 1 :ownerless 1}
+                     (delta (counts :payload_type "notification/dashboard") (:dash before))))
+              (is (= {:all 0 :failing 0 :ownerless 0}
+                     (delta (counts :payload_type "notification/card") (:card before)))))))))))
+
+(deftest list-dashboard-notifications-statement-count-test
+  (testing "listing 10 dashboard notifications, each on its own dashboard, runs as many statements as listing 2"
+    (mt/with-model-cleanup [:model/Notification :model/Dashboard]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (let [prefix  (str "Count dashboard " (random-uuid))
+              create! (fn [n]
+                        (models.notification/create-notifications!
+                         (vec (for [_ (range n)
+                                    :let [dashboard-id (t2/insert-returning-pk! :model/Dashboard
+                                                                                {:name       (str prefix " " (random-uuid))
+                                                                                 :creator_id (mt/user->id :crowberto)
+                                                                                 :parameters []})
+                                          dashcard-id  (t2/insert-returning-pk! :model/DashboardCard
+                                                                                {:dashboard_id dashboard-id
+                                                                                 :card_id      card-id
+                                                                                 :row 0 :col 0 :size_x 4 :size_y 4})]]
+                                {:payload_type  :notification/dashboard
+                                 :active        true
+                                 :creator_id    (mt/user->id :crowberto)
+                                 :payload       {:dashboard_id                     dashboard-id
+                                                 :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                                     :dashboard_card_id dashcard-id}]}
+                                 :subscriptions []
+                                 :handlers      []}))))
+              list    #(#'api.admin/list-notifications {:limit          50
+                                                        :offset         0
+                                                        :payload_type   :notification/dashboard
+                                                        :query          prefix
+                                                        :sort_column    :last_send
+                                                        :sort_direction :desc})
+              list!   #(events.tu/real-statement-count! list)]
+          (create! 2)
+          (let [small (list!)]
+            (create! 8)
+            (is (= 10 (count (:data (list)))))
+            (is (every? (comp :name :dashboard :payload) (:data (list))))
+            (is (= small (list!)))
+            (testing "control: a per-row dashboard lookup changes the count"
+              (mt/with-dynamic-fn-redefs [notification.db/dashboards (fn [ids] (mapcat #(t2/select :model/Dashboard :id %) ids))]
+                (is (not= small (list!)))))))))))

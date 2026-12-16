@@ -26,6 +26,14 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/notification` takes an optional `dashboard_id`, and then returns only the dashboard notifications of that
   dashboard. Without `payload_type` the list includes dashboard notifications; pass `payload_type=notification/card`
   for alerts only.
+- `GET /api/notification/admin`, `GET /api/notification/admin/counts`, `GET /api/notification/admin/:id` and
+  `POST /api/notification/admin/bulk` include dashboard notifications as well as card notifications, never system-event
+  ones. `GET /api/notification/admin` and `GET /api/notification/admin/counts` take an optional `payload_type`
+  (`notification/card` or `notification/dashboard`) to return only one kind. `GET /api/notification/admin` also takes
+  `dashboard_id`, matches `query` against the dashboard name, and accepts `sort_column=dashboard_name`. List and
+  detail rows have `dashboard_name`, and the `payload` of a dashboard notification has `dashboard`, with `id`, `name`,
+  `collection_id` and `archived`. `last_check`, `last_send`, `check_history` and `send_history` cover the sends of
+  dashboard notifications.
 - For a caller who is not a superuser, `/api/notification` responses cut the creator and the user recipients to `id`,
   `email`, `first_name`, `last_name` and `common_name`, and group recipients to `id` and `name`, without members.
   They leave out user recipients outside the caller's tenant (internal users see only internal users), all user
