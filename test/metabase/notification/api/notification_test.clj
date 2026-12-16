@@ -131,6 +131,42 @@
                      (refusal #(api.notification/send-unsaved-notification! update))))
               (is (= 1 (t2/count :model/NotificationCard :card_id card-id))))))))))
 
+(deftest update-keeps-columns-another-writer-changed-test
+  (testing "An update writes only the columns it changes: a change that another writer commits after the update read
+            the notification, and before it writes, stays"
+    (mt/with-model-cleanup [:model/Notification]
+      (mt/with-temp [:model/Card {card-id :id} {}]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (let [actor   (models.notification/current-viewer)
+                body    {:payload_type  :notification/card
+                         :active        true
+                         :creator_id    (mt/user->id :crowberto)
+                         :payload       {:card_id card-id}
+                         :subscriptions [{:type :notification-subscription/cron :cron_schedule "0 0 9 * * ? *"}]
+                         :handlers      [{:channel_type :channel/email
+                                          :recipients   [{:type    :notification-recipient/user
+                                                          :user_id (mt/user->id :crowberto)}]}]}
+                create! #(:id (api.notification/create-notification!
+                               (u.rec/seal! (api.notification/create-draft body actor) notification.write/messages)))
+                columns #(t2/select-one-fn (juxt :active :creator_id) :model/Notification :id %)]
+            (testing "a status write deactivates the notification while an update gives it another creator"
+              (let [id     (create!)
+                    update (api.notification/update-draft (assoc body :creator_id (mt/user->id :rasta)) id actor)]
+                (u.rec/write! (notification.write/status-changes [{:id id :active false}]))
+                (is (= [false (mt/user->id :crowberto)] (columns id)))
+                (api.notification/update-notification! (notification.write/seal! update))
+                (is (= [false (mt/user->id :rasta)] (columns id)))))
+            (testing "a creator change gives the notification another creator while an update deactivates it"
+              (let [id     (create!)
+                    update (api.notification/update-draft (assoc body :active false) id actor)]
+                (u.rec/write! (notification.write/creator-changes actor
+                                                                  [(models.notification/hydrate-notification
+                                                                    (t2/select-one :model/Notification :id id))]
+                                                                  (mt/user->id :rasta)))
+                (is (= [true (mt/user->id :rasta)] (columns id)))
+                (api.notification/update-notification! (notification.write/seal! update))
+                (is (= [false (mt/user->id :rasta)] (columns id)))))))))))
+
 (deftest create-simple-card-notification-test
   (mt/with-model-cleanup [:model/Notification]
     (mt/with-temp [:model/Card {card-id :id} notification.tu/goal-card]

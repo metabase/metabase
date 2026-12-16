@@ -1097,9 +1097,14 @@
   recipients and templates, each part by id, so that the statements do not grow with the parts."
   [existing new]
   (let [notification-id (:id existing)
-        columns         [:active :creator_id :payload_type :internal_id :payload_id]]
-    (when (not= (select-keys new [:active :creator_id]) (select-keys existing [:active :creator_id]))
-      (notification.db/update-notification-columns! notification-id (select-keys new columns)))
+        ;; only the changed ones, so that a column another writer changed since `existing` was read is not written back
+        changed         (into {}
+                              (remove (fn [[k v]] (= v (get existing k))))
+                              (select-keys new [:active :creator_id]))]
+    (when (seq changed)
+      (notification.db/update-notification-columns! notification-id
+                                                    (merge (select-keys new [:payload_type :internal_id :payload_id])
+                                                           changed)))
     (update-payload! (:payload existing) (:payload new))
     (replace-part-rows! :model/NotificationSubscription subscription-columns (:subscriptions existing)
                         (map #(assoc % :notification_id notification-id) (:subscriptions new)))
