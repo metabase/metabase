@@ -421,9 +421,9 @@
             (assoc :curated-dimensions nil))))
 
 (mu/defn measure-dimensions :- [:maybe ::lib-metric.dimension.curated/dimension-list]
-  "The dimension list of `measure`, computed with `metadata-providerable`: a dimension for each column of the measure's
-   own table, like the default list of a metric (see [[default-dimensions]]). It never holds a column reachable through
-   a foreign key. Returns nil when the measure has no query to compute the list from.
+  "The dimension list of `measure`, computed with `metadata-providerable`: a dimension for every column its query can
+   reach, those reachable through a foreign key included. Returns nil when the measure has no query to compute the list
+   from.
 
    A measure stores no dimension list. The id of each dimension is derived from the measure's `:id` and the column, so
    every computation on one instance gives the same ids (see [[dimension-id]]). The measure has no `:entity-id` in its
@@ -431,8 +431,7 @@
   [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
    measure               :- ::lib.schema.metadata/measure]
   (when-let [query (lib-metric.dimension/dimensionable-query measure)]
-    (let [pairs (compute-dimension-pairs metadata-providerable (str "measure/" (:id measure)) query
-                                         {:include-implicitly-joinable? false})]
+    (let [pairs (compute-dimension-pairs metadata-providerable (str "measure/" (:id measure)) query)]
       {:dimensions         (perf/mapv #(assoc (:dimension %) :status :status/active) pairs)
        :dimension-mappings (perf/mapv (fn [{:keys [dimension mapping]}]
                                         (assoc mapping :dimension-id (:id dimension)))

@@ -16,6 +16,8 @@
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
@@ -1299,6 +1301,25 @@
           (testing "the pair matches outright"
             (is (= (without-clause-uuids rest)
                    (without-clause-uuids mcp)))))))))
+
+(deftest get-content-measure-dimensions-respect-permissions-test
+  (testing "the `dimensions` include of a measure leaves out the tables behind its foreign keys that the user can view
+            but not query"
+    (mt/with-temp [:model/Measure {measure-id :id} {:name       "M1"
+                                                    :creator_id (mt/user->id :crowberto)
+                                                    :definition (measure-definition (lib/count))}]
+      (let [tables (fn [user-kw]
+                     (into #{}
+                           (map (comp :display_name :group))
+                           (:dimensions (mt/with-test-user user-kw
+                                          (content-one {:items   [{:type "measure" :id measure-id}]
+                                                        :include ["dimensions"]})))))]
+        (mt/with-no-data-perms-for-all-users!
+          (doseq [[table create-queries] {:venues :query-builder, :categories :no}]
+            (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/view-data :unrestricted)
+            (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) :perms/create-queries create-queries))
+          (is (= #{"Venues"} (tables :rasta)))
+          (is (= #{"Venues" "Category"} (tables :crowberto))))))))
 
 (deftest question-projection-is-canonical-test
   (testing "GHY-4140: there is one :question projection, carrying get_content's enrichments, so

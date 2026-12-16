@@ -8,6 +8,8 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
@@ -450,6 +452,110 @@
                                                  :value "2")]
               ;; Should return [value] or [value, display-name]
               (is (= [2] response)))))))))
+
+;; ## Permissions on the dimensions of a Measure
+
+(defn- do-with-orders-count-measure!
+  "Call `f` with the id of a Measure that counts ORDERS, with All Users holding view-data and query-builder on ORDERS and
+  PRODUCTS, and only `people-perms`, a map of permission type to value, on PEOPLE."
+  [people-perms f]
+  (let [mp (mt/metadata-provider)]
+    (mt/with-temp [:model/Measure {:keys [id]} {:creator_id (mt/user->id :crowberto)
+                                                :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                (lib/aggregate (lib/count)))}]
+      (mt/with-no-data-perms-for-all-users!
+        (doseq [[table perms] {:orders   {:perms/view-data :unrestricted, :perms/create-queries :query-builder}
+                               :products {:perms/view-data :unrestricted, :perms/create-queries :query-builder}
+                               :people   people-perms}
+                [perm-type value] perms]
+          (data-perms/set-table-permission! (perms-group/all-users) (mt/id table) perm-type value))
+        (f id)))))
+
+(defn- dimension-id
+  "The id that an admin gets for the dimension of the Measure with `measure-id` on the Field with `field-id`."
+  [measure-id field-id]
+  (some #(when (= field-id (-> % :sources first :field-id)) (:id %))
+        (:dimensions (hydrate-measure measure-id))))
+
+(defn- rasta-dimension-groups
+  "The names of the groups of the dimensions that Rasta gets for the Measure with `measure-id`."
+  [measure-id]
+  (into #{}
+        (map (comp :display_name :group))
+        (:dimensions (mt/user-http-request :rasta :get 200 (str "measure/" measure-id)))))
+
+(defn- rasta-dataset
+  "The response that Rasta gets, with `expected-status`, for the Measure with `measure-id` broken out by the dimension
+  with `dimension-id`."
+  [expected-status measure-id dimension-id]
+  (mt/user-http-request :rasta :post expected-status "metric/dataset"
+                        {:definition {:expression  [:measure {:lib/uuid "a"} measure-id]
+                                      :projections [{:type       :measure
+                                                     :id         measure-id
+                                                     :lib/uuid   "a"
+                                                     :projection [[:dimension {} dimension-id]]}]}}))
+
+(deftest measure-dimensions-on-tables-user-cannot-query-test
+  (doseq [[description people-perms] {"cannot view"          {:perms/view-data      :blocked
+                                                              :perms/create-queries :no}
+                                      "can view, not query" {:perms/view-data      :unrestricted
+                                                             :perms/create-queries :no}}]
+    (testing (str "for a table behind a foreign key that the user " description)
+      (do-with-orders-count-measure!
+       people-perms
+       (fn [measure-id]
+         (let [email-id    (dimension-id measure-id (mt/id :people :email))
+               category-id (dimension-id measure-id (mt/id :products :category))
+               url         #(format "measure/%d/dimension/%s/%s" measure-id %1 %2)]
+           (testing "GET /api/measure/:id leaves out its columns, and keeps those of the other tables"
+             (is (= #{"Orders" "Product"} (rasta-dimension-groups measure-id))))
+           (testing "the mappings are left out with the dimensions"
+             (let [{:keys [dimensions dimension_mappings]} (mt/user-http-request :rasta :get 200 (str "measure/" measure-id))]
+               (is (= (map :id dimensions) (map :dimension_id dimension_mappings)))))
+           (testing "its values cannot be read through the id of the dimension"
+             (mt/user-http-request :rasta :get 400 (url email-id "values"))
+             (mt/user-http-request :rasta :get 400 (url email-id "search") :query "a")
+             (mt/user-http-request :rasta :get 400 (url email-id "remapping") :value "a"))
+           (testing "POST /api/metric/dataset refuses the dimension"
+             (is (= "You do not have permissions to run this query."
+                    (:error (rasta-dataset 403 measure-id email-id)))))
+           (testing "control: a dimension on a table that the user can query works"
+             (is (= [["Doohickey"] ["Gadget"] ["Gizmo"] ["Widget"]]
+                    (:values (mt/user-http-request :rasta :get 200 (url category-id "values")))))
+             (is (= ["Doohickey" "Gadget" "Gizmo" "Widget"]
+                    (map first (mt/rows (rasta-dataset 202 measure-id category-id))))))
+           (testing "an admin gets every dimension"
+             (is (= #{"Orders" "Product" "User"}
+                    (into #{} (map (comp :display_name :group)) (:dimensions (hydrate-measure measure-id))))))))))))
+
+(deftest measure-dimensions-on-hidden-fields-test
+  (testing "GET /api/measure/:id leaves out, for the user, the columns hidden on its own table"
+    (do-with-orders-count-measure!
+     {:perms/view-data :unrestricted, :perms/create-queries :query-builder}
+     (fn [measure-id]
+       (let [tax-id     (dimension-id measure-id (mt/id :orders :tax))
+             rasta-ids  #(into #{} (map :id) (:dimensions (mt/user-http-request :rasta :get 200 (str "measure/" measure-id))))
+             values-url (format "measure/%d/dimension/%s/values" measure-id tax-id)]
+         (testing "control: with the Field visible"
+           (is (contains? (rasta-ids) tax-id)))
+         (doseq [visibility-type [:hidden :sensitive]]
+           (testing visibility-type
+             (mt/with-temp-vals-in-db :model/Field (mt/id :orders :tax) {:visibility_type visibility-type}
+               (is (not (contains? (rasta-ids) tax-id)))
+               (mt/user-http-request :rasta :get 400 values-url)))))))))
+
+(deftest dimension-remapping-to-table-user-cannot-view-test
+  (testing "GET /api/measure/:id/dimension/:dimension-key/remapping returns the value alone when the user cannot view the
+           table of the remapped Field"
+    (do-with-orders-count-measure!
+     {:perms/view-data :blocked, :perms/create-queries :no}
+     (fn [measure-id]
+       (mt/with-column-remappings [orders.user_id people.name]
+         (let [url (format "measure/%d/dimension/%s/remapping" measure-id
+                           (dimension-id measure-id (mt/id :orders :user_id)))]
+           (is (= [1] (mt/user-http-request :rasta :get 200 url :value "1")))
+           (testing "an admin gets the remapped value"
+             (is (= [1 "Hudson Borer"] (mt/user-http-request :crowberto :get 200 url :value "1"))))))))))
 
 (deftest reading-measure-records-no-audit-row-or-revision-test
   (mt/with-premium-features #{:audit-app}

@@ -166,12 +166,13 @@ summary: Breaking changes to the Metabase API, listed by release.
 - A Measure no longer stores its dimension list. `GET /api/measure/:id` computes `dimensions` and `dimension_mappings`
   from the columns of the Measure's query on each request and does not write to the Measure:
 
-  - There is no dimension for a column reachable through a foreign key, the same as in the default list of a Metric.
   - A dimension shows the display name and the types that its column has now. Before, these were copies made when the
     list was stored.
   - The `id` of a dimension stays the same from one request to the next, but a Measure whose list was stored by an
     earlier release can get other ids than before.
   - `include-orphaned` has no effect, since no dimension of a Measure is orphaned.
+  - The dimensions on tables that the user cannot query are left out, even when the user can view the data of those
+    tables.
 
   `GET /api/measure/` no longer returns `dimensions` and `dimension_mappings`, and neither do the Measures of a Table
   returned by other endpoints. Get them from `GET /api/measure/:id`.

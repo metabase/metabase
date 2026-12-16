@@ -70,7 +70,7 @@
   [id :- ms/PositiveInt]
   (-> (t2/hydrate (api/read-check (measures.db/measure id)) :creator :table)
       (merge (metrics/compute-dimensions :metadata/measure id))
-      metrics/filter-dimensions-for-user))
+      metrics/filter-measure-dimensions-for-user))
 
 (defn- with-api-dimensions
   "Convert a measure's dimensions/mappings from the internal kebab-case shape to the
