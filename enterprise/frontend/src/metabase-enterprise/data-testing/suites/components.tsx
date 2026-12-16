@@ -1,12 +1,11 @@
 import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
-import { EntityIdCopyButton } from "metabase/common/components/EntityIdFooter";
 import { Link } from "metabase/common/components/Link";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
-import { Ellipsified, Group, Text } from "metabase/ui";
+import { Ellipsified } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { useRunTestSuiteMutation } from "metabase-enterprise/api";
 import type {
@@ -54,11 +53,6 @@ export function SuiteHeader({
       selectedTab={selectedTab}
       run={run}
       menu={menu}
-      actions={
-        run === undefined ? (
-          <SuiteEntityId entityId={suite.entity_id} />
-        ) : undefined
-      }
       renderBreadcrumbs={(suiteBreadcrumbs) => (
         <DataStudioBreadcrumbs>
           <Link to={Urls.dataStudioTestSuites()}>{t`Tests`}</Link>
@@ -67,15 +61,6 @@ export function SuiteHeader({
       )}
       data-testid="test-suite-header"
     />
-  );
-}
-
-function SuiteEntityId({ entityId }: { entityId: TestSuite["entity_id"] }) {
-  return (
-    <Group gap="sm" align="center" wrap="nowrap">
-      <Text size="sm" lh="1rem" c="text-secondary">{t`Entity ID`}</Text>
-      <EntityIdCopyButton entityId={entityId} />
-    </Group>
   );
 }
 

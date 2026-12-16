@@ -23,7 +23,6 @@ type DataTestHeaderProps = {
   readonly runsUrl: string;
   readonly selectedTab: DataTestTab;
   readonly run?: Pick<DataTestRun, "start_time">;
-  readonly actions?: ReactNode;
   readonly renderBreadcrumbs: (testBreadcrumbs: ReactNode) => ReactNode;
   readonly menu?: ReactNode;
   readonly "data-testid": string;
@@ -35,7 +34,6 @@ export function DataTestHeader({
   runsUrl,
   selectedTab,
   run,
-  actions,
   renderBreadcrumbs,
   menu,
   "data-testid": dataTestId,
@@ -66,7 +64,6 @@ export function DataTestHeader({
       }
       icon="test_tube"
       menu={run === undefined ? menu : undefined}
-      actions={actions}
       tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
       breadcrumbs={renderBreadcrumbs(
         run !== undefined
