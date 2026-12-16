@@ -133,6 +133,8 @@ export type FilterBarProps<F> = {
   onChange: (trees: FilterTrees<F>) => void;
   adapter: FilterBarAdapter<F>;
   autoFocus?: boolean;
+  /** Key the host focuses the Bar with, shown in the hint of an empty Bar */
+  focusHotkey?: string;
   ref?: Ref<FilterBarHandle<F>>;
 };
 

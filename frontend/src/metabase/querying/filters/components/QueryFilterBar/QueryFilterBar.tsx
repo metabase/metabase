@@ -13,6 +13,7 @@ type QueryFilterBarProps = {
   query: Lib.Query;
   stageIndex?: number;
   autoFocus?: boolean;
+  focusHotkey?: string;
   ref?: Ref<QueryFilterBarHandle>;
   onChange: (query: Lib.Query) => void;
 };
@@ -21,6 +22,7 @@ export const QueryFilterBar = ({
   query,
   stageIndex,
   autoFocus,
+  focusHotkey,
   ref,
   onChange,
 }: QueryFilterBarProps) => {
@@ -45,6 +47,7 @@ export const QueryFilterBar = ({
       defaultValue={defaultValue}
       adapter={adapter}
       autoFocus={autoFocus}
+      focusHotkey={focusHotkey}
       onChange={handleChange}
     />
   );

@@ -44,6 +44,7 @@ export const QuestionFilterBarHeader = ({
       <QueryFilterBar
         ref={filterBarRef}
         query={query}
+        focusHotkey="F"
         onChange={handleChange}
       />
     </Box>

@@ -25,6 +25,7 @@ export const useFilterBarEditor = <F>({
   onChange,
   adapter,
   autoFocus = false,
+  focusHotkey,
   ref,
 }: FilterBarProps<F>) => {
   const [suggestion, setSuggestion] = useState<DraftSuggestion<F> | null>(null);
@@ -45,13 +46,14 @@ export const useFilterBarEditor = <F>({
   const editorContext = useMemo(
     (): EditorContext<F> => ({
       getAdapter: () => adapterRef.current,
+      focusHotkey,
       openExternalEditor: externalEditor.open,
       onSuggestionChange: setSuggestion,
       onValuePickerChange: valuePicker.update,
       onPopoverKeyDown: (event) =>
         popoverKeyHandlerRef.current?.(event) ?? false,
     }),
-    [adapterRef, externalEditor.open, valuePicker.update],
+    [adapterRef, focusHotkey, externalEditor.open, valuePicker.update],
   );
   const extensions = useMemo(
     () => createExtensions(editorContext),
