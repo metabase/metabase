@@ -1,12 +1,16 @@
 import { Box } from "metabase/ui";
 
-import { EditorFrame } from "./EditorFrame";
+import { EditorFrame, type EditorFrameVariant } from "./EditorFrame";
 import S from "./FormulaDraftEditor.module.css";
 
 /** An empty frame of the editor's size, so the host doesn't jump when the editor loads. */
-export function EmptyEditorFrame() {
+export function EmptyEditorFrame({
+  variant,
+}: {
+  variant?: EditorFrameVariant;
+}) {
   return (
-    <EditorFrame>
+    <EditorFrame variant={variant}>
       <Box className={S.code} />
     </EditorFrame>
   );

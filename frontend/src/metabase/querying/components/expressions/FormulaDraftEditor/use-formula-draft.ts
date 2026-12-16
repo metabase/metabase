@@ -69,6 +69,12 @@ type UseFormulaDraftOptions = {
     draft: FormulaDraft,
     initialFormula: string | undefined,
   ) => FormulaDraftQuery | undefined;
+  /**
+   * Without a Run step, Done checks the formula against the current query and applies
+   * it, so the action is Done for any non-empty text. Mod+Enter only checks the formula
+   * and formats it.
+   */
+  hasRunStep?: boolean;
   preview?: {
     draftPreview: FormulaDraftPreview;
     clauseType: Lib.ClauseType;
@@ -81,8 +87,8 @@ type UseFormulaDraftOptions = {
 };
 
 /**
- * The formula that the user edits, and its Run and Done steps. Run checks the formula
- * and shows it in the step preview. Only Done applies it, once.
+ * The formula that the user edits, and its Done step. With the default Run step, Run
+ * checks the formula and shows it in the step preview. Only Done applies it, once.
  */
 export function useFormulaDraft({
   query,
@@ -95,6 +101,7 @@ export function useFormulaDraft({
   availableMetrics,
   database,
   getDraftQuery,
+  hasRunStep = true,
   preview,
   onApply,
   onClose,
@@ -282,7 +289,9 @@ export function useFormulaDraft({
       return;
     }
 
-    const checkedRun = getCurrentRun(source, lastRun);
+    const checkedRun = hasRunStep
+      ? getCurrentRun(source, lastRun)
+      : await check(source);
     if (checkedRun == null) {
       return;
     }
@@ -318,7 +327,9 @@ export function useFormulaDraft({
     initialDraft,
     initialClause,
     source,
+    hasRunStep,
     lastRun,
+    check,
     compile,
     getDraftQuery,
     query,
@@ -358,10 +369,10 @@ export function useFormulaDraft({
   /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
    * one that it was compiled against, and runs the formula again after a query change or
-   * a rename.
+   * a rename. Without a Run step, Mod+Enter only checks and formats the formula.
    */
   const submit = () => {
-    const action = getAction(source, lastRun);
+    const action = getAction(source, lastRun, hasRunStep);
     const isLastRunCurrent =
       source === lastRun?.source &&
       !isRenamedAfterRun &&
@@ -381,7 +392,7 @@ export function useFormulaDraft({
     isApplying,
     source,
     error,
-    action: getAction(source, lastRun),
+    action: getAction(source, lastRun, hasRunStep),
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
     run: () => run(source),
@@ -402,14 +413,20 @@ function getCurrentRun(source: string, lastRun: DraftRun | null) {
   return lastRun?.source === source ? lastRun : null;
 }
 
+/** The `getDraftQuery` of a host without a Run step that applies the clause itself in `onApply`. */
+export function getUnchangedQuery(query: Lib.Query): FormulaDraftQuery {
+  return { query };
+}
+
 function getAction(
   source: string,
   lastRun: DraftRun | null,
+  hasRunStep: boolean,
 ): FormulaDraftAction {
   if (source.trim() === "") {
     return "cancel";
   }
-  if (source === lastRun?.source) {
+  if (!hasRunStep || source === lastRun?.source) {
     return "done";
   }
   return "run";

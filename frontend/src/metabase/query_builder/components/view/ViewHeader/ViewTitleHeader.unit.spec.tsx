@@ -11,6 +11,7 @@ import {
 import {
   setupListDatabaseSchemasEndpoint,
   setupTableEndpoints,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { setupGetUserKeyValueEndpoint } from "__support__/server-mocks/user-key-value";
 import { createMockState } from "__support__/state";
@@ -319,6 +320,7 @@ function buildSetup({
   setupTableEndpoints(ORDERS_TABLE);
   setupTableEndpoints(PRODUCTS_TABLE);
   setupListDatabaseSchemasEndpoint(SAMPLE_DB_ID, ["PUBLIC"]);
+  setupUserMetabotPermissionsEndpoint();
   setupGetUserKeyValueEndpoint({
     namespace: "user_acknowledgement",
     key: "turn_into_model_modal",

@@ -1,0 +1,110 @@
+import { type KeyboardEvent, type ReactNode, useCallback } from "react";
+
+import { skipToken, useGetDatabaseQuery } from "metabase/api";
+import { Box } from "metabase/ui";
+import * as Lib from "metabase-lib";
+
+import { useAiFormulaGeneration } from "../../../notebook/components/InlineExpressionEditor/use-ai-formula-generation";
+import { CloseModal, useCloseModal } from "../Editor/CloseModal";
+
+import { FormulaDraftEditor } from "./FormulaDraftEditor";
+import {
+  type FormulaDraft,
+  getUnchangedQuery,
+  useFormulaDraft,
+} from "./use-formula-draft";
+
+export type FormulaDraftPopoverProps = {
+  query: Lib.Query;
+  stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
+  clause: Lib.Expressionable;
+  availableColumns: Lib.ColumnMetadata[];
+  header?: ReactNode;
+  onApply: (clause: Lib.ExpressionClause) => void;
+  onCancel: () => void;
+  onClose: () => void;
+};
+
+/**
+ * The formula editor in a popover that has no step preview: Done checks the formula
+ * against the current query, and applies it once.
+ */
+export function FormulaDraftPopover({
+  query,
+  stageIndex,
+  expressionMode,
+  clause,
+  availableColumns,
+  header,
+  onApply,
+  onCancel,
+  onClose,
+}: FormulaDraftPopoverProps) {
+  const databaseId = Lib.databaseID(query);
+  const { data: database } = useGetDatabaseQuery(
+    databaseId != null ? { id: databaseId } : skipToken,
+  );
+  const handleApply = useCallback(
+    ({ clause }: FormulaDraft) => onApply(clause),
+    [onApply],
+  );
+
+  const draft = useFormulaDraft({
+    query,
+    stageIndex,
+    expressionMode,
+    initialClause: clause,
+    availableColumns,
+    database,
+    getDraftQuery: getUnchangedQuery,
+    hasRunStep: false,
+    onApply: handleApply,
+    onClose,
+  });
+  const aiGeneration = useAiFormulaGeneration({
+    query,
+    stageIndex,
+    expressionMode,
+    availableColumns,
+  });
+  const hasUnappliedText = draft.isDirty && draft.source.trim() !== "";
+  const { showModal, openModal, closeModal } = useCloseModal({
+    allowPopoverExit: !hasUnappliedText,
+  });
+
+  // the header is outside the editor, so Escape on its Back button reaches only this handler
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const isUnhandledEscape =
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      !event.nativeEvent.isComposing;
+    if (isUnhandledEscape && hasUnappliedText) {
+      event.preventDefault();
+      event.stopPropagation();
+      openModal();
+    }
+  };
+
+  return (
+    <>
+      <Box data-ignore-editor-clicks="true" onKeyDown={handleKeyDown}>
+        {header}
+        <FormulaDraftEditor
+          draft={draft}
+          query={query}
+          stageIndex={stageIndex}
+          expressionMode={expressionMode}
+          availableColumns={availableColumns}
+          database={database}
+          askAi={{ generation: aiGeneration, isNewClause: false }}
+          variant="popover"
+          onCancel={onCancel}
+        />
+      </Box>
+      {showModal && (
+        <CloseModal onKeepEditing={closeModal} onDiscardChanges={onClose} />
+      )}
+    </>
+  );
+}
