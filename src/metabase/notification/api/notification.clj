@@ -270,6 +270,19 @@
         (messages/send-you-were-added-card-notification-email!
          (update notification :payload #(t2/hydrate % :card)) recipients-except-creator @api/*current-user*)))))
 
+(mu/defn dashboard-subscription-dashcards :- [:sequential ::notification.schema/notification-dashboard-card.create]
+  "The `:dashboard_subscription_dashcards` of a dashboard notification payload that sends `dashcards`, the
+  DashboardCards of a dashboard: one row per dashcard with a card, in the order given, with no attachments."
+  [dashcards :- [:sequential [:map [:id ms/PositiveInt] [:card_id {:optional true} [:maybe ms/PositiveInt]]]]]
+  (into []
+        (keep (fn [{:keys [id card_id]}]
+                (when card_id
+                  {:card_id           card_id
+                   :dashboard_card_id id
+                   :include_csv       false
+                   :include_xls       false})))
+        dashcards))
+
 (mu/defn create-notification! :- ::models.notification/FullyHydratedNotification
   "Create a notification with permission checks, hydration, email notifications, and event publishing."
   [notification-info :- ::CreateNotificationParams]
