@@ -2,7 +2,6 @@
   "A [[metabase.serialization.protocol/Store]] in memory, which resolves the references of entities to primary keys of
   its own and back, without an app DB."
   (:require
-   [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.util :as protocol.util]
    [metabase.serialization.spec :as serialization.spec]
@@ -43,24 +42,8 @@
     (vswap! state assoc-in [:rows model pk] row)
     row))
 
-(defn add-entity!
-  "Adds the row that `entity` of `model` imports to with `opts` (see [[serialization.entity/deserialize-entities]]) to
-  the memory `store`, then those of its nested children. Returns the `[model ref row]` of each."
-  [store model entity opts]
-  (let [entity-ref (serialization.entity/entity-ref model entity)
-        [row]      (serialization.entity/deserialize-entities model store [entity] opts)
-        row        (add-row! store model entity-ref row)
-        pk         (get row (serialization.spec/primary-key model))]
-    (into [[model entity-ref row]]
-          (for [[k child-model] (serialization.spec/children model)
-                :let            [parent-key (:key (serialization.spec/parent child-model))]
-                child           (get entity k)
-                added           (add-entity! store child-model (assoc child parent-key pk) (assoc opts :nested? true))]
-            added))))
-
 (defn missing-keys
-  "The `[model ref]` keys of the rows looked up in the memory `store` that [[add-row!]] did not add: what its entities
-  refer to outside themselves."
+  "The `[model ref]` keys of the rows looked up in the memory `store` that [[add-row!]] did not add."
   [{:keys [state]}]
   (let [{:keys [refs rows]} @state]
     (into #{}
@@ -69,29 +52,23 @@
                 :when           (not (contains? (get rows model) pk))]
             [model ref]))))
 
-(defn rows
-  "The rows of `model` that [[add-row!]] added to the memory `store`."
-  [{:keys [state]} model]
-  (vals (get-in @state [:rows model])))
-
-(defrecord ^:private MemoryStore [state only-added?]
+(defrecord ^:private MemoryStore [state]
   protocol/Store
   (select-by-pks [_ model pks _columns]
     (into []
           (keep (fn [pk]
                   (or (get-in @state [:rows model pk])
-                      (when-let [ref (when-not only-added? (get-in @state [:refs model pk]))]
+                      (when-let [ref (get-in @state [:refs model pk])]
                         (assoc (ref-columns state model ref) (serialization.spec/primary-key model) pk)))))
           pks))
   (select-by-refs [store model refs columns]
     (into {}
-          (keep (fn [ref]
-                  (let [pk (if only-added? (get-in @state [:pks model ref]) (ref-pk! state model ref))]
-                    (some->> (first (protocol/select-by-pks store model [pk] columns)) (vector ref)))))
+          (map (fn [ref]
+                 [ref (first (protocol/select-by-pks store model [(ref-pk! state model ref)] columns))]))
           refs))
-  (select-by-parent-pks [store model parent-pks _columns]
+  (select-by-parent-pks [_ model parent-pks _columns]
     (let [parent-key (:key (serialization.spec/parent model))]
-      (filterv #(contains? parent-pks (get % parent-key)) (rows store model))))
+      (filterv #(contains? parent-pks (get % parent-key)) (vals (get-in @state [:rows model])))))
   (transact [_ _opts f]
     (f)))
 
@@ -99,9 +76,4 @@
   "A new memory store, which finds a row for every ref: the one [[add-row!]] added, or one with only the columns the ref
   gives."
   []
-  (->MemoryStore (volatile! {:last-pk 0 :pks {} :refs {} :rows {}}) false))
-
-(defn only-added
-  "The memory `store` finding only the rows [[add-row!]] added to it."
-  [store]
-  (assoc store :only-added? true))
+  (->MemoryStore (volatile! {:last-pk 0 :pks {} :refs {} :rows {}})))

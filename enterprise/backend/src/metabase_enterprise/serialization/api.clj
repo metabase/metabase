@@ -29,7 +29,6 @@
    [metabase.util.random :as u.random]
    [ring.core.protocols :as ring.protocols])
   (:import
-   (clojure.lang ExceptionInfo)
    (java.io ByteArrayOutputStream File)))
 
 (set! *warn-on-reflection* true)
@@ -158,21 +157,21 @@
 
 (defn- unpack!
   "Unpacks the archive `file` into the directory `dst` and returns the directory of serialization data in it, throwing
-  with the HTTP `:status` of the client error when the archive does not unpack, unpacks beyond the [[unpack-limits]],
+  with the `:status-code` of the client error when the archive does not unpack, unpacks beyond the [[unpack-limits]],
   or holds no such directory."
   ^File [file ^File dst]
   (let [cnt  (try (u.compress/untgz file dst unpack-limits)
                   (catch Exception e
                     (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
-                                    {:status 422}
+                                    {:status-code 422}
                                     e))))
         path (find-serialization-dir dst)]
     (when-not path
       (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
-                      {:status 400
-                       :dst    (.getPath dst)
-                       :count  cnt
-                       :files  (.listFiles dst)})))
+                      {:status-code 400
+                       :dst         (.getPath dst)
+                       :count       cnt
+                       :files       (.listFiles dst)})))
     (log/infof "In total %s entries unpacked, source dir detected" cnt)
     path))
 
@@ -197,7 +196,7 @@
                          (log/error e "Error during serialization import")
                          (log/error (u/strip-error e "Error during serialization import"))))))]
     {:log-file      log-file
-     :status        (:status (ex-data @err))
+     :status        (:status-code (ex-data @err))
      :error-message (when @err
                       (u/strip-error @err nil))
      :report        report
@@ -380,10 +379,7 @@
   (api/check-superuser)
   (let [dst (io/file parent-dir (u.random/random-name))]
     (try
-      (v2.lint/lint-dir (try
-                          (unpack! (:tempfile file) dst)
-                          (catch ExceptionInfo e
-                            (throw (ex-info (ex-message e) {:status-code (:status (ex-data e))} e)))))
+      (v2.lint/lint-dir (unpack! (:tempfile file) dst))
       (finally
         (delete-dir! dst)
         (io/delete-file (:tempfile file) true)))))

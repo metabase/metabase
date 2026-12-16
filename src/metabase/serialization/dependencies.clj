@@ -224,10 +224,12 @@
 
 (defn child-entities
   "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see
-  [[metabase.serialization.spec]]), with its `:serdes/meta`."
+  [[metabase.serialization.spec]]), with its `:serdes/meta`, leaving out what is not an entity."
   [model entity]
   (for [[k child-model] (serialization.spec/children model)
-        x (get entity k)]
+        :let            [xs (get entity k)]
+        :when           (sequential? xs)
+        x               (filter map? xs)]
     [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))]))
 
 (defn child-keys
@@ -283,15 +285,26 @@
                {:seen ks
                 :deps (map vector ks (export-dependencies model rows))}))))
 
+(defn- import-entity!
+  "Imports `entity`, an entity of `model`, and then its child entities into the memory `store` with `opts` (see
+  [[serialization.entity/deserialize-entities]])."
+  [store model entity opts]
+  (let [[row] (serialization.entity/deserialize-entities model store [entity] opts)
+        row   (protocol.memory/add-row! store model (serialization.entity/entity-ref model entity) row)
+        pk    (get row (serialization.spec/primary-key model))]
+    (doseq [[child-model child] (child-entities model entity)
+            :let                [parent-key (:key (serialization.spec/parent child-model))]]
+      (import-entity! store child-model (assoc child parent-key pk) (assoc opts :nested? true)))))
+
 (defn entity-references
-  "The `[model ref]` keys of what `entity`, an entity of `model`, and its child entities refer to outside themselves,
-  which importing it into a memory store looks up. One an import leaves out refers to nothing, and one it fails on, as
-  the import reports, to what it looked up until then."
+  "The `[model ref]` keys of what `entity`, an entity of `model`, and its child entities refer to outside themselves:
+  the rows that importing it into an empty memory store looks up. An entity that an import leaves out refers to nothing.
+  An entity whose import fails refers to what the import looked up before, since the import itself reports the failure."
   [model entity]
   (let [store (protocol.memory/store)]
     (when (seq (serialization.spec/loaded-entities model [entity]))
       (try
-        (protocol.memory/add-entity! store model entity {:skip-schema-validation? true})
+        (import-entity! store model entity {:skip-schema-validation? true})
         (catch Exception _ nil)))
     (protocol.memory/missing-keys store)))
 

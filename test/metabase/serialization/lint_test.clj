@@ -94,6 +94,10 @@
              (lint-entities [(assoc card :collection_id missing-id)])))
       (is (= [(serialization/key-of card)]
              (map first (serialization/lint-all [(serialization/key-of card)] (constantly [card]))))))
+    (testing "an entity whose child entities are malformed has only a schema error"
+      (doseq [tabs [42 [42]]]
+        (is (=? [{:type ::serialization.schema/schema-error-type}]
+                (lint-entities [(assoc dashboard :tabs tabs)])))))
     (testing "an entity that does not match its schema is found"
       (is (=? [{:type ::serialization.schema/schema-error-type}]
               (lint-entities [card (assoc source-card :name 42)]))))

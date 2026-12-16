@@ -719,6 +719,23 @@
                            "collections/invalid.yaml"  (linted-collection-yaml {"name" 42})
                            "collections/short_id.yaml" (linted-collection-yaml {"entity_id" "short"})})))))))
 
+(deftest lint-missing-entity-test
+  (testing "a file that refers to an entity id no file in the archive has gets an error, even if the instance has the entity"
+    (mt/with-premium-features #{:serialization}
+      (mt/with-temp [:model/Collection {missing-id :entity_id} {}]
+        (let [parent-id (u/generate-nano-id)]
+          (is (=? {:status  "failed"
+                   :summary {:errors 1 :warnings 0 :files 3}
+                   :rules   {:target-not-found-error-type {:severity "error"}}
+                   :results [{:rule_id "target-not-found-error-type"
+                              :file    "collections/orphan.yaml"
+                              :message (format "Collection \"%s\" was not found" missing-id)
+                              :detail  nil}]}
+                  (lint! 200 (archive-bytes
+                              {"collections/parent.yaml" (linted-collection-yaml {"entity_id" parent-id})
+                               "collections/child.yaml"  (linted-collection-yaml {"parent_id" parent-id})
+                               "collections/orphan.yaml" (linted-collection-yaml {"parent_id" missing-id})})))))))))
+
 (deftest lint-invalid-archive-test
   (testing "an upload that is not an archive fails with a 422, and an archive without serialization files with a 400"
     (mt/with-premium-features #{:serialization}

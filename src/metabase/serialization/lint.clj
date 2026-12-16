@@ -14,55 +14,71 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- schema-error
+  "The [[serialization.error/schema-error]] of `entity` not matching the whole schema of `model`, or nil."
+  [model entity]
+  (try
+    (serialization.entity/check-entity model entity)
+    nil
+    (catch Exception e
+      (if (serialization.error/schema-error? e)
+        e
+        (throw e)))))
+
 (defn- lint-entity
-  "Lints the entity with the `[model ref]` key `k`, which `read-batch` reads, by itself: `{:k k :error e}` when it fails
-  to read or does not match the schema of its model, else `{:k k :references ks}` with the keys of what it refers to.
-  `:children` holds the keys of its child entities, when it reads."
+  "What linting the entity with the `[model ref]` key `k` by itself finds, with `read-batch` reading it:
+
+  - `:k`: its key
+  - `:error`: the error of it failing to read or not matching its schema, if any
+  - `:children`: the keys of its child entities
+  - `:references`: the keys of what it refers to, when it has no error"
   [[model :as k] read-batch]
   (try
     (let [[entity] (read-batch [k])
-          children (serialization.dependencies/child-keys model entity)]
-      (try
-        (serialization.entity/check-entity model entity)
-        {:k k :children children :references (serialization.dependencies/entity-references model entity)}
-        (catch Exception e
-          (if (serialization.error/schema-error? e)
-            {:k k :children children :error e}
-            (throw e)))))
+          error    (schema-error model entity)]
+      {:k          k
+       :error      error
+       :children   (serialization.dependencies/child-keys model entity)
+       :references (when-not error (serialization.dependencies/entity-references model entity))})
     (catch Exception e
       (if (serialization.error/read-error? e)
         {:k k :error e}
         (throw e)))))
 
 (defn- checked-reference?
-  "Whether a lint reports the `[model ref]` reference when it is missing: when `ref` is an entity id, and not of an entity
+  "Whether a lint looks for the entity of the `[model ref]` reference: when `ref` is an entity id, and not of an entity
   that every instance has."
   [[model ref]]
   (and (= [:entity_id] (protocol.util/ref-columns model))
        (not (contains? (serialization.spec/built-in-refs model) ref))))
 
+(defn- result-errors
+  "The errors of a result of [[lint-entity]]: its `:error`, or a [[serialization.error/target-not-found-error]] for each
+  of its checked references that is not among the keys `found`."
+  [{:keys [error references]} found]
+  (if error
+    [error]
+    (for [[model ref] (sort (remove found (filter checked-reference? references)))]
+      (serialization.error/target-not-found-error model ref))))
+
 (defn lint-all
   "Checks the entities with the `[model ref]` keys `ks` without loading them. `read-batch` is a fn of a batch of keys
   returning their entities, as for [[metabase.serialization.load/load-all]], which throws a
-  [[serialization.error/read-error]] for an entity that does not read. Returns the `[k e]` of each error of the entity
-  with the key `k`:
+  [[serialization.error/read-error]] for an entity that does not read. Returns a `[k e]` for each error `e` of the
+  entity with the key `k`:
 
-  - the error of it failing to read
-  - the [[serialization.error/schema-error]] of it not matching the whole schema of its model, as every export is
+  - a [[serialization.error/read-error]] when it does not read
+  - a [[serialization.error/schema-error]] when it does not match the whole schema of its model, as every export is
     checked: its queries and references included, and with no other keys
-  - otherwise the [[serialization.error/target-not-found-error]] of each entity id it refers to that is not of one of
-    the entities or their child entities, nor of one every instance has. Databases, Tables, Fields and Users are not
-    checked."
+  - otherwise a [[serialization.error/target-not-found-error]] for each entity id it refers to that neither the entities
+    nor their child entities have, unless every instance has it. References to Databases, Tables, Fields and Users are
+    not checked."
   [ks read-batch]
   (let [results (mapv #(lint-entity % read-batch) ks)
         found   (into (set ks) (mapcat :children) results)]
-    (into []
-          (mapcat (fn [{:keys [k error references]}]
-                    (if error
-                      [[k error]]
-                      (for [[model ref] (sort (remove found (filter checked-reference? references)))]
-                        [k (serialization.error/target-not-found-error model ref)]))))
-          results)))
+    (vec (for [{:keys [k] :as result} results
+               e                      (result-errors result found)]
+           [k e]))))
 
 (def ^:private lint-rules
   "The rule of each `::serialization.schema/lint-rule-id`."
