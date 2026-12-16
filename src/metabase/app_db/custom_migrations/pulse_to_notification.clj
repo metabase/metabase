@@ -165,7 +165,7 @@
                                :where  [:and [:in :alert_condition ["rows" "goal"]] [:not :archived]]}))))
 
 ;;; ------------------------------------------- Dashboard subscriptions -------------------------------------------
-;;; Pulses with a dashboard and no alert condition become dashboard notifications, one per distinct schedule of their
+;;; Pulses with a dashboard and no alert condition become dashboard notifications, one per distinct cron of their
 ;;; channels, all with the pulse id as `legacy_pulse_id`. The pulse rows stay as they are.
 
 (def ^:private subscription-page-size 200)
@@ -279,24 +279,24 @@
                  pulse-id (pr-str (:channel_type pc)) (:id pc)))))
 
 (defn- pulse-groups
-  "The schedule groups of a pulse: a vector of `{:cron .. :channels [[pc handler] ..]}`, one for each distinct
-  schedule of its channels that can be migrated."
+  "The schedule groups of a pulse: a vector of `{:cron .. :channels [[pc handler] ..]}`, one for each distinct cron
+  of its channels that can be migrated, as the SendPulse triggers were."
   [pulse pcs pc-id->user-ids]
   (let [pulse-id (:id pulse)]
     (into []
-          (keep (fn [pcs+handlers]
-                  (let [pc   (ffirst pcs+handlers)
-                        cron (subscription-cron pc)]
-                    (if cron
-                      {:cron cron :channels pcs+handlers}
-                      (log/infof "Pulse %d: skipped its channels %s, their schedule %s has no cron form"
-                                 pulse-id (pr-str (mapv (comp :id first) pcs+handlers))
-                                 (pr-str (select-keys pc [:schedule_type :schedule_hour :schedule_day :schedule_frame])))))))
-          (vals (group-by (comp (juxt :schedule_type :schedule_hour :schedule_day :schedule_frame) first)
-                          (keep (fn [pc]
-                                  (when-let [handler (channel->handler pulse pc (get pc-id->user-ids (:id pc)))]
-                                    [pc handler]))
-                                pcs))))))
+          (keep (fn [[cron pcs+handlers]]
+                  (if cron
+                    {:cron cron :channels pcs+handlers}
+                    (log/infof "Pulse %d: skipped its channels %s, their schedules %s have no cron form"
+                               pulse-id (pr-str (mapv (comp :id first) pcs+handlers))
+                               (pr-str (mapv #(select-keys (first %) [:schedule_type :schedule_hour :schedule_day
+                                                                      :schedule_frame])
+                                             pcs+handlers))))))
+          (group-by (comp subscription-cron first)
+                    (keep (fn [pc]
+                            (when-let [handler (channel->handler pulse pc (get pc-id->user-ids (:id pc)))]
+                              [pc handler]))
+                          pcs)))))
 
 (defn- insert-group!
   "Insert the notification of one schedule `group` of `pulse` and what it holds."

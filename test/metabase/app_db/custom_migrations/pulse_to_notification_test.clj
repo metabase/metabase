@@ -361,6 +361,48 @@
           (testing "each has its own copy of the cards"
             (is (= [1 1] (map #(count (get-in % [:payload :dashboard_subscription_dashcards])) notifications)))))))))
 
+(deftest migrate-subscription-split-by-cron-test
+  (testing "channels on different crons of the same kind become one notification each"
+    (doseq [schedules [[{:schedule_type "weekly" :schedule_hour 8 :schedule_day "mon"}
+                        {:schedule_type "weekly" :schedule_hour 8 :schedule_day "tue"}]
+                       [{:schedule_type "monthly" :schedule_hour 8 :schedule_frame "first"}
+                        {:schedule_type "monthly" :schedule_hour 8 :schedule_frame "last"}]]]
+      (testing (pr-str schedules)
+        (with-subscriptions-setup! [dash-id card-id]
+          (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}]
+                                               (map #(merge (email-channel) %) schedules))]
+            (migrate!)
+            (is (= (set (map #'pulse-to-notification/subscription-cron schedules))
+                   (set (map (comp :cron_schedule first :subscriptions) (notifications-of pulse-id)))))
+            (is (= 2 (count (notifications-of pulse-id))))))))))
+
+(defn- add-send-pulse-trigger!
+  [pulse-id pc-id]
+  (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
+   pulse-id (t2/select-one :model/PulseChannel :id pc-id) :add-pc-ids #{pc-id}))
+
+(deftest migrate-subscription-leftover-schedule-fields-test
+  (testing "channels whose schedules differ only in fields their kind ignores share one notification"
+    (doseq [[schedules cron] [[[{:schedule_hour 6}
+                                {:schedule_hour 6 :schedule_day "mon" :schedule_frame "first"}]
+                               cron-daily-6-am]
+                              [[{:schedule_hour nil} {:schedule_hour 0}]
+                               "0 0 0 * * ? *"]
+                              [[{:schedule_type "hourly" :schedule_hour nil}
+                                {:schedule_type "hourly" :schedule_hour 3 :schedule_day "mon"}]
+                               "0 0 * * * ? *"]]]
+      (testing (pr-str schedules)
+        (with-subscriptions-setup! [dash-id card-id]
+          (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [])]
+            (doseq [schedule schedules]
+              (add-send-pulse-trigger! pulse-id (insert-raw-channel! pulse-id (assoc schedule :details {:emails ["a@metabase.com"]}))))
+            (is (= 1 (count (pulse-channel-test/send-pulse-triggers pulse-id))) "they send on one SendPulse trigger")
+            (migrate!)
+            (let [notifications (notifications-of pulse-id)]
+              (is (= [[cron]] (map #(map :cron_schedule (:subscriptions %)) notifications)))
+              (is (= [2] (map (comp count :handlers) notifications))))
+            (is (= 0 (count (pulse-channel-test/send-pulse-triggers pulse-id))))))))))
+
 (deftest migrate-subscription-single-schedule-test
   (testing "channels that share a schedule share a notification (control for the split)"
     (with-subscriptions-setup! [dash-id card-id]
