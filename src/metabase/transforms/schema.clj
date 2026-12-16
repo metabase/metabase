@@ -159,7 +159,7 @@
    :description           :string
    :source                ::transform.source
    :target                ::transform.target
-   :entity_id             :string
+   :entity_id             ms/NanoIdString
    :created_at            ms/TemporalInstant
    :updated_at            ms/TemporalInstant
    :source_type           [:or :keyword :string]
@@ -275,7 +275,7 @@
    :name            [:or :string mu/localized-string-schema]
    :description     [:or :string mu/localized-string-schema]
    :schedule        ::transform-job.schedule
-   :entity_id       :string
+   :entity_id       ms/NanoIdString
    :created_at      ms/TemporalInstant
    :updated_at      ms/TemporalInstant
    :built_in_type   [:string {:decode/normalize lib.schema.common/normalize-string-key}]
@@ -356,7 +356,7 @@
   "The schema of each property of a TransformJobTransformTag, with the keys that hydration and serialization add."
   {:job_id      ms/PositiveInt
    :tag_id      ::lib.schema.id/transform-tag
-   :entity_id   :string
+   :entity_id   ms/NanoIdString
    :position    :int
    :id          ms/PositiveInt
    :serdes/meta ::models.schema/external-meta})
@@ -440,7 +440,7 @@
   "The schema of each property of a TransformTag, with the keys that hydration and serialization add."
   {:id            ms/PositiveInt
    :name          [:or :string mu/localized-string-schema]
-   :entity_id     :string
+   :entity_id     ms/NanoIdString
    :created_at    ms/TemporalInstant
    :updated_at    ms/TemporalInstant
    :built_in_type [:string {:decode/normalize lib.schema.common/normalize-string-key}]
@@ -473,7 +473,7 @@
   "The schema of each property of a TransformTransformTag, with the keys that hydration and serialization add."
   {:transform_id ::lib.schema.id/transform
    :tag_id       ::lib.schema.id/transform-tag
-   :entity_id    :string
+   :entity_id    ms/NanoIdString
    :position     :int
    :id           ms/PositiveInt
    :serdes/meta  ::models.schema/external-meta})

@@ -55,7 +55,7 @@
    :definition         ::measure.definition
    :created_at         ms/TemporalInstant
    :updated_at         [:or ms/TemporalInstant [:= :updated_at]]
-   :entity_id          :string
+   :entity_id          ms/NanoIdString
    :dimensions         [:sequential ::measure.dimension]
    :dimension_mappings [:sequential ::measure.dimension-mapping]
    :creator            :metabase.users.schema/user

@@ -38,7 +38,7 @@
   "The schema of each property of an OsiAiContext, with the keys that hydration and serialization add."
   {:entity_type     ::osi-ai-context.entity-type
    :entity_local_id ms/PositiveInt
-   :entity_id       :string
+   :entity_id       ms/NanoIdString
    :ai_context      ::osi-ai-context.ai-context
    :created_at      ms/TemporalInstant
    :updated_at      ms/TemporalInstant

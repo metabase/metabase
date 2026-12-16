@@ -82,7 +82,7 @@
                                                ::card.result-metadata
                                                [:sequential ::card.result-metadata.model-override]]
    :collection_position                       [:or :int [:tuple [:enum :+ :-] [:= :collection_position] [:= 1]]]
-   :entity_id                                 :string
+   :entity_id                                 ms/NanoIdString
    :parameters                                [:sequential {:default []} ::card.parameter]
    :parameter_mappings                        [:sequential {:default []} ::card.parameter-mapping]
    :metabase_version                          :string

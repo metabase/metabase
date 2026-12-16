@@ -94,7 +94,7 @@
    :is_datasetnewb          :boolean
    :settings                ::user.settings
    :type                    ::user.type
-   :entity_id               :string
+   :entity_id               ms/NanoIdString
    :deactivated_at          ms/TemporalInstant
    :tenant_id               ms/PositiveInt
    :jwt_attributes          LoginAttributes

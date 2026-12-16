@@ -308,7 +308,7 @@
   {:id                   ms/PositiveInt
    :name                 :string
    :description          :string
-   :entity_id            :string
+   :entity_id            ms/NanoIdString
    :created_at           ms/TemporalInstant
    :updated_at           ms/TemporalInstant
    :use_verified_content [:boolean {:default false}]
@@ -518,7 +518,7 @@
   {:id          ms/PositiveInt
    :model       ::lib.schema.common/keyword
    :card_id     ::lib.schema.id/card
-   :entity_id   :string
+   :entity_id   ms/NanoIdString
    :prompt      :string
    :created_at  ms/TemporalInstant
    :updated_at  ms/TemporalInstant

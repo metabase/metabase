@@ -136,7 +136,7 @@
   "The schema of each property of a TestFixture, with its rows as the app DB holds them, the creator that the dependency
   graph hydrates, and the key that serialization adds."
   {:id           ms/PositiveInt
-   :entity_id    :string
+   :entity_id    ms/NanoIdString
    :name         ::lib.schema.common/non-blank-string
    :format       fixture-format
    :columns      ::fixture-columns
@@ -330,7 +330,7 @@
   "The schema of each property of a saved test of any type, with the keys that hydration and serialization add. A test
   has the subject of its type, and either the `:now` or the `:parameters` of it."
   {:id           ms/PositiveInt
-   :entity_id    :string
+   :entity_id    ms/NanoIdString
    :name         ::lib.schema.common/non-blank-string
    :description  :string
    :inputs       ::inputs
@@ -652,14 +652,14 @@
    [:map {:closed true}
     [:test_type      ::test-type]
     [:test_id        {:optional true} ms/PositiveInt]
-    [:test_entity_id {:optional true} ::lib.schema.common/non-blank-string]]
+    [:test_entity_id {:optional true} ms/NanoIdString]]
    [:fn {:error/message "must have exactly one of test_id and test_entity_id"}
     (fn [member] (= 1 (count (select-keys member [:test_id :test_entity_id]))))]])
 
 (def ^:private suite-properties
   "The schema of each property of a TestSuite, with the key that serialization adds."
   {:id          ms/PositiveInt
-   :entity_id   :string
+   :entity_id   ms/NanoIdString
    :name        ::lib.schema.common/non-blank-string
    :description :string
    :creator_id  ::lib.schema.id/user
@@ -731,7 +731,7 @@
   `:readable` member has its `:test_id` and `:name`."
   [:map {:closed true}
    [:test_type      :keyword]
-   [:test_entity_id :string]
+   [:test_entity_id ms/NanoIdString]
    [:position       :int]
    [:status         [:enum :readable :unreadable :missing]]
    [:test_id        {:optional true} ms/PositiveInt]
@@ -832,7 +832,7 @@
   history may not be allowed to see."
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
    [:test_type        [:keyword {:decode/normalize lib.schema.common/normalize-keyword}]]
-   [:test_entity_id   :string]
+   [:test_entity_id   ms/NanoIdString]
    [:position         :int]
    [:status           ::test-suite-run.member-status]
    [:data_test_run_id {:optional true} ms/PositiveInt]

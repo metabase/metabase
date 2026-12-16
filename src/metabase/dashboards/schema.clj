@@ -70,7 +70,7 @@
    :collection_id              ::lib.schema.id/collection
    :collection_position        :int
    :cache_ttl                  :int
-   :entity_id                  :string
+   :entity_id                  ms/NanoIdString
    :auto_apply_filters         [:boolean {:default true}]
    :width                      [:schema {:default "fixed"} ::dashboard.width]
    :initially_published_at     ms/TemporalInstant
@@ -162,7 +162,7 @@
    :dashboard_id               ::lib.schema.id/dashboard
    :parameter_mappings         [:sequential {:default []} ::dashboard-card.parameter-mapping]
    :visualization_settings     [:schema {:default {}} ::dashboard-card.visualization-settings]
-   :entity_id                  :string
+   :entity_id                  ms/NanoIdString
    :action_id                  ::lib.schema.id/action
    :dashboard_tab_id           ::lib.schema.id/dashboard-tab
    :inline_parameters          [:sequential {:default []} :string]
@@ -232,7 +232,7 @@
    :dashboard_id ::lib.schema.id/dashboard
    :name         ::dashboard-tab.name
    :position     ::dashboard-tab.position
-   :entity_id    :string
+   :entity_id    ms/NanoIdString
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
    :serdes/meta  ::models.schema/external-meta})

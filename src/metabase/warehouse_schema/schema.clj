@@ -35,7 +35,7 @@
    :human_readable_field_id ::lib.schema.id/field
    :created_at              ms/TemporalInstant
    :updated_at              ms/TemporalInstant
-   :entity_id               :string
+   :entity_id               ms/NanoIdString
    :field                   [:ref ::field]
    :human_readable_field    [:ref ::field]
    :serdes/meta             ::models.schema/external-meta})

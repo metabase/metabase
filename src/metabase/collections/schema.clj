@@ -43,7 +43,7 @@
    [:id [:or :string ms/PositiveInt]]
    [:name :string]
    [:slug {:optional true} :string]
-   [:entity_id {:optional true} :string]
+   [:entity_id {:optional true} ms/NanoIdString]
    [:description [:maybe :string]]
    [:can_write :boolean]
    [:can_restore :boolean]
@@ -75,7 +75,7 @@
 (mr/def ::CollectionItem
   [:map
    [:id ms/PositiveInt]
-   [:entity_id {:optional true} :string]
+   [:entity_id {:optional true} ms/NanoIdString]
    [:model {:optional true} ::CollectionItemModel]
    [:name :string]
    [:description [:maybe :string]]
@@ -113,7 +113,7 @@
    :slug                 :string
    :namespace            [:or ::lib.schema.common/keyword :string]
    :authority_level      [:or ::lib.schema.common/keyword :string]
-   :entity_id            :string
+   :entity_id            ms/NanoIdString
    :created_at           ms/TemporalInstant
    :type                 ::collection.type
    :is_sample            [:boolean {:default false}]

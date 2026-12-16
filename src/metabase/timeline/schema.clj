@@ -27,7 +27,7 @@
    :archived_directly [:boolean {:default false}]
    :creator_id        ::lib.schema.id/user
    :default           [:boolean {:default false}]
-   :entity_id         :string
+   :entity_id         ms/NanoIdString
    :created_at        ms/TemporalInstant
    :updated_at        ms/TemporalInstant
    :collection        :metabase.collections.schema/collection-or-root
@@ -72,7 +72,7 @@
    :icon         ::icon
    :archived     [:boolean {:default false}]
    :creator_id   ::lib.schema.id/user
-   :entity_id    :string
+   :entity_id    ms/NanoIdString
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
    :serdes/meta  ::models.schema/external-meta})

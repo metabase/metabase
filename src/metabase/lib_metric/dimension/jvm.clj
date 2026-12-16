@@ -19,6 +19,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]
    [metabase.util.performance :as perf])
   (:import (java.util UUID)))
 
@@ -315,7 +316,7 @@
   functions below read. A metric that is not in the app DB yet, as during an import, has no more than these."
   [:map
    [:lib/type           [:= :metadata/metric]]
-   [:entity-id          {:optional true} [:maybe :string]]
+   [:entity-id          {:optional true} [:maybe ms/NanoIdString]]
    [:dataset-query      {:optional true} [:maybe [:ref ::lib.schema.metadata/card.query]]]
    [:curated-dimensions {:optional true} [:maybe ::lib-metric.schema/curated-dimensions]]])
 

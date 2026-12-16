@@ -44,7 +44,7 @@
    :collection_id       ::lib.schema.id/collection
    :archived            [:boolean {:default false}]
    :archived_directly   [:boolean {:default false}]
-   :entity_id           :string
+   :entity_id           ms/NanoIdString
    :collection_position :int
    :public_uuid         :string
    :made_public_by_id   ms/PositiveInt

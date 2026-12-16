@@ -87,7 +87,7 @@
 (def ^:private properties
   "The schema of each property of a DataApp, with the keys that hydration and serialization add."
   {:id                     ms/PositiveInt
-   :entity_id              :string
+   :entity_id              ms/NanoIdString
    :slug                   ::slug
    :name                   ::name
    :allowed_hosts          [:schema {:default []} ::allowed-hosts]

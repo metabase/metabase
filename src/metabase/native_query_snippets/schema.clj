@@ -20,7 +20,7 @@
    :archived          [:boolean {:default false}]
    :archived_directly [:boolean {:default false}]
    :collection_id     ::lib.schema.id/collection
-   :entity_id         :string
+   :entity_id         ms/NanoIdString
    :template_tags     ::template-tags.given
    :created_at        ms/TemporalInstant
    :updated_at        ms/TemporalInstant

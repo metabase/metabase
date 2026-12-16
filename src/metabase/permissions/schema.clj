@@ -184,7 +184,7 @@
   "The schema of each property of a PermissionsGroup."
   {:id               ms/PositiveInt
    :name             :string
-   :entity_id        :string
+   :entity_id        ms/NanoIdString
    :magic_group_type [:or :keyword :string]
    :is_tenant_group  :boolean
    :members          [:sequential [:map {:closed true} [:email :string] [:entity_id :string]]]})

@@ -21,7 +21,7 @@
    :source      [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :created_at  ms/TemporalInstant
    :updated_at  ms/TemporalInstant
-   :entity_id   :string
+   :entity_id   ms/NanoIdString
    :is_default  :boolean
    :serdes/meta ::models.schema/external-meta})
 

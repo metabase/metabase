@@ -15,7 +15,7 @@
 (def ^:private properties
   "The schema of each property of an EmbeddingTheme, with the keys that hydration and serialization add."
   {:id          ms/PositiveInt
-   :entity_id   :string
+   :entity_id   ms/NanoIdString
    :name        :string
    :settings    ::embedding-theme.settings
    :is_default  :boolean

@@ -20,7 +20,7 @@
    :term        ::glossary.term
    :definition  ::glossary.definition
    :creator_id  ::lib.schema.id/user
-   :entity_id   ms/NonBlankString
+   :entity_id   ms/NanoIdString
    :created_at  ms/TemporalInstant
    :updated_at  ms/TemporalInstant
    :serdes/meta ::models.schema/external-meta})

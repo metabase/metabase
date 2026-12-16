@@ -51,7 +51,7 @@
    :archived_directly   :boolean
    :dashboard_id        ::lib.schema.id/dashboard
    :parameters          [:sequential ::pulse.parameter]
-   :entity_id           :string
+   :entity_id           ms/NanoIdString
    :disable_links       :boolean})
 
 (mr/def ::pulse.update
@@ -82,7 +82,7 @@
    :include_csv       :boolean
    :include_xls       :boolean
    :dashboard_card_id ::lib.schema.id/card
-   :entity_id         :string
+   :entity_id         ms/NanoIdString
    :format_rows       :boolean
    :pivot_results     :boolean})
 
@@ -192,7 +192,7 @@
    :updated_at     ms/TemporalInstant
    :schedule_frame ::pulse-channel.schedule-frame
    :enabled        :boolean
-   :entity_id      :string
+   :entity_id      ms/NanoIdString
    :channel_id     ms/PositiveInt
    :recipients     [:sequential ::pulse-channel.recipient]})
 

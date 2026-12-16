@@ -21,7 +21,7 @@
    :archived            :boolean
    :archived_directly   :boolean
    :collection_position :int
-   :entity_id           :string
+   :entity_id           ms/NanoIdString
    :created_at          ms/TemporalInstant
    :updated_at          ms/TemporalInstant})
 
@@ -112,7 +112,7 @@
 (def ^:private exploration-page-properties
   "The schema of each property of an ExplorationPage."
   {:id                   ms/PositiveInt
-   :entity_id            :string
+   :entity_id            ms/NanoIdString
    :exploration_block_id ms/PositiveInt
    :card_id              ::lib.schema.id/card
    :dimension_id         :string
@@ -278,7 +278,7 @@
    :position              :int
    :source_page_id        ms/PositiveInt
    :started_at            ms/TemporalInstant
-   :entity_id             :string
+   :entity_id             ms/NanoIdString
    :created_at            ms/TemporalInstant
    :updated_at            ms/TemporalInstant
    :completed_at          ms/TemporalInstant
@@ -330,7 +330,7 @@
    :error_message          :string
    :started_at             ms/TemporalInstant
    :finished_at            ms/TemporalInstant
-   :entity_id              :string
+   :entity_id              ms/NanoIdString
    :created_at             ms/TemporalInstant
    :updated_at             ms/TemporalInstant
    :data_access_token      ::exploration-query.data-access-token

@@ -48,7 +48,7 @@
    :points_of_interest      :string
    :caveats                 :string
    :show_in_getting_started [:boolean {:default false}]
-   :entity_id               :string
+   :entity_id               ms/NanoIdString
    :creator                 :metabase.users.schema/user
    :table                   :metabase.warehouse-schema.schema/table
    :serdes/meta             ::models.schema/external-meta})
