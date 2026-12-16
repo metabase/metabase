@@ -77,9 +77,11 @@ export const setupListUserNotificationsEndpoint = (
 export const setupListDashboardNotificationsEndpoint = (
   { dashboard_id }: { dashboard_id: DashboardId },
   notifications: MockResponse<DashboardNotification[]>,
+  { delay }: { delay?: number } = {},
 ) => {
   fetchMock.get("path:/api/notification", notifications, {
     query: { dashboard_id: dashboard_id.toString() },
+    delay,
   });
 };
 

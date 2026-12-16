@@ -25,6 +25,7 @@ import type {
   Channel,
   ChannelRecipient,
   DashboardSubscription,
+  DashboardSubscriptionData,
   Parameter,
   ScheduleDayType,
   ScheduleFrameType,
@@ -281,7 +282,7 @@ function getFilterValues(parameter: Parameter): string[] {
  * as there is no value to show for it.
  */
 export function getActiveFilters(
-  pulse: DashboardSubscription,
+  pulse: DashboardSubscriptionData,
   parameters: Parameter[],
 ): Parameter[] {
   return getActivePulseParameters(pulse, parameters).filter(
@@ -299,7 +300,7 @@ export function formatFilter(parameter: Parameter): string {
  * and how many other filters there are, or an empty string when none is active.
  */
 export function buildFilterText(
-  pulse: DashboardSubscription,
+  pulse: DashboardSubscriptionData,
   parameters: Parameter[],
 ): string {
   const activeParameters = getActiveFilters(pulse, parameters);

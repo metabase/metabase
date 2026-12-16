@@ -1,18 +1,22 @@
 import { createAction } from "redux-actions";
 import { t } from "ttag";
 
-import { subscriptionApi } from "metabase/api";
+import { notificationApi, subscriptionApi } from "metabase/api";
 import { findErrorMessage } from "metabase/api/utils/errors";
 import { createThunkAction } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import type {
   ChannelApiResponse,
-  CreateSubscriptionRequest,
+  DashboardId,
+  DashboardNotification,
   DashboardSubscription,
   DraftDashboardSubscription,
-  UpdateSubscriptionRequest,
 } from "metabase-types/api";
 
+import {
+  getCreateDashboardNotificationRequest,
+  getUpdateDashboardNotificationRequest,
+} from "./dashboard-notification";
 import { getEditingPulse } from "./selectors";
 
 export const SET_EDITING_PULSE = "SET_EDITING_PULSE";
@@ -31,29 +35,45 @@ export const updateEditingPulse = createAction<
 >(UPDATE_EDITING_PULSE);
 export const cancelEditingPulse = createAction(CANCEL_EDITING_PULSE);
 
+type SaveEditingPulseOpts = {
+  dashboardId: DashboardId;
+  notification?: DashboardNotification;
+};
+
+/**
+ * Saves the editing subscription as a dashboard notification: over
+ * `notification` when given, as a new one otherwise. Shows a toast and
+ * rethrows when the save fails.
+ */
 export const saveEditingPulse = createThunkAction(
   SAVE_EDITING_PULSE,
-  function () {
-    return async function (dispatch, getState) {
+  function ({ dashboardId, notification }: SaveEditingPulseOpts) {
+    return async function (
+      dispatch,
+      getState,
+    ): Promise<DraftDashboardSubscription> {
       const editingPulse = getEditingPulse(getState());
-      const isEdit = editingPulse.id != null;
+      const isEdit = notification != null;
 
       try {
-        if (isEdit) {
-          return await dispatch(
-            subscriptionApi.endpoints.updateSubscription.initiate(
-              // Unjustified type cast. FIXME
-              editingPulse as unknown as UpdateSubscriptionRequest,
-            ),
-          ).unwrap();
-        } else {
-          return await dispatch(
-            subscriptionApi.endpoints.createSubscription.initiate(
-              // Unjustified type cast. FIXME
-              editingPulse as unknown as CreateSubscriptionRequest,
-            ),
-          ).unwrap();
-        }
+        const saved = isEdit
+          ? await dispatch(
+              notificationApi.endpoints.updateNotification.initiate(
+                getUpdateDashboardNotificationRequest(
+                  editingPulse,
+                  notification,
+                ),
+              ),
+            ).unwrap()
+          : await dispatch(
+              notificationApi.endpoints.createNotification.initiate(
+                getCreateDashboardNotificationRequest(
+                  editingPulse,
+                  dashboardId,
+                ),
+              ),
+            ).unwrap();
+        return { ...editingPulse, id: saved.id };
       } catch (error) {
         const errorMessage =
           findErrorMessage(error) ??
@@ -74,12 +94,18 @@ export const saveEditingPulse = createThunkAction(
   },
 );
 
+/** Sends the subscription once, unsaved, as a notification of the dashboard `dashboardId`. */
 export const testPulse = createThunkAction(
   TEST_PULSE,
-  function (pulse: DashboardSubscription | DraftDashboardSubscription) {
+  function (
+    pulse: DashboardSubscription | DraftDashboardSubscription,
+    dashboardId: DashboardId,
+  ) {
     return async function (dispatch) {
       return await dispatch(
-        subscriptionApi.endpoints.testSubscription.initiate(pulse),
+        notificationApi.endpoints.sendUnsavedNotification.initiate(
+          getCreateDashboardNotificationRequest(pulse, dashboardId),
+        ),
       ).unwrap();
     };
   },

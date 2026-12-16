@@ -2,28 +2,44 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { useState } from "react";
 
-import { setupSubscriptionsEndpoint } from "__support__/server-mocks";
+import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
 import { act, renderWithProviders, screen, waitFor } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
 import { MockDashboardContext } from "metabase/dashboard/context/mock-context";
 import { createMockUiParameter } from "metabase-lib/v1/parameters/mock";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
-import type { DashboardSubscription } from "metabase-types/api";
+import type { DashboardNotification, Parameter } from "metabase-types/api";
 import {
   createMockDashboard,
   createMockDashboardCard,
-  createMockDashboardSubscription,
+  createMockDashboardNotification,
+  createMockNotificationDashboardPayload,
   createMockParameter,
 } from "metabase-types/api/mocks";
 
 import { ParameterSidebar } from "./ParameterSidebar";
+
+const createSubscription = ({
+  active = true,
+  parameters,
+}: {
+  active?: boolean;
+  parameters: Parameter[];
+}): DashboardNotification =>
+  createMockDashboardNotification({
+    active,
+    payload: createMockNotificationDashboardPayload({
+      dashboard_id: 1,
+      parameters,
+    }),
+  });
 
 interface SetupOpts {
   initialParameter: UiParameter;
   nextParameter?: UiParameter;
   otherParameters: UiParameter[];
   hasMapping?: boolean;
-  subscriptions?: DashboardSubscription[];
+  subscriptions?: DashboardNotification[];
   subscriptionsDelay?: number;
   removeParameter?: (parameterId: string) => Promise<any>;
 }
@@ -39,7 +55,9 @@ const setup = ({
 }: SetupOpts): {
   clickNextParameterButton: () => Promise<void>;
 } => {
-  setupSubscriptionsEndpoint(subscriptions, { delay: subscriptionsDelay });
+  setupListDashboardNotificationsEndpoint({ dashboard_id: 1 }, subscriptions, {
+    delay: subscriptionsDelay,
+  });
 
   const NEXT_PARAMETER_BUTTON_ID = "parameter-sidebar-test-change";
 
@@ -256,10 +274,7 @@ describe("ParameterSidebar", () => {
 
     it("warns before removing a parameter that is used by an active subscription", async () => {
       const removeParameter = jest.fn();
-      const subscription = createMockDashboardSubscription({
-        id: 42,
-        name: "Weekly email",
-        dashboard_id: 1,
+      const subscription = createSubscription({
         parameters: [createMockParameter({ id: "filter-id" })],
       });
 
@@ -287,9 +302,7 @@ describe("ParameterSidebar", () => {
         slug: "vendor",
         sectionId: "string",
       });
-      const subscription = createMockDashboardSubscription({
-        id: 42,
-        dashboard_id: 1,
+      const subscription = createSubscription({
         parameters: [createMockParameter({ id: "filter-id" })],
       });
 
@@ -310,9 +323,7 @@ describe("ParameterSidebar", () => {
 
     it("keeps 'Remove' disabled until the dashboard's active subscriptions load, then warns", async () => {
       const removeParameter = jest.fn();
-      const subscription = createMockDashboardSubscription({
-        id: 42,
-        dashboard_id: 1,
+      const subscription = createSubscription({
         parameters: [createMockParameter({ id: "filter-id" })],
       });
 
@@ -329,10 +340,9 @@ describe("ParameterSidebar", () => {
       await waitFor(() => expect(button).toBeEnabled());
 
       const [url] = fetchMock.callHistory
-        .calls("path:/api/pulse")
+        .calls("path:/api/notification")
         .map((call) => new URL(call.url));
       expect(url.searchParams.get("dashboard_id")).toBe("1");
-      expect(url.searchParams.get("archived")).toBe("false");
 
       await userEvent.click(button);
       expect(
@@ -343,7 +353,7 @@ describe("ParameterSidebar", () => {
 
     it("removes the parameter when the user confirms in the warning dialog", async () => {
       const removeParameter = jest.fn();
-      const subscription = createMockDashboardSubscription({
+      const subscription = createSubscription({
         parameters: [createMockParameter({ id: "filter-id" })],
       });
 
@@ -366,7 +376,7 @@ describe("ParameterSidebar", () => {
 
     it("does not remove the parameter when the user cancels the warning dialog", async () => {
       const removeParameter = jest.fn();
-      const subscription = createMockDashboardSubscription({
+      const subscription = createSubscription({
         parameters: [createMockParameter({ id: "filter-id" })],
       });
 
@@ -387,8 +397,8 @@ describe("ParameterSidebar", () => {
 
     it("ignores archived subscriptions when deciding whether to warn", async () => {
       const removeParameter = jest.fn();
-      const archivedSubscription = createMockDashboardSubscription({
-        archived: true,
+      const archivedSubscription = createSubscription({
+        active: false,
         parameters: [createMockParameter({ id: "filter-id" })],
       });
 

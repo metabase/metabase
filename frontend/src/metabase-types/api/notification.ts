@@ -77,7 +77,7 @@ export type NotificationRecipientUser = {
 
   id?: number;
   notification_handler_id?: number;
-  user?: UserInfo;
+  user?: UserInfo | null;
   created_at?: string;
   updated_at?: string;
 };

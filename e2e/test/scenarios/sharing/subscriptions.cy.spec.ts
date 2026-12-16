@@ -307,7 +307,7 @@ describe("scenarios > dashboard > subscriptions", () => {
     });
 
     it("should save the immutable Slack channel_id and list the subscription after a reload (metabase#14515)", () => {
-      cy.intercept("POST", "/api/pulse").as("createPulse");
+      cy.intercept("POST", "/api/notification").as("createNotification");
 
       openSlackCreationForm();
 
@@ -315,17 +315,19 @@ describe("scenarios > dashboard > subscriptions", () => {
       H.popover().findByText("#work").click();
       H.sidebar().button("Done").click();
 
-      cy.wait("@createPulse").then(({ request: { body }, response }) => {
+      cy.wait("@createNotification").then(({ request, response }) => {
         expect(response?.statusCode).to.eq(200);
         // The mocked channel `#work` has id `C001` in e2e-slack-helpers.js.
         // Storing the immutable channel_id at save time is what makes the
         // subscription survive future channel renames in Slack.
-        const slackChannel = body.channels.find(
-          (channel: { channel_type: string }) =>
-            channel.channel_type === "slack",
+        const body: unknown = request.body;
+        expect(body).to.have.nested.property(
+          "handlers[0].channel_type",
+          "channel/slack",
         );
-        expect(slackChannel.details.channel).to.eq("#work");
-        expect(slackChannel.details.channel_id).to.eq("C001");
+        expect(body)
+          .to.have.nested.property("handlers[0].recipients[0].details")
+          .that.deep.equals({ value: "#work", channel_id: "C001" });
       });
 
       openDashboardSubscriptions();
@@ -538,10 +540,10 @@ describe("scenarios > dashboard > subscriptions", () => {
         H.popover().findByText("Gizmo").click();
         H.popover().contains("Add filter").click();
 
-        cy.intercept("PUT", "/api/pulse/*").as("pulsePut");
+        cy.intercept("PUT", "/api/notification/*").as("notificationPut");
 
         clickButton("Done");
-        cy.wait("@pulsePut");
+        cy.wait("@notificationPut");
         cy.findByTestId("dashboard-parameters-and-cards")
           .next("aside")
           .findByText("Text: 2 selections and 1 more filter")

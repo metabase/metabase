@@ -5,6 +5,7 @@ import { Sidebar } from "metabase/common/components/Sidebar";
 import { Label } from "metabase/common/components/type/Label";
 import { Subhead } from "metabase/common/components/type/Subhead";
 import CS from "metabase/css/core/index.css";
+import type { SavedDashboardSubscription } from "metabase/notifications/pulse/dashboard-notification";
 import { getEditableSubscriptionChannel } from "metabase/notifications/pulse/subscription-editing";
 import {
   buildFilterText,
@@ -27,7 +28,6 @@ import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
   ChannelApiResponse,
   ChannelType,
-  DashboardSubscription,
   IconName,
 } from "metabase-types/api";
 
@@ -36,11 +36,14 @@ import { getParameters } from "../../selectors";
 import S from "./PulsesListSidebar.module.css";
 
 type PulsesListSidebarOwnProps = {
-  pulses: DashboardSubscription[];
+  pulses: SavedDashboardSubscription[];
   formInput: ChannelApiResponse;
   createSubscription: () => void;
   onCancel: () => void;
-  editPulse: (pulse: DashboardSubscription, channelType: ChannelType) => void;
+  editPulse: (
+    pulse: SavedDashboardSubscription,
+    channelType: ChannelType,
+  ) => void;
 };
 
 type PulsesListSidebarStateProps = {
@@ -167,14 +170,14 @@ function _PulsesListSidebar({
 
 function getEmailSubject({
   channels: [firstChannel],
-}: DashboardSubscription): string {
+}: SavedDashboardSubscription): string {
   return firstChannel.channel_type === "email"
     ? (firstChannel.details?.subject ?? "")
     : "";
 }
 
 type PulseDetailsProps = {
-  pulse: DashboardSubscription;
+  pulse: SavedDashboardSubscription;
   parameters: UiParameter[];
 };
 
