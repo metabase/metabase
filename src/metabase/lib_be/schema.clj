@@ -1,6 +1,7 @@
 (ns metabase.lib-be.schema
   (:refer-clojure :exclude [empty? some])
   (:require
+   ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib-be.models.transforms :as lib-be.transforms]
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
@@ -8,7 +9,6 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.middleware-options :as lib.schema.middleware-options]
-   [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli.registry :as mr]
@@ -88,7 +88,7 @@
   [:ref {:json-schema {:type       "object"
                        :properties {:type {:enum ["query" "native"]}}
                        :required   ["type"]}}
-   :metabase.legacy-mbql.schema/Query])
+   ::mbql.s/Query])
 
 (defn- normalize-external-options
   "[[lib.schema.common/normalize-options-map]] for the options `m` of an exported clause, which can have no `:lib/uuid`."
@@ -100,13 +100,6 @@
 (mr/def ::external-options
   "[[lib.schema.common/external-options]] that normalizes without adding a `:lib/uuid`."
   (assoc-in (mr/schema ::lib.schema.common/external-options) [2 1 :decode/normalize] normalize-external-options))
-
-(mr/def ::external-parameter-mapping
-  "A `:metabase.parameters.schema/parameter-mapping` whose `:card_id` is the portable reference of a Card."
-  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
-   [:parameter_id ::lib.schema.parameter/id]
-   [:target       ::lib.schema.parameter/target]
-   [:card_id      {:optional true} [:maybe ::lib.schema.id/card]]])
 
 (def external-registry
   "[[lib.schema/external-registry]] for an exported query, normalized without the app DB. Older exports can have legacy
@@ -132,5 +125,4 @@
          ::lib.schema.id/collection           ms/NanoIdString
          ::lib.schema.id/document             ms/NanoIdString
          ::lib.schema.id/dashboard-tab        [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
-         ::lib.schema.id/transform-tag        ms/NanoIdString
-         :metabase.parameters.schema/parameter-mapping ::external-parameter-mapping))
+         ::lib.schema.id/transform-tag        ms/NanoIdString))

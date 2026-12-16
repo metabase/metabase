@@ -141,6 +141,29 @@
                                                                   :linkType "dashboard"
                                                                   :tabId    ["XXXXXXXXXXXXXXXXXXXXX" tab-eid]}}))))))
 
+(deftest ^:parallel action-click-behavior-test
+  (let [dashcard-eid "DDDDDDDDDDDDDDDDDDDDD"
+        insert       {:click_behavior {:type "action" :actionType "insert" :tableId 1}}
+        update       {:column_settings {"[\"name\",\"ID\"]"
+                                        {:click_behavior {:type "action" :actionType "update" :objectDetailDashCardId 2}}}}
+        exported     [(assoc-in insert [:click_behavior :tableId] ["DB" "S" "T"])
+                      (assoc-in update [:column_settings "[\"name\",\"ID\"]" :click_behavior :objectDetailDashCardId]
+                                dashcard-eid)]]
+    (testing "export converts the ids of the table and the dashcard to references"
+      (is (= exported
+             (map (partial export-one {:table (constantly ["DB" "S" "T"])
+                                       :fk    (constantly dashcard-eid)})
+                  [insert update]))))
+    (testing "import resolves the references"
+      (is (=? [insert update]
+              (map (partial import-one {:table (constantly 1)
+                                        :fk    (constantly 2)})
+                   exported))))
+    (testing "import drops the database ids that older exports wrote"
+      (is (= [{:click_behavior {:type "action" :actionType "insert"}}
+              {:column_settings {"[\"name\",\"ID\"]" {:click_behavior {:type "action" :actionType "update"}}}}]
+             (map (partial import-one {}) [insert update]))))))
+
 (deftest ^:parallel document-link-card-test
   (let [viz {:virtual_card {:display "link"}
              :link         {:entity {:id 2 :model "document" :name "My document"}}}]

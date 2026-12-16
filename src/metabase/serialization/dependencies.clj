@@ -138,14 +138,19 @@
       #{[(viz/link-card-model->toucan-model model) id]})))
 
 (defn- viz-click-behavior-deps
-  "The `[model id]` of what the click behavior in `settings` links to, with dashboard tabs only for an entity."
-  [settings]
-  (let [{:keys [linkType targetId tabId type]} (:click_behavior settings)
-        model  (when linkType (viz/link-card-model->toucan-model linkType))
-        tab-id (viz/owned-entity-id tabId)]
-    (when (and (= type "link") model)
-      (cond-> #{[model targetId]}
-        (mbql/entity-id? tab-id) (conj [:model/DashboardTab tab-id])))))
+  "The `[model id]` of what the click behavior in `settings` links to or acts on, with dashboard tabs and dashcards only
+  for an entity."
+  [settings {:keys [id-ref? row-ref?]}]
+  (let [{:keys [linkType targetId tabId tableId objectDetailDashCardId type]} (:click_behavior settings)
+        model       (when linkType (viz/link-card-model->toucan-model linkType))
+        tab-id      (viz/owned-entity-id tabId)
+        dashcard-id (viz/owned-entity-id objectDetailDashCardId)
+        link?       (and (= type "link") model)]
+    (cond-> #{}
+      link?                                     (conj [model targetId])
+      (and link? (mbql/entity-id? tab-id))      (conj [:model/DashboardTab tab-id])
+      (or (id-ref? tableId) (row-ref? tableId)) (conj [:model/Table tableId])
+      (mbql/entity-id? dashcard-id)             (conj [:model/DashboardCard dashcard-id]))))
 
 (defn- timeline-events-deps
   [settings {:keys [id-ref? event-ref? event-id]}]
@@ -177,12 +182,12 @@
         column-settings-vals-deps (some->> viz
                                            :column_settings
                                            vals
-                                           (map viz-click-behavior-deps))]
+                                           (map #(viz-click-behavior-deps % opts)))]
     (->> (concat column-settings-keys-deps
                  column-settings-vals-deps
                  [(mbql-deps viz opts)
                   (viz-link-card-deps viz opts)
-                  (viz-click-behavior-deps viz)
+                  (viz-click-behavior-deps viz opts)
                   (timeline-events-deps viz opts)
                   (dynamic-goals-deps viz opts)])
          (filter some?)
