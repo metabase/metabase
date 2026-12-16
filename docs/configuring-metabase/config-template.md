@@ -121,6 +121,8 @@ config:
     custom-homepage-dashboard: null
     custom-viz-enabled: false
     dashboards-save-last-used-parameters: true
+    data-test-run-result-retention-days: 30
+    data-test-run-retention-days: 180
     db-connection-timeout-ms: 10000
     db-query-timeout-minutes: 20
     default-maps-enabled: true
@@ -163,6 +165,7 @@ config:
     git-sync-auto-import-rate: 5
     git-sync-branch: null
     git-sync-branch-read-only: false
+    git-sync-mark-official: true
     git-sync-task-time-limit-ms: 300000
     git-sync-timeout-seconds: 60
     git-sync-token: null
