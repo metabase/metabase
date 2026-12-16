@@ -1,0 +1,17 @@
+name: Card 0
+entity_id: denormalized_00000108
+creator_id: user@example.com
+display: null
+parameters: null
+parameter_mappings: null
+dataset_query:
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  unexpected: true
+  lib/type: null
+visualization_settings: null
+serdes/meta:
+- model: Card

@@ -1,0 +1,7 @@
+name: Card 0
+entity_id: malformed_00000000222
+creator_id: user@example.com
+dataset_query:
+  lib/type: mbql/query
+serdes/meta:
+- model: Card

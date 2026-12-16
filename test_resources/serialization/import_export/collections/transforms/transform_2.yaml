@@ -1,0 +1,37 @@
+creator_id: user@example.com
+entity_id: transform_00000000002
+indexes: []
+name: Transform 2
+source:
+  query:
+    async?: false
+    database: Fixture Database
+    show-column-totals: false
+    show-row-totals: false
+    stages:
+    - params:
+      - metric
+      - 1
+      lib/type: mbql.stage/native
+    was-pivot: false
+    lib/type: mbql/query
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+    lookback:
+      unit: hour
+      value: 1
+    type: checkpoint
+  type: query
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_2
+  type: table
+serdes/meta:
+- model: Transform

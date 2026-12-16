@@ -1,0 +1,20 @@
+collection_id: null
+description: null
+entity_id: denormalized_00000166
+implicit:
+- kind: row/create
+  table_id: null
+- kind: row/update
+- kind: row/delete
+made_public_by_id: null
+name: Action 1
+parameter_mappings: null
+parameters: null
+query:
+- database_id: Fixture Database
+  dataset_query: {}
+  unexpected: true
+type: implicit
+visualization_settings: null
+serdes/meta:
+- model: Action

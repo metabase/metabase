@@ -1,0 +1,16 @@
+entity_id: malformed_00000000156
+name: Transform 1
+source:
+  query:
+    stages:
+    - lib/type: mbql.stage/native
+  source-incremental-strategy:
+    lookback:
+      unexpected: true
+    type: checkpoint
+  type: query
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

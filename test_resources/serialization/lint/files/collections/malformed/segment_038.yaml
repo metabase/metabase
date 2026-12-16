@@ -1,0 +1,279 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - absolute-datetime
+      - default:
+        - upper
+        - {}
+        - unexpected: true
+        inherited-temporal-unit: day-of-year
+        temporal-unit: day-of-year
+      - '2024-01-02'
+      - day-of-week
+    - - aggregation
+      - unexpected: true
+      - 00000000-0000-4000-8000-000000000001
+    - - aggregation
+      - unexpected: true
+      - 00000000-0000-4000-8000-000000000001
+    - - aggregation
+      - {}
+      - unexpected: true
+    - - and
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - and
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - and
+      - {}
+      - unexpected: true
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - and
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - and
+      - {}
+      - - field
+        - base-type: type/Boolean
+          unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - and
+      - {}
+      - - field
+        - base-type: type/Boolean
+        - unexpected: true
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - avg
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - avg
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - avg
+      - {}
+      - unexpected: true
+    - - between
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - {}
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    source-card: card_0000000000000000
+entity_id: malformed_00000000038
+name: Segment 6
+serdes/meta:
+- model: Segment

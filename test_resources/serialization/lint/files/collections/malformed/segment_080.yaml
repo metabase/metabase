@@ -1,0 +1,34 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - template-tags:
+    - display-name: text
+      name: tag 1
+      type: temporal-unit
+    - display-name: text
+      name:
+        unexpected: true
+      type: temporal-unit
+    - display-name: text
+      type: temporal-unit
+    - display-name: text
+      field-id:
+      - Fixture Database
+      - null
+      - EVENTS
+      - PAYLOAD
+      - unexpected: true
+      name: tag 2
+      type: temporal-unit
+    - display-name: text
+      name: tag 8
+      options:
+        unexpected: true
+      type: dimension
+      widget-type: none
+    lib/type: mbql.stage/native
+  - {}
+entity_id: malformed_00000000080
+name: Segment 8
+serdes/meta:
+- model: Segment

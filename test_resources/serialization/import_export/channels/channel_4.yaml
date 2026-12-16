@@ -1,0 +1,10 @@
+active: false
+details:
+  auth-method: query-param
+  fe-form-type: basic
+  method: put
+  url: https://example.com
+name: Channel 4
+type: channel/http
+serdes/meta:
+- model: Channel

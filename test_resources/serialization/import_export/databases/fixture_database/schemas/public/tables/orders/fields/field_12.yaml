@@ -1,0 +1,23 @@
+name: FIELD_12
+display_name: Field 12
+active: false
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: text
+base_type: type/Integer
+preview_display: false
+position: 0
+database_position: 0
+settings:
+  card_id: 1
+  database: 1
+  field:
+  - field
+  - 1
+  - null
+  source-table: 1
+serdes/meta:
+- model: Field

@@ -1,0 +1,11 @@
+entity_id: denormalized_00000097
+job_tags:
+- position: 0
+  tag_id: tag_00000000000000000
+- position: 1
+  tag_id: tag_00000000000000001
+name: TransformJob 1
+schedule: 0 0 0 * * ? *
+ui_display_type: cron/raw
+serdes/meta:
+- model: TransformJob

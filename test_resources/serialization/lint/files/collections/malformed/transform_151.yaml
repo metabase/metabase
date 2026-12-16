@@ -1,0 +1,105 @@
+collection_id:
+  unexpected: true
+description:
+  unexpected: true
+entity_id: malformed_00000000151
+indexes:
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+- unexpected: true
+- index_name:
+    unexpected: true
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+- structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    unexpected: true
+- index_name: index_00
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+    unexpected: true
+- index_name: index_00
+  structured:
+    columns:
+      unexpected: true
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    include:
+      unexpected: true
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    include:
+    - unexpected: true
+    kind: btree
+    name: text
+- index_name: index_00
+  structured:
+    kind:
+      unexpected: true
+- index_name: index_00
+  structured: {}
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name:
+      unexpected: true
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+- index_name: index_00
+  structured:
+    columns:
+    - name: text
+    kind: btree
+    name: text
+    unique:
+      unexpected: true
+name: Transform 1
+owner_email:
+  unexpected: true
+owner_user_id:
+  unexpected: true
+source:
+  query:
+    stages:
+    - lib/type: mbql.stage/native
+  source-incremental-strategy:
+    unexpected: true
+  type: query
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

@@ -1,0 +1,12 @@
+entity_id: action_00000000000008
+implicit:
+- kind: row/delete
+model_id: model_000000000000000
+name: Action 8
+parameters: []
+query: []
+type: implicit
+visualization_settings:
+  pivot_table.collapsed_rows: {}
+serdes/meta:
+- model: Action

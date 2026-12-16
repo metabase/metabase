@@ -1,0 +1,42 @@
+name: Card 1
+entity_id: malformed_00000000228
+creator_id: user@example.com
+dataset_query: {}
+serdes/meta:
+- model: Card
+curated_dimensions:
+- column: text
+  id: 00000000-0000-4000-8000-000000000001
+  name: text
+- unexpected: true
+dimension_mappings:
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - base-type: type/DateTime
+  - text
+  type: table
+- unexpected: true
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - base-type: type/DateTime
+  - text
+  type: table
+  unexpected: true
+- dimension-id: 00000000-0000-4000-8000-000000000001
+  target:
+  - field
+  - base-type: type/DateTime
+  - text
+dimensions:
+- id: 00000000-0000-4000-8000-000000000001
+- default-temporal-unit:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+- description:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001
+- default:
+    unexpected: true
+  id: 00000000-0000-4000-8000-000000000001

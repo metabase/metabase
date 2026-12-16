@@ -1,0 +1,5 @@
+name: Collection 8
+entity_id: collection_0000000008
+slug: collection_8
+serdes/meta:
+- model: Collection

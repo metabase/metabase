@@ -1,0 +1,38 @@
+caveats:
+  unexpected: true
+creator_id: user@example.com
+definition:
+  stages:
+  - lib/type: mbql.stage/native
+  - params:
+      unexpected: true
+    lib/type: mbql.stage/native
+  - params:
+    - unexpected: true
+    - a/b
+    lib/type: mbql.stage/native
+  - params:
+    - segment
+    - unexpected: true
+    lib/type: mbql.stage/native
+  - projections:
+      unexpected: true
+    lib/type: mbql.stage/native
+  - projections:
+    - unexpected: true
+    - a/b
+    lib/type: mbql.stage/native
+  - projections:
+    - segment
+    - unexpected: true
+    lib/type: mbql.stage/native
+  - native: null
+    lib/type: mbql.stage/native
+description:
+  unexpected: true
+entity_id: malformed_00000000016
+name: Segment 1
+points_of_interest:
+  unexpected: true
+serdes/meta:
+- model: Segment

@@ -1,0 +1,294 @@
+name: Legacy card 3
+entity_id: denormalized_00000151
+creator_id: user@example.com
+dataset_query:
+  query:
+    fields:
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - unexpected: true
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - text
+      - base-type: type/DateTime
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    joins:
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table: card_0000000000000000
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-metadata:
+      - fingerprint:
+          unexpected: true
+        fk_join_alias: null
+        fk_target_field_id: null
+        has_field_values: null
+        id: null
+        inherited_temporal_unit: null
+        name: text
+        nfc_path: null
+        options: null
+      - name: text
+        visibility_type: null
+      - name: text
+        unexpected: true
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      - name: text
+      source-query:
+        source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+        unexpected: true
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - null
+      - EVENTS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-query:
+        native: SELECT 1
+    order-by: null
+    page:
+      items: 1
+      page: 1
+      unexpected: true
+    source-metadata: null
+    source-query:
+      native: text
+  type: query
+serdes/meta:
+- model: Card

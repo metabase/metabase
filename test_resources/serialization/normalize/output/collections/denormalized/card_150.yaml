@@ -1,0 +1,427 @@
+name: Legacy card 3
+entity_id: denormalized_00000150
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  query:
+    aggregation:
+    - - count
+    - - count
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - count
+      - - abs
+        - 1
+    - - count
+    - - cum-count
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - cum-count
+      - - abs
+        - 1
+    - - cum-count
+    - - avg
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - avg
+      - - abs
+        - 1
+    - - cum-sum
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - cum-sum
+      - - abs
+        - 1
+    - - distinct
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - distinct
+      - - abs
+        - 1
+    - - sum
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - sum
+      - - abs
+        - 1
+    - - min
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - min
+      - - abs
+        - 1
+    - - max
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - max
+      - - abs
+        - 1
+    - - distinct-where
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - distinct-where
+      - - abs
+        - 1
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - sum-where
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - sum-where
+      - - abs
+        - 1
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - count-where
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - share
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - stddev
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - stddev
+      - - abs
+        - 1
+    - - var
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - var
+      - - abs
+        - 1
+    - - median
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - median
+      - - abs
+        - 1
+    - - percentile
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - percentile
+      - - abs
+        - 1
+      - 1
+    - - percentile
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1.5
+    - - percentile
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - abs
+        - 1
+    - - metric
+      - card_0000000000000000
+    - - measure
+      - measure_0000000000000
+    - - offset
+      - {}
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - 1
+    - - offset
+      - {}
+      - - upper
+        - text
+      - 1
+    - - offset
+      - {}
+      - - count
+      - 1
+    - - aggregation
+      - 0
+    - - aggregation
+      - 1
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    - - aggregation
+      - 0
+    joins:
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table: card_0000000000000000
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-metadata:
+      - base_type: type/*
+        display_name: text
+        expression_name: null
+        field_ref: null
+        fingerprint: null
+        fingerprint_version: null
+        fk_field_id: null
+        fk_field_name: null
+        name: text
+        options: {}
+        parent_id: null
+        points_of_interest: null
+        position: null
+        lib/source: null
+        lib/source-column-alias: null
+        lib/source-display-name: null
+        lib/source-uuid: null
+        lib/temporal-unit: null
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      - base_type: type/*
+        display_name: text
+        name: text
+      source-query:
+        source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - null
+      - EVENTS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-query:
+        native: SELECT 1
+    source-query:
+      native: text
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

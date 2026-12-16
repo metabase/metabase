@@ -1,0 +1,208 @@
+name: Card 3
+entity_id: malformed_00000000231
+creator_id: user@example.com
+dataset_query:
+  async?:
+    unexpected: true
+  show-column-totals:
+    unexpected: true
+  show-row-totals:
+    unexpected: true
+  stages:
+  - lib/type: mbql.stage/native
+  was-pivot:
+    unexpected: true
+result_metadata:
+- active: false
+  base-type: type/DateTime
+  binning-info: {}
+  breakout-positions:
+  - 0
+  caveats: text
+  converted-timezone: text
+  created-at: text
+  custom-position: 0
+  data-sensitivity: SEC_KEY
+  database-default: text
+  database-indexed: false
+  database-is-auto-increment: false
+  database-is-generated: false
+  database-is-nullable: false
+  database-is-pk: false
+  database-partitioned: false
+  database-position: 0
+  database-required: false
+  database-type: text
+  dimension-interestingness: 1
+  display-name: text
+  effective-type: type/DateTime
+  field-values:
+  - text
+  - 1
+  - 1.5
+  - false
+  - true
+  - 00000000-0000-4000-8000-000000000001
+  filter-positions:
+  - 0
+  fingerprint: {}
+  fingerprint-version: 0
+  fk-field-name: text
+  fk-join-alias: text
+  fk-target-field-id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  has-field-values: auto-list
+  json-unfolding: false
+  last-analyzed: text
+  name: text
+  name-field: {}
+  nfc-path:
+  - text
+  options: {}
+  order-by-position: 0
+  parent-id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  points-of-interest: text
+  position: 0
+  preview-display: false
+  remapped-from: text
+  remapped-from-index: 0
+  remapped-to: text
+  remapping: {}
+  selected?: false
+  table-id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  target: {}
+  updated-at: text
+  visibility-type: retired
+  lib/binning: {}
+  lib/breakout?: false
+  lib/card-id: card_0000000000000000
+  lib/deduplicated-name: text
+  lib/desired-column-alias: text
+  lib/expression-name: text
+  lib/external-remap: {}
+  lib/from-model?: false
+  lib/internal-remap: {}
+  lib/join-alias: text
+  lib/options: {}
+  lib/original-binning: {}
+  lib/original-display-name: text
+  lib/original-effective-type: type/DateTime
+  lib/original-expression-name: text
+  lib/original-fk-field-id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  lib/original-fk-field-name: text
+  lib/original-fk-join-alias: text
+  lib/original-join-alias: text
+  lib/original-join-name: text
+  lib/original-name: text
+  lib/ref-display-name: text
+  lib/ref-name: text
+  lib/simple-display-name: text
+  lib/source-column-alias: text
+  lib/source-display-name: text
+  lib/source-uuid: 00000000-0000-4000-8000-000000000001
+  lib/type: metadata/column
+- active: false
+  aggregation_index: 0
+  base_type: null
+  binning_info: {}
+  caveats: text
+  converted_timezone: UTC
+  custom_position: 0
+  data_sensitivity: text
+  database_is_auto_increment: false
+  database_partitioned: false
+  database_position: 0
+  database_required: false
+  database_type: text
+  effective_type: type/DateTime
+  expression_name: text
+  field_ref:
+  - field
+  - - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - ID
+  - null
+  fingerprint: {}
+  fingerprint_version: 0
+  fk_field_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  fk_field_name: text
+  fk_join_alias: text
+  has_field_values: auto-list
+  inherited_temporal_unit: hour
+  name: text
+  nfc_path:
+  - text
+  options: {}
+  parent_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  points_of_interest: text
+  position: 0
+  preview_display: false
+  remapped_from: text
+  remapped_from_index: 0
+  remapped_to: text
+  remapping: {}
+  selected?: false
+  source: aggregation
+  source_alias: text
+  special_type: text
+  table_id:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  target:
+  - Fixture Database
+  - PUBLIC
+  - ORDERS
+  - ID
+  unit: hour
+  lib/binning: {}
+  lib/breakout?: false
+  lib/card-id: 1
+  lib/deduplicated-name: text
+  lib/desired-column-alias: text
+  lib/expression-name: text
+  lib/from-model?: false
+  lib/join-alias: text
+  lib/options: {}
+  lib/original-binning: {}
+  lib/original-display-name: text
+  lib/original-expression-name: text
+  lib/original-fk-field-id: 1
+  lib/original-fk-field-name: text
+  lib/original-fk-join-alias: text
+  lib/original-join-alias: text
+  lib/original-join-name: text
+  lib/original-name: text
+  lib/ref-display-name: text
+  lib/ref-name: text
+  lib/simple-display-name: text
+  lib/source: source/joins
+  lib/source-column-alias: text
+  lib/source-display-name: text
+  lib/source-uuid: 00000000-0000-4000-8000-000000000001
+  lib/temporal-unit: hour
+serdes/meta:
+- model: Card

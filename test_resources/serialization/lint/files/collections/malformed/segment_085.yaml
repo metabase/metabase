@@ -1,0 +1,17 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - template-tags:
+    - display-name: text
+      name: tag 1
+      type: temporal-unit
+    - display-name: text
+      name: tag 8
+      type: dimension
+      widget-type: null
+    lib/type: mbql.stage/native
+  - {}
+entity_id: malformed_00000000085
+name: Segment 8
+serdes/meta:
+- model: Segment

@@ -1,0 +1,487 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    - - avg
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - avg
+      - {}
+      - 1
+    - - avg
+      - {}
+      - 1.5
+    - - avg
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - count
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count
+      - {}
+      - 1
+    - - count
+      - {}
+      - text
+    - - count
+      - {}
+      - - upper
+        - {}
+        - text
+    - - count
+      - {}
+    - - count-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count-where
+      - {}
+      - true
+    - - count-where
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - cum-count
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - cum-count
+      - {}
+      - 1
+    - - cum-count
+      - {}
+      - text
+    - - cum-count
+      - {}
+      - - upper
+        - {}
+        - text
+    - - cum-count
+      - {}
+    - - cum-sum
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - cum-sum
+      - {}
+      - 1
+    - - cum-sum
+      - {}
+      - 1.5
+    - - cum-sum
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - distinct
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - distinct
+      - {}
+      - 1
+    - - distinct
+      - {}
+      - text
+    - - distinct
+      - {}
+      - - upper
+        - {}
+        - text
+    - - distinct-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - distinct-where
+      - {}
+      - 1
+      - true
+    - - distinct-where
+      - {}
+      - text
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - distinct-where
+      - {}
+      - - upper
+        - {}
+        - text
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - max
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - max
+      - {}
+      - 1
+    - - max
+      - {}
+      - text
+    - - measure
+      - {}
+      - measure_0000000000000
+    - - median
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - {}
+      - 1
+    - - median
+      - {}
+      - 1.5
+    - - median
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - metric
+      - {}
+      - card_0000000000000000
+    - - min
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - min
+      - {}
+      - 1
+    - - min
+      - {}
+      - text
+    - - offset
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - offset
+      - {}
+      - 1
+      - 1
+    - - offset
+      - {}
+      - text
+      - 1
+    - - offset
+      - {}
+      - - upper
+        - {}
+        - text
+      - 1
+    - - percentile
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - percentile
+      - {}
+      - 1
+      - 1
+    - - percentile
+      - {}
+      - 1.5
+      - 1
+    - - percentile
+      - {}
+      - - abs
+        - {}
+        - 1
+      - 1
+    - - share
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - {}
+      - true
+    - - share
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - stddev
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - stddev
+      - {}
+      - 1
+    - - stddev
+      - {}
+      - 1.5
+    - - stddev
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - sum
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum
+      - {}
+      - 1
+    - - sum
+      - {}
+      - 1.5
+    - - sum
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - sum-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum-where
+      - {}
+      - 1
+      - true
+    - - sum-where
+      - {}
+      - 1.5
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - sum-where
+      - {}
+      - - abs
+        - {}
+        - 1
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - {}
+      - 1
+    - - var
+      - {}
+      - 1.5
+    - - var
+      - {}
+      - - abs
+        - {}
+        - 1
+    breakout:
+    - - field
+      - base-type: type/DateTime
+      - text
+    - - field
+      - {}
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+    - - field
+      - {}
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+    - - expression
+      - {}
+      - Expression 1
+    - - aggregation
+      - {}
+      - 00000000-0000-4000-8000-000000000001
+    expressions:
+    - - absolute-datetime
+      - database-type: null
+        default: null
+        display-name: null
+        effective-type: null
+        lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - lib/expression-name: Expression 2
+      - current
+      - quarter
+    - - absolute-datetime
+      - lib/expression-name: Expression 3
+      - current
+      - year
+    - - absolute-datetime
+      - lib/expression-name: Expression 4
+      - current
+      - second-of-minute
+    - - absolute-datetime
+      - lib/expression-name: Expression 5
+      - current
+      - minute-of-hour
+    - - absolute-datetime
+      - lib/expression-name: Expression 6
+      - current
+      - hour-of-day
+    - - absolute-datetime
+      - lib/expression-name: Expression 7
+      - current
+      - day-of-week
+    - - absolute-datetime
+      - lib/expression-name: Expression 8
+      - current
+      - day-of-month
+    - - absolute-datetime
+      - lib/expression-name: Expression 9
+      - current
+      - day-of-year
+    - - absolute-datetime
+      - lib/expression-name: Expression 10
+      - current
+      - week-of-year
+    - - absolute-datetime
+      - lib/expression-name: Expression 11
+      - current
+      - month-of-year
+    - - absolute-datetime
+      - lib/expression-name: Expression 12
+      - current
+      - quarter-of-year
+    - - absolute-datetime
+      - lib/expression-name: Expression 13
+      - current
+      - year-of-era
+    - - field
+      - base-type: type/DateTime
+        lib/expression-name: Expression 14
+      - text
+    - - not
+      - database-type: null
+        default: null
+        display-name: null
+        effective-type: null
+        lib/expression-name: Expression 15
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    source-card: card_0000000000000000
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: denormalized_00000022
+name: Segment 6
+serdes/meta:
+- model: Segment

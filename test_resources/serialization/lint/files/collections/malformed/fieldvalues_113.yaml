@@ -1,0 +1,9 @@
+field_id:
+- unexpected: true
+- null
+- EVENTS
+- PAYLOAD
+- FIELD_1
+type: full
+serdes/meta:
+- model: FieldValues

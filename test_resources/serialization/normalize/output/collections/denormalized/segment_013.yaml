@@ -1,0 +1,3331 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    - - avg
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - avg
+      - {}
+      - 1
+    - - avg
+      - {}
+      - 1.5
+    - - avg
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - count
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count
+      - {}
+      - 1
+    - - count
+      - {}
+      - text
+    - - count
+      - {}
+      - - upper
+        - {}
+        - text
+    - - count
+      - {}
+    - - count-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count-where
+      - {}
+      - true
+    - - count-where
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - cum-count
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - cum-count
+      - {}
+      - 1
+    - - cum-count
+      - {}
+      - text
+    - - cum-count
+      - {}
+      - - upper
+        - {}
+        - text
+    - - cum-count
+      - {}
+    - - cum-sum
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - cum-sum
+      - {}
+      - 1
+    - - cum-sum
+      - {}
+      - 1.5
+    - - cum-sum
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - distinct
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - distinct
+      - {}
+      - 1
+    - - distinct
+      - {}
+      - text
+    - - distinct
+      - {}
+      - - upper
+        - {}
+        - text
+    - - distinct-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - distinct-where
+      - {}
+      - 1
+      - true
+    - - distinct-where
+      - {}
+      - text
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - distinct-where
+      - {}
+      - - upper
+        - {}
+        - text
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - max
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - max
+      - {}
+      - 1
+    - - max
+      - {}
+      - text
+    - - measure
+      - {}
+      - measure_0000000000000
+    - - median
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - {}
+      - 1
+    - - median
+      - {}
+      - 1.5
+    - - median
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - metric
+      - {}
+      - card_0000000000000000
+    - - min
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - min
+      - {}
+      - 1
+    - - min
+      - {}
+      - text
+    - - offset
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - offset
+      - {}
+      - 1
+      - 1
+    - - offset
+      - {}
+      - text
+      - 1
+    - - offset
+      - {}
+      - - upper
+        - {}
+        - text
+      - 1
+    - - percentile
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - percentile
+      - {}
+      - 1
+      - 1
+    - - percentile
+      - {}
+      - 1.5
+      - 1
+    - - percentile
+      - {}
+      - - abs
+        - {}
+        - 1
+      - 1
+    - - share
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - {}
+      - true
+    - - share
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - stddev
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - stddev
+      - {}
+      - 1
+    - - stddev
+      - {}
+      - 1.5
+    - - stddev
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - sum
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum
+      - {}
+      - 1
+    - - sum
+      - {}
+      - 1.5
+    - - sum
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - sum-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum-where
+      - {}
+      - 1
+      - true
+    - - sum-where
+      - {}
+      - 1.5
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - sum-where
+      - {}
+      - - abs
+        - {}
+        - 1
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - {}
+      - 1
+    - - var
+      - {}
+      - 1.5
+    - - var
+      - {}
+      - - abs
+        - {}
+        - 1
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - '-'
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '-'
+      - {}
+      - '2024-01-02'
+      - '2024-01-02'
+    - - '-'
+      - {}
+      - - now
+        - {}
+      - - now
+        - {}
+    - - <
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - <
+      - {}
+      - 1
+      - 1
+    - - <
+      - {}
+      - text
+      - text
+    - - <=
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - <=
+      - {}
+      - 1
+      - 1
+    - - <=
+      - {}
+      - text
+      - text
+    - - =
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - '>'
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '>'
+      - {}
+      - 1
+      - 1
+    - - '>'
+      - {}
+      - text
+      - text
+    - - '>='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '>='
+      - {}
+      - 1
+      - 1
+    - - '>='
+      - {}
+      - text
+      - text
+    - - abs
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - abs
+      - {}
+      - 1
+    - - abs
+      - {}
+      - 1.5
+    - - abs
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - {}
+      - 2024-01
+      - day
+    - - absolute-datetime
+      - {}
+      - '2024'
+      - day-of-month
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - day-of-week
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - day-of-year
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - month
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - month-of-year
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - quarter
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - quarter-of-year
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - week
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - week-of-year
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - year
+    - - absolute-datetime
+      - {}
+      - '2024-01-02'
+      - year-of-era
+    - - absolute-datetime
+      - {}
+      - current
+      - default
+    - - absolute-datetime
+      - {}
+      - '2024-01-02T03:04:05Z'
+      - millisecond
+    - - absolute-datetime
+      - {}
+      - current
+      - second
+    - - absolute-datetime
+      - {}
+      - current
+      - minute
+    - - absolute-datetime
+      - {}
+      - current
+      - hour
+    - - absolute-datetime
+      - {}
+      - current
+      - day
+    - - absolute-datetime
+      - {}
+      - current
+      - week
+    - - absolute-datetime
+      - {}
+      - current
+      - month
+    - - absolute-datetime
+      - {}
+      - current
+      - quarter
+    - - absolute-datetime
+      - {}
+      - current
+      - year
+    - - absolute-datetime
+      - {}
+      - current
+      - second-of-minute
+    - - absolute-datetime
+      - {}
+      - current
+      - minute-of-hour
+    - - absolute-datetime
+      - {}
+      - current
+      - hour-of-day
+    - - absolute-datetime
+      - {}
+      - current
+      - day-of-week
+    - - absolute-datetime
+      - {}
+      - current
+      - day-of-month
+    - - absolute-datetime
+      - {}
+      - current
+      - day-of-year
+    - - absolute-datetime
+      - {}
+      - current
+      - week-of-year
+    - - absolute-datetime
+      - {}
+      - current
+      - month-of-year
+    - - absolute-datetime
+      - {}
+      - current
+      - quarter-of-year
+    - - absolute-datetime
+      - {}
+      - current
+      - year-of-era
+    - - aggregation
+      - {}
+      - 00000000-0000-4000-8000-000000000001
+    - - and
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - avg
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - avg
+      - {}
+      - 1
+    - - avg
+      - {}
+      - 1.5
+    - - avg
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - between
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - between
+      - {}
+      - 1
+      - 1
+      - 1
+    - - between
+      - {}
+      - text
+      - text
+      - text
+    - - case
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - case
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - 1
+    - - case
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - text
+    - - case
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - - upper
+        - {}
+        - text
+    - - case
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+    - - ceil
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - ceil
+      - {}
+      - 1
+    - - ceil
+      - {}
+      - 1.5
+    - - ceil
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - coalesce
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - - upper
+        - {}
+        - text
+    - - collate
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+    - - collate
+      - {}
+      - text
+      - text
+    - - collate
+      - {}
+      - - upper
+        - {}
+        - text
+      - text
+    - - concat
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - contains
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - convert-timezone
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - UTC
+      - UTC
+    - - convert-timezone
+      - {}
+      - '2024-01-02'
+      - UTC
+    - - convert-timezone
+      - {}
+      - - now
+        - {}
+      - UTC
+      - UTC
+    - - count
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count
+      - {}
+      - 1
+    - - count
+      - {}
+      - text
+    - - count
+      - {}
+      - - upper
+        - {}
+        - text
+    - - count
+      - {}
+    - - count-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - count-where
+      - {}
+      - true
+    - - count-where
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - cum-count
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - cum-count
+      - {}
+      - 1
+    - - cum-count
+      - {}
+      - text
+    - - cum-count
+      - {}
+      - - upper
+        - {}
+        - text
+    - - cum-count
+      - {}
+    - - cum-sum
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - cum-sum
+      - {}
+      - 1
+    - - cum-sum
+      - {}
+      - 1.5
+    - - cum-sum
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - date
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - date
+      - {}
+      - text
+    - - date
+      - {}
+      - - upper
+        - {}
+        - text
+    - - date
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - date
+      - {}
+      - '2024-01-02'
+    - - date
+      - {}
+      - - now
+        - {}
+    - - datetime
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - {}
+      - text
+    - - datetime
+      - {}
+      - - upper
+        - {}
+        - text
+    - - datetime
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - {}
+      - 1
+    - - datetime
+      - {}
+      - 1.5
+    - - datetime
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - datetime
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - datetime
+      - {}
+      - 1
+    - - datetime
+      - {}
+      - text
+    - - datetime
+      - {}
+      - - upper
+        - {}
+        - text
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+    - - datetime-add
+      - {}
+      - '2024-01-02'
+      - 1
+      - hour
+    - - datetime-add
+      - {}
+      - - now
+        - {}
+      - 0
+      - millisecond
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - minute
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - month
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - quarter
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - second
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - week
+    - - datetime-add
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - year
+    - - datetime-diff
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - day
+    - - datetime-diff
+      - {}
+      - '2024-01-02'
+      - '2024-01-02'
+      - week
+    - - datetime-diff
+      - {}
+      - - now
+        - {}
+      - - now
+        - {}
+      - month
+    - - datetime-diff
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - quarter
+    - - datetime-diff
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - year
+    - - datetime-diff
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - second
+    - - datetime-diff
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - minute
+    - - datetime-diff
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - hour
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+    - - datetime-subtract
+      - {}
+      - '2024-01-02'
+      - 1
+      - hour
+    - - datetime-subtract
+      - {}
+      - - now
+        - {}
+      - 0
+      - millisecond
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - minute
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - month
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - quarter
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - second
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - week
+    - - datetime-subtract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - year
+    - - day-name
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - day-name
+      - {}
+      - 1
+    - - day-name
+      - {}
+      - - length
+        - {}
+        - text
+    - - distinct
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - distinct
+      - {}
+      - 1
+    - - distinct
+      - {}
+      - text
+    - - distinct
+      - {}
+      - - upper
+        - {}
+        - text
+    - - distinct-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - distinct-where
+      - {}
+      - 1
+      - true
+    - - distinct-where
+      - {}
+      - text
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - distinct-where
+      - {}
+      - - upper
+        - {}
+        - text
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - does-not-contain
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - does-not-contain
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - does-not-contain
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - domain
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - domain
+      - {}
+      - text
+    - - domain
+      - {}
+      - - upper
+        - {}
+        - text
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - day
+    - - during
+      - {}
+      - '2024-01-02'
+      - '2024-01-02T03:04:05Z'
+      - hour
+    - - during
+      - {}
+      - - now
+        - {}
+      - '2024-01-02'
+      - millisecond
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - minute
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - month
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - quarter
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - second
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - week
+    - - during
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - '2024-01-02'
+      - year
+    - - ends-with
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - ends-with
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - ends-with
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - exp
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - exp
+      - {}
+      - 1
+    - - exp
+      - {}
+      - 1.5
+    - - exp
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - expression
+      - {}
+      - Expression 1
+    - - field
+      - base-type: type/DateTime
+      - text
+    - - field
+      - {}
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+    - - field
+      - {}
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+    - - float
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - float
+      - {}
+      - text
+    - - float
+      - {}
+      - - upper
+        - {}
+        - text
+    - - floor
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - floor
+      - {}
+      - 1
+    - - floor
+      - {}
+      - 1.5
+    - - floor
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - get-day
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-day
+      - {}
+      - '2024-01-02'
+    - - get-day
+      - {}
+      - - now
+        - {}
+    - - get-day-of-week
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - iso
+    - - get-day-of-week
+      - {}
+      - '2024-01-02'
+      - us
+    - - get-day-of-week
+      - {}
+      - - now
+        - {}
+      - instance
+    - - get-day-of-week
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-hour
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-hour
+      - {}
+      - '2024-01-02'
+    - - get-hour
+      - {}
+      - - now
+        - {}
+    - - get-minute
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-minute
+      - {}
+      - '2024-01-02'
+    - - get-minute
+      - {}
+      - - now
+        - {}
+    - - get-month
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-month
+      - {}
+      - '2024-01-02'
+    - - get-month
+      - {}
+      - - now
+        - {}
+    - - get-quarter
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-quarter
+      - {}
+      - '2024-01-02'
+    - - get-quarter
+      - {}
+      - - now
+        - {}
+    - - get-second
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-second
+      - {}
+      - '2024-01-02'
+    - - get-second
+      - {}
+      - - now
+        - {}
+    - - get-week
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - iso
+    - - get-week
+      - {}
+      - '2024-01-02'
+      - us
+    - - get-week
+      - {}
+      - - now
+        - {}
+      - instance
+    - - get-week
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-year
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - get-year
+      - {}
+      - '2024-01-02'
+    - - get-year
+      - {}
+      - - now
+        - {}
+    - - host
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - host
+      - {}
+      - text
+    - - host
+      - {}
+      - - upper
+        - {}
+        - text
+    - - if
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - if
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - 1
+    - - if
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - text
+    - - if
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+      - - upper
+        - {}
+        - text
+    - - if
+      - {}
+      - - - - field
+            - {}
+            - - Fixture Database
+              - PUBLIC
+              - ORDERS
+              - ID
+          - null
+    - - in
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - inside
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - inside
+      - {}
+      - 1
+      - 1
+      - 1
+      - 1
+      - 1
+      - 1
+    - - inside
+      - {}
+      - text
+      - text
+      - text
+      - text
+      - text
+      - text
+    - - integer
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - integer
+      - {}
+      - text
+    - - integer
+      - {}
+      - - upper
+        - {}
+        - text
+    - - integer
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - integer
+      - {}
+      - 1
+    - - integer
+      - {}
+      - 1.5
+    - - integer
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - interval
+      - {}
+      - 0
+      - day
+    - - interval
+      - {}
+      - 1
+      - hour
+    - - interval
+      - {}
+      - 0
+      - millisecond
+    - - interval
+      - {}
+      - 0
+      - minute
+    - - interval
+      - {}
+      - 0
+      - month
+    - - interval
+      - {}
+      - 0
+      - quarter
+    - - interval
+      - {}
+      - 0
+      - second
+    - - interval
+      - {}
+      - 0
+      - week
+    - - interval
+      - {}
+      - 0
+      - year
+    - - is-empty
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - is-empty
+      - {}
+      - 1
+    - - is-empty
+      - {}
+      - text
+    - - is-empty
+      - {}
+      - - upper
+        - {}
+        - text
+    - - is-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - is-null
+      - {}
+      - 1
+    - - is-null
+      - {}
+      - text
+    - - is-null
+      - {}
+      - - upper
+        - {}
+        - text
+    - - length
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - length
+      - {}
+      - text
+    - - length
+      - {}
+      - - upper
+        - {}
+        - text
+    - - log
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - log
+      - {}
+      - 1
+    - - log
+      - {}
+      - 1.5
+    - - log
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - lower
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - lower
+      - {}
+      - text
+    - - lower
+      - {}
+      - - upper
+        - {}
+        - text
+    - - ltrim
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - ltrim
+      - {}
+      - text
+    - - ltrim
+      - {}
+      - - upper
+        - {}
+        - text
+    - - max
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - max
+      - {}
+      - 1
+    - - max
+      - {}
+      - text
+    - - measure
+      - {}
+      - measure_0000000000000
+    - - median
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - {}
+      - 1
+    - - median
+      - {}
+      - 1.5
+    - - median
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - metric
+      - {}
+      - card_0000000000000000
+    - - min
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - min
+      - {}
+      - 1
+    - - min
+      - {}
+      - text
+    - - month-name
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - month-name
+      - {}
+      - 1
+    - - month-name
+      - {}
+      - - length
+        - {}
+        - text
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - true
+    - - not
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-empty
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-empty
+      - {}
+      - 1
+    - - not-empty
+      - {}
+      - text
+    - - not-empty
+      - {}
+      - - upper
+        - {}
+        - text
+    - - not-in
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - 1
+    - - not-null
+      - {}
+      - text
+    - - not-null
+      - {}
+      - - upper
+        - {}
+        - text
+    - - now
+      - {}
+    - - offset
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - offset
+      - {}
+      - 1
+      - 1
+    - - offset
+      - {}
+      - text
+      - 1
+    - - offset
+      - {}
+      - - upper
+        - {}
+        - text
+      - 1
+    - - or
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - true
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - path
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - path
+      - {}
+      - text
+    - - path
+      - {}
+      - - upper
+        - {}
+        - text
+    - - percentile
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - percentile
+      - {}
+      - 1
+      - 1
+    - - percentile
+      - {}
+      - 1.5
+      - 1
+    - - percentile
+      - {}
+      - - abs
+        - {}
+        - 1
+      - 1
+    - - power
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - power
+      - {}
+      - 1
+      - 1
+    - - power
+      - {}
+      - 1.5
+      - 1.5
+    - - power
+      - {}
+      - - abs
+        - {}
+        - 1
+      - - abs
+        - {}
+        - 1
+    - - quarter-name
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - quarter-name
+      - {}
+      - 1
+    - - quarter-name
+      - {}
+      - - length
+        - {}
+        - text
+    - - regex-match-first
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - regex-match-first
+      - {}
+      - text
+      - text
+    - - regex-match-first
+      - {}
+      - - upper
+        - {}
+        - text
+      - - upper
+        - {}
+        - text
+    - - relative-datetime
+      - {}
+      - 0
+      - day
+    - - relative-datetime
+      - {}
+      - 1
+      - hour
+    - - relative-datetime
+      - {}
+      - current
+      - millisecond
+    - - relative-datetime
+      - {}
+      - current
+      - minute
+    - - relative-datetime
+      - {}
+      - current
+      - month
+    - - relative-datetime
+      - {}
+      - current
+      - quarter
+    - - relative-datetime
+      - {}
+      - current
+      - second
+    - - relative-datetime
+      - {}
+      - current
+      - week
+    - - relative-datetime
+      - {}
+      - current
+      - year
+    - - relative-datetime
+      - {}
+      - current
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - day
+      - 0
+      - day
+    - - relative-time-interval
+      - {}
+      - '2024-01-02'
+      - 1
+      - hour
+      - 1
+      - hour
+    - - relative-time-interval
+      - {}
+      - - now
+        - {}
+      - 0
+      - millisecond
+      - 0
+      - millisecond
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - minute
+      - 0
+      - minute
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - month
+      - 0
+      - month
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - quarter
+      - 0
+      - quarter
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - second
+      - 0
+      - second
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - week
+      - 0
+      - week
+    - - relative-time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 0
+      - year
+      - 0
+      - year
+    - - replace
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - text
+    - - replace
+      - {}
+      - text
+      - text
+      - text
+    - - replace
+      - {}
+      - - upper
+        - {}
+        - text
+      - text
+      - text
+    - - round
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - round
+      - {}
+      - 1
+    - - round
+      - {}
+      - 1.5
+    - - round
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - rtrim
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - rtrim
+      - {}
+      - text
+    - - rtrim
+      - {}
+      - - upper
+        - {}
+        - text
+    - - segment
+      - {}
+      - text
+    - - segment
+      - {}
+      - segment_0000000000000
+    - - share
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - share
+      - {}
+      - true
+    - - share
+      - {}
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - split-part
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - split-part
+      - {}
+      - text
+      - text
+      - 1
+    - - split-part
+      - {}
+      - - upper
+        - {}
+        - text
+      - text
+      - - length
+        - {}
+        - text
+    - - sqrt
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sqrt
+      - {}
+      - 1
+    - - sqrt
+      - {}
+      - 1.5
+    - - sqrt
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - starts-with
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - starts-with
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - starts-with
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - text
+      - - upper
+        - {}
+        - text
+    - - stddev
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - stddev
+      - {}
+      - 1
+    - - stddev
+      - {}
+      - 1.5
+    - - stddev
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - subdomain
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - subdomain
+      - {}
+      - text
+    - - subdomain
+      - {}
+      - - upper
+        - {}
+        - text
+    - - substring
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - substring
+      - {}
+      - text
+      - 1
+      - 1
+    - - substring
+      - {}
+      - - upper
+        - {}
+        - text
+      - - length
+        - {}
+        - text
+      - - length
+        - {}
+        - text
+    - - substring
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum
+      - {}
+      - 1
+    - - sum
+      - {}
+      - 1.5
+    - - sum
+      - {}
+      - - abs
+        - {}
+        - 1
+    - - sum-where
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - sum-where
+      - {}
+      - 1
+      - true
+    - - sum-where
+      - {}
+      - 1.5
+      - - not-null
+        - {}
+        - - field
+          - {}
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+    - - sum-where
+      - {}
+      - - abs
+        - {}
+        - 1
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - year-of-era
+      - iso
+    - - temporal-extract
+      - {}
+      - '2024-01-02'
+      - quarter-of-year
+      - us
+    - - temporal-extract
+      - {}
+      - - now
+        - {}
+      - month-of-year
+      - instance
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - week-of-year-iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - week-of-year-us
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - week-of-year-instance
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - day-of-month
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - day-of-week
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - day-of-week-iso
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - hour-of-day
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - minute-of-hour
+      - iso
+    - - temporal-extract
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - second-of-minute
+      - iso
+    - - text
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - text
+      - {}
+      - 1
+    - - text
+      - {}
+      - text
+    - - text
+      - {}
+      - - upper
+        - {}
+        - text
+    - - time
+      - {}
+      - 03:04:05
+      - default
+    - - time
+      - {}
+      - 03:04:05
+      - hour
+    - - time
+      - {}
+      - 03:04:05
+      - millisecond
+    - - time
+      - {}
+      - 03:04:05
+      - minute
+    - - time
+      - {}
+      - 03:04:05
+      - second
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - current
+      - day
+    - - time-interval
+      - {}
+      - '2024-01-02'
+      - last
+      - hour
+    - - time-interval
+      - {}
+      - - now
+        - {}
+      - next
+      - millisecond
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - minute
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - month
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - length
+        - {}
+        - text
+      - quarter
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - current
+      - second
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - current
+      - week
+    - - time-interval
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - current
+      - year
+    - - today
+      - {}
+    - - trim
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - trim
+      - {}
+      - text
+    - - trim
+      - {}
+      - - upper
+        - {}
+        - text
+    - - upper
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - upper
+      - {}
+      - text
+    - - upper
+      - {}
+      - - upper
+        - {}
+        - text
+    - - var
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - {}
+      - 1
+    - - var
+      - {}
+      - 1.5
+    - - var
+      - {}
+      - - abs
+        - {}
+        - 1
+    - null
+    - false
+    - true
+    - text
+    - 0
+    - 1
+    - 1.5
+    - '2024-01-02'
+    - 03:04:05
+    - '2024-01-02T03:04:05Z'
+    source-card: card_0000000000000000
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: denormalized_00000013
+name: Segment 6
+serdes/meta:
+- model: Segment

@@ -1,0 +1,24 @@
+creator_id: user@example.com
+entity_id: dangling_000000000015
+indexes: []
+name: Transform 0
+source:
+  query:
+    database: Missing Database 163
+    stages:
+    - source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+      lib/type: mbql.stage/mbql
+    lib/type: mbql/query
+  type: query
+source_database_id: Missing Database 164
+tags: []
+target:
+  database: Missing Database 165
+  name: transform_0
+  schema: PUBLIC
+  type: table
+serdes/meta:
+- model: Transform

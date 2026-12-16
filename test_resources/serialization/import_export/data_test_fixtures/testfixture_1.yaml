@@ -1,0 +1,28 @@
+columns:
+- cast_type: text
+  name: column_0
+- cast_type: text
+  name: column_1
+- cast_type: text
+  name: column_2
+- cast_type: text
+  name: column_3
+- cast_type: text
+  name: column_4
+creator_id: user@example.com
+entity_id: testfixture_000000001
+format: rows
+name: TestFixture 1
+rows:
+- column_0: text
+  column_1: false
+  column_2: true
+  column_3: 1
+  column_4: 1.5
+- column_0: null
+  column_1: null
+  column_2: null
+  column_3: null
+  column_4: null
+serdes/meta:
+- model: TestFixture

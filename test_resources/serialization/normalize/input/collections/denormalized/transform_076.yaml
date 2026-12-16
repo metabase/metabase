@@ -1,0 +1,17 @@
+entity_id: denormalized_00000076
+name: Transform 12
+source:
+  body: text
+  source-tables:
+  - alias: text
+    database_id: null
+    schema: null
+    unexpected: true
+  - alias: text
+  - alias: text
+  type: python
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

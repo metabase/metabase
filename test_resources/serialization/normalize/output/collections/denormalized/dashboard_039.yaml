@@ -1,0 +1,757 @@
+name: Dashboard 1
+entity_id: denormalized_00000039
+creator_id: user@example.com
+parameters:
+- id: text
+  mappings:
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - expression
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - id: text
+    - {}
+  - parameter_id: text
+    target:
+    - dimension
+    - - template-tag
+      - text
+    - {}
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - text
+      - base-type: type/DateTime
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - id: text
+  - parameter_id: text
+    target:
+    - variable
+    - - template-tag
+      - text
+  - parameter_id: text
+    target:
+    - text-tag
+    - text
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - null
+      - EVENTS
+      - PAYLOAD
+      - KIND
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  - parameter_id: text
+    target:
+    - field
+    - text
+    - base-type: type/DateTime
+  - parameter_id: text
+    target:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+  type: text
+  values_source_config:
+    label_field:
+    - expression
+    - text
+    value_field:
+    - expression
+    - text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+- id: text
+  type: text
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings:
+    click_behavior:
+      actionType: null
+      linkType: null
+      parameterMapping: null
+      tableId: null
+      type: null
+      unexpected: true
+    column_settings: null
+    funnel.rows: null
+    link: null
+    pie.percent_visibility: null
+    pivot.condense_duplicate_totals: null
+    pivot.show_column_totals: null
+    pivot.show_row_totals: null
+    pivot_table.collapsed_rows: null
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 8
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 12
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 16
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 20
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 24
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 28
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 32
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 36
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 40
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+width: fixed

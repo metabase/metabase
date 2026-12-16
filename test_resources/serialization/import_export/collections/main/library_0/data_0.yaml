@@ -1,0 +1,7 @@
+name: Data 0
+entity_id: data_0000000000000000
+slug: data_0
+type: library-data
+parent_id: library_0000000000000
+serdes/meta:
+- model: Collection

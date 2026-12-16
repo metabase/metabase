@@ -1,0 +1,24 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - lib/type: mbql.stage/native
+  - params:
+    - unexpected: true
+    - date
+    lib/type: mbql.stage/native
+  - params:
+    - field
+    - unexpected: true
+    lib/type: mbql.stage/native
+  - projections:
+    - unexpected: true
+    - date
+    lib/type: mbql.stage/native
+  - projections:
+    - field
+    - unexpected: true
+    lib/type: mbql.stage/native
+entity_id: malformed_00000000086
+name: Segment 9
+serdes/meta:
+- model: Segment

@@ -1,0 +1,76 @@
+name: Card 3
+entity_id: denormalized_00000129
+creator_id: user@example.com
+dataset_query:
+  stages:
+  - lib/type: mbql.stage/native
+result_metadata:
+- binning-info:
+    bin-width: null
+    bin_width: null
+    binning-strategy: null
+    binning_strategy: null
+    max-value: null
+    max_value: null
+    min-value: null
+    min_value: null
+    num-bins: null
+    num_bins: null
+    strategy: null
+    unexpected: true
+  fingerprint:
+    experimental: null
+    global: null
+    unexpected: true
+  name-field:
+    base-type: null
+    inherited-temporal-unit: null
+    name: null
+    unexpected: true
+    lib/temporal-unit: null
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- {}
+- base_type: type/DateTime
+serdes/meta:
+- model: Card

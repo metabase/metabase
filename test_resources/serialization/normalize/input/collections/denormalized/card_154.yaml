@@ -1,0 +1,203 @@
+name: Legacy card 4
+entity_id: denormalized_00000154
+creator_id: user@example.com
+dataset_query:
+  query:
+    breakout:
+    - - expression
+      - text
+      - unexpected: true
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+      - {}
+    - - expression
+      - text
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - unexpected: true
+    - - field
+      - - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - KIND
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    - - field
+      - text
+      - base-type: type/DateTime
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - {}
+    pivot:
+      columns:
+      - 00000000-0000-4000-8000-000000000001
+      rows:
+      - 00000000-0000-4000-8000-000000000001
+      unexpected: true
+    source-query:
+      native: text
+  type: query
+serdes/meta:
+- model: Card

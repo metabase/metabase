@@ -1,0 +1,15 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - pivot:
+      columns: []
+      rows: []
+      unexpected: true
+    source-table:
+    - Fixture Database
+    - null
+    - EVENTS
+entity_id: denormalized_00000005
+name: Segment 5
+serdes/meta:
+- model: Segment

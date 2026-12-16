@@ -1,0 +1,14 @@
+name: Legacy card 4
+entity_id: malformed_00000000251
+creator_id: user@example.com
+dataset_query:
+  query:
+    breakout:
+      unexpected: true
+    pivot:
+      unexpected: true
+    source-query:
+      native: text
+  type: query
+serdes/meta:
+- model: Card

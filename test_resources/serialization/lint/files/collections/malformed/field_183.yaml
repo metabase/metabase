@@ -1,0 +1,26 @@
+name: MALFORMED_183
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Text
+database_is_auto_increment:
+  unexpected: true
+database_required:
+  unexpected: true
+fk_target_field_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+- unexpected: true
+json_unfolding:
+  unexpected: true
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+serdes/meta:
+- model: Field

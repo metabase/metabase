@@ -1,0 +1,23 @@
+name: Legacy card 2
+entity_id: legacycard_0000000002
+creator_id: user@example.com
+display: table
+dataset_query:
+  query:
+    filter:
+    - datetime-add
+    - - field
+      - Field
+      - base-type: type/DateTime
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - week
+    source-table: card_0000000000000000
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card

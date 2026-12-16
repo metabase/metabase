@@ -1,0 +1,15 @@
+collection_id: dataapps_000000000000
+entity_id: action_00000000000010
+implicit:
+- kind: row/update
+  table_id:
+  - Fixture Database
+  - null
+  - EVENTS
+name: Action 10
+parameters: []
+query: []
+type: implicit
+visualization_settings: {}
+serdes/meta:
+- model: Action

@@ -1,0 +1,16 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_9
+settings:
+  pivot_table.collapsed_rows:
+    card_id: 1
+    database: 1
+    field:
+    - field
+    - 1
+    - null
+    source-table: 1
+serdes/meta:
+- model: FieldUserSettings

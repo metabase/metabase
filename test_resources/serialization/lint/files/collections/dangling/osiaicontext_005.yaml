@@ -1,0 +1,10 @@
+ai_context:
+  examples: []
+  synonyms: []
+entity_local_id:
+- Fixture Database
+- PUBLIC
+- MISSING_133
+entity_type: table
+serdes/meta:
+- model: OsiAiContext

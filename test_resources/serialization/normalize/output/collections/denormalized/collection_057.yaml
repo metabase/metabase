@@ -1,0 +1,4 @@
+name: Snippets 0
+entity_id: denormalized_00000057
+serdes/meta:
+- model: Collection

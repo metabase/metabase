@@ -1,0 +1,16 @@
+name:
+  unexpected: true
+entity_id:
+  unexpected: true
+creator_id:
+  unexpected: true
+parameters:
+  unexpected: true
+serdes/meta:
+- model: Dashboard
+dashcards:
+  unexpected: true
+tabs:
+  unexpected: true
+width:
+  unexpected: true

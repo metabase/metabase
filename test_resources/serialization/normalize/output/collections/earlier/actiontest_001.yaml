@@ -1,0 +1,44 @@
+action_id: action_00000000000000
+creator_id: user@example.com
+description: text
+entity_id: earlier_0000000000001
+expectations:
+- format: sql
+  name: text
+  sql: text
+  type: equals
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    schema: text
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+    schema: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+name: ActionTest 1
+parameters:
+  text: text
+  text_1: false
+  text_2: true
+  text_3: 1
+  text_4: 1.5
+serdes/meta:
+- model: ActionTest

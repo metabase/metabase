@@ -1,0 +1,26 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_5
+settings:
+  pivot_table.collapsed_rows:
+    rows:
+    - metric
+    - 1
+    value:
+    - metric
+    - 1
+  pivot_table.column_split:
+    columns:
+    - metric
+    - 1
+    rows:
+    - metric
+    - 1
+    values:
+    - metric
+    - 1
+visibility_type: retired
+serdes/meta:
+- model: FieldUserSettings

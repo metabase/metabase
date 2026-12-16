@@ -1,0 +1,41 @@
+creator_id: user@example.com
+entity_id: dangling_000000000018
+indexes: []
+name: Transform 12
+source:
+  body: text
+  source-database: Missing Database 170
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    - ID
+    lookback:
+      unit: day
+      value: 1
+    type: checkpoint
+  source-tables:
+  - alias: text
+    database_id: Missing Database 171
+    schema: text
+    table: text
+    table_id:
+    - Fixture Database
+    - PUBLIC
+    - MISSING_172
+  - alias: text
+    table_id:
+    - Fixture Database
+    - null
+    - EVENTS
+  - alias: text
+  type: python
+tags: []
+target:
+  database: Fixture Database
+  name: text
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

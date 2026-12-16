@@ -1,0 +1,39 @@
+creator_id: user@example.com
+description: text
+entity_id: transformtest_0000001
+expectations:
+- format: sql
+  name: text
+  sql: text
+  type: equals
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    schema: text
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+    schema: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+name: TransformTest 1
+now: '2024-01-02T03:04:05Z'
+transform_id: transform_00000000000
+serdes/meta:
+- model: TransformTest

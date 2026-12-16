@@ -1,0 +1,9 @@
+entity_id: malformed_00000000150
+name: Transform 0
+source:
+  query: {}
+  type: query
+target:
+  type: table
+serdes/meta:
+- model: Transform

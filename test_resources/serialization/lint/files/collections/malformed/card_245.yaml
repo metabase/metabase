@@ -1,0 +1,127 @@
+name: Legacy card 3
+entity_id: malformed_00000000245
+creator_id: user@example.com
+dataset_query:
+  query:
+    joins:
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table: card_0000000000000000
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-metadata:
+      - name: text
+      - fk_field_name:
+          unexpected: true
+        name: text
+      - fk_join_alias:
+          unexpected: true
+        name: text
+      - fk_target_field_id:
+          unexpected: true
+        name: text
+      - has_field_values:
+          unexpected: true
+        name: text
+      - id:
+          unexpected: true
+        name: text
+      - inherited_temporal_unit:
+          unexpected: true
+        name: text
+      - display_name: text
+        name:
+          unexpected: true
+      - display_name: text
+      - name: text
+        nfc_path:
+          unexpected: true
+      - name: text
+        options:
+          unexpected: true
+      - name: text
+        options:
+          unexpected: true
+      - name: text
+        parent_id:
+          unexpected: true
+      - name: text
+        points_of_interest:
+          unexpected: true
+      - name: text
+        position:
+          unexpected: true
+      - name: text
+        preview_display:
+          unexpected: true
+      - name: text
+        remapped_from:
+          unexpected: true
+      - name: text
+        remapped_from_index:
+          unexpected: true
+      - name: text
+        remapped_to:
+          unexpected: true
+      - name: text
+        remapping:
+          unexpected: true
+      - name: text
+        remapping:
+          unexpected: true
+      source-query:
+        source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - PUBLIC
+      - ORDERS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-table:
+      - Fixture Database
+      - null
+      - EVENTS
+    - condition:
+      - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      source-query:
+        native: SELECT 1
+    source-query:
+      native: text
+  type: query
+serdes/meta:
+- model: Card

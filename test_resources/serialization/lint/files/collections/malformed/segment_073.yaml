@@ -1,0 +1,232 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - upper
+      - {}
+      - - upper
+        - {}
+        - unexpected: true
+    - - var
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - var
+      - {}
+      - unexpected: true
+    joins:
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - unexpected: true
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+      unexpected: true
+    - alias:
+        unexpected: true
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - alias: Join 1
+      conditions:
+        unexpected: true
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - alias: Join 1
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      fields:
+        unexpected: true
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      fk-field-name:
+        unexpected: true
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      fk-join-alias:
+        unexpected: true
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+        unexpected: true
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+      strategy:
+        unexpected: true
+    - alias: Join 1
+      conditions:
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      stages:
+      - source-table:
+        - Fixture Database
+        - PUBLIC
+        - ORDERS
+      lib/type:
+        unexpected: true
+    order-by:
+    - - asc
+      - {}
+      - - field
+        - {}
+        - text
+    - unexpected: true
+    - - unexpected: true
+      - {}
+      - - field
+        - {}
+        - text
+    - - asc
+      - unexpected: true
+      - - field
+        - {}
+        - text
+    source-card: card_0000000000000000
+entity_id: malformed_00000000073
+name: Segment 6
+serdes/meta:
+- model: Segment

@@ -1,0 +1,17 @@
+name: Card 3
+entity_id: denormalized_00000116
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  show-column-totals: null
+  show-row-totals: null
+  stages:
+  - lib/type: mbql.stage/native
+  was-pivot: null
+  lib/type: mbql/query
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

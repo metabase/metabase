@@ -1,0 +1,22 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_7
+settings:
+  pivot_table.collapsed_rows:
+    value:
+    - - field
+      - Field
+    - - segment
+      - Segment
+  pivot_table.column_split:
+    card_id: 1
+    database: 1
+    field:
+    - field
+    - 1
+    - null
+    source-table: 1
+serdes/meta:
+- model: FieldUserSettings

@@ -1,0 +1,13 @@
+name: Card 0
+entity_id: malformed_00000000221
+creator_id: user@example.com
+dataset_query:
+  database:
+    unexpected: true
+  stages:
+    unexpected: true
+  unexpected: true
+  lib/type:
+    unexpected: true
+serdes/meta:
+- model: Card

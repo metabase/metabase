@@ -1,0 +1,41 @@
+name: DENORMALIZED_82
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Integer
+dimensions:
+- entity_id: any_00000000000000000
+  name: text
+  type: internal
+  unexpected: true
+- entity_id: any_00000000000000000
+  name: text
+  type: external
+- entity_id: any_00000000000000000
+  name: text
+  type: internal
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+settings:
+  card.title: null
+  click_behavior:
+    unexpected: true
+  funnel.rows: null
+  link: null
+  map.latitude_column: null
+  map.longitude_column: null
+  map.region: null
+  pie.percent_visibility: null
+  pivot.condense_duplicate_totals: null
+  pivot_table.collapsed_rows:
+    unexpected: true
+  pivot_table.column_split:
+    unexpected: true
+  unexpected: true
+serdes/meta:
+- model: Field

@@ -1,0 +1,6 @@
+active: false
+details: {}
+name: Channel 9
+type: channel/email
+serdes/meta:
+- model: Channel

@@ -1,0 +1,36 @@
+creator_id: user@example.com
+entity_id: segmenttest_000000003
+expectations:
+- name: text
+  sql: text
+  type: empty
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    schema: text
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+- format: sql
+  sql: text
+  table:
+    name: text
+    schema: text
+- format: sql
+  sql: text
+  table:
+    name: text
+- columns:
+  - cast_type: text
+    name: column_0
+  format: rows
+  rows: []
+  table:
+    name: text
+name: SegmentTest 3
+segment_id: segment_0000000000000
+serdes/meta:
+- model: SegmentTest

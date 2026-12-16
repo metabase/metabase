@@ -1,0 +1,33 @@
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content:
+  - content:
+    - marks:
+      - type: bold
+      - unexpected: true
+      - type: bold
+        unexpected: true
+      - type:
+          unexpected: true
+      - {}
+      type: text
+    type: paragraph
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: cardEmbed
+  - type: smartLink
+  - type: smartLink
+  - type: smartLink
+  - type: smartLink
+  type: doc
+entity_id: malformed_00000000137
+name: Document 1
+serdes/meta:
+- model: Document

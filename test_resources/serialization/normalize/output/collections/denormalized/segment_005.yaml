@@ -1,0 +1,16 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - pivot:
+      columns: []
+      rows: []
+    source-table:
+    - Fixture Database
+    - null
+    - EVENTS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: denormalized_00000005
+name: Segment 5
+serdes/meta:
+- model: Segment

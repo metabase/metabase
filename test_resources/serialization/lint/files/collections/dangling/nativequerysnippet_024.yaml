@@ -1,0 +1,9 @@
+name: Snippet 1
+description: text
+entity_id: dangling_000000000024
+collection_id: missing_0000000000180
+content: text
+creator_id: user@example.com
+template_tags: {}
+serdes/meta:
+- model: NativeQuerySnippet

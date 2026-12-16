@@ -1,0 +1,16 @@
+creator_id:
+  unexpected: true
+entity_id:
+  unexpected: true
+implicit:
+  unexpected: true
+model_id:
+  unexpected: true
+name:
+  unexpected: true
+query:
+  unexpected: true
+type:
+  unexpected: true
+serdes/meta:
+- model: Action

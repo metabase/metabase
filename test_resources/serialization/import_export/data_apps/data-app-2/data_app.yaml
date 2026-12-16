@@ -1,0 +1,9 @@
+allowed_hosts: []
+collection: dataapps_000000000001
+entity_id: dataapp_0000000000002
+name: DataApp 2
+path: dist/index.js
+slug: data-app-2
+version: 2
+serdes/meta:
+- model: DataApp

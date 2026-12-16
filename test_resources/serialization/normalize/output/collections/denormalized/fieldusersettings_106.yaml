@@ -1,0 +1,7 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- DENORMALIZED_106
+serdes/meta:
+- model: FieldUserSettings

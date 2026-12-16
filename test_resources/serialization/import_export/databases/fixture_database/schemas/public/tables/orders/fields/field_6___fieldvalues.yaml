@@ -1,0 +1,9 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- FIELD_6
+human_readable_values: []
+type: full
+serdes/meta:
+- model: FieldValues

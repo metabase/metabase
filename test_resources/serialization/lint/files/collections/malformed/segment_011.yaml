@@ -1,0 +1,93 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - filters:
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - unexpected: true
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - unexpected: true
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - unexpected: true
+          - ID
+    - - not-null
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - not-null
+      - {}
+      - unexpected: true
+    - unexpected: true
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - unexpected: true
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+entity_id: malformed_00000000011
+name: Segment 0
+serdes/meta:
+- model: Segment

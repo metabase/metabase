@@ -1,0 +1,109 @@
+name: Legacy card 9
+entity_id: dangling_000000000034
+creator_id: user@example.com
+display: table
+dataset_query:
+  database: Fixture Database
+  query:
+    filter:
+    - AND
+    - - =
+      - - field-id
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - MISSING_328
+      - 1
+    - - =
+      - - FIELD_ID
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - MISSING_329
+      - 1
+    - - not_null
+      - - field-literal
+        - Field
+        - type/Integer
+    - - NOT-NULL
+      - - datetime-field
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - MISSING_330
+        - day
+    - - not-null
+      - - datetime-field
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - as
+        - month
+    - - not-null
+      - - binning-strategy
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - MISSING_331
+        - num-bins
+        - 10
+    - - not-null
+      - - binning-strategy
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+        - default
+    - - not-null
+      - - joined-field
+        - Join
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - MISSING_332
+    - - not-null
+      - - fk->
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - MISSING_333
+        - - field-id
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - MISSING_334
+    - - not-null
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - {}
+    - - not-null
+      - - field
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - MISSING_335
+          - null
+        - temporal-unit: day
+    - - not-null
+      - - expression
+        - Expression 1
+        - {}
+    source_table:
+    - Fixture Database
+    - PUBLIC
+    - MISSING_336
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card

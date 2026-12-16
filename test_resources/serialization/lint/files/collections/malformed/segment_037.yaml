@@ -1,0 +1,206 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    filters:
+    - - '!='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+      - text
+      - true
+    - - '>='
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '>='
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '>='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - unexpected: true
+    - - '>='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '>='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - '>='
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - - field
+        - {}
+        - unexpected: true
+    - - abs
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - abs
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - abs
+      - {}
+      - unexpected: true
+    - - abs
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - abs
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - abs
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+    - - abs
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+    - - abs
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+    - - abs
+      - {}
+      - - abs
+        - {}
+        - unexpected: true
+    - - absolute-datetime
+      - unexpected: true
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        unexpected: true
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - inherited-temporal-unit: day-of-month
+        source-field:
+        - Fixture Database
+        - null
+        - EVENTS
+        - PAYLOAD
+        - unexpected: true
+        temporal-unit: day-of-month
+      - 2024-01
+      - day
+    - - absolute-datetime
+      - default:
+        - upper
+        - unexpected: true
+        - text
+        inherited-temporal-unit: day-of-year
+        temporal-unit: day-of-year
+      - '2024-01-02'
+      - day-of-week
+    - - absolute-datetime
+      - default:
+        - upper
+        - unexpected: true
+        - text
+        inherited-temporal-unit: day-of-year
+        temporal-unit: day-of-year
+      - '2024-01-02'
+      - day-of-week
+    source-card: card_0000000000000000
+entity_id: malformed_00000000037
+name: Segment 6
+serdes/meta:
+- model: Segment

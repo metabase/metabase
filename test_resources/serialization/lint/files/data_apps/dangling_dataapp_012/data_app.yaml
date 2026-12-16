@@ -1,0 +1,11 @@
+allowed_hosts:
+- https://example.com
+collection: missing_0000000000157
+description: text
+entity_id: dangling_000000000012
+name: DataApp 1
+path: text
+slug: data-app-1
+version: 1
+serdes/meta:
+- model: DataApp

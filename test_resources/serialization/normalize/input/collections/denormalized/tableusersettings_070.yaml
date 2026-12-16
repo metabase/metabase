@@ -1,0 +1,9 @@
+data_layer_set: null
+data_source_set: null
+description_set: null
+table_id:
+- Fixture Database
+- PUBLIC
+- DENORMALIZED_70
+serdes/meta:
+- model: TableUserSettings

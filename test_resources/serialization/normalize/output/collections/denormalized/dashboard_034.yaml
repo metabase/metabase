@@ -1,0 +1,132 @@
+name: Dashboard 1
+entity_id: denormalized_00000034
+creator_id: user@example.com
+parameters: []
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 8
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 12
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 16
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 20
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 24
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 28
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 32
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 36
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 40
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings: {}
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  visualization_settings:
+    click_behavior:
+      parameterMapping:
+        text_25:
+          source-table: null
+        text_4:
+          source:
+            dimension:
+            - dimension
+            - - field
+              - - Fixture Database
+                - PUBLIC
+                - ORDERS
+                - ID
+              - null
+            - {}
+    column_settings:
+      '["name","COLUMN_0"]':
+        duration_unit: null
+        unexpected: true
+      '["name","COLUMN_2"]':
+        card_id: null
+        database: null
+        field: null
+        source-table: null
+      '["name","field"]':
+        click_behavior: null
+        number_style: null
+      '["ref",["aggregation",0]]':
+        currency_style: null
+      '["ref",["expression","Expression 1"]]':
+        duration_precision: null
+        text_align: null
+        time_enabled: null
+      '["ref",["field","Field",{"base-type":"type/Integer","temporal-unit":"day"}]]':
+        currency_in_header: null
+        currency_position: null
+        date_abbreviate: null
+        decimals: null
+        duration_style: null
+        pivot_table.column_show_totals: null
+width: fixed

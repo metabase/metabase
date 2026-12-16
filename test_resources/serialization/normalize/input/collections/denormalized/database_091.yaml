@@ -1,0 +1,22 @@
+name: Denormalized 91
+is_on_demand: null
+is_audit: null
+is_attached_dwh: null
+details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+serdes/meta:
+- model: Database
+admin_details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+uploads_enabled: null
+write_data_details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null

@@ -1,0 +1,138 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - aggregation:
+    - - aggregation
+      - lib/uuid: 00000000-0000-4000-8000-000000000001
+      - 00000000-0000-4000-8000-000000000001
+    - - median
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - case-sensitive:
+          unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - include-current:
+          unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - percentile-type:
+          unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - {}
+      - unexpected: true
+    - - median
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - {}
+      - - field
+        - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - median
+      - {}
+      - - field
+        - {}
+        - unexpected: true
+    - - median
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+    - - median
+      - {}
+      - - abs
+        - unexpected: true
+        - 1
+    - - median
+      - {}
+      - - abs
+        - {}
+        - unexpected: true
+    - - unexpected: true
+      - {}
+      - card_0000000000000000
+    - - metric
+      - unexpected: true
+      - card_0000000000000000
+    - - metric
+      - unexpected: true
+      - card_0000000000000000
+    - - metric
+      - {}
+      - unexpected: true
+    - - unexpected: true
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - min
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - min
+      - unexpected: true
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - min
+      - {}
+      - unexpected: true
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    source-card: card_0000000000000000
+entity_id: malformed_00000000024
+name: Segment 6
+serdes/meta:
+- model: Segment

@@ -1,0 +1,10 @@
+creator_id:
+  unexpected: true
+definition:
+  unexpected: true
+entity_id:
+  unexpected: true
+name:
+  unexpected: true
+serdes/meta:
+- model: Segment

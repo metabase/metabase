@@ -1,0 +1,37 @@
+name: Legacy card 1
+entity_id: legacycard_0000000001
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  async?: true
+  query:
+    filter:
+    - datetime-add
+    - - field
+      - Field
+      - base-type: type/DateTime
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - null
+    - day
+    source-query:
+      native: text
+      params:
+      - segment
+      - a/b
+      projections:
+      - segment
+      - a/b
+  show-column-totals: true
+  show-row-totals: true
+  type: query
+  was-pivot: true
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

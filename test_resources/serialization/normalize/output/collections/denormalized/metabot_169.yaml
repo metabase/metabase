@@ -1,0 +1,11 @@
+name: Metabot 1
+entity_id: denormalized_00000169
+serdes/meta:
+- model: Metabot
+prompts:
+- card_id: card_0000000000000000
+  model: keyword
+  prompt: text
+- card_id: card_0000000000000000
+  model: keyword
+  prompt: text

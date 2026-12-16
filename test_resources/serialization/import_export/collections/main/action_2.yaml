@@ -1,0 +1,38 @@
+archived: true
+archived_directly: true
+entity_id: action_00000000000002
+implicit: []
+model_id: model_000000000000000
+name: Action 2
+parameter_mappings: []
+parameters: []
+query:
+- database_id: Fixture Database
+  dataset_query:
+    database: Fixture Database
+    stages:
+    - native: SELECT * FROM ORDERS
+      lib/type: mbql.stage/native
+    lib/type: mbql/query
+type: query
+visualization_settings:
+  column_settings: {}
+  funnel.rows: []
+  pie.percent_visibility: legend
+  pivot.condense_duplicate_totals: true
+  pivot.show_column_totals: true
+  pivot.show_row_totals: true
+  pivot_table.collapsed_rows:
+    rows: []
+    value: []
+  pivot_table.column_split:
+    columns: []
+    rows: []
+    values: []
+  scalar.segments: []
+  table.column_formatting: []
+  table.column_widths: []
+  table.columns: []
+  table.pivot: true
+serdes/meta:
+- model: Action

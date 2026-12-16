@@ -1,0 +1,7 @@
+name: Data 0
+entity_id: dangling_000000000011
+slug: data_0
+type: library-data
+parent_id: missing_0000000000156
+serdes/meta:
+- model: Collection

@@ -1,0 +1,30 @@
+name: MALFORMED_265
+display_name:
+  unexpected: true
+description:
+  unexpected: true
+db_id: Fixture Database
+schema: text
+entity_type:
+  unexpected: true
+active: false
+points_of_interest:
+  unexpected: true
+caveats:
+  unexpected: true
+serdes/meta:
+- model: Table
+archived_at:
+  unexpected: true
+data_source:
+  unexpected: true
+database_require_filter:
+  unexpected: true
+deactivated_at:
+  unexpected: true
+is_writable:
+  unexpected: true
+owner_email:
+  unexpected: true
+owner_user_id:
+  unexpected: true

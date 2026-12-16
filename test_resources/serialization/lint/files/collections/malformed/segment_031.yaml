@@ -1,0 +1,247 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - breakout:
+    - - field
+      - {}
+      - text
+    - - expression
+      - unexpected: true
+      - Expression 1
+    - - expression
+      - {}
+      - unexpected: true
+    - - unexpected: true
+      - {}
+      - 00000000-0000-4000-8000-000000000001
+    - - aggregation
+      - unexpected: true
+      - 00000000-0000-4000-8000-000000000001
+    - - aggregation
+      - unexpected: true
+      - 00000000-0000-4000-8000-000000000001
+    - - aggregation
+      - {}
+      - unexpected: true
+    expressions:
+    - - absolute-datetime
+      - lib/expression-name: Expression 1
+      - '2024-01-02'
+      - default
+    - unexpected: true
+    - - unexpected: true
+      - {}
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - unexpected: true
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        unexpected: true
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type:
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        case-sensitive:
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        database-type:
+          unexpected: true
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+          unexpected: true
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        display-name:
+          unexpected: true
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type:
+          unexpected: true
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        include-current:
+          unexpected: true
+        inherited-temporal-unit: day
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit:
+          unexpected: true
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        join-alias:
+          unexpected: true
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    - - absolute-datetime
+      - base-type: type/DateTime
+        default:
+        - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        effective-type: type/DateTime
+        inherited-temporal-unit: day
+        name:
+          unexpected: true
+        temporal-unit: day
+        lib/expression-name: Expression 1
+        lib/original-effective-type: type/DateTime
+      - '2024-01-02'
+      - default
+    order-by:
+    - - asc
+      - {}
+      - - field
+        - base-type: type/DateTime
+        - text
+    - - desc
+      - {}
+      - - expression
+        - {}
+        - Expression 1
+    - - desc
+      - {}
+      - - aggregation
+        - {}
+        - 00000000-0000-4000-8000-000000000001
+    source-card: card_0000000000000000
+entity_id: malformed_00000000031
+name: Segment 6
+serdes/meta:
+- model: Segment

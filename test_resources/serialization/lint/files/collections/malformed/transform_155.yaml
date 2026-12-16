@@ -1,0 +1,13 @@
+entity_id: malformed_00000000155
+name: Transform 1
+source:
+  query:
+    stages:
+    - lib/type: mbql.stage/native
+  source-incremental-strategy: {}
+  type: query
+target:
+  name: text
+  type: table
+serdes/meta:
+- model: Transform

@@ -1,0 +1,20 @@
+caveats: text
+collection_id: missing_0000000000161
+data_authority: unconfigured
+data_layer: internal
+data_source: metabase-transform
+description: text
+display_name: text
+entity_type: entity/GenericTable
+field_order: database
+is_published: false
+owner_email: text
+owner_user_id: user@example.com
+points_of_interest: text
+show_in_getting_started: false
+table_id:
+- Fixture Database
+- PUBLIC
+- MISSING_162
+serdes/meta:
+- model: TableUserSettings

@@ -1,0 +1,132 @@
+name: Legacy card 0
+entity_id: malformed_00000000233
+creator_id: user@example.com
+dataset_query:
+  query:
+    aggregation:
+    - - aggregation-options
+      - - count
+      - {}
+    - - var
+      - - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - var
+      - - unexpected: true
+        - 1
+    - - median
+      - - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - median
+      - - unexpected: true
+        - 1
+    - - distinct-where
+      - - field
+        - unexpected
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - sum-where
+      - - field
+        - unexpected
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - stddev
+      - - field
+        - unexpected
+        - null
+    - - var
+      - - field
+        - unexpected
+        - null
+    - - count
+      - - field
+        - unexpected: true
+        - null
+    - - count
+      - - field
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - unexpected: true
+    - - count
+      - - unexpected: true
+        - 1
+    - - sum
+      - - field
+        - unexpected
+        - null
+    - - min
+      - - field
+        - unexpected
+        - null
+    - - max
+      - - field
+        - unexpected
+        - null
+    - - unexpected: true
+      - - count
+      - {}
+    - - aggregation-options
+      - unexpected: true
+      - name: text
+    - - distinct-where
+      - - unexpected: true
+        - 1
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - sum-where
+      - - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+      - - not-null
+        - - field
+          - - Fixture Database
+            - PUBLIC
+            - ORDERS
+            - ID
+          - null
+    - - stddev
+      - - unexpected: true
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        - null
+    - - stddev
+      - - unexpected: true
+        - 1
+    source-table:
+    - Fixture Database
+    - null
+    - EVENTS
+  type: query
+serdes/meta:
+- model: Card

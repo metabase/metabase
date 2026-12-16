@@ -1,0 +1,6 @@
+name: Collection 3
+entity_id: collection_0000000003
+slug: collection_3
+type: instance-analytics
+serdes/meta:
+- model: Collection

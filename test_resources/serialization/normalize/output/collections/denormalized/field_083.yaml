@@ -1,0 +1,19 @@
+name: DENORMALIZED_83
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Text
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+position: 0
+database_position: 0
+settings:
+  column_settings: {}
+serdes/meta:
+- model: Field

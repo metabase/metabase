@@ -1,0 +1,29 @@
+name: Card 1
+entity_id: denormalized_00000112
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query: {}
+result_metadata:
+- description: null
+  fk_target_field_id: null
+  id: null
+  name: text
+  settings: null
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+- name: text
+visualization_settings: {}
+serdes/meta:
+- model: Card
+type: question

@@ -1,0 +1,18 @@
+name: Legacy card 7
+entity_id: legacycard_0000000007
+creator_id: user@example.com
+display: table
+dataset_query:
+  query:
+    filter:
+    - +
+    - 1
+    - 1
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+  type: query
+visualization_settings: {}
+serdes/meta:
+- model: Card

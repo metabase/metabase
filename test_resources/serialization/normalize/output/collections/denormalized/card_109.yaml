@@ -1,0 +1,19 @@
+name: Card 0
+entity_id: denormalized_00000109
+creator_id: user@example.com
+display: table
+parameters: []
+parameter_mappings: []
+dataset_query:
+  stages:
+  - source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings:
+  unexpected: true
+serdes/meta:
+- model: Card
+type: question

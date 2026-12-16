@@ -1,0 +1,96 @@
+name: Dashboard 1
+entity_id: denormalized_00000037
+creator_id: user@example.com
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 8
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 12
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 16
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 20
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 24
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 28
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 32
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 36
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 40
+  col: 0
+  size_x: 1
+  size_y: 1
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  visualization_settings:
+    scalar.segments:
+    - max: null
+      min: null
+    - {}
+    - {}
+    - max:
+        column: null
+        id: null
+        type: null
+        unexpected: true
+      min:
+        column: null
+        id: null
+        type: null
+        unexpected: true
+    - {}
+    - {}
+    - card_id: null
+      database: null
+      field: null
+      source-table: null
+    table.cell_column: null
+    table.column_formatting:
+    - color: null
+      colors: null
+      columns: null
+      highlight_row: null
+      unexpected: true
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}
+    - {}

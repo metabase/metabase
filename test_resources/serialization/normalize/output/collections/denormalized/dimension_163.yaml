@@ -1,0 +1,10 @@
+entity_id: dimension_00000000001
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- DENORMALIZED_163
+name: text
+type: internal
+serdes/meta:
+- model: Dimension

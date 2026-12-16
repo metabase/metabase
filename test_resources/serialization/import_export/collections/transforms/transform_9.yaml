@@ -1,0 +1,31 @@
+creator_id: user@example.com
+entity_id: transform_00000000009
+indexes: []
+name: Transform 9
+source:
+  query:
+    database: Fixture Database
+    stages:
+    - params:
+      - field
+      - date
+      projections:
+      - field
+      - date
+      lib/type: mbql.stage/native
+    lib/type: mbql/query
+  source-incremental-strategy:
+    lookback:
+      unit: year
+      value: 1
+    type: checkpoint
+  type: query
+source_database_id: Fixture Database
+tags: []
+target:
+  database: Fixture Database
+  name: transform_9
+  schema: text
+  type: table
+serdes/meta:
+- model: Transform

@@ -1,0 +1,186 @@
+name: Dashboard 1
+entity_id: malformed_00000000103
+creator_id: user@example.com
+parameters:
+- id: text
+- id: text
+  values_source_config:
+    value_field:
+      unexpected: true
+- id: text
+  values_source_config:
+    value_field:
+    - unexpected: true
+    - text
+    - base-type: type/DateTime
+- id: text
+  values_source_config:
+    value_field:
+    - expression
+    - unexpected: true
+    - {}
+- id: text
+  values_source_config:
+    value_field:
+    - expression
+    - text
+    - unexpected: true
+- id: text
+  values_source_config:
+    value_field:
+    - expression
+    - text
+    - base-type: type/DateTime
+      default:
+      - field
+      - base-type: type/Integer
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      effective-type: type/DateTime
+      inherited-temporal-unit: day
+      temporal-unit: day
+      unexpected: true
+- id: text
+  values_source_config:
+    values:
+      unexpected: true
+- id: text
+  values_source_config:
+    values:
+    - unexpected: true
+    - - text
+    - - text
+      - text
+    - - field
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - unexpected: true
+    - - text
+      - text
+    - - field
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - unexpected: true
+    - - text
+      - text
+    - - field
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - unexpected: true
+    - - field
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - unexpected: true
+      - text
+    - - field
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - unexpected: true
+    - - field
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - text
+    - unexpected: true
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - text
+    - - unexpected: true
+      - date
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - text
+    - - field
+      - unexpected: true
+    - - segment
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - text
+    - - field
+      - date
+    - unexpected: true
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - text
+    - - field
+      - date
+    - - unexpected: true
+      - a/b
+- id: text
+  values_source_config:
+    values:
+    - text
+    - - text
+    - - text
+      - text
+    - - field
+      - date
+    - - segment
+      - unexpected: true
+- id: text
+  values_source_type:
+    unexpected: true
+- filteringParameters:
+  - unexpected: true
+  - date
+  id: text
+serdes/meta:
+- model: Dashboard

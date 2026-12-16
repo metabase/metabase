@@ -1,0 +1,10 @@
+name: Collection 0
+entity_id: earlier_0000000000009
+slug: collection_0
+archived: false
+serdes/meta:
+- id: earlier_0000000000009
+  label: text
+  model: Collection
+is_remote_synced: false
+is_sample: false
