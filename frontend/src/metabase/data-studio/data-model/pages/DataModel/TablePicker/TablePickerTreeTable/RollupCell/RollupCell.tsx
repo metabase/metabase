@@ -12,7 +12,7 @@ import {
 import { Box, Flex, Skeleton } from "metabase/ui";
 import type { TableDataLayer } from "metabase-types/api";
 
-import { DataLayerBadge } from "../DataLayerBadge";
+import { DataLayerLabel } from "../DataLayerLabel";
 import type { RollupColumn, RollupState, TablesRollup } from "../types";
 
 import S from "./RollupCell.module.css";
@@ -86,9 +86,9 @@ function DataLayerValue({ rollup }: { rollup: TablesRollup }) {
   );
   if (sharedLayer) {
     return (
-      <DataLayerBadge layer={sharedLayer}>
+      <DataLayerLabel layer={sharedLayer}>
         {getAllInLayerLabel(sharedLayer)}
-      </DataLayerBadge>
+      </DataLayerLabel>
     );
   }
 
@@ -105,7 +105,7 @@ function DataLayerValue({ rollup }: { rollup: TablesRollup }) {
       }))}
     >
       <Box display="inline-flex">
-        <DataLayerBadge>{t`Mixed`}</DataLayerBadge>
+        <DataLayerLabel>{t`Mixed`}</DataLayerLabel>
       </Box>
     </SummaryTooltip>
   );

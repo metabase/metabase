@@ -55,7 +55,7 @@ import {
   transformToTreeTableFormat,
 } from "../utils";
 
-import { DataLayerBadge } from "./DataLayerBadge";
+import { DataLayerLabel } from "./DataLayerLabel";
 import { RollupCell } from "./RollupCell";
 import { useTableRollups } from "./hooks";
 import { getTableOwner } from "./utils";
@@ -274,9 +274,9 @@ export function TablePickerTreeTable({
             return null;
           }
           return (
-            <DataLayerBadge layer={dataLayer} data-testid="table-data-layer">
+            <DataLayerLabel layer={dataLayer} data-testid="table-data-layer">
               {getDataLayerLabel(dataLayer)}
-            </DataLayerBadge>
+            </DataLayerLabel>
           );
         },
       },
