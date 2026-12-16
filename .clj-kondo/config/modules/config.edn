@@ -1625,7 +1625,6 @@
            parameters
            permissions
            premium-features
-           pulse
            queries
            query-processor
            request
@@ -1651,7 +1650,6 @@
                     :model/Measure
                     :model/NativeQuerySnippet
                     :model/Notification
-                    :model/Pulse
                     :model/Segment
                     :model/Session
                     :model/Table

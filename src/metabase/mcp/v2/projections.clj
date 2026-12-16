@@ -381,8 +381,8 @@
                                               (= :notification/dashboard (:payload_type notification)))}))
 
 (def alert-concise-keys
-  "Keys of the `:alert` concise projection. Also selected by the notification-backed half of the
-   `:subscription` projection, whose rows are [[notification-row]] output too."
+  "Keys of the `:alert` concise projection. Also selected by the `:subscription` projection, whose
+   rows are [[notification-row]] output too."
   [:id :active :payload :subscriptions :handlers :creator_id])
 
 (def alert-detailed-keys
@@ -403,50 +403,8 @@
 
 ;;; ------------------------------------------------ subscription --------------------------------------------------
 
-(defn subscription-row
-  "The projection row for `pulse-row`, a Pulse already hydrated and redacted. Both `get_content`
-   and `subscription_write` return this shape."
-  [pulse-row]
-  (u/remove-nils
-   (-> (select-keys pulse-row [:id :name :dashboard_id :skip_if_empty :parameters :collection_id
-                               :entity_id :creator_id :archived :created_at :updated_at])
-       (assoc :channels (mapv (fn [channel]
-                                (u/remove-nils
-                                 (-> (select-keys channel [:id :channel_type :schedule_type
-                                                           :schedule_hour :schedule_day
-                                                           :schedule_frame :enabled :details])
-                                     ;; `details.emails` is where recipients who aren't Metabase
-                                     ;; users are stored; `:recipients` below already carries
-                                     ;; them as `{:email …}`. `mi/to-json` strips it for every
-                                     ;; REST consumer, but that encoder hook only fires on a
-                                     ;; Toucan instance and `select-keys` returns a plain map.
-                                     (m/dissoc-in [:details :emails])
-                                     (assoc :recipients
-                                            (some->> (:recipients channel)
-                                                     (mapv #(u/select-non-nil-keys % [:id :email])))))))
-                              (:channels pulse-row))
-              :cards (some->> (:cards pulse-row)
-                              (mapv #(u/select-non-nil-keys % [:id :name :include_csv :include_xls
-                                                               :format_rows])))))))
-
-(def ^:private subscription-pulse-concise-keys
-  [:id :name :dashboard_id :channels :cards :skip_if_empty :archived :creator_id])
-
-(def ^:private subscription-pulse-detailed-keys
-  (into subscription-pulse-concise-keys
-        [:entity_id :collection_id :parameters :created_at :updated_at]))
-
 (def ^:private subscription-sample
-  (-> (zipmap subscription-pulse-detailed-keys (repeat "x"))
-      (assoc :channels [{:id 1 :channel_type "x" :schedule_type "x" :schedule_hour 1
-                         :schedule_day "x" :schedule_frame "x" :enabled true
-                         :details {}
-                         :recipients [{:id 1 :email "x"}]}]
-             :cards [{:id 1 :name "x" :include_csv true :include_xls true :format_rows true}]
-             :parameters [{:id "x" :name "x" :type "x"}])))
-
-(def ^:private subscription-notification-sample
-  "A representative detailed notification-backed `:subscription` row."
+  "A representative detailed `:subscription` row."
   (assoc alert-sample
          :payload {:dashboard_id 1 :skip_if_empty true
                    :parameters [{:id "x" :name "x" :slug "x" :type "x" :value "x"}]}
@@ -454,18 +412,6 @@
                      :details {:subject "x" :attachment_only true :include_pdf true}
                      :recipients [{:type "x" :user_id 1 :email "x" :permissions_group_id 1}]}]))
 
-(register-projection!
- :subscription
- {:concise  (fn [row]
-              (if (:handlers row)
-                (u/select-non-nil-keys row alert-concise-keys)
-                (u/select-non-nil-keys row subscription-pulse-concise-keys)))
-  :detailed (fn [row]
-              (if (:handlers row)
-                (u/select-non-nil-keys row alert-detailed-keys)
-                (u/select-non-nil-keys row subscription-pulse-detailed-keys)))
-  :sample   subscription-sample
-  ;; The projection dispatches on row shape (pulse-backed vs. notification-backed), so no single
-  ;; sample captures it — the `fields` catalog is the union of both shapes' detailed paths.
-  :catalog  (vec (sort (distinct (concat (paths-from-sample subscription-sample)
-                                         (paths-from-sample subscription-notification-sample)))))})
+(register-key-projection! :subscription alert-concise-keys
+                          :detailed-keys alert-detailed-keys
+                          :sample subscription-sample)

@@ -1,9 +1,8 @@
 (ns metabase.mcp.v2.redaction
   "The current-user half of the v2 MCP read shape: everything a tool must do to a row before
    [[metabase.mcp.v2.projections]] reshapes it. Projections are pure, so the permission-dependent
-   work lives here — the app-DB hydration a redaction needs, and the redaction itself. Dashboards,
-   notifications (alerts, subscriptions) and the pulses `subscription_write` still writes are all
-   covered, on reads and on the rows writes read back.
+   work lives here — the app-DB hydration a redaction needs, and the redaction itself. Dashboards
+   and notifications (alerts, subscriptions) are covered, on reads and on the rows writes read back.
 
    Notification hydration is not exposed on its own: a hydrated row carries every recipient, so
    handing one straight to a projection leaks them. [[hydrate-and-redact-notification]] is the way
@@ -15,7 +14,6 @@
    [metabase.mcp.db :as mcp.db]
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
-   [metabase.pulse.core :as pulse]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -128,13 +126,3 @@
    [[metabase.mcp.v2.projections/notification-row]] takes."
   [notification]
   (first (notification.api/for-caller [(mcp.db/hydrate-notification notification)])))
-
-;;; --------------------------------------------------- pulse ------------------------------------------------------
-
-(defn redact-pulse
-  "`pulse-row` with recipients and sensitive metadata redacted for the current user exactly as
-   `/api/pulse` redacts them."
-  [pulse-row]
-  (-> pulse-row
-      pulse/maybe-filter-pulse-recipients
-      pulse/maybe-strip-sensitive-metadata))

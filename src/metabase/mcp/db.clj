@@ -246,11 +246,6 @@
    payload-type :- :keyword]
   (t2/select-one :model/Notification :id id :payload_type payload-type))
 
-(mu/defn subscription-pulse-exists? :- :boolean
-  "Whether a Pulse with `pulse-id` exists and is a subscription — a nil `alert_condition` — rather than an alert."
-  [pulse-id :- :int]
-  (t2/exists? :model/Pulse :id pulse-id :alert_condition nil))
-
 (mu/defn hydrate-notification
   "`notification` with its payload, subscriptions, and handler channels and recipients hydrated.
 
