@@ -30,7 +30,6 @@
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *edited-question-id*
-  "The id of the saved question that a dataset endpoint request names as the one being edited. Its only effect is the
-  required-filter exemption: the check is skipped when the current user can read the question and the question is
-  pre-existing for the Table the query starts from."
+  "The id of the saved question that a dataset endpoint request names as the one being edited. Only the required filter
+  check reads it."
   nil)
