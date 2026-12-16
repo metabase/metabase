@@ -1,24 +1,33 @@
 import { skipToken } from "@reduxjs/toolkit/query/react";
+import { useState } from "react";
 import { t } from "ttag";
 
 import {
   useGetFieldValuesQuery,
+  useGetRemappedFieldValueQuery,
   useSearchFieldValuesQuery,
 } from "metabase/api";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
-import type { ValuePickerProps } from "metabase/filter-bar";
+import type { FilterColumn, ValuePickerProps } from "metabase/filter-bar";
 import {
   canShowListPicker,
   canShowSearchPicker,
 } from "metabase/querying/common/components/FieldValuePicker/utils";
-import { getFieldOptions } from "metabase/querying/common/utils";
+import {
+  getFieldOption,
+  getFieldOptions,
+} from "metabase/querying/common/utils";
 import { Center, Ellipsified, Loader } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { FieldId, FieldValue } from "metabase-types/api";
 
+import { getSearchPlaceholder } from "../../FilterPicker/FilterValuePicker/utils";
 import { useValueCounts } from "../stats/use-value-counts";
 
-import { CheckboxValueList } from "./CheckboxValueList";
+import {
+  CheckboxValueList,
+  type CheckboxValueOption,
+} from "./CheckboxValueList";
 
 const PICKER_MESSAGE_HEIGHT = "3.5rem";
 
@@ -59,6 +68,8 @@ const SEARCH_DELAY_MS = 250;
 
 type FieldValuesListProps = ValuePickerProps<Lib.FilterClause> & {
   fieldId: FieldId;
+  /** Differs from `fieldId` when values are remapped, e.g. product title for product ID */
+  searchFieldId: FieldId | null;
   canListValues: boolean;
   canSearchValues: boolean;
   baseQuery: Lib.Query;
@@ -76,9 +87,11 @@ type FieldValuesState = {
 
 // If we can list all field values, we fetch once and filter client-side.
 // If there's too many values to list or if a field is searchable but not listable,
-// we search server-side (with debounce).
+// we search server-side (with debounce) by the search field. Without a search
+// field, we filter the values we could fetch client-side.
 const useFieldValues = ({
   fieldId,
+  searchFieldId,
   canListValues,
   canSearchValues,
   parts,
@@ -93,12 +106,12 @@ const useFieldValues = ({
 
   const searchText = query.trim();
   const searchQuery = useDebouncedValue(searchText, SEARCH_DELAY_MS);
-  const isSearching = canSearch && searchText !== "";
+  const isSearching = canSearch && searchFieldId != null && searchText !== "";
   const search = useSearchFieldValuesQuery(
     isSearching && searchQuery !== ""
       ? {
           fieldId,
-          searchFieldId: fieldId,
+          searchFieldId,
           value: searchQuery,
           limit: SEARCH_LIMIT,
         }
@@ -121,8 +134,72 @@ const useFieldValues = ({
   };
 };
 
+const getSearchPrompt = (
+  query: Lib.Query,
+  stageIndex: number,
+  { value: column, label }: FilterColumn,
+) => {
+  if (Lib.isColumnMetadata(column)) {
+    const { searchField } = Lib.fieldSearchInfo(query, column);
+    if (searchField) {
+      const searchName = Lib.displayInfo(query, stageIndex, searchField);
+      return getSearchPlaceholder(column, searchName.displayName);
+    }
+  }
+  return t`Search by ${label}`;
+};
+
+type RemappedLabelProps = {
+  fieldId: FieldId;
+  remappedFieldId: FieldId;
+  value: string;
+};
+
+const RemappedLabel = ({
+  fieldId,
+  remappedFieldId,
+  value,
+}: RemappedLabelProps) => {
+  const { data } = useGetRemappedFieldValueQuery({
+    fieldId,
+    remappedFieldId,
+    value,
+  });
+  return data ? getFieldOption(data).label : value;
+};
+
+/**
+ * Caches labels to avoid unnecessarily going through remapping endpoint, in particular to
+ * avoid a brief flash of raw value after selecting a remapped value from search results
+ */
+const useValueLabels = (options: readonly CheckboxValueOption[]) => {
+  const [pickedLabels, setPickedLabels] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+  const labels: ReadonlyMap<string, string> = new Map([
+    ...pickedLabels,
+    ...options.map(({ value, label }) => [value, label] as const),
+  ]);
+  const keepPickedLabels = (pickedValues: readonly string[]) => {
+    const picked = new Set(pickedValues);
+    setPickedLabels(
+      new Map([...labels].filter(([value]) => picked.has(value))),
+    );
+  };
+  return { labels, keepPickedLabels };
+};
+
 export const FieldValuesList = (props: FieldValuesListProps) => {
-  const { parts, query, keys, baseQuery, stageIndex, onChange } = props;
+  const {
+    parts,
+    query,
+    keys,
+    baseQuery,
+    stageIndex,
+    fieldId,
+    searchFieldId,
+    onChange,
+  } = props;
   const {
     values,
     isLoading,
@@ -131,6 +208,9 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
     canSelectAll,
     shouldShowSearchPrompt,
   } = useFieldValues(props);
+  const options = getFieldOptions(values);
+  const { labels, keepPickedLabels } = useValueLabels(options);
+  const isRemapped = searchFieldId != null && searchFieldId !== fieldId;
   const column = parts.column.value;
   const counts = useValueCounts({
     query: baseQuery,
@@ -145,21 +225,40 @@ export const FieldValuesList = (props: FieldValuesListProps) => {
   } else if (!canShowList) {
     return <FreeTextMessage query={query} />;
   } else if (shouldShowSearchPrompt) {
-    return <PickerMessage>{t`Search by ${parts.column.label}`}</PickerMessage>;
+    return (
+      <PickerMessage>
+        {getSearchPrompt(baseQuery, stageIndex, parts.column)}
+      </PickerMessage>
+    );
   }
+
+  const handleChange = (newValues: string[]) => {
+    keepPickedLabels(newValues);
+    onChange({ values: newValues, shouldCommit: false });
+  };
 
   return (
     <CheckboxValueList
-      options={getFieldOptions(values)}
+      options={options}
       selectedValues={parts.values.map(String)}
       query={query}
       keys={keys}
       allowSelectAll={canSelectAll}
       counts={counts}
       emptyMessage={<FreeTextMessage query={query} />}
-      onChange={(newValues) =>
-        onChange({ values: newValues, shouldCommit: false })
+      renderLabel={
+        isRemapped
+          ? ({ value }) =>
+              labels.get(value) ?? (
+                <RemappedLabel
+                  fieldId={fieldId}
+                  remappedFieldId={searchFieldId}
+                  value={value}
+                />
+              )
+          : undefined
       }
+      onChange={handleChange}
     />
   );
 };

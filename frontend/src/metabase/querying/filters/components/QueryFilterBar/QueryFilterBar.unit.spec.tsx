@@ -17,7 +17,10 @@ import {
   setupFieldSearchValuesErrorEndpoint,
   setupFieldValuesEndpoint,
   setupFieldValuesErrorEndpoint,
+  setupRemappedFieldValueEndpoint,
 } from "__support__/server-mocks";
+import { createMockState } from "__support__/state";
+import { createMockEntitiesState } from "__support__/store";
 import {
   act,
   renderWithProviders,
@@ -25,18 +28,26 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { selectMetadataProvider } from "metabase/metadata-store";
+import type { State } from "metabase/redux/store";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { columnFinder } from "metabase-lib/test-helpers";
-import type { Dataset } from "metabase-types/api";
+import { DEFAULT_TEST_QUERY, columnFinder } from "metabase-lib/test-helpers";
+import type { Database, Dataset, FieldValuesType } from "metabase-types/api";
 import {
   createMockDataset,
+  createMockFieldDimension,
   createMockFieldValues,
 } from "metabase-types/api/mocks";
 import {
+  ORDERS,
   PEOPLE,
   PRODUCTS,
   PRODUCT_CATEGORY_VALUES,
+  createOrdersProductIdField,
+  createOrdersTable,
+  createPeopleTable,
+  createProductsTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -55,16 +66,22 @@ import { createAutoRunQuery } from "./stats/test-utils";
 
 type SetupOpts = {
   query?: Lib.Query;
+  database?: Database;
+  state?: State;
 };
 
 type HostHandle = {
   setQuery: (query: Lib.Query) => void;
 };
 
-const setup = async ({ query = createQuery() }: SetupOpts = {}) => {
+const setup = async ({
+  query = createQuery(),
+  database = createSampleDatabase(),
+  state = storeInitialState,
+}: SetupOpts = {}) => {
   const onChange = jest.fn<void, [Lib.Query]>();
 
-  setupDatabaseEndpoints(createSampleDatabase());
+  setupDatabaseEndpoints(database);
 
   const hostRef = createRef<HostHandle>();
 
@@ -79,7 +96,7 @@ const setup = async ({ query = createQuery() }: SetupOpts = {}) => {
     return <QueryFilterBar query={filterQuery} onChange={handleChange} />;
   };
 
-  renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState });
+  renderWithProviders(<Wrapper ref={hostRef} />, { storeInitialState: state });
   await act(() => Promise.resolve());
 
   const getNewQuery = () => checkNotNull(onChange.mock.lastCall)[0];
@@ -855,6 +872,115 @@ describe("QueryFilterBar", () => {
       await userEvent.click(screen.getByText(/^Search by .*Email$/));
 
       expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
+    });
+
+    describe("remapped values", () => {
+      const createRemappedProductId = (hasFieldValues: FieldValuesType) => {
+        const ordersFields = createOrdersTable().fields ?? [];
+        const database = createSampleDatabase({
+          tables: [
+            createOrdersTable({
+              fields: ordersFields.map((field) =>
+                field.id === ORDERS.PRODUCT_ID
+                  ? createOrdersProductIdField({
+                      has_field_values: hasFieldValues,
+                      dimensions: [
+                        createMockFieldDimension({
+                          field_id: ORDERS.PRODUCT_ID,
+                          type: "external",
+                          human_readable_field_id: PRODUCTS.TITLE,
+                        }),
+                      ],
+                    })
+                  : field,
+              ),
+            }),
+            createPeopleTable(),
+            createProductsTable(),
+          ],
+        });
+        const state = createMockState({
+          entities: createMockEntitiesState({ databases: [database] }),
+        });
+        const provider = selectMetadataProvider(state, database.id);
+        const query = Lib.createTestQuery(provider, DEFAULT_TEST_QUERY);
+        return { database, state, query };
+      };
+
+      const createProductIdFilter = (query: Lib.Query, value: number) =>
+        Lib.filter(
+          query,
+          0,
+          Lib.numberFilterClause({
+            operator: "=",
+            column: columnFinder(query, Lib.filterableColumns(query, 0))(
+              "ORDERS",
+              "PRODUCT_ID",
+            ),
+            values: [value],
+          }),
+        );
+
+      it("lists the display values of the column", async () => {
+        setupFieldValuesEndpoint(
+          createMockFieldValues({
+            field_id: ORDERS.PRODUCT_ID,
+            values: [
+              [1, "Rustic Paper Wallet"],
+              [2, "Small Marble Shoes"],
+            ],
+          }),
+        );
+        const { getNewQuery } = await setup(createRemappedProductId("list"));
+        await goToValues("product id", "Is");
+
+        await userEvent.click(await getValueOption("Small Marble Shoes"));
+        await userEvent.keyboard("{Enter}");
+
+        expect(getFilterValues(getNewQuery())).toEqual([[2]]);
+      });
+
+      it("searches the values by their display values", async () => {
+        setupFieldSearchValuesEndpoint(
+          ORDERS.PRODUCT_ID,
+          PRODUCTS.TITLE,
+          "rus",
+          [[1, "Rustic Paper Wallet"]],
+        );
+        const { getNewQuery } = await setup(createRemappedProductId("search"));
+        await goToValues("product id", "Is");
+
+        expect(
+          screen.getByText("Search by Title or enter an ID"),
+        ).toBeInTheDocument();
+
+        await typeText("rus");
+        await userEvent.click(await getValueOption("Rustic Paper Wallet"));
+
+        // picking a value clears the search, but keeps its label without a request
+        expect(await getValueOption("Rustic Paper Wallet")).toBeChecked();
+
+        await userEvent.keyboard("{Enter}");
+        expect(getFilterValues(getNewQuery())).toEqual([[1]]);
+      });
+
+      it("shows the display values of the values of an edited filter", async () => {
+        setupRemappedFieldValueEndpoint(
+          ORDERS.PRODUCT_ID,
+          PRODUCTS.TITLE,
+          "1",
+          [1, "Rustic Paper Wallet"],
+        );
+        const remapped = createRemappedProductId("search");
+        await setup({
+          ...remapped,
+          query: createProductIdFilter(remapped.query, 1),
+        });
+
+        await editPill(0);
+
+        expect(await getValueOption("Rustic Paper Wallet")).toBeChecked();
+      });
     });
   });
 });

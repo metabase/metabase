@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { type ReactNode, createRef } from "react";
 
 import { act, renderWithProviders, screen, within } from "__support__/ui";
 
@@ -27,6 +27,7 @@ type SetupOpts = {
   selectedValues?: string[];
   query?: string;
   counts?: ReadonlyMap<string, number> | null;
+  renderLabel?: (option: CheckboxValueOption) => ReactNode;
 };
 
 const setup = ({
@@ -34,6 +35,7 @@ const setup = ({
   selectedValues = [],
   query = "",
   counts = null,
+  renderLabel,
 }: SetupOpts = {}) => {
   const onChange = jest.fn<void, [string[]]>();
   const keys = createRef<(event: KeyboardEvent) => boolean>();
@@ -53,6 +55,7 @@ const setup = ({
       counts={counts}
       allowSelectAll
       emptyMessage={`No match for ${props.query.trim()}`}
+      renderLabel={renderLabel}
     />
   );
   const { rerender } = renderWithProviders(renderList(initialProps));
@@ -186,6 +189,26 @@ describe("CheckboxValueList", () => {
 
     expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(screen.getByText("No match for xyz")).toBeInTheDocument();
+  });
+
+  it("renders the label of each option, but not of Select all", () => {
+    setup({ renderLabel: ({ value, label }) => `${label} (${value})` });
+
+    expect(getOptionLabels()).toEqual([
+      "Select all",
+      "Amazon (1)",
+      "Apple (2)",
+      "Facebook (3)",
+    ]);
+  });
+
+  it("searches the options by their label, not by the rendered label", () => {
+    setup({
+      query: "apple",
+      renderLabel: ({ value }) => `Company ${value}`,
+    });
+
+    expect(getOptionLabels()).toEqual(["Company 2"]);
   });
 
   it("puts the initially selected values first", () => {
