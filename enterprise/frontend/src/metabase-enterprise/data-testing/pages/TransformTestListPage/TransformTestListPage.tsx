@@ -17,10 +17,11 @@ export function TransformTestListPage() {
   const params = useParams<TransformTestListPageParams>();
   const transformId = Urls.extractEntityId(params.transformId);
   const {
-    data: transform,
-    isLoading: isLoadingTransform,
+    currentData: transform,
+    isFetching: isFetchingTransform,
     error: transformError,
   } = useGetTransformQuery(transformId ?? skipToken);
+  const isLoadingTransform = isFetchingTransform && transform === undefined;
   const { readOnly, isLoadingDatabases, databasesError } =
     useTransformPermissions({ transform });
   const isLoading = isLoadingTransform || isLoadingDatabases;

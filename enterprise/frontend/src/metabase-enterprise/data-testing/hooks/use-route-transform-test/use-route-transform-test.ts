@@ -16,10 +16,11 @@ export function useRouteTransformTest() {
   const transformId = Urls.extractEntityId(params.transformId);
   const testId = Urls.extractEntityId(params.testId);
   const {
-    data: transform,
-    isLoading: isLoadingTransform,
+    currentData: transform,
+    isFetching: isFetchingTransform,
     error: transformError,
   } = useGetTransformQuery(transformId ?? skipToken);
+  const isLoadingTransform = isFetchingTransform && transform === undefined;
   const {
     currentData: test,
     isFetching: isFetchingTest,
