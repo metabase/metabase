@@ -4,6 +4,25 @@ title: API changelog
 
 # Breaking changes to the API interface
 
+## Metabase 0.58.47
+
+- Users with Settings access who are not admins can no longer read or write the following settings through the
+  settings API. `PUT /api/setting/:key`, `PUT /api/setting`, and `GET /api/setting/:key` return `403 Forbidden` for
+  these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
+  settings must use an admin's credentials.
+  - `enable-password-login`
+  - `google-auth-client-id`
+  - `google-auth-enabled`
+  - `ldap-enabled`
+  - `session-cookie-samesite`
+  - `session-cookies`
+
+- `GET /api/session/properties` no longer returns `session-cookie-samesite` to users with Settings access who are not
+  admins. Clients that read it must use an admin's credentials.
+
+- With password login disabled, `POST /api/session` answers every password login, with a right or a wrong password,
+  with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled".
+
 ## Metabase 0.58.39
 
 - `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`

@@ -50,7 +50,9 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/"
-  "Update multiple `Settings` values. If called by a non-superuser, only user-local settings can be updated."
+  "Update multiple `Settings` values.
+  Non-admins with Settings access can update `:public`, `:authenticated` and `:settings-manager` settings; other
+  non-admins can update only user-local settings."
   [_route-params
    _query-params
    settings :- [:map-of kebab-cased-keyword :any]]
@@ -74,7 +76,9 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:key"
-  "Create/update a `Setting`. If called by a non-admin, only user-local settings can be updated.
+  "Create/update a `Setting`.
+   Non-admins with Settings access can update `:public`, `:authenticated` and `:settings-manager` settings; other
+   non-admins can update only user-local settings.
    This endpoint can also be used to delete Settings by passing `nil` for `:value`."
   [{:keys [key]} :- [:map
                      [:key kebab-cased-keyword]]
