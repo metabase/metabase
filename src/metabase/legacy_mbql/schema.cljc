@@ -18,7 +18,6 @@
    [metabase.legacy-mbql.schema.helpers :as helpers :refer [is-clause?]]
    [metabase.legacy-mbql.schema.macros :refer [defclause defclause* one-of]]
    [metabase.lib.hierarchy :as lib.hierarchy]
-   [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.schema.actions :as lib.schema.actions]
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.binning :as lib.schema.binning]
@@ -89,21 +88,6 @@
     (-> [tag properties]
         (into (remove (comp own-keys first)) common-clause-option-entries)
         (into entries))))
-
-(defn- normalize-mbql-clause [x options]
-  (if-let [schema (infer-mbql-clause-schema x)]
-    (lib.normalize/normalize schema x options)
-    x))
-
-;;; The nested normalize doesn't inherit the outer coercer's options, so the `:decode/normalize` pass keeps raw
-;;; integers as literals and the `:decode/legacy-int-field-ids` pass, which runs after it, coerces them.
-(mr/def ::AnyMBQLClause
-  "Schema for ANY valid MBQL clause"
-  [:fn
-   {:error/message               "Valid MBQL clause"
-    :decode/normalize            #(normalize-mbql-clause % {:legacy-int-field-ids? false})
-    :decode/legacy-int-field-ids #(normalize-mbql-clause % nil)}
-   helpers/normalized-mbql-clause?])
 
 (mr/def ::options-style
   "For convenience of converting back and forth between MBQL 5, from now on we can record info about the options style
@@ -1439,9 +1423,21 @@
                 (some aggregation-expression? (fnext args)))
             (some aggregation-expression? args))))))
 
+(mr/def ::AggregationFunction
+  (one-of count cum-count avg cum-sum distinct sum min max distinct-where sum-where count-where share stddev var median
+          percentile metric measure offset aggregation))
+
 (mr/def ::UnnamedAggregation
   [:and
-   [:ref ::AnyMBQLClause]
+   [:multi
+    {:error/message "Valid MBQL clause"
+     :dispatch      (fn [x]
+                      (if (some-> (helpers/effective-clause-tag x)
+                                  (lib.hierarchy/isa? ::lib.schema.aggregation/aggregation-clause-tag))
+                        :aggregation
+                        :expression))}
+    [:aggregation [:ref ::AggregationFunction]]
+    [:expression  [:ref ::FieldOrExpressionDef]]]
    [:fn
     {:error/message "Aggregations should contain at least one aggregation function."}
     aggregation-expression?]])

@@ -66,6 +66,12 @@
   []
   (into #{:name} (map u/->snake_case_en) (lib/model-preserved-keys false)))
 
+(defn- without-card-table-id
+  "`column` without a `:table_id` that stands for a Card, as `card__<id>` does, instead of a Table."
+  [column]
+  (cond-> column
+    (string? (:table_id column)) (dissoc :table_id)))
+
 (defn- walk-export-result-metadata
   "The exported `result_metadata` of `card`, its ids replaced by what `visit` resolves them to. Native cards, models
   included, keep the keys of their columns, which can't be derived from the query without running it; other models
@@ -81,6 +87,7 @@
               (-> (select-keys column [:name :base_type :effective_type :field_ref :database_type :display_name
                                        :semantic_type :description :visibility_type :settings :fk_target_field_id
                                        :id :table_id])
+                  without-card-table-id
                   (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                   (m/update-existing :id field)
                   (m/update-existing :field_ref #(serialization/walk-export-clause visit %))
@@ -104,6 +111,7 @@
   (cond->> (some->> result-metadata
                     (mapv (fn [column]
                             (-> column
+                                without-card-table-id
                                 (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                                 (m/update-existing :id #(serialization/visit-some :model/Field % visit))
                                 (m/update-existing :field_ref #(serialization/walk-import-clause visit %))
