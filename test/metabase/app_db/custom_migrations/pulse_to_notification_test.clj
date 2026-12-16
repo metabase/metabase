@@ -961,3 +961,54 @@
           (is (= ["0 0 9 * * ? *"] (t2/select-fn-vec :cron_schedule :notification_subscription :notification_id (first nids)))))
         (is (=? {:already-migrated 1} (migrate!)))
         (is (= 1 (count (notification-ids-of pulse-id))))))))
+
+(defn- insert-bare-pulse!
+  []
+  (t2/insert-returning-pk! :pulse {:creator_id (mt/user->id :rasta)
+                                   :name       "bare"
+                                   :parameters "[]"
+                                   :entity_id  (u/generate-nano-id)
+                                   :created_at [:now]
+                                   :updated_at [:now]}))
+
+(deftest restore-subscription-missing-pulse-test
+  (testing "with the pulse rows gone after the upgrade, as when the pulse tables come back empty, each migrated pulse
+           comes back with its legacy id, its channels, recipients and cards, and a new entity_id"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [split    (create-subscription!
+                      dash-id
+                      {:name       (t2/select-one-fn :name :report_dashboard :id dash-id)
+                       :parameters (json/encode [{:id "p1" :type "category" :value ["a"]}])}
+                      [{:card_id card-id :position 2 :include_csv true}]
+                      [(email-channel :details {:emails ["a@metabase.com"] :subject "Weekly"})
+                       {:channel_type "slack" :schedule_hour 7 :details {:channel "#general" :channel_id "C1"}}])
+            single   (create-subscription!
+                      dash-id
+                      {:name (t2/select-one-fn :name :report_dashboard :id dash-id)}
+                      [{:card_id card-id :position 0}]
+                      [(email-channel :recipients [{:user_id (mt/user->id :rasta)} {:user_id (mt/user->id :crowberto)}])])
+            ids      [split single]
+            without  (fn [rows] (update rows :pulse (partial mapv #(-> %
+                                                                       (dissoc :entity_id)
+                                                                       (update :parameters json/decode)))))
+            before   (into {} (map (juxt identity restored-rows)) ids)
+            eids     (t2/select-fn-set :entity_id :pulse :id [:in ids])]
+        (migrate!)
+        (t2/delete! :pulse :id [:in ids])
+        (is (= {:inserted 2} (restore!)))
+        (doseq [id ids]
+          (testing id
+            (is (= (without (before id)) (without (restored-rows id))))))
+        (is (empty? (filter eids (t2/select-fn-set :entity_id :pulse :id [:in ids]))) "they have new entity_ids"))))
+  (testing "the legacy id is kept above the ids the database generates next, and a later pulse gets a free id"
+    (with-subscriptions-setup! [dash-id card-id]
+      (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
+            _        (migrate!)
+            next-id  (let [id (insert-bare-pulse!)]
+                       (t2/delete! :pulse :id id)
+                       (inc id))]
+        (t2/update! :notification_dashboard {:legacy_pulse_id pulse-id} {:legacy_pulse_id next-id})
+        (t2/delete! :pulse :id pulse-id)
+        (is (= {:inserted 1} (restore!)))
+        (is (=? [{:dashboard_id dash-id}] (t2/select :pulse :id next-id)))
+        (is (< next-id (insert-bare-pulse!)))))))

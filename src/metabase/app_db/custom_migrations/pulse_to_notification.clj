@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
+   [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
    [metabase.util :as u]
    [metabase.util.encryption :as encryption]
@@ -12,7 +13,8 @@
    [toucan2.core :as t2]
    [toucan2.execute :as t2.execute])
   (:import
-   (java.sql SQLException SQLNonTransientConnectionException SQLTimeoutException SQLTransientConnectionException)))
+   (java.sql Connection SQLException SQLNonTransientConnectionException SQLTimeoutException
+             SQLTransientConnectionException Statement)))
 
 (set! *warn-on-reflection* true)
 
@@ -756,19 +758,20 @@
     (insert-channels! pulse-id (mapcat notification-channels dns))))
 
 (defn- insert-pulse!
-  "Insert a pulse for the dashboard notifications `dns`, which share a payload. Return its id, or nil, with a log, when
-  they have no creator."
-  [dns]
+  "Insert a pulse for the dashboard notifications `dns`, which share a payload, with the id `pulse-id` when given.
+  Return its id, or nil, with a log, when they have no creator."
+  [dns pulse-id]
   (let [columns (pulse-columns dns)
         nd      (:nd (first dns))]
     (if-not (:creator_id columns)
       (log/warnf "Dashboard notifications %s: not restored, they have no creator, which a pulse needs"
                  (pr-str (mapv (comp :id :notification) dns)))
-      (let [pulse-id (t2/insert-returning-pk! :pulse (assoc columns
-                                                            :created_at        (first (sort (map (comp :created_at :notification) dns)))
-                                                            :archived_directly (:archived columns)
-                                                            :entity_id         (u/generate-nano-id)
-                                                            :worktree_id       (:worktree_id nd)))]
+      (let [pulse-id (t2/insert-returning-pk! :pulse (cond-> (assoc columns
+                                                                    :created_at        (first (sort (map (comp :created_at :notification) dns)))
+                                                                    :archived_directly (:archived columns)
+                                                                    :entity_id         (u/generate-nano-id)
+                                                                    :worktree_id       (:worktree_id nd))
+                                                       pulse-id (assoc :id pulse-id)))]
         (insert-cards! pulse-id (:cards (first dns)))
         (insert-channels! pulse-id (mapcat notification-channels dns))
         pulse-id))))
@@ -782,8 +785,8 @@
 (defn- restore-group!
   "Restore the pulse rows of one group of dashboard notifications: `[[kind id] nd-ids]`, where kind is `:pulse` for
   the notifications of the existing pulse `id`, and `:orphan` or `:new` for the notifications with no such pulse.
-  Return its outcome."
-  [[[kind id] _] dns pulse ctx]
+  An orphan's first payload group keeps the pulse id when it is in `claimed`. Return its outcome."
+  [[[kind id] _] dns pulse ctx claimed]
   (let [[first-group & more] (payload-groups dns)
         log-new              #(log/warnf "Pulse %d: its dashboard notifications %s no longer share a payload with the others, so they become a new pulse %s"
                                          id (pr-str (mapv (comp :id :notification) %1)) (pr-str %2))]
@@ -791,12 +794,14 @@
       :pulse
       (do (restore-pulse! pulse ctx first-group)
           (doseq [group more]
-            (log-new group (insert-pulse! group)))
+            (log-new group (insert-pulse! group nil)))
           (cond-> {:restored 1} (seq more) (assoc :split-off (count more))))
 
-      (let [ids (keep insert-pulse! (cons first-group more))]
+      (let [keep-id? (and (= :orphan kind) (contains? claimed id))
+            ids      (keep identity (cons (insert-pulse! first-group (when keep-id? id))
+                                          (map #(insert-pulse! % nil) more)))]
         (when (= :orphan kind)
-          (log/infof "Pulse %d: no longer exists, so its dashboard notifications become the new pulse(s) %s"
+          (log/infof "Pulse %d: no longer exists, so its dashboard notifications become the pulse(s) %s"
                      id (pr-str (vec ids))))
         (let [no-creator (- (inc (count more)) (count ids))]
           (cond-> {}
@@ -805,7 +810,7 @@
 
 (defn- restore-groups!
   "Restore the pulse rows of a page of `groups`, as [[restore-group!]] takes them. Return the outcome counts."
-  [groups]
+  [groups claimed]
   (let [dns       (into {} (map (juxt (comp :id :nd) identity))
                         (dashboard-notifications (mapcat val groups)))
         pulses    (select-in :pulse :id (keep (fn [[[kind id]]] (when (= :pulse kind) id)) groups))
@@ -817,7 +822,8 @@
                                       (get id->pulse id)
                                       (-> ctx
                                           (update :pcs get id)
-                                          (update :pulse-cards get id)))))
+                                          (update :pulse-cards get id))
+                                      claimed)))
                (partial merge-with +)
                {}
                groups)))
@@ -844,16 +850,46 @@
    +
    (partition-all subscription-page-size pulse-ids)))
 
-(defn- restore-subscriptions!
-  "Rebuild the dashboard subscription pulses from the dashboard notifications, then delete those notifications, in
-  one transaction. Return the number of pulses by outcome and the keys of the SendNotification triggers to delete."
+(defn- claimable-pulse-ids
+  "The legacy pulse ids of the dashboard notifications that name no pulse row, which their restored pulse keeps, so old
+  unsubscribe links still reach it."
   []
+  (t2/select-fn-set :legacy_pulse_id :notification_dashboard
+                    {:where [:and
+                             has-notification
+                             [:not= :legacy_pulse_id nil]
+                             [:not [:exists ^:allow-subquery {:select [1]
+                                                              :from   [:pulse]
+                                                              :where  [:= :pulse.id :notification_dashboard.legacy_pulse_id]}]]]}))
+
+(defn- execute-sql!
+  [sql]
+  (t2/with-connection [^Connection conn]
+    (with-open [stmt (.createStatement conn)]
+      (.execute ^Statement stmt sql))))
+
+(defn- advance-pulse-id-sequence!
+  "Make the pulse ids the database generates start above `id`, so the pulses inserted with an explicit id up to `id`
+  collide with none. On H2, MySQL and MariaDB the statement commits the open transaction, so it runs before the
+  restore writes anything."
+  [id]
+  (case (mdb.connection/db-type)
+    :postgres (execute-sql! (format "SELECT setval(pg_get_serial_sequence('pulse', 'id'), GREATEST(%d, COALESCE((SELECT MAX(id) FROM pulse), 0)))"
+                                    (long id)))
+    :h2       (execute-sql! (format "ALTER TABLE pulse ALTER COLUMN id RESTART WITH GREATEST(%d, COALESCE((SELECT MAX(id) FROM pulse), 0)) + 1"
+                                    (long id)))
+    ;; InnoDB moves the counter to MAX(id) + 1 when the value is lower
+    :mysql    (execute-sql! (format "ALTER TABLE pulse AUTO_INCREMENT = %d" (inc (long id))))))
+
+(defn- restore-subscriptions-in-transaction!
+  "The restore of [[restore-subscriptions!]] in one transaction, with the pulse ids `claimed` free to insert."
+  [claimed]
   (t2/with-transaction [_conn]
     (let [live          (t2/select-fn-vec (juxt :id :legacy_pulse_id) :notification_dashboard
                                           {:where has-notification :order-by [[:id :asc]]})
           pulse-ids     (t2/select-fn-set :id :pulse {:where subscription-pulse})
-          moved-ids     (t2/select-fn-set :legacy_pulse_id :notification_dashboard
-                                          {:where [:not= :legacy_pulse_id nil]})
+          moved-ids     (set (t2/select-fn-set :legacy_pulse_id :notification_dashboard
+                                               {:where [:not= :legacy_pulse_id nil]}))
           groups        (sort-by key
                                  (update-vals (group-by (fn [[nd-id legacy-id]]
                                                           (cond
@@ -862,7 +898,7 @@
                                                             :else                           [:new nd-id]))
                                                         live)
                                               #(mapv first %)))
-          counts        (transduce (map restore-groups!) (partial merge-with +) {}
+          counts        (transduce (map #(restore-groups! % claimed)) (partial merge-with +) {}
                                    (partition-all subscription-page-size groups))
           deleted       (delete-deleted-pulses! (sort (remove moved-ids pulse-ids)))
           trigger-keys  (mapv #(triggers/key (format "metabase.task.notification.trigger.subscription.%d" %))
@@ -879,6 +915,16 @@
       (t2/delete! :notification :payload_type "notification/dashboard")
       {:counts       (cond-> counts (pos? deleted) (assoc :deleted deleted))
        :trigger-keys trigger-keys})))
+
+(defn- restore-subscriptions!
+  "Rebuild the dashboard subscription pulses from the dashboard notifications, then delete those notifications, in
+  one transaction, after moving the pulse id sequence past the legacy ids it reuses. Return the number of pulses by
+  outcome and the keys of the SendNotification triggers to delete."
+  []
+  (let [claimed (claimable-pulse-ids)]
+    (when (seq claimed)
+      (advance-pulse-id-sequence! (apply max claimed)))
+    (restore-subscriptions-in-transaction! claimed)))
 
 (defn restore-dashboard-subscriptions!
   "Rebuild the dashboard subscription pulses from the dashboard notifications and delete those, with their
