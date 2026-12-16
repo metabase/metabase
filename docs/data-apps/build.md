@@ -1,13 +1,11 @@
 ---
-title: Data apps (beta)
+title: Data apps
 summary: Data apps are custom apps that an AI coding agent builds on your semantic layer. They show your data in any layout you want, and can let people add, edit, and delete rows.
 ---
 
-# Data apps (beta)
+# Data apps
 
 ![An example data app: a sales overview of a storefront](https://cdn.metabase.com/docs/a48e3eb34be4b7dcb9939c731414a17aa2f0e231ae75b8fafc6c0582974bb808/example-data-app.png)
-
-> **Beta:** Data apps are in beta.
 
 {% include plans-blockquote.html feature="Data apps" is_plural=true %}
 
