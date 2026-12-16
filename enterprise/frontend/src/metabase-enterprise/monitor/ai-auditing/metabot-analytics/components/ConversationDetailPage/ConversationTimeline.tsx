@@ -168,8 +168,10 @@ export function LlmCallRow({ call }: { call: LlmCallTiming }) {
 
 /**
  * The time or status of an LLM call. With `detail`, the label is a button that
- * shows `detail` in a tooltip on hover and on keyboard focus. The tooltip sets
- * no `aria-describedby`, so the accessible name of the button holds `detail`.
+ * shows `detail` in a tooltip on hover and on keyboard focus. The tooltip adds
+ * `aria-describedby` to the button only while it is open, so the accessible
+ * name of the button holds `detail` too: the details are there when the tooltip
+ * is closed.
  */
 function LlmCallTimingLabel({
   summary,

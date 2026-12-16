@@ -1091,16 +1091,22 @@ describe("ConversationDetailPage", () => {
         ).not.toBeInTheDocument();
       });
 
-      it("shows the logo of the provider of an LLM call, or the AI icon when the provider is unknown", async () => {
+      it("shows the logo of the provider of an LLM call, the Metabase mark for a managed call, or the AI icon when the provider is unknown", async () => {
         setup({
           conversation: llmCallConversation([
             { iteration: 1, provider: "openrouter" },
             { iteration: 2, provider: null },
+            { iteration: 3, provider: "metabase" },
           ]),
         });
 
-        const [withProvider, withoutProvider] =
+        const [withProvider, withoutProvider, managed] =
           await screen.findAllByTestId("llm-call-row");
+        // `within`: the app logo has the same test id
+        expect(within(managed).getByTestId("main-logo")).toBeInTheDocument();
+        expect(
+          within(withProvider).queryByTestId("main-logo"),
+        ).not.toBeInTheDocument();
         expect(
           within(withProvider).getByRole("presentation"),
         ).toBeInTheDocument();
