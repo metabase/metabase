@@ -17,6 +17,7 @@ import {
 } from "../nodes/types";
 
 import type {
+  CompleteParts,
   DraftPart,
   DraftParts,
   DraftPos,
@@ -157,7 +158,7 @@ const addListValues = (values: readonly unknown[], text: string) => {
  * The column, operator and values of a draft at its last step, with the typed
  * text added to list values. Null before the last step.
  */
-export const getCompleteParts = (draft: DraftState) => {
+export const getCompleteParts = (draft: DraftState): CompleteParts | null => {
   const {
     column,
     operator: operatorPart,

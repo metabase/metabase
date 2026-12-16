@@ -1,9 +1,7 @@
 import type { Editor, Range } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { match } from "ts-pattern";
 
-import { pillToken } from "../../model";
-import type { FilterColumn, FilterOperator, FilterParts } from "../../types";
+import type { FilterColumn, FilterOperator } from "../../types";
 import { getContext } from "../context";
 import { getTreeIndexAt, insertPill, placePill } from "../document";
 import { getEditedPill, getPillToken, pillContent } from "../nodes/nodes";
@@ -14,6 +12,7 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
+import { getDraftPill, toPillToken } from "./pill";
 import {
   findDraftAt,
   findDraftStartingAt,
@@ -29,11 +28,6 @@ import type {
   ExternalEditorRequest,
 } from "./types";
 
-const toPillToken = <F>(editor: Editor, filter: F, targetTree: number) => {
-  const treeAdapter = getContext<F>(editor).getAdapter().tree(targetTree);
-  return pillToken(filter, treeAdapter.toPill(filter));
-};
-
 export const commitFilter = <F>(
   editor: Editor,
   range: Range,
@@ -42,30 +36,14 @@ export const commitFilter = <F>(
 ) =>
   placePill(editor, range, toPillToken(editor, filter, targetTree), targetTree);
 
-type CompleteParts = FilterParts & { targetTree: number };
-
-/** The filter of a complete draft, or null when its values aren't valid */
-const getDraftFilter = <F>(editor: Editor, parts: CompleteParts) => {
-  const { column, targetTree, operator, values } = parts;
-  const hasValues = match(operator.valueKind)
-    .with("none", () => true)
-    .with(
-      "range",
-      () => values.length === 2 && values.every((value) => value !== ""),
-    )
-    .otherwise(() => values.length > 0);
-  const treeAdapter = getContext<F>(editor).getAdapter().tree(targetTree);
-  return hasValues ? treeAdapter.toFilter({ column, operator, values }) : null;
-};
-
 export const commitDraft = (editor: Editor, draft: DraftPos) => {
   const parts = getCompleteParts(readDraft(draft));
   if (!parts) {
     return false;
   }
-  const filter = getDraftFilter(editor, parts);
-  if (filter) {
-    commitFilter(editor, getDraftRange(draft), filter, parts.targetTree);
+  const pill = getDraftPill(editor, draft, parts);
+  if (pill) {
+    placePill(editor, getDraftRange(draft), pill, parts.targetTree);
   }
   return true;
 };
@@ -85,10 +63,9 @@ export const exitDraft = (
 ) => {
   const range = getDraftRange(draft);
   const parts = mode === "commit" ? getCompleteParts(readDraft(draft)) : null;
-  const filter = parts ? getDraftFilter(editor, parts) : null;
-  if (parts && filter) {
-    const token = toPillToken(editor, filter, parts.targetTree);
-    insertPill(transaction, range, token, parts.targetTree);
+  const pill = parts ? getDraftPill(editor, draft, parts) : null;
+  if (parts && pill) {
+    insertPill(transaction, range, pill, parts.targetTree);
     return transaction;
   }
   const editedPill = getEditedPill(draft.node);

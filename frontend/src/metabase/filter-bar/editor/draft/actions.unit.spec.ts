@@ -2,7 +2,7 @@ import { Editor } from "@tiptap/core";
 
 import { checkNotNull } from "metabase/utils/types";
 
-import { type Token, boolOpToken, pillToken } from "../../model";
+import { type Token, boolOpToken, isPillToken, pillToken } from "../../model";
 import {
   MOCK_ADAPTER,
   type MockFilter,
@@ -92,6 +92,11 @@ const SPECIFIC: FilterOperator = {
 const mockPill = (filter: MockFilter) =>
   pillToken(filter, MOCK_ADAPTER.tree(0).toPill(filter));
 
+const getFirstFilter = (editor: Editor) => {
+  const [[token]] = getTokensByTree<MockFilter>(editor);
+  return isPillToken(token) ? token.filter : null;
+};
+
 const START = { from: 0, to: 0 };
 
 type SetupOpts = {
@@ -143,15 +148,41 @@ describe("draft actions", () => {
   // the rest of leaving a draft is in draft.unit.spec.ts; these need an
   // adapter that makes filters
   describe("leaving the draft", () => {
-    it("commits a changed pill", () => {
-      const { editor } = setupPill(mockFilter("subtotal", ">", "10"));
-      editPill(editor, 0);
-      type(editor, "0");
+    it.each<{
+      change: string;
+      edit: (editor: Editor) => void;
+      expected: MockFilter;
+    }>([
+      {
+        change: "value",
+        edit: (editor) => {
+          editPill(editor, 0);
+          type(editor, "2");
+        },
+        expected: mockFilter("subtotal", "=", "1", "2"),
+      },
+      {
+        change: "operator",
+        edit: (editor) => {
+          editPill(editor, 0, "operator");
+          pickOperator(editor, START, IS_NOT);
+        },
+        expected: mockFilter("subtotal", "!=", "1"),
+      },
+      {
+        change: "column",
+        edit: (editor) => {
+          editPill(editor, 0, "column");
+          pickColumn(editor, START, ID, 0);
+        },
+        expected: mockFilter("id", "=", "1"),
+      },
+    ])("commits a pill with a changed $change", ({ edit, expected }) => {
+      const { editor } = setupPill(mockFilter("subtotal", "=", "1"));
+      edit(editor);
       editor.commands.setTextSelection(0);
       expect(findDraft(editor)).toBeNull();
-      expect(getTokensByTree(editor)).toEqual([
-        [mockPill(mockFilter("subtotal", ">", "100"))],
-      ]);
+      expect(getTokensByTree(editor)).toEqual([[mockPill(expected)]]);
     });
 
     it("commits a new filter", () => {
@@ -163,6 +194,22 @@ describe("draft actions", () => {
         [mockPill(mockFilter("subtotal", ">", "10"))],
       ]);
     });
+
+    it.each(["10", 10])(
+      "keeps the filter of an unchanged pill with the value %p",
+      (value) => {
+        const filter = mockFilter("subtotal", ">", "10");
+        const pill = pillToken(filter, {
+          type: "parts",
+          parts: { column: SUBTOTAL, operator: GREATER, values: [value] },
+        });
+        const { editor } = setupEditor({ tokensByTree: [[pill]] });
+        editPill(editor, 0);
+        editor.commands.setTextSelection(0);
+        expect(findDraft(editor)).toBeNull();
+        expect(getFirstFilter(editor)).toBe(filter);
+      },
+    );
   });
 
   describe("commitDraft", () => {
@@ -172,6 +219,15 @@ describe("draft actions", () => {
       press(editor, "Enter");
       expect(findDraft(editor)).not.toBeNull();
       expect(getTokensByTree(editor)).toEqual([[]]);
+    });
+
+    it("keeps the filter of an unchanged pill on Enter", () => {
+      const filter = mockFilter("status", "=", "paid", "shipped");
+      const { editor } = setupPill(filter);
+      editPill(editor, 0);
+      expect(press(editor, "Enter")).toBe(true);
+      expect(findDraft(editor)).toBeNull();
+      expect(getFirstFilter(editor)).toBe(filter);
     });
 
     it("commits a filter with no values at its operator step", () => {

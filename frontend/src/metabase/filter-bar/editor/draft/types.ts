@@ -52,6 +52,8 @@ export type DraftState = {
   text: string;
 };
 
+export type CompleteParts = FilterParts & { targetTree: number };
+
 export type DraftParts = Pick<DraftState, "column" | "operator"> & {
   values: readonly unknown[];
   valuesPart?: ValuesPart | null;
