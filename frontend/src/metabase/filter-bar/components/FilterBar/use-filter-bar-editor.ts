@@ -6,7 +6,7 @@ import { useLatest } from "react-use";
 import {
   type DraftSuggestion,
   type EditorContext,
-  abandonPickerDraft,
+  exitDraftAtCaret,
   hasFocusedValuePicker,
   normalizeDocument,
   readTokens,
@@ -59,6 +59,7 @@ export const useFilterBarEditor = <F>({
   );
 
   const settleDocument = (editor: Editor) => {
+    exitDraftAtCaret(editor, "commit");
     normalizeDocument<F>(editor);
     settleErrors(editor);
   };
@@ -119,8 +120,8 @@ export const useFilterBarEditor = <F>({
       ) {
         return;
       }
-      abandonPickerDraft(editor);
       if (refocus) {
+        exitDraftAtCaret(editor, "rollback");
         editor.commands.focus();
       } else {
         settleDocument(editor);

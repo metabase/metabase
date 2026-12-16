@@ -7,6 +7,7 @@ import { createDraftKeysBeforeSuggestion } from "./draft/plugins/keys-before-sug
 import { createDraftLifecycle } from "./draft/plugins/lifecycle";
 import { createDraftPlaceholders } from "./draft/plugins/placeholders";
 import { createDraftSuggestion } from "./draft/plugins/suggestion";
+import { createDraftTyping } from "./draft/plugins/typing";
 import { createDraftValuePicker } from "./draft/plugins/value-picker";
 import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
@@ -49,6 +50,7 @@ export const createEditorExtensions = <F>({
     createCaret(caretClassName),
     createPrompt(promptClassName),
     createDraftLifecycle(),
+    createDraftTyping(),
     createDraftPlaceholders(),
     createDraftKeys(),
     createDraftSuggestion<F>(),
