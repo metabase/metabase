@@ -266,17 +266,17 @@
 
 (deftest table-data-required-filter-test
   (testing "GET /api/table/:table-id/data"
-    (let [mp       (mt/metadata-provider)
-          table-id (mt/id :orders)
-          path     (format "table/%d/data" table-id)
+    (let [mp             (mt/metadata-provider)
+          table-id       (mt/id :orders)
+          quantity-field (lib.metadata/field mp (mt/id :orders :quantity))
+          path           (format "table/%d/data" table-id)
           ;; test-data orders are from 2016 to 2020, so the default range is the 30 days that end this many years ago
-          years    (- (t/as (t/local-date) :year) 2019)
-          end      (t/minus (t/local-date) (t/years years))
-          start    (t/minus end (t/days 30))]
+          years          (- (t/as (t/local-date) :year) 2019)
+          end            (t/minus (t/local-date) (t/years years))
+          start          (t/minus end (t/days 30))]
       (mt/with-temp [:model/Segment {segment-id :id} {:table_id   table-id
                                                       :definition (-> (lib/query mp (lib.metadata/table mp table-id))
-                                                                      (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity))
-                                                                                         4)))}]
+                                                                      (lib/filter (lib/> quantity-field 4)))}]
         (try
           (testing "applies the default range of the required filter and the default segment"
             (mt/user-http-request :crowberto :put 200 (str "table/" table-id)

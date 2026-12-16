@@ -363,7 +363,7 @@
                                                             :visualization_settings {}
                                                             :dataset_query          (unfiltered-orders-query)})
          (is (counts? system {"question-save" 1})))
-       (testing "GET /api/table/:id/data on a Table whose required filter has no default counts one table-data rejection"
+       (testing "GET /api/table/:id/data on a Table whose rule has no default value counts one table-data rejection"
          (prometheus/clear! :metabase-required-filter/rejections)
          (mt/user-http-request :crowberto :get 400 (format "table/%d/data" (mt/id :orders)))
          (is (counts? system {"table-data" 1})))
