@@ -505,15 +505,20 @@
                 :action   :metabase.upload/replace}))
 
 (defn- sync-schema-async!
+  "Sync `table` on a background thread, and then the copy of it that the worktree of this thread has in its workspace,
+  if any."
   [table user-id]
   (events/publish-event! :event/table-manual-sync {:object table :user-id user-id})
-  (quick-task/submit-task! #(database-routing/with-anonymous-router-access (sync/sync-table! table))))
+  (quick-task/submit-task! #(do (database-routing/with-anonymous-router-access (sync/sync-table! table))
+                                (sync/sync-worktree-copies! (:db_id table) table))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-route-uses-kebab-case]}
 (api.macros/defendpoint :post "/:id/sync_schema" :- [:map {:closed true} [:status [:= :ok]]]
-  "Trigger a manual update of the schema metadata for this `Table`."
+  "Trigger a manual update of the schema metadata for this `Table`, and then of the worktree's copy of the table when
+  the worktree has a workspace for its Database. In a remote sync worktree other than the default one that has such a
+  workspace, describe only the copy."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [table    (api/check-404 (warehouse-schema-rest.db/table id))
@@ -534,5 +539,6 @@
                     e))]
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
-        (sync-schema-async! table api/*current-user-id*)
+        (when-not (sync/sync-worktree-copies-in-background! (:db_id table) table)
+          (sync-schema-async! table api/*current-user-id*))
         {:status :ok}))))

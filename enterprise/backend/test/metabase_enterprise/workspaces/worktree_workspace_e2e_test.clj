@@ -8,11 +8,13 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojurewerkz.quartzite.conversion :as qc]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.table-copy-test-util :as copy.tu]
    [metabase-enterprise.workspaces.test-util :as ws.tu]
    [metabase-enterprise.workspaces.transform-hooks :as ws.transform-hooks]
+   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.postgres :as postgres]
@@ -27,10 +29,12 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.execute :as transforms.execute]
    [metabase.util :as u]
+   [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
-   (com.google.common.cache Cache)))
+   (com.google.common.cache Cache)
+   (metabase.sync.task.sync_databases SyncAndAnalyzeDatabase)))
 
 (set! *warn-on-reflection* true)
 
@@ -230,6 +234,79 @@
                                              (ws.tu/in-worktree wt #(current-login db-id))))
                        (is (not= :succeeded (try (ws.tu/in-worktree wt #(run-transform! xf))
                                                  (catch ExceptionInfo _ :refused))))))
+                   (finally
+                     (u/ignore-exceptions (tear-down-workspace! wt))
+                     (when (t2/exists? :model/RemoteSyncWorktree :id wt)
+                       (u/ignore-exceptions (remote-sync-worktree/delete-remote-sync-worktrees! [wt]))))))))))))))
+
+;; a deftype, as in `metabase.sync.task.sync-databases-test`: a defrecord emits a `put` that clashes with the interface
+(deftype ^:private JobContext [job-data-map]
+  org.quartz.JobExecutionContext
+  (getMergedJobDataMap [_this] (org.quartz.JobDataMap. job-data-map))
+
+  qc/JobDataMapConversion
+  (from-job-data [this]
+    (.getMergedJobDataMap this)))
+
+(defn- run-sync-job!
+  "Fire the Database sync job for the Database with `db-id` as Quartz does: `execute` on a new instance."
+  [db-id]
+  (.execute (SyncAndAnalyzeDatabase.) (JobContext. {"db-id" db-id})))
+
+(deftest ^:synchronized the-copies-of-a-worktree-stay-current-test
+  (mt/test-drivers drivers
+    (let [{:keys [home orders table]} (names driver/*driver*)
+          home-schema                 (when-not (= :mysql driver/*driver*) home)
+          stray                       (str orders "_stray")]
+      (mt/with-premium-features #{:workspaces :transforms-basic :remote-sync}
+        (mt/with-dynamic-fn-redefs [postgres/check-no-public-create-anywhere! (constantly nil)]
+          (mt/test-helpers-set-global-values!
+            (copy.tu/do-with-driver-warehouse!
+             [(str "CREATE TABLE " (table orders) " (id INT PRIMARY KEY, total INT, gone VARCHAR(20))")
+              (str "INSERT INTO " (table orders) " VALUES (1, 1, 'g')")]
+             [(str "DROP TABLE " (table orders))]
+             (fn [{db-id :id} run-statements!]
+               (t2/update! :model/Database :id db-id {:settings {:database-enable-workspaces true}})
+               (sync/sync-database! db-id {:scan :schema})
+               (mt/with-temp [:model/RemoteSyncWorktree {wt :id} {:branch (mt/random-name)}]
+                 (try
+                   (let [xf        (ws.tu/in-worktree wt #(t2/insert-returning-pk! :model/Transform
+                                                                                   (transform-row db-id home-schema orders)))
+                         orders-id (t2/select-one-pk :model/Table :db_id db-id :name orders)
+                         _         (hand-workspace! wt db-id)
+                         _         (is (= :succeeded (ws.tu/in-worktree wt #(run-transform! xf))))
+                         place     (ws.tu/in-worktree wt #(ws.transform-hooks/workspace-transform-target
+                                                           db-id {:type :table :schema home-schema :name orders}))
+                         quoted    (fn [table-name]
+                                     (apply sql.u/quote-name driver/*driver* :table
+                                            (remove nil? [(:db place) (:schema place) table-name])))
+                         columns   #(:columns (ws.tu/in-worktree wt (fn [] (read-table db-id orders-id))))]
+                     (is (= #{"id" "total" "extra"} (columns)))
+                     (testing "a column added to the copy outside a run is read in the worktree after the job"
+                       (run-statements! [(str "ALTER TABLE " (quoted (:name place)) " ADD COLUMN added INT")])
+                       (run-sync-job! db-id)
+                       (is (= #{"id" "total" "extra" "added"} (columns)))
+                       (testing "and the default worktree reads the real table"
+                         (is (= #{"id" "total" "gone"} (:columns (read-table db-id orders-id))))))
+                     (testing "the manual sync route of the worktree describes its copies, and runs no main sync"
+                       (run-statements! [(str "ALTER TABLE " (quoted (:name place)) " ADD COLUMN by_route INT")])
+                       (let [main-syncs (atom 0)]
+                         (mt/with-dynamic-fn-redefs [quick-task/submit-task!      (fn [f] (f) nil)
+                                                     sync/schedule-database-sync! (fn [_] (swap! main-syncs inc))]
+                           (mt/user-http-request :crowberto :post 200 (format "database/%d/sync_schema" db-id)
+                                                 {:request-options {:headers {"x-metabase-worktree-id" (str wt)}}}))
+                         (is (= 0 @main-syncs))
+                         (is (= #{"id" "total" "extra" "added" "by_route"} (columns)))))
+                     (testing "a table of the workspace namespace that no transform made is not shown"
+                       (run-statements! [(str "CREATE TABLE " (quoted stray) " (id INT)")])
+                       (run-sync-job! db-id)
+                       (is (= 0 (mdb/with-all-worktrees-scope
+                                  (t2/count (t2/table-name :model/Table) :db_id db-id :name stray)))))
+                     (testing "a copy dropped outside a run is no longer listed in the worktree"
+                       (run-statements! [(str "DROP TABLE " (quoted (:name place)))])
+                       (run-sync-job! db-id)
+                       (is (false? (ws.tu/in-worktree wt #(t2/select-one-fn :active :model/Table :id orders-id))))
+                       (is (true? (t2/select-one-fn :active :model/Table :id orders-id)))))
                    (finally
                      (u/ignore-exceptions (tear-down-workspace! wt))
                      (when (t2/exists? :model/RemoteSyncWorktree :id wt)

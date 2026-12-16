@@ -103,6 +103,24 @@
   [_field-ids]
   {})
 
+(defenterprise worktree-workspace?
+  "Whether the remote sync worktree of this thread has a workspace for the Database with `_database-id`: the default
+  worktree on an instance in workspace mode whose Database has a `database-workspace-schema`, or another worktree with
+  a workspace of its own. False costs one app DB read in a worktree other than the default one, and none in the
+  default worktree outside workspace mode. The OSS fallback returns false."
+  metabase-enterprise.workspaces.table-copy
+  [_database-id]
+  false)
+
+(defenterprise sync-worktree-copies!
+  "Describe the copies that transforms of the remote sync worktree of this thread wrote into its workspace for the
+  Database with `_database-id`: every copy, or with `_target`, a map with the `:schema` and `:name` of a table, only
+  the copy of that table. It runs in the scope of that worktree, with its workspace login, and writes rows only for
+  tables that a remapping points to. The OSS fallback does nothing."
+  metabase-enterprise.workspaces.table-copy
+  [_database-id _target]
+  nil)
+
 (defn check-not-in-workspace-mode!
   "Throws an HTTP 400 `ex-info` if this instance is running in workspace mode.
 

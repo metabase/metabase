@@ -534,6 +534,12 @@
                                        :table_id [:in %])
                            table-ids)))
 
+(mu/defn active-copy-table? :- :boolean
+  "Whether the Table with `table-id`, the Table of a copy, is active."
+  [table-id :- ::lib.schema.id/table]
+  (app-db/with-all-worktrees-scope
+    (t2/exists? (t2/table-name :model/Table) :id table-id :remapping_worktree_id [:not= nil] :active true)))
+
 (mu/defn copy-worktree-ids :- [:map-of ::lib.schema.id/table pos-int?]
   "The worktree of the copy that each of the Tables with `table-ids` is the Table of, by Table id, without the Tables
   that are no part of a copy."

@@ -20,6 +20,7 @@
    [metabase.sync.field-values :as sync.field-values]
    [metabase.sync.schedules :as sync.schedules]
    [metabase.sync.sync-metadata :as sync-metadata]
+   [metabase.sync.task.sync-database :as task.sync-database]
    [metabase.sync.task.sync-databases-trigger :as sync-databases-trigger]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing]
@@ -104,7 +105,9 @@
               refingerprint-results (assoc :refingerprint-results refingerprint-results))))))))
 
 (defn- sync-and-analyze-database!
-  "The sync and analyze database job, as a function that can be used in a test"
+  "The sync and analyze database job in the worktree of this thread, as a function that can be used in a test: in the
+  default worktree, the sync of the warehouse and then that of its copies; in another worktree, the sync of its
+  copies, and nothing when it has no workspace for the Database."
   [job-context]
   (when-let [database-id (job-context->database-id job-context)]
     (cond
@@ -120,17 +123,21 @@
                            :raw-job-context job-context
                            :job-context (pr-str job-context)}))))
 
+      (mdb/non-default-worktree?)
+      (task.sync-database/sync-worktree-copies! database-id nil)
+
       (sync.db/database-stub? database-id)
       (log/warnf "Skipping scheduled sync for Database %d: it is a stub." database-id)
 
       :else
-      (sync-and-analyze-database*! database-id))))
+      (u/prog1 (sync-and-analyze-database*! database-id)
+        (task.sync-database/sync-worktree-copies! database-id nil)))))
 
 (task/defjob SyncAndAnalyzeDatabase
-  "Sync and analyze the database"
+  "Sync and analyze the database, in each worktree"
   {:saved-class    "metabase.sync.task.sync_databases.SyncAndAnalyzeDatabase"
    :concurrent?    false
-   :worktree-scope :main}
+   :worktree-scope :each}
   [job-context]
   (sync-and-analyze-database! job-context))
 

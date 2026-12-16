@@ -11,19 +11,35 @@
    [metabase.sync.analyze :as analyze]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.task.core :as task]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.quick-task :as quick-task])
+   [metabase.util.quick-task :as quick-task]
+   [metabase.workspaces.core :as workspaces])
   (:import
    (org.quartz JobDetail)))
 
 (set! *warn-on-reflection* true)
 
+(mu/defn sync-worktree-copies! :- :nil
+  "Describe the copies of tables that the worktree of this thread has in its workspace for the Database with
+  `database-id`, when it has a workspace for it: every copy, or with `table`, a map with the `:schema` and `:name` of a
+  table, only the copy of that table. Without a workspace, one read of the app DB at most, and no warehouse statement."
+  [database-id :- ::lib.schema.id/database
+   table       :- [:maybe [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]]
+  (when (workspaces/worktree-workspace? database-id)
+    (log/infof "Starting the sync of the copies of worktree %d for Database %d." (mdb/worktree-id) database-id)
+    (workspaces/sync-worktree-copies! database-id table))
+  nil)
+
 (defn- sync-database!
-  "Sync and analyze the Database with `database-id`."
+  "Sync and analyze the Database with `database-id`, and then describe the copies that the default worktree has of its
+  tables ([[sync-worktree-copies!]]), as the Database's scheduled sync does in that worktree."
   [database-id]
   (mdb/with-stored-rows-scope
     (sync-metadata/sync-db-metadata-explicit! database-id)
-    (analyze/analyze-db-explicit! database-id)))
+    (analyze/analyze-db-explicit! database-id))
+  (mdb/with-default-worktree-scope
+    (sync-worktree-copies! database-id nil)))
 
 (task/defjob SyncDatabase
   "Sync and analyze one Database under the timeout of quick tasks, and throw what the sync throws so that Quartz records
