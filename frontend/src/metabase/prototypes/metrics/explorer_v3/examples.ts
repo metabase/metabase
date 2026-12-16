@@ -544,3 +544,66 @@ export function exampleDraft(
     mapping: EMPTY_MAPPING,
   };
 }
+
+/**
+ * Plain metric cards the Library metrics below divide: one table, one count,
+ * and the date column that gives the metric its meaning (canceled vs created).
+ */
+export type BaseMetricSpec = {
+  name: string;
+  table: string;
+  /** Counts distinct values of this column; rows otherwise. */
+  distinct?: string;
+  /** Only rows where this column is not empty. */
+  notEmpty?: string;
+  time: string;
+};
+
+export const BASE_METRICS: BaseMetricSpec[] = [
+  {
+    name: "Canceled accounts",
+    table: "Accounts",
+    notEmpty: "Canceled At",
+    time: "Canceled At",
+  },
+  { name: "Created accounts", table: "Accounts", time: "Created At" },
+  { name: "Feedback received", table: "Feedback", time: "Date Received" },
+  {
+    name: "Active accounts",
+    table: "Analytic Events",
+    distinct: "Account ID",
+    time: "Timestamp",
+  },
+];
+
+/**
+ * Metrics made of other metrics, seeded in the Library and not offered in the
+ * floating bar's Examples: the stress tests for "two metrics, divided".
+ */
+export const LIBRARY_METRICS: MetricExample[] = [
+  {
+    id: "library-cancellations-per-new-account",
+    name: "Cancellations per created account (two metrics, two dates)",
+    hint: "Two metrics on one table, each with its own date: Canceled At over Created At.",
+    formula: ["Canceled accounts", "÷", "Created accounts"],
+    where: [],
+  },
+  {
+    id: "library-net-new-accounts",
+    name: "Net new accounts (same metrics reused)",
+    hint: "The same two metrics reused, subtracted.",
+    formula: ["Created accounts", "−", "Canceled accounts"],
+    where: [],
+  },
+  {
+    id: "library-feedback-per-active-account",
+    name: "Feedback per active account (two tables, distinct count)",
+    hint: "Two tables, two dates, and a distinct count below the line.",
+    formula: ["Feedback received", "÷", "Active accounts"],
+    where: [],
+  },
+];
+
+/** The scripted formula behind a saved metric, by its name. */
+export const exampleOfCard = (name: string) =>
+  [...EXAMPLES, ...LIBRARY_METRICS].find((example) => example.name === name);

@@ -12,11 +12,14 @@ import {
 import { useMetadataProvider } from "metabase/metadata-store";
 import {
   LoadTable,
+  buildBaseMetric,
   buildDefinition,
 } from "metabase/prototypes/metrics/explorer_v3/MissingMeasures";
 import { MEASURE_COLUMNS } from "metabase/prototypes/metrics/explorer_v3/catalog";
 import {
+  BASE_METRICS,
   EXAMPLES,
+  LIBRARY_METRICS,
   MEASURE_TABLES,
   measuresOf,
 } from "metabase/prototypes/metrics/explorer_v3/examples";
@@ -53,6 +56,7 @@ export function SeedPrototypeMetrics({
   const [createMeasure] = useCreateMeasureMutation();
   const [createCard] = useCreateCardMutation();
   const hasStarted = useRef(false);
+  const hasSeededLibraryMetrics = useRef(false);
   const hasCreatedLibrary = useRef(false);
 
   const tableOf = (measureName: string) =>
@@ -61,9 +65,25 @@ export function SeedPrototypeMetrics({
         table.db_id === sample?.id &&
         table.display_name === MEASURE_TABLES[measureName],
     );
+  const tableNamed = (name: string) =>
+    tables.find(
+      (table) => table.db_id === sample?.id && table.display_name === name,
+    );
   const neededTables = [
-    ...new Set(MEASURE_NAMES.flatMap((name) => tableOf(name) ?? [])),
+    ...new Set([
+      ...MEASURE_NAMES.flatMap((name) => tableOf(name) ?? []),
+      ...BASE_METRICS.flatMap(({ table }) => tableNamed(table) ?? []),
+    ]),
   ];
+  const baseQueries = new Map(
+    BASE_METRICS.map((spec) => {
+      const table = tableNamed(spec.table);
+      return [spec.name, table ? buildBaseMetric(provider, table, spec) : null];
+    }),
+  );
+  const areBaseQueriesReady = [...baseQueries.values()].every(
+    (query) => query != null,
+  );
   const definitions = new Map(
     MEASURE_NAMES.map((name) => {
       const table = tableOf(name);
@@ -122,6 +142,50 @@ export function SeedPrototypeMetrics({
             type: "metric",
             dataset_query: definition,
             display: "scalar",
+            visualization_settings: {},
+            collection_id: metricCollectionId,
+          });
+        }
+      }
+    };
+    seed();
+  });
+
+  // Metrics made of other metrics: added by name when missing, so instances
+  // seeded before them get them too.
+  useEffect(() => {
+    const canSeed =
+      areBaseQueriesReady &&
+      cards != null &&
+      metricCollectionId != null &&
+      !hasSeededLibraryMetrics.current;
+    if (!canSeed) {
+      return;
+    }
+    hasSeededLibraryMetrics.current = true;
+    const isMissing = (name: string) =>
+      !cards.some(
+        (card) =>
+          card.type === "metric" && !card.archived && card.name === name,
+      );
+    const seed = async () => {
+      const specs = [
+        ...BASE_METRICS.map(({ name }) => ({ name, query: name })),
+        ...LIBRARY_METRICS.map(({ name, formula }) => ({
+          name,
+          query: String(formula[0]),
+        })),
+      ];
+      for (const { name, query } of specs.filter(({ name }) =>
+        isMissing(name),
+      )) {
+        const datasetQuery = baseQueries.get(query);
+        if (datasetQuery) {
+          await createCard({
+            name,
+            type: "metric",
+            dataset_query: datasetQuery,
+            display: "line",
             visualization_settings: {},
             collection_id: metricCollectionId,
           });

@@ -13,6 +13,7 @@ import * as Lib from "metabase-lib";
 import type { DatasetQuery, Table, TableId } from "metabase-types/api";
 
 import { MEASURE_COLUMNS, MEASURE_TABLES } from "./catalog";
+import type { BaseMetricSpec } from "./examples";
 
 const STAGE = 0;
 
@@ -49,6 +50,83 @@ export function buildDefinition(
         Lib.aggregate(query, STAGE, Lib.aggregationClause(operator, column)),
       )
     : null;
+}
+
+/**
+ * A metric card's query: a count (or distinct count) on the table, maybe only
+ * where a column isn't empty, by month of the spec's date column.
+ */
+export function buildBaseMetric(
+  provider: Lib.MetadataProvider,
+  table: Table,
+  spec: BaseMetricSpec,
+): DatasetQuery | null {
+  try {
+    return buildBaseMetricQuery(provider, table, spec);
+  } catch {
+    return null;
+  }
+}
+
+function buildBaseMetricQuery(
+  provider: Lib.MetadataProvider,
+  table: Table,
+  spec: BaseMetricSpec,
+): DatasetQuery | null {
+  const tableMetadata = Lib.tableOrCardMetadata(provider, table.id);
+  if (!tableMetadata) {
+    return null;
+  }
+  const base = Lib.queryFromTableOrCardMetadata(provider, tableMetadata);
+  const named = (columns: Lib.ColumnMetadata[], name: string) =>
+    columns.find((column) => {
+      const info = Lib.displayInfo(base, STAGE, column);
+      return info.displayName === name && info.isFromJoin !== true;
+    });
+  const operator = Lib.availableAggregationOperators(base, STAGE).find(
+    (candidate) =>
+      Lib.displayInfo(base, STAGE, candidate).shortName ===
+      (spec.distinct ? "distinct" : "count"),
+  );
+  if (!operator) {
+    return null;
+  }
+  const distinctColumn = spec.distinct
+    ? named(Lib.aggregationOperatorColumns(operator), spec.distinct)
+    : undefined;
+  // The table's fields may not be loaded yet: try again on the next render.
+  if (spec.distinct && !distinctColumn) {
+    return null;
+  }
+  let query = Lib.aggregate(
+    base,
+    STAGE,
+    Lib.aggregationClause(operator, distinctColumn),
+  );
+  const notEmpty = spec.notEmpty
+    ? named(Lib.filterableColumns(query, STAGE), spec.notEmpty)
+    : undefined;
+  if (notEmpty) {
+    query = Lib.filter(
+      query,
+      STAGE,
+      Lib.defaultFilterClause({ operator: "not-null", column: notEmpty }),
+    );
+  }
+  const time = named(Lib.breakoutableColumns(query, STAGE), spec.time);
+  if (!time || (spec.notEmpty && !notEmpty)) {
+    return null;
+  }
+  const month = Lib.availableTemporalBuckets(query, STAGE, time).find(
+    (bucket) => Lib.displayInfo(query, STAGE, bucket).shortName === "month",
+  );
+  return Lib.toJsQuery(
+    Lib.breakout(
+      query,
+      STAGE,
+      month ? Lib.withTemporalBucket(time, month) : time,
+    ),
+  );
 }
 
 /** Puts a table's fields in the store, for the metadata provider to read. */

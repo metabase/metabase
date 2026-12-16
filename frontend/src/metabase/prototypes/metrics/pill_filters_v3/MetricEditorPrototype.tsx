@@ -136,6 +136,7 @@ import {
   type MetricExample,
   applyFilters,
   exampleDraft,
+  exampleOfCard,
   measuresOf,
   suggestFilters,
 } from "../explorer_v3/examples";
@@ -270,10 +271,16 @@ function useSourceItems() {
       (name) => !measures.some((m) => m.name === name && !m.archived),
     );
 
+  // A name that isn't a measure is a metric card, like Library metrics' parts.
   const idOf = useCallback(
-    (measureName: string) =>
-      `measure:${measures.find((m) => m.name === measureName)?.id}`,
-    [measures],
+    (measureName: string) => {
+      const measure = measures.find((m) => m.name === measureName);
+      const metric = metrics.find((card) => card.name === measureName);
+      return measure || !metric
+        ? `measure:${measure?.id}`
+        : `metric:${metric.id}`;
+    },
+    [measures, metrics],
   );
 
   /** What each pill is: its table's dimensions, or the pills it's math over. */
@@ -660,9 +667,9 @@ export function FiltersInPillDefinition({
     "catalog",
     SEGMENTS,
   );
-  const example = EXAMPLES.find(({ id, name }) =>
-    exampleId ? id === exampleId : name === card.name,
-  );
+  const example = exampleId
+    ? EXAMPLES.find(({ id }) => id === exampleId)
+    : exampleOfCard(card.name);
   const metricFilters = useMetricFilters(card);
   const missingMeasures = example ? sources.missingFor(example) : [];
 
@@ -1315,7 +1322,7 @@ function MetricSidebarBody({
   onClose: () => void;
 }) {
   const metricFilters = useMetricFilters(card);
-  const example = EXAMPLES.find(({ name }) => name === card.name);
+  const example = exampleOfCard(card.name);
   const initial = example
     ? toSegments(
         exampleDraft(example, sources.idOf),
