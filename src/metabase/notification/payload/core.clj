@@ -37,7 +37,7 @@
 
 (def ^:private notification-common-entries
   "Entries every notification map has, whatever its `:payload_type`."
-  [[:payload_type                   (into [:enum] models.notification/notification-types)]
+  [[:payload_type                   (into [:enum] notification.schema/notification-types)]
    ;; allow unsaved notification to be sent
    [:id                      {:optional true} [:maybe ms/PositiveInt]]
    [:creator_id              {:optional true} [:maybe ms/PositiveInt]]
@@ -96,7 +96,7 @@
   ;; TODO: how do we make this schema closed after :merge?
   [:merge
    [:map
-    [:payload_type (into [:enum] models.notification/notification-types)]
+    [:payload_type (into [:enum] notification.schema/notification-types)]
     [:context      [:map]]]
    [:multi {:dispatch :payload_type}
     ;; override payload to add extra-context key

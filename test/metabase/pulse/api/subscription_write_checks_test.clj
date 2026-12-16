@@ -511,11 +511,11 @@
               (is (= :sealed (seal-as! :crowberto (draft)))))
             (testing "with Rasta bound"
               (is (=? {:status-code 403
-                       :failures    {::models.notification/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
+                       :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
                       (seal-as! :rasta (draft)))))
             (testing "with no user bound"
               (is (=? {:status-code 403
-                       :failures    {::models.notification/actor-is-current-user {:current-user-id nil}}}
+                       :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id nil}}}
                       (seal-as! nil (draft)))))))))))
 
 (deftest write-address-must-match-user-test

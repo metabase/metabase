@@ -650,15 +650,15 @@
               (is (= :sealed (seal-as! :crowberto (draft)))))
             (testing "with Rasta bound"
               (is (=? {:status-code 403
-                       :failures    {::models.notification/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
+                       :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
                       (seal-as! :rasta (draft)))))
             (testing "with no user bound"
               (is (=? {:status-code 403
-                       :failures    {::models.notification/actor-is-current-user {:current-user-id nil}}}
+                       :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id nil}}}
                       (seal-as! nil (draft)))))))
         (testing "an actor whose admin flag differs from the bound user's"
           (let [actor (mt/with-current-user (mt/user->id :rasta) (models.notification/current-viewer))]
             (is (=? {:status-code 403
-                     :failures    {::models.notification/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
+                     :failures    {:metabase.notification.delivery/actor-is-current-user {:current-user-id (mt/user->id :rasta)}}}
                     (seal-as! :rasta (notification.api/create-draft (assoc body :creator_id (mt/user->id :rasta))
                                                                     (assoc actor :is_superuser true)))))))))))

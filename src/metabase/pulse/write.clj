@@ -10,7 +10,6 @@
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.notification.delivery :as delivery]
-   [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.db :as pulse.db]
@@ -98,7 +97,7 @@
 (defn- may-subscribe-or-monitor?
   "Whether the current user may subscribe, or holds the monitoring permission."
   []
-  (boolean (or (models.notification/may-subscribe?)
+  (boolean (or (delivery/may-subscribe?)
                (perms/current-user-has-application-permissions? :monitoring))))
 
 (defn- may-edit?
@@ -158,7 +157,7 @@
 ;;; ------------------------------------------- Subscription write -------------------------------------------
 
 (rec/defproven SubscriptionWrite [actor stored existing claimed-emails]
-  models.notification/acting
+  delivery/acting
   (actor [] actor)
 
   delivery/delivery
@@ -187,7 +186,7 @@
                  "the actor holds the permission to subscribe, or to monitor when the write is an update"
                  (if existing
                    (may-subscribe-or-monitor?)
-                   (boolean (models.notification/may-subscribe?))))
+                   (boolean (delivery/may-subscribe?))))
 
   ^::u.rec/permission
   (may-edit [may-subscribe]
@@ -315,7 +314,7 @@
 ;;; ------------------------------------------------ Test send ------------------------------------------------
 
 (rec/defproven TestSend [actor pulse]
-  models.notification/acting
+  delivery/acting
   (actor [] actor)
 
   delivery/delivery
@@ -340,7 +339,7 @@
   ^::u.rec/permission
   (may-subscribe []
                  "the actor holds the permission to subscribe"
-                 (boolean (models.notification/may-subscribe?)))
+                 (boolean (delivery/may-subscribe?)))
 
   ;; the email renders the whole dashboard: its name, description, text cards, headings and tab names
   ^::u.rec/permission

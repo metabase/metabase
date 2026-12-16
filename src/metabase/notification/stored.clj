@@ -6,7 +6,6 @@
    ;; registers the dashboard schema that the card schema refers to, which [[StoredNotification]] builds at load
    [metabase.dashboards.schema]
    [metabase.notification.db :as notification.db]
-   [metabase.notification.models :as models]
    [metabase.notification.schema :as notification.schema]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
@@ -43,11 +42,11 @@
 (mr/def ::StoredNotification
   "A notification as a [[StoredNotification]] holds it: its columns, `:payload` (a card notification's settings),
   `:subscriptions`, and `:handlers`, each with `:recipients` and an optional inline `:template` or `:channel`."
-  (row-schema :notification (into [:map] (models/notification-entries {:with-id? true}))
-              [:payload {:optional true} (row-schema :payload (models/notification-card-schema {:with-id? true}))]
-              [:subscriptions [:sequential (row-schema :subscription (models/notification-subscription-schema {:with-id? true}))]]
+  (row-schema :notification (into [:map] (notification.schema/notification-entries {:with-id? true}))
+              [:payload {:optional true} (row-schema :payload (notification.schema/notification-card-schema {:with-id? true}))]
+              [:subscriptions [:sequential (row-schema :subscription (notification.schema/notification-subscription-schema {:with-id? true}))]]
               [:handlers [:sequential (row-schema :handler ::notification.schema/notification-handler
-                                                  [:recipients [:sequential (row-schema :recipient (models/notification-recipient-schema {:with-id? true}))]]
+                                                  [:recipients [:sequential (row-schema :recipient (notification.schema/notification-recipient-schema {:with-id? true}))]]
                                                   [:template {:optional true} :map]
                                                   [:channel {:optional true} :map])]]))
 
@@ -61,14 +60,14 @@
   rec/checks
   (payload-type-columns []
     "the notification's columns fit its payload type"
-    (mrec/schema-check models/notification-by-payload-type notification))
+    (mrec/schema-check notification.schema/notification-by-payload-type notification))
 
   (type-columns []
     "the columns of each recipient and each subscription fit its type"
     ;; the first failing row's explanation
     (or (some schema-failure
-              (concat (for [handler (:handlers notification), recipient (:recipients handler)] [models/recipient-by-type recipient])
-                      (for [subscription (:subscriptions notification)] [models/subscription-by-type subscription])))
+              (concat (for [handler (:handlers notification), recipient (:recipients handler)] [notification.schema/recipient-by-type recipient])
+                      (for [subscription (:subscriptions notification)] [notification.schema/subscription-by-type subscription])))
         true))
 
   (payload-matches-payload-type []
@@ -89,9 +88,8 @@
 
 (defn- with-stored-template-id
   "`handler` with the `:template_id` its stored row gets. A handler with an inline template has none: the template's
-  id is assigned when it is written. A handler of `templated-handler-ids` with no template gets nil:
-  [[models/notification-update-spec]] deletes a stored handler's template when its new body has none, and clears its
-  id."
+  id is assigned when it is written. A handler of `templated-handler-ids` with no template gets nil: an
+  update deletes a stored handler's template when its new body has none, and clears its id."
   [templated-handler-ids {:keys [id template] :as handler}]
   (cond-> handler
     (map? template)

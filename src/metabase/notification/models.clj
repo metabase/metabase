@@ -21,9 +21,7 @@
    [metabase.notification.status :as notification.status]
    [metabase.notification.task.send-trigger :as notification.task.send-trigger]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.schema :as permissions.schema]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
-   [metabase.queries.schema :as queries.schema]
    [metabase.users.schema :as users.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -33,7 +31,6 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [methodical.core :as methodical]
-   [recognitum.core :as rec]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -60,63 +57,17 @@
 ;;                                       :model/Notification                                       ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(def ^:private RowTimestamp
-  "A `created_at`/`updated_at` column: a `java.time` value on the way out, and -- because clients echo the
-  notification they were handed back at us on update -- the ISO string it was encoded as on the way back in."
-  [:maybe [:or ms/TemporalInstant ms/TemporalString]])
-
-(mr/def ::EchoedUser
-  "A hydrated User as a client hands it back on update: a `::users.schema/user` whose timestamps may be the ISO strings
-  they were encoded as on the way out."
-  [:merge
-   ::users.schema/user
-   [:map {:closed true}
-    [:date_joined {:optional true} RowTimestamp]
-    [:last_login  {:optional true} RowTimestamp]]])
-
-(def notification-types
-  "Set of valid notification types."
-  #{:notification/system-event
-    :notification/dashboard
-    :notification/card
-    ;; for testing only
-    :notification/testing})
-
 (t2/deftransforms :model/Notification
-  {:payload_type (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification-types))})
+  {:payload_type (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification.schema/notification-types))})
 
 (t2/define-after-select :model/Notification
   [notification]
   (dissoc notification :internal_id))
 
-(defn notification-entries
-  "Entries every notification map has, whatever its `:payload_type`."
-  [{:keys [with-id?]}]
-  (cond->> [[:payload_type                  (ms/enum-decode-keyword notification-types)]
-            [:active       {:optional true} :boolean]
-            [:internal_id  {:optional true} [:maybe :string]]
-            [:creator_id   {:optional true} [:maybe ms/PositiveInt]]
-            [:created_at   {:optional true} RowTimestamp]
-            [:updated_at   {:optional true} RowTimestamp]]
-    with-id? (into [[:id {:optional true} ms/PositiveInt]])))
-
-(def notification-by-payload-type
-  "The columns of a notification that depend on its `:payload_type`."
-  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-           :dispatch         (comp keyword :payload_type)}
-   [:notification/system-event
-    [:map [:payload_id {:optional true} nil?]]]
-   [:notification/card
-    ;; both optional during creation
-    [:map
-     [:payload_id {:optional true} int?]
-     [:creator_id {:optional true} int?]]]
-   [:notification/testing :any]])
-
 (mr/def ::Notification
   [:merge
-   (into [:map {:closed true}] (notification-entries {:with-id? true}))
-   notification-by-payload-type])
+   (into [:map {:closed true}] (notification.schema/notification-entries {:with-id? true}))
+   notification.schema/notification-by-payload-type])
 
 ;;; ---------------------------------------------- Hooks ----------------------------------------------
 
@@ -249,54 +200,18 @@
 ;;                               :model/NotificationSubscription                                   ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(def ^:private subscription-types
-  #{:notification-subscription/system-event
-    :notification-subscription/cron})
-
-(def ^:private subscription-ui-display-types
-  #{:cron/raw
-    :cron/builder
-    nil})
-
 (t2/deftransforms :model/NotificationSubscription
-  {:type            (mi/transform-validator mi/transform-keyword (partial mi/assert-enum subscription-types))
+  {:type            (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification.schema/subscription-types))
    :event_name      (mi/transform-validator mi/transform-keyword (partial mi/assert-namespaced "event"))
-   :ui_display_type (mi/transform-validator mi/transform-keyword (partial mi/assert-enum subscription-ui-display-types))})
-
-(def subscription-by-type
-  "The columns of a subscription that depend on its `:type`."
-  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-           :dispatch         (comp keyword :type)}
-   [:notification-subscription/system-event
-    [:map
-     [:event_name                     [:or :keyword :string]]
-     [:cron_schedule {:optional true} nil?]]]
-   [:notification-subscription/cron
-    [:map
-     [:cron_schedule                    :string]
-     [:event_name      {:optional true} nil?]
-     ;; enum values can change depending on UI
-     [:ui_display_type {:optional true} [:maybe (into [:enum] subscription-ui-display-types)]]]]])
-
-(defn notification-subscription-schema
-  "The schema of a NotificationSubscription row, with an optional `:id` when `with-id?`."
-  [{:keys [with-id?]}]
-  [:merge
-   (into [:map {:closed true}]
-         (cond->> [[:type                             (ms/enum-decode-keyword subscription-types)]
-                   [:notification_id {:optional true} ms/PositiveInt]
-                   [:ui_display_type {:optional true} [:maybe [:or :keyword :string]]]
-                   [:created_at      {:optional true} RowTimestamp]]
-           with-id? (into [[:id {:optional true} :int]])))
-   subscription-by-type])
+   :ui_display_type (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification.schema/subscription-ui-display-types))})
 
 (mr/def ::NotificationSubscription
   "Schema for :model/NotificationSubscription."
-  (notification-subscription-schema {:with-id? true}))
+  (notification.schema/notification-subscription-schema {:with-id? true}))
 
 (mr/def ::CreateNotificationSubscriptionParams
   "Schema for :model/NotificationSubscription on a create request."
-  (notification-subscription-schema {:with-id? false}))
+  (notification.schema/notification-subscription-schema {:with-id? false}))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                  :model/NotificationHandler                                     ;;
@@ -364,86 +279,17 @@
 ;;                                   :model/NotificationRecipient                                  ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(def ^:private notification-recipient-types
-  #{:notification-recipient/user
-    :notification-recipient/group
-    :notification-recipient/raw-value
-    :notification-recipient/template})
-
 (t2/deftransforms :model/NotificationRecipient
-  {:type    (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification-recipient-types))
+  {:type    (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification.schema/notification-recipient-types))
    :details (mi/transform-encrypted-json "notification_recipient.details")})
-
-(def recipient-by-type
-  "The columns of a recipient that depend on its `:type`."
-  [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-           :dispatch         (comp keyword :type)}
-   [:notification-recipient/user
-    [:map
-     [:user_id                               ms/PositiveInt]
-     [:permissions_group_id {:optional true} :nil]
-     [:details              {:optional true} [:fn {:json-schema {:anyOf [{:type "null"} {:type "object" :maxProperties 0}]}} empty?]]
-     [:user                 {:optional true} [:maybe ::EchoedUser]]]]
-   [:notification-recipient/group
-    [:map
-     [:permissions_group_id                  ms/PositiveInt]
-     [:user_id              {:optional true} :nil]
-     [:details              {:optional true} [:fn {:json-schema {:anyOf [{:type "null"} {:type "object" :maxProperties 0}]}} empty?]]
-     [:permissions_group    {:optional true} [:maybe [:merge
-                                                      ::permissions.schema/permissions-group
-                                                      [:map {:closed true}
-                                                       [:members {:optional true} [:sequential ::permissions.schema/permissions-group.member]]]]]]]]
-   [:notification-recipient/raw-value
-    [:map
-     [:details                               [:map {:closed true}
-                                              [:value :string]
-                                              [:channel_id {:optional true} [:maybe :string]]]]
-     [:user_id              {:optional true} :nil]
-     [:permissions_group_id {:optional true} :nil]]]
-   [:notification-recipient/template
-    [:map
-     [:details                               [:map {:closed true}
-                                              [:pattern                      :string]
-                                              [:is_optional {:optional true} :boolean]]]
-     [:user_id              {:optional true} :nil]
-     [:permissions_group_id {:optional true} :nil]]]])
-
-(defn notification-recipient-schema
-  "The schema of a NotificationRecipient row, with an optional `:id` when `with-id?`."
-  [{:keys [with-id?]}]
-  [:merge
-   (into [:map {:closed true}]
-         (cond->> [[:type                                    (ms/enum-decode-keyword notification-recipient-types)]
-                   [:notification_handler_id {:optional true} ms/PositiveInt]
-                   [:created_at              {:optional true} RowTimestamp]
-                   [:updated_at              {:optional true} RowTimestamp]]
-           with-id? (into [[:id {:optional true} ms/PositiveInt]])))
-   recipient-by-type])
 
 (mr/def ::NotificationRecipient
   "Schema for :model/NotificationRecipient."
-  (notification-recipient-schema {:with-id? true}))
+  (notification.schema/notification-recipient-schema {:with-id? true}))
 
 (mr/def ::CreateNotificationRecipientParams
   "Schema for :model/NotificationRecipient on a create request."
-  (notification-recipient-schema {:with-id? false}))
-
-(defenterprise validate-email-domains!
-  "Check that whether `email-addresses` are allowed based on the value of the [[subscription-allowed-domains]] Setting,
-  if set. This function no-ops if `subscription-allowed-domains` is unset or if we do not have a premium token with the
-  `:email-allow-list` feature." metabase-enterprise.advanced-config.models.notification
-  [_email-addresses]
-  nil)
-
-(defn disallowed-email-problem
-  "`true` when `addresses` pass the instance's allow-list ([[validate-email-domains!]]), else `{:message ..}`: the
-  allow-list's own message."
-  [addresses]
-  (try
-    (validate-email-domains! addresses)
-    true
-    (catch clojure.lang.ExceptionInfo e
-      {:message (ex-message e)})))
+  (notification.schema/notification-recipient-schema {:with-id? false}))
 
 (defenterprise subscription-allowed-domains-set
   "The domains allowed for external notification recipients, or nil when the allow-list is unset, empty, or unavailable."
@@ -455,50 +301,16 @@
 ;;                                     :model/NotificationCard                                     ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(def card-subscription-send-conditions
-  "Set of valid send conditions for NotificationCard."
-  #{:has_result
-    :goal_above
-    :goal_below})
-
 (t2/deftransforms :model/NotificationCard
-  {:send_condition (mi/transform-validator mi/transform-keyword (partial mi/assert-enum card-subscription-send-conditions))})
-
-(def ^:private notification-card-entries
-  [[:card_id                          ms/PositiveInt]
-   [:notification_id {:optional true} [:maybe ms/PositiveInt]]
-   ;; the hydrated Card, echoed back by clients on update; nothing here reads it
-   [:card            {:optional true} [:maybe [:merge
-                                               ::queries.schema/card
-                                               [:map {:closed true}
-                                                [:id                     ms/PositiveInt]
-                                                ;; a metric's Card row describes its query on the way out of the database
-                                                [:query_description      {:optional true} [:maybe :string]]
-                                                [:created_at             {:optional true} RowTimestamp]
-                                                [:updated_at             {:optional true} RowTimestamp]
-                                                [:last_used_at           {:optional true} RowTimestamp]
-                                                [:cache_invalidated_at   {:optional true} RowTimestamp]
-                                                [:initially_published_at {:optional true} RowTimestamp]]]]]
-   [:send_condition  {:optional true} (ms/enum-decode-keyword card-subscription-send-conditions)]
-   [:send_once       {:optional true} :boolean]
-   [:disable_links   {:optional true} [:maybe :boolean]]
-   [:created_at      {:optional true} RowTimestamp]
-   [:updated_at      {:optional true} RowTimestamp]])
-
-(defn notification-card-schema
-  "The schema of a NotificationCard row, with an optional `:id` when `with-id?`."
-  [{:keys [with-id?]}]
-  (into [:map {:closed true}]
-        (cond->> notification-card-entries
-          with-id? (into [[:id {:optional true} ms/PositiveInt]]))))
+  {:send_condition (mi/transform-validator mi/transform-keyword (partial mi/assert-enum notification.schema/card-subscription-send-conditions))})
 
 (mr/def ::NotificationCard
   "Schema for :model/NotificationCard."
-  (notification-card-schema {:with-id? true}))
+  (notification.schema/notification-card-schema {:with-id? true}))
 
 (mr/def ::CreateNotificationCardParams
   "Schema for :model/NotificationCard on a create request."
-  (notification-card-schema {:with-id? false}))
+  (notification.schema/notification-card-schema {:with-id? false}))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                              Hooks                                              ;;
@@ -554,7 +366,7 @@
 (mr/def ::NotificationCardUpdate
   "::NotificationCard restricted to what the update writes - `:id` comes from the URL's notification."
   (into [:map {:closed true}]
-        (filterv (comp (set card-update-columns) first) notification-card-entries)))
+        (filterv (comp (set card-update-columns) first) notification.schema/notification-card-entries)))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                            Helpers                                              ;;
@@ -583,39 +395,6 @@
 ;;                                         Permissions                                             ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(defn may-subscribe?
-  "Whether the current user holds the subscription permission, where advanced permissions ask for it."
-  []
-  (or (not (premium-features/enable-advanced-permissions?))
-      (perms/current-user-has-application-permissions? :subscription)))
-
-(defn new-row-writable?
-  "Whether the current user may write a new row of `model`, as its `:can_write` hydration answers."
-  [model]
-  (mi/can-write? (t2/hydrate (t2/instance model {}) :can_write)))
-
-(defn payload-readable?
-  "Whether the current user can read the payload of `notification`; `card` is its card, nil when it has none or the
-  card is not on file."
-  [notification card]
-  (case (keyword (:payload_type notification))
-    :notification/card         (boolean (some-> card (t2/hydrate :can_read) mi/can-read?))
-    :notification/system-event (mi/superuser?)
-    :notification/testing      true))
-
-(defn visible-recipient?
-  "Whether `viewer` may see the user `recipient` among the recipients of an alert or a subscription. Superusers see
-  every user. Sandboxed and impersonated users see only themselves. Other users see the users of their own tenant;
-  a user with no tenant sees the users with no tenant.
-
-  `viewer` holds `:id`, `:is_superuser`, `:tenant_id` and `:sandboxed-or-impersonated?`; `recipient` holds `:id` and
-  `:tenant_id`."
-  [{viewer-id :id :keys [is_superuser tenant_id sandboxed-or-impersonated?]} recipient]
-  (cond
-    is_superuser               true
-    sandboxed-or-impersonated? (= viewer-id (:id recipient))
-    :else                      (= tenant_id (:tenant_id recipient))))
-
 (mr/def ::Viewer
   "The value of [[current-viewer]]."
   [:map {:closed true}
@@ -633,15 +412,6 @@
      :is_superuser               superuser?
      :tenant_id                  (:tenant_id @api/*current-user*)
      :sandboxed-or-impersonated? (and (not superuser?) (perms/sandboxed-or-impersonated-user?))}))
-
-(rec/defchecks acting [actor]
-  rec/checks
-  ^::u.rec/permission
-  (actor-is-current-user []
-                         "the actor is the current user, whom the checks that read the request's user judge"
-                         (or (and (= (:id actor) api/*current-user-id*)
-                                  (= (boolean (:is_superuser actor)) (boolean api/*is-superuser?*)))
-                             {:current-user-id api/*current-user-id*})))
 
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         Public APIs                                             ;;
@@ -796,14 +566,14 @@
   ([handler-schema]
    (hydrated-notification-schema handler-schema {:with-id? true}))
   ([handler-schema {:keys [with-id? update-input?] :as opts}]
-   (let [entries (into (notification-entries opts)
+   (let [entries (into (notification.schema/notification-entries opts)
                        (cond->> [[:subscriptions {:optional true} [:sequential [:ref (if with-id?
                                                                                        ::NotificationSubscription
                                                                                        ::CreateNotificationSubscriptionParams)]]]
                                  [:handlers      {:optional true} [:sequential handler-schema]]]
                          with-id? (into [;; the hydrated User a saved notification is read with. Create and send
                                          ;; requests don't declare it, so the API drops a client-sent copy.
-                                         [:creator                 {:optional true} [:maybe ::EchoedUser]]
+                                         [:creator                 {:optional true} [:maybe ::notification.schema/EchoedUser]]
                                          [:payload_id              {:optional true} [:maybe int?]]
                                          [:triggering_subscription {:optional true} [:maybe ::NotificationSubscription]]])))
          entries (cond-> entries

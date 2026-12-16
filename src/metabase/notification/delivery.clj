@@ -11,15 +11,69 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
+   [metabase.api.common :as api]
    [metabase.channel.settings :as channel.settings]
+   [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
-   [metabase.notification.models :as models]
+   [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.recognitum :as u.rec]
-   [recognitum.core :as rec]))
+   [recognitum.core :as rec]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(defn may-subscribe?
+  "Whether the current user holds the subscription permission, where advanced permissions ask for it."
+  []
+  (or (not (premium-features/enable-advanced-permissions?))
+      (perms/current-user-has-application-permissions? :subscription)))
+
+(defn new-row-writable?
+  "Whether the current user may write a new row of `model`, as its `:can_write` hydration answers."
+  [model]
+  (mi/can-write? (t2/hydrate (t2/instance model {}) :can_write)))
+
+(defn visible-recipient?
+  "Whether `viewer` may see the user `recipient` among the recipients of an alert or a subscription. Superusers see
+  every user. Sandboxed and impersonated users see only themselves. Other users see the users of their own tenant;
+  a user with no tenant sees the users with no tenant.
+
+  `viewer` holds `:id`, `:is_superuser`, `:tenant_id` and `:sandboxed-or-impersonated?`; `recipient` holds `:id` and
+  `:tenant_id`."
+  [{viewer-id :id :keys [is_superuser tenant_id sandboxed-or-impersonated?]} recipient]
+  (cond
+    is_superuser               true
+    sandboxed-or-impersonated? (= viewer-id (:id recipient))
+    :else                      (= tenant_id (:tenant_id recipient))))
+
+(defenterprise validate-email-domains!
+  "Check that whether `email-addresses` are allowed based on the value of the [[subscription-allowed-domains]] Setting,
+  if set. This function no-ops if `subscription-allowed-domains` is unset or if we do not have a premium token with the
+  `:email-allow-list` feature." metabase-enterprise.advanced-config.models.notification
+  [_email-addresses]
+  nil)
+
+(defn disallowed-email-problem
+  "`true` when `addresses` pass the instance's allow-list ([[validate-email-domains!]]), else `{:message ..}`: the
+  allow-list's own message."
+  [addresses]
+  (try
+    (validate-email-domains! addresses)
+    true
+    (catch clojure.lang.ExceptionInfo e
+      {:message (ex-message e)})))
+
+(rec/defchecks acting [actor]
+  rec/checks
+  ^::u.rec/permission
+  (actor-is-current-user []
+                         "the actor is the current user, whom the checks that read the request's user judge"
+                         (or (and (= (:id actor) api/*current-user-id*)
+                                  (= (boolean (:is_superuser actor)) (boolean api/*is-superuser?*)))
+                             {:current-user-id api/*current-user-id*})))
 
 (defn added
   "The values `f` gives for `new` and not for `existing` (nil on create)."
@@ -53,7 +107,7 @@
   ^::u.rec/permission
   (channels-writable []
                      "the actor may write channels, when the write names a channel that the existing value does not"
-                     (or (empty? (added-channels destinations existing-destinations)) (models/new-row-writable? :model/Channel)))
+                     (or (empty? (added-channels destinations existing-destinations)) (new-row-writable? :model/Channel)))
 
   ^::u.rec/not-found
   (channels-on-file [channels-writable]
@@ -90,7 +144,7 @@
                                                       ;; a user id with no user is judged like a user the actor may not
                                                       ;; see, so the answer does not tell the actor whether the user
                                                       ;; exists
-                                                      #(some->> (get users %) (models/visible-recipient? actor))
+                                                      #(some->> (get users %) (visible-recipient? actor))
                                                       others)))))
 
   (recipients-active [recipients-visible]
@@ -124,7 +178,7 @@
   (email-domains-allowed [emails-are-addresses]
                          "each raw email address the write adds is in a domain the instance allows"
                          (or (empty? added-emails)
-                             (models/disallowed-email-problem (vec (sort added-emails))))))
+                             (disallowed-email-problem (vec (sort added-emails))))))
 
 (def messages
   "Translated messages for the checks of [[delivery]], by check id: each a fn of the check's failure data."

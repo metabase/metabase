@@ -8,7 +8,6 @@
    [metabase.models.interface :as mi]
    [metabase.notification.db :as notification.db]
    [metabase.notification.delivery :as delivery]
-   [metabase.notification.models :as models]
    [metabase.notification.stored :as stored]
    [metabase.request.core :as request]
    [metabase.util.cron :as u.cron]
@@ -16,7 +15,8 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.recognitum :as u.rec]
    [metabase.util.recognitum.malli :as mrec]
-   [recognitum.core :as rec])
+   [recognitum.core :as rec]
+   [toucan2.core :as t2])
   (:import
    (metabase.notification.stored StoredNotification)))
 
@@ -118,7 +118,7 @@
         (true? (rec/fetch card-readers [creator card-id])))))
 
 (mrec/defproven CreatorChange [actor id :- ms/PositiveInt creator_id :- ms/PositiveInt card_id]
-  models/acting
+  delivery/acting
   (actor [] actor)
 
   creator-change
@@ -142,14 +142,23 @@
 
 ;;; ---------------------------------------------- Notification write ----------------------------------------------
 
+(defn- payload-readable?
+  "Whether the current user can read the payload of `notification`; `card` is its card, nil when it has none or the
+  card is not on file."
+  [notification card]
+  (case (keyword (:payload_type notification))
+    :notification/card         (boolean (some-> card (t2/hydrate :can_read) mi/can-read?))
+    :notification/system-event (mi/superuser?)
+    :notification/testing      true))
+
 (defn- may-edit?
   "Whether `actor` may edit `existing`, a stored notification whose card is `card` (nil when it has none): an admin,
   or its creator with subscription permission who can read its payload."
   [actor existing card]
   (or (true? (:is_superuser actor))
       (and (= (:id actor) (:creator_id existing))
-           (models/may-subscribe?)
-           (models/payload-readable? existing card))))
+           (delivery/may-subscribe?)
+           (payload-readable? existing card))))
 
 (defn actor-may-edit?
   "Whether `actor` may edit `existing`, a stored notification. An edit also needs the new payload readable."
@@ -165,7 +174,7 @@
       creator)))
 
 (rec/defproven NotificationWrite [actor stored existing]
-  models/acting
+  delivery/acting
   (actor [] actor)
 
   creator-change
@@ -201,13 +210,13 @@
              "the actor may create or edit this notification"
              (let [new       (stored/stored-notification->map stored)
                    cards     (rec/fetch-each notification.db/cards-by-id (vec (distinct (keep card-id [new existing]))))
-                   readable? (fn [n] (models/payload-readable? n (get cards (card-id n))))]
+                   readable? (fn [n] (payload-readable? n (get cards (card-id n))))]
                (or (true? (:is_superuser actor))
                    (if existing
                      (and (may-edit? actor existing (get cards (card-id existing)))
                           (readable? new))
                      (and (readable? new)
-                          (models/may-subscribe?))))))
+                          (delivery/may-subscribe?))))))
 
   (payload-type-unchanged []
     "an edit keeps the notification's payload type"
@@ -234,7 +243,7 @@
                       "the actor may write channel templates, when the new or the existing notification has one"
                       (or (not (or (some touches-template? (:handlers (stored/stored-notification->map stored)))
                                    (some touches-template? (:handlers existing))))
-                          (models/new-row-writable? :model/ChannelTemplate)))
+                          (delivery/new-row-writable? :model/ChannelTemplate)))
 
   (goal-line [card-on-file]
     "a goal condition the write sets is on a card whose chart has one goal line"
