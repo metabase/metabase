@@ -606,9 +606,9 @@
 
 (mu/defn update-pulses! :- :nil
   "Apply the updates of `changes`, a sealed [[metabase.pulse.write/PulseStatusChanges]], each the id of a Pulse that
-  exists and its columns only, in one transaction, publishing their update event with the options of `changes`, where a
-  change of `:archived` also sets `archived_directly` and enables or disables the PulseChannels, and a change of
-  `:collection_id` checks that the new Collection can hold the Pulses."
+  exists with its new `:archived` or its new `:collection_position`, in one transaction, publishing their update event
+  with the options of `changes`, where a change of `:archived` also sets `archived_directly` and enables or disables the
+  PulseChannels."
   [{::pulse.write/keys [updates opts] :as changes} :- (ms/InstanceOfClass PulseStatusChanges)]
   (u.rec/with-proven-write [:model/Pulse :model/PulseChannel] PulseStatusChanges [changes]
     (mdb/update-batched! :model/Pulse updates
