@@ -181,7 +181,11 @@
     (api/query-check table)
     (qp.store/with-metadata-provider db-id
       (let [mp       (qp.store/metadata-provider)
-            query    (-> (lib/query mp (lib.metadata/table mp table-id))
+            {query       :query
+             needs-value :needs-value} (lib/apply-new-query-defaults (lib/query mp (lib.metadata/table mp table-id)))
+            _        (when needs-value
+                       (throw (lib/required-filter-violation-error needs-value)))
+            query    (-> query
                          (update-in [:middleware :js-int-to-string?] (fnil identity true))
                          qp/userland-query-with-default-constraints
                          (update :info merge {:executed-by api/*current-user-id*

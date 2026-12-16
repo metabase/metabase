@@ -6,6 +6,7 @@
    [clojure.java.jdbc :as jdbc]
    [clojure.set :as set]
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [metabase.api.response :as api.response]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -262,6 +263,47 @@
                                    second)))))))
         (testing "returns 404 for tables that don't exist"
           (mt/user-http-request :rasta :get 404 (format "table/%d/data" 133713371337)))))))
+
+(deftest table-data-required-filter-test
+  (testing "GET /api/table/:table-id/data"
+    (let [mp       (mt/metadata-provider)
+          table-id (mt/id :orders)
+          path     (format "table/%d/data" table-id)
+          ;; test-data orders are from 2016 to 2020, so the default range is the 30 days that end this many years ago
+          years    (- (t/as (t/local-date) :year) 2019)
+          end      (t/minus (t/local-date) (t/years years))
+          start    (t/minus end (t/days 30))]
+      (mt/with-temp [:model/Segment {segment-id :id} {:table_id   table-id
+                                                      :definition (-> (lib/query mp (lib.metadata/table mp table-id))
+                                                                      (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity))
+                                                                                         4)))}]
+        (try
+          (testing "applies the default range of the required filter and the default segment"
+            (mt/user-http-request :crowberto :put 200 (str "table/" table-id)
+                                  {:required_filter_field_id (mt/id :orders :created_at)
+                                   :required_filter_default  {:type "relative-date" :value -30 :unit "day"
+                                                              :offset_value (- years) :offset_unit "year"}
+                                   :default_segment_id       segment-id})
+            (let [{{:keys [cols rows]} :data} (mt/user-http-request :rasta :get 202 path)
+                  column                      (fn [col-name] (u/index-of #(= col-name (:name %)) cols))
+                  created-at                  (column "CREATED_AT")
+                  quantity                    (column "QUANTITY")]
+              (is (seq rows))
+              (testing "every row is in the default range, give or take a day for the time zone"
+                (is (every? #(let [date (t/local-date (t/offset-date-time (nth % created-at)))]
+                               (and (not (t/before? date (t/minus start (t/days 1))))
+                                    (not (t/after? date (t/plus end (t/days 1))))))
+                            rows)))
+              (testing "every row is in the default segment"
+                (is (every? #(> (nth % quantity) 4) rows)))))
+          (testing "returns a 400 that names the Table and the field when the required filter has no default value"
+            (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:required_filter_default nil
+                                                                               :default_segment_id      nil})
+            (is (= "Queries on Orders need a filter on Created At."
+                   (mt/user-http-request :rasta :get 400 path))))
+          (finally
+            (mt/user-http-request :crowberto :put 200 (str "table/" table-id) {:required_filter_field_id nil
+                                                                               :default_segment_id       nil})))))))
 
 (deftest ^:parallel sensitive-fields-included-test
   (mt/with-premium-features #{}
