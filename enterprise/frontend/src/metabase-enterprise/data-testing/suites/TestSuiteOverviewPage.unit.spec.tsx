@@ -341,6 +341,15 @@ describe("TestSuiteOverviewPage", () => {
     );
   });
 
+  it("links back to the Suites tab of Tests", async () => {
+    setup({ suite: SUITE, lastRun: LAST_RUN });
+
+    expect(await screen.findByRole("link", { name: "Tests" })).toHaveAttribute(
+      "href",
+      Urls.dataStudioTestSuites(),
+    );
+  });
+
   it("says a suite with an id that isn't a number is not found", async () => {
     setup({ suite: SUITE, initialRoute: "/data-studio/test-suites/abc" });
 

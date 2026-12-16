@@ -147,15 +147,15 @@ export function DataStudioLayout() {
           isGated={!hasDependenciesFeature}
         />
         {PLUGIN_DATA_TESTING.isEnabled && (
-          <AreaTab
-            label={t`Test suites`}
+          <AreaLayoutTab
+            label={t`Tests`}
             icon="test_tube"
             to={Urls.dataStudioTestSuites()}
-            isSelected={currentTab === "test-suites"}
+            isSelected={currentTab === "tests"}
             showLabel={isNavbarOpened}
           />
         )}
-      </AreaTabGroup>
+      </AreaLayoutTabGroup>
     </>
   );
 
