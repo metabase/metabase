@@ -3,10 +3,6 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupUndoUnsubscribeFromPulseEndpoint,
-  setupUnsubscribeFromPulseEndpoint,
-} from "__support__/server-mocks";
-import {
   setupUndoUnsubscribeFromNotificationByEmailEndpoint,
   setupUnsubscribeFromNotificationByEmailEndpoint,
 } from "__support__/server-mocks/notification";
@@ -41,9 +37,14 @@ const UNSUBSCRIBE_RESPONSE = {
   undo_token: "undo-token",
 } satisfies UnsubscribeResponse;
 
+type LinkType = "pulse-id" | "notification-handler-id";
+
+const ENDPOINT = "/api/notification/unsubscribe";
+const PULSE_ENDPOINT = "/api/pulse/unsubscribe";
+
 interface SetupOpts {
   loginPageIllustration?: IllustrationSettingValue;
-  subscriptionType?: "pulse" | "notification";
+  linkType?: LinkType;
   query?: string;
   status?: number;
   unsubscribeResponse?: MockResponse<UnsubscribeResponse>;
@@ -53,10 +54,8 @@ interface SetupOpts {
 
 const setup = ({
   loginPageIllustration = "default",
-  subscriptionType = "pulse",
-  query = subscriptionType === "pulse"
-    ? "hash=hash&email=recipient%40example.com&pulse-id=1"
-    : "hash=hash&email=recipient%40example.com&notification-handler-id=1",
+  linkType = "pulse-id",
+  query = `hash=hash&email=recipient%40example.com&${linkType}=1`,
   status = 200,
   unsubscribeResponse = UNSUBSCRIBE_RESPONSE,
   undoResponse = UNDO_RESPONSE,
@@ -70,17 +69,12 @@ const setup = ({
     "token-features": createMockTokenFeatures({ whitelabel: true }),
   });
   setupEnterpriseOnlyPlugin("whitelabel");
-  if (subscriptionType === "pulse") {
-    setupUnsubscribeFromPulseEndpoint(unsubscribeResponse, { status });
-    setupUndoUnsubscribeFromPulseEndpoint(undoResponse, { status: undoStatus });
-  } else {
-    setupUnsubscribeFromNotificationByEmailEndpoint(unsubscribeResponse, {
-      status,
-    });
-    setupUndoUnsubscribeFromNotificationByEmailEndpoint(undoResponse, {
-      status: undoStatus,
-    });
-  }
+  setupUnsubscribeFromNotificationByEmailEndpoint(unsubscribeResponse, {
+    status,
+  });
+  setupUndoUnsubscribeFromNotificationByEmailEndpoint(undoResponse, {
+    status: undoStatus,
+  });
 
   renderWithProviders(
     <Route path="/unsubscribe" element={<UnsubscribePage />} />,
@@ -128,10 +122,10 @@ describe("UnsubscribePage (EE with whitelabel)", () => {
   });
 });
 
-describe.each(["pulse", "notification"] as const)(
-  "UnsubscribePage (%s)",
-  (subscriptionType) => {
-    const endpoint = `/api/${subscriptionType}/unsubscribe`;
+describe.each(["pulse-id", "notification-handler-id"] as const)(
+  "UnsubscribePage (%s link)",
+  (linkType) => {
+    const endpoint = ENDPOINT;
 
     it("requires confirmation before unsubscribing (metabase#83690)", async () => {
       const unsubscribeResponse = jest
@@ -142,7 +136,7 @@ describe.each(["pulse", "notification"] as const)(
           }),
         )
         .mockReturnValueOnce(UNSUBSCRIBE_RESPONSE);
-      setup({ subscriptionType, unsubscribeResponse });
+      setup({ linkType, unsubscribeResponse });
 
       await screen.findByRole("button", { name: "Confirm unsubscribe" });
       expect(
@@ -167,8 +161,7 @@ describe.each(["pulse", "notification"] as const)(
       expect(body).toEqual({
         hash: "hash",
         email: "recipient@example.com",
-        [subscriptionType === "pulse" ? "pulse-id" : "notification-handler-id"]:
-          "1",
+        [linkType]: "1",
       });
 
       await userEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -202,12 +195,18 @@ describe.each(["pulse", "notification"] as const)(
         .lastCall(`path:${endpoint}/undo`)
         ?.request?.json();
       expect(secondUndoBody).toEqual({ undo_token: "second-undo-token" });
+      expect(
+        fetchMock.callHistory.calls(`path:${PULSE_ENDPOINT}`),
+      ).toHaveLength(0);
+      expect(
+        fetchMock.callHistory.calls(`path:${PULSE_ENDPOINT}/undo`),
+      ).toHaveLength(0);
     });
 
     it("hides subscription actions while unsubscribe is pending", async () => {
       const response = defer<UnsubscribeResponse>();
       setup({
-        subscriptionType,
+        linkType,
         unsubscribeResponse: () => response.promise,
       });
 
@@ -239,7 +238,7 @@ describe.each(["pulse", "notification"] as const)(
 
     it("hides subscription actions while Undo is pending", async () => {
       const response = defer<UndoUnsubscribeResponse>();
-      setup({ subscriptionType, undoResponse: () => response.promise });
+      setup({ linkType, undoResponse: () => response.promise });
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Confirm unsubscribe" }),
@@ -287,7 +286,7 @@ describe.each(["pulse", "notification"] as const)(
         error: "Internal server error.",
       },
     ])("shows an error when $reason", async ({ status, error }) => {
-      setup({ subscriptionType, undoStatus: status, undoResponse: error });
+      setup({ linkType, undoStatus: status, undoResponse: error });
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Confirm unsubscribe" }),
@@ -306,7 +305,7 @@ describe.each(["pulse", "notification"] as const)(
     });
 
     it("shows an error if the confirmed unsubscribe fails", async () => {
-      setup({ subscriptionType, status: 500 });
+      setup({ linkType, status: 500 });
       await userEvent.click(
         await screen.findByRole("button", { name: "Confirm unsubscribe" }),
       );
@@ -329,13 +328,25 @@ describe("UnsubscribePage invalid links", () => {
 
     expect(await screen.findByLabelText("error message")).toBeInTheDocument();
     const body: unknown = await fetchMock.callHistory
-      .lastCall("path:/api/pulse/unsubscribe")
+      .lastCall(`path:${ENDPOINT}`)
       ?.request?.json();
     expect(body).toEqual({
       hash: "459a8e9f8d9e",
       email: "non-user@example.com",
       "pulse-id": "f",
     });
+    expect(screen.queryByText(/You've unsubscribed/)).not.toBeInTheDocument();
+  });
+
+  it("shows an error when a valid pulse-id link has no notification", async () => {
+    setup({ status: 404 });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Confirm unsubscribe" }),
+    );
+
+    expect(await screen.findByLabelText("error message")).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls(`path:${ENDPOINT}`)).toHaveLength(1);
     expect(screen.queryByText(/You've unsubscribed/)).not.toBeInTheDocument();
   });
 
@@ -346,9 +357,7 @@ describe("UnsubscribePage invalid links", () => {
   ])("rejects missing parameters: %s", async (query) => {
     setup({ query });
     expect(await screen.findByLabelText("error page")).toBeInTheDocument();
-    expect(
-      fetchMock.callHistory.calls("path:/api/pulse/unsubscribe"),
-    ).toHaveLength(0);
+    expect(fetchMock.callHistory.calls(`path:${ENDPOINT}`)).toHaveLength(0);
     expect(
       screen.queryByRole("button", { name: "Confirm unsubscribe" }),
     ).not.toBeInTheDocument();
