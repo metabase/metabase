@@ -17,28 +17,3 @@
    ::load-error-type
    ::extract-error-type
    ::target-not-found-error-type])
-
-(mr/def ::lint-rule-id
-  "The rule an entity file breaks: the name of the `::error-type` of its error."
-  [:enum "read-error-type" "schema-error-type" "target-not-found-error-type"])
-
-(mr/def ::lint-result
-  "An error of one entity file, at its `/`-separated `file` path relative to the export root."
-  [:map {:closed true}
-   [:rule_id ::lint-rule-id]
-   [:file    :string]
-   [:message :string]
-   [:detail  [:maybe :string]]])
-
-(mr/def ::lint-report
-  "The report of a lint of entity files, in the shape of the report of `/api/ee/lint`."
-  [:map {:closed true}
-   [:status  [:enum :passed :failed]]
-   [:summary [:map {:closed true}
-              [:errors   nat-int?]
-              [:warnings nat-int?]
-              [:files    nat-int?]]]
-   [:rules   [:map-of ::lint-rule-id [:map {:closed true}
-                                      [:severity    [:enum :error :warning]]
-                                      [:description :string]]]]
-   [:results [:sequential ::lint-result]]])

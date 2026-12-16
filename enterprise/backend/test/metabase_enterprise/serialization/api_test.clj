@@ -686,12 +686,12 @@
     (mt/with-premium-features #{:serialization}
       (is (=? {:status  "failed"
                :summary {:errors 2 :warnings 0 :files 3}
-               :rules   {:read-error-type {:severity "error"}}
-               :results [{:rule_id "read-error-type"
+               :rules   {:read-error {:severity "error"}}
+               :results [{:rule_id "read-error"
                           :file    "collections/broken.yaml"
                           :message "Failed to read file: collections/broken.yaml"
                           :detail  #"(?s)while parsing a flow sequence.*"}
-                         {:rule_id "read-error-type"
+                         {:rule_id "read-error"
                           :file    "collections/unknown.yaml"
                           :message "Failed to read file: collections/unknown.yaml"
                           :detail  #".*NoSuchModel.*"}]}
@@ -705,12 +705,12 @@
     (mt/with-premium-features #{:serialization}
       (is (=? {:status  "failed"
                :summary {:errors 2 :warnings 0 :files 3}
-               :rules   {:schema-error-type {:severity "error"}}
-               :results [{:rule_id "schema-error-type"
+               :rules   {:schema-error {:severity "error"}}
+               :results [{:rule_id "schema-error"
                           :file    "collections/invalid.yaml"
                           :message #"Invalid Collection .*"
                           :detail  #".*\"name\".*"}
-                         {:rule_id "schema-error-type"
+                         {:rule_id "schema-error"
                           :file    "collections/short_id.yaml"
                           :message #"Invalid Collection \"short\": .*"
                           :detail  #".*\"entity_id\".*"}]}
@@ -726,8 +726,8 @@
         (let [parent-id (u/generate-nano-id)]
           (is (=? {:status  "failed"
                    :summary {:errors 1 :warnings 0 :files 3}
-                   :rules   {:target-not-found-error-type {:severity "error"}}
-                   :results [{:rule_id "target-not-found-error-type"
+                   :rules   {:missing-entity {:severity "error"}}
+                   :results [{:rule_id "missing-entity"
                               :file    "collections/orphan.yaml"
                               :message (format "Collection \"%s\" was not found" missing-id)
                               :detail  nil}]}

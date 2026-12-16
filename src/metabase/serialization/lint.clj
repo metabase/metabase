@@ -7,11 +7,7 @@
    [metabase.serialization.error :as serialization.error]
    [metabase.serialization.mbql :as mbql]
    [metabase.serialization.protocol.util :as protocol.util]
-   [metabase.serialization.schema :as serialization.schema]
-   [metabase.serialization.spec :as serialization.spec]
-   [metabase.util.json :as json]
-   [metabase.util.malli :as mu]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.serialization.spec :as serialization.spec]))
 
 (set! *warn-on-reflection* true)
 
@@ -63,38 +59,3 @@
                 :when                                 (and (checked-reference? reference) (not (invalid reference)))
                 k                                     referrers]
             [k (serialization.error/target-not-found-error model ref)]))))
-
-(def ^:private lint-rules
-  "The rule of each `::serialization.schema/lint-rule-id`."
-  {"read-error-type"   {:severity    :error
-                        :description "The file does not read as an entity of a model that serialization supports."}
-   "schema-error-type" {:severity    :error
-                        :description "The entity does not match the schema of its model."}
-   "target-not-found-error-type"
-   {:severity    :error
-    :description "The entity refers to an entity by an entity id that no other file has."}})
-
-(defn- lint-result
-  "The result of the entity file at `file` with the serialization error `e`, with what the schema rejects, or why the
-  file does not read, as its `:detail`."
-  [[file e]]
-  {:rule_id (name (serialization.error/error-type e))
-   :file    file
-   :message (ex-message e)
-   :detail  (if-let [schema-errors (:error (ex-data e))]
-              (json/encode schema-errors)
-              (some-> (ex-cause e) ex-message))})
-
-(mu/defn lint-report :- ::serialization.schema/lint-report
-  "The report of a lint of `file-count` entity files with the `errors`, each the `[file e]` of the `/`-separated path
-  of an entity file and its serialization error, as [[lint-all]] returns them. The results are sorted by file, then by
-  message."
-  [file-count :- nat-int?
-   errors     :- [:sequential [:tuple :string (ms/InstanceOfClass Exception)]]]
-  (let [results (mapv lint-result (sort-by (juxt first (comp ex-message second)) errors))]
-    {:status  (if (seq results) :failed :passed)
-     :summary {:errors   (count results)
-               :warnings 0
-               :files    file-count}
-     :rules   (select-keys lint-rules (map :rule_id results))
-     :results results}))

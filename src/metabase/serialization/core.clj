@@ -85,8 +85,7 @@
   local-rows
   with-import-transaction]
  [serialization.lint
-  lint-all
-  lint-report]
+  lint-all]
  [serialization.error
   error-type
   extract-error

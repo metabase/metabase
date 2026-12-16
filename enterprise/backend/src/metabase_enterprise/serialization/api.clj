@@ -8,6 +8,7 @@
    [metabase-enterprise.serialization.v2.lint :as v2.lint]
    [metabase-enterprise.serialization.v2.load :as v2.load]
    [metabase-enterprise.serialization.v2.protocols :as v2.protocols]
+   [metabase-enterprise.serialization.v2.schema :as v2.schema]
    [metabase-enterprise.serialization.v2.storage :as v2.storage]
    [metabase-enterprise.serialization.v2.storage.tar :as v2.storage.tar]
    [metabase.analytics.core :as analytics]
@@ -17,7 +18,6 @@
    [metabase.appearance.core :as appearance]
    [metabase.logger.core :as logger]
    [metabase.serialization.core :as serialization]
-   [metabase.serialization.schema :as serialization.schema]
    [metabase.server.streaming-response :as sr]
    [metabase.util :as u]
    [metabase.util.compress :as u.compress]
@@ -359,11 +359,11 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
-(api.macros/defendpoint :post "/lint" :- ::serialization.schema/lint-report
+(api.macros/defendpoint :post "/lint" :- ::v2.schema/lint-report
   "Lint report of an archive, from /export or written by hand, without importing it. Each entry of `results` is the
-  error of one file: it does not read as an entity of a model that serialization supports (`read-error-type`), its
-  entity does not match the schema of its model (`schema-error-type`), or its entity refers to an entity by an entity id
-  that no file in the archive has (`target-not-found-error-type`), even if the instance has that entity. The schema
+  error of one file: it does not read as an entity of a model that serialization supports (`read-error`), its
+  entity does not match the schema of its model (`schema-error`), or its entity refers to an entity by an entity id
+  that no file in the archive has (`missing-entity`), even if the instance has that entity. The schema
   check is the one every export passes: it includes queries and references, and rejects unknown keys. References to
   databases, tables, fields and users are not looked up. /lint reads the files as /import does, so of several
   files that hold the same entity it checks one, and it does not check `settings.yaml`.
