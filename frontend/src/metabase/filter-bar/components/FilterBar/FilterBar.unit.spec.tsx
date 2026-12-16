@@ -635,6 +635,25 @@ describe("FilterBar", () => {
       );
     });
 
+    it("keeps the column on Tab after Shift+Tab back to it", async () => {
+      await setup();
+      await focusBar();
+      await typeText("sub");
+      await userEvent.keyboard("{Enter}");
+
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(screen.getByText("Orders")).toBeInTheDocument();
+
+      await userEvent.keyboard("{Tab}");
+
+      expect(within(getEditor()).getByText("Subtotal")).toBeInTheDocument();
+      expect(within(getEditor()).queryByText("ID")).not.toBeInTheDocument();
+      expect(screen.queryByText("Orders")).not.toBeInTheDocument();
+      expect(screen.getByRole("option", { selected: true })).toHaveTextContent(
+        "is between",
+      );
+    });
+
     it("selects the first operator", async () => {
       await setup();
       await focusBar();
