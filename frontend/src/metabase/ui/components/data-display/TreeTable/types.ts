@@ -298,6 +298,12 @@ export interface TreeTableProps<
    */
   static?: boolean;
 
+  /**
+   * PROTOTYPE: scrolls the rows in a `ScrollArea` instead of a natively
+   * scrolling element, so the table gets the design system's scrollbars.
+   */
+  withScrollArea?: boolean;
+
   ariaLabel?: string;
   ariaLabelledBy?: string;
 }

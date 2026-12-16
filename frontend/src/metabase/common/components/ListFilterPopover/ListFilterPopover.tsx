@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { t } from "ttag";
 
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
 import {
   Button,
   type ButtonProps,
@@ -36,6 +37,8 @@ export const ListFilterPopover = ({
   children,
 }: ListFilterPopoverProps) => {
   const [opened, setOpened] = useState(false);
+  // PROTOTYPE: in Roman's version the Filter button has no icon
+  const [isRomansVersion] = useRomansVersion();
 
   const handleTriggerClick = () => {
     if (!opened) {
@@ -65,7 +68,7 @@ export const ListFilterPopover = ({
       <Popover.Target>
         <Indicator disabled={!hasActiveFilters} size={8} offset={9}>
           <Button
-            leftSection={<Icon name="filter" />}
+            leftSection={isRomansVersion ? undefined : <Icon name="filter" />}
             aria-label={t`Show filters`}
             onClick={handleTriggerClick}
             {...buttonProps}

@@ -10,6 +10,11 @@ import {
 import { DebouncedSearchInput } from "metabase/common/components/DebouncedSearchInput";
 import { SIDEBAR_WIDTH } from "metabase/common/components/DetailSidebar";
 import { PaginationControls } from "metabase/common/components/PaginationControls";
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
+import {
+  PROTOTYPE_SEARCH_WIDTH,
+  PrototypePageHeader,
+} from "metabase/common/components/PrototypePageHeader";
 import { useConfirmation, useToast } from "metabase/common/hooks";
 import { usePageInRange } from "metabase/common/hooks/use-page-in-range";
 import { useUrlState } from "metabase/common/hooks/use-url-state";
@@ -37,6 +42,7 @@ import { buildListParams, hasActiveFilters, urlStateConfig } from "../utils";
 
 export const WebhooksPage = () => {
   usePageTitle(t`Webhooks`);
+  const [isRomansVersion] = useRomansVersion();
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -226,17 +232,38 @@ export const WebhooksPage = () => {
     <>
       <Flex ref={containerRef} h="100%" wrap="nowrap">
         <MonitorMain>
-          <MonitorHeaderTitle mb="sm">{t`Webhooks`}</MonitorHeaderTitle>
+          {isRomansVersion ? (
+            <PrototypePageHeader
+              title={t`Webhooks`}
+              titleOrder={2}
+              // with the column's own gap, this puts 32px between the header and the table
+              mb="lg"
+            >
+              <DebouncedSearchInput
+                value={urlState.query}
+                flex="none"
+                w={PROTOTYPE_SEARCH_WIDTH}
+                placeholder={t`Search`}
+                aria-label={t`Search webhooks`}
+                onChange={handleSearchChange}
+              />
+              <WebhooksFilters state={urlState} onChange={patchUrlState} />
+            </PrototypePageHeader>
+          ) : (
+            <>
+              <MonitorHeaderTitle mb="sm">{t`Webhooks`}</MonitorHeaderTitle>
 
-          <Flex gap="lg" align="center">
-            <DebouncedSearchInput
-              value={urlState.query}
-              placeholder={t`Search by name or URL…`}
-              aria-label={t`Search webhooks`}
-              onChange={handleSearchChange}
-            />
-            <WebhooksFilters state={urlState} onChange={patchUrlState} />
-          </Flex>
+              <Flex gap="lg" align="center">
+                <DebouncedSearchInput
+                  value={urlState.query}
+                  placeholder={t`Search by name or URL…`}
+                  aria-label={t`Search webhooks`}
+                  onChange={handleSearchChange}
+                />
+                <WebhooksFilters state={urlState} onChange={patchUrlState} />
+              </Flex>
+            </>
+          )}
 
           <WebhooksTable
             webhooks={webhooks}

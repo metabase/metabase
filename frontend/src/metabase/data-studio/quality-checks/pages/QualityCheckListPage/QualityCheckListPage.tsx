@@ -5,6 +5,15 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
+import { useTableCardProps } from "metabase/common/components/PrototypeBar/use-table-card-props";
+import {
+  PROTOTYPE_PAGE_PADDING_TOP,
+  PROTOTYPE_PAGE_PADDING_X,
+  PROTOTYPE_SEARCH_WIDTH,
+  PrototypePageHeader,
+  PrototypeTopBar,
+} from "metabase/common/components/PrototypePageHeader";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
@@ -71,6 +80,8 @@ const globalFilterFn = (
 
 export function QualityCheckListPage() {
   usePageTitle(t`Quality checks`);
+  const [isRomansVersion] = useRomansVersion();
+  const tableCardProps = useTableCardProps();
 
   const { search } = useLocation();
   const navigate = useNavigate();
@@ -198,38 +209,80 @@ export function QualityCheckListPage() {
       <ListEmptyState label={t`No quality checks found`} />
     );
 
-  return (
-    <PageContainer gap={0}>
-      <PaneHeader
-        breadcrumbs={
-          <DataStudioBreadcrumbs role="heading">{t`Quality checks`}</DataStudioBreadcrumbs>
-        }
-      />
-      <Stack className={S.content}>
-        <Flex gap="lg">
-          <TextInput
-            flex="1"
-            bdrs="sm"
-            aria-label={t`Search`}
-            placeholder={t`Search by name or table...`}
-            leftSection={<Icon name="search" />}
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-          />
-          <QualityCheckFilterPopover filters={filters} onChange={setFilters} />
-          <Button
-            leftSection={<Icon name="add" />}
-            onClick={() => setIsCreateModalOpen(true)}
-          >{t`New`}</Button>
-        </Flex>
+  const page = (
+    <PageContainer
+      gap={0}
+      // An undefined prop would override the container's own value, so pass these only when they're set
+      {...(isRomansVersion
+        ? {
+            flex: 1,
+            h: "auto",
+            mih: 0,
+            px: PROTOTYPE_PAGE_PADDING_X,
+            pt: PROTOTYPE_PAGE_PADDING_TOP,
+          }
+        : {})}
+    >
+      {!isRomansVersion && (
+        <PaneHeader
+          breadcrumbs={
+            <DataStudioBreadcrumbs role="heading">{t`Quality checks`}</DataStudioBreadcrumbs>
+          }
+        />
+      )}
+      <Stack
+        className={isRomansVersion ? S.contentWithShadow : S.content}
+        {...(isRomansVersion ? { gap: "xxl" } : {})}
+      >
+        {isRomansVersion ? (
+          <PrototypePageHeader title={t`Quality checks`}>
+            <TextInput
+              w={PROTOTYPE_SEARCH_WIDTH}
+              bdrs="sm"
+              aria-label={t`Search`}
+              placeholder={t`Search`}
+              leftSection={<Icon name="search" />}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            <QualityCheckFilterPopover
+              filters={filters}
+              onChange={setFilters}
+            />
+            <Button
+              leftSection={<Icon name="add" />}
+              onClick={() => setIsCreateModalOpen(true)}
+            >{t`New`}</Button>
+          </PrototypePageHeader>
+        ) : (
+          <Flex gap="lg">
+            <TextInput
+              flex="1"
+              bdrs="sm"
+              aria-label={t`Search`}
+              placeholder={t`Search by name or table...`}
+              leftSection={<Icon name="search" />}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            <QualityCheckFilterPopover
+              filters={filters}
+              onChange={setFilters}
+            />
+            <Button
+              leftSection={<Icon name="add" />}
+              onClick={() => setIsCreateModalOpen(true)}
+            >{t`New`}</Button>
+          </Flex>
+        )}
 
         {hasError && (
-          <Card withBorder p="xl">
+          <Card {...tableCardProps} p="xl">
             <LoadingAndErrorWrapper error={error} />
           </Card>
         )}
         {!hasError && (
-          <Card withBorder p={0}>
+          <Card {...tableCardProps} p={0}>
             {isLoading ? (
               <TreeTableSkeleton columnWidths={SKELETON_COLUMN_WIDTHS} />
             ) : (
@@ -237,6 +290,7 @@ export function QualityCheckListPage() {
                 instance={treeTableInstance}
                 hierarchical={false}
                 ariaLabel={t`Quality checks`}
+                withScrollArea={isRomansVersion}
                 emptyState={emptyState}
                 onRowClick={handleRowActivate}
               />
@@ -274,5 +328,16 @@ export function QualityCheckListPage() {
 
       {confirmationModal}
     </PageContainer>
+  );
+
+  if (!isRomansVersion) {
+    return page;
+  }
+
+  return (
+    <Flex direction="column" h="100%" bg="background_page-secondary">
+      <PrototypeTopBar />
+      {page}
+    </Flex>
   );
 }

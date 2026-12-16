@@ -5,6 +5,7 @@ import { t } from "ttag";
 import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
 import { modelIconMap } from "metabase/common/utils/icon";
 import { getTranslatedEntityName } from "metabase/common/utils/model-names";
 import { useNavigate } from "metabase/router";
@@ -135,6 +136,8 @@ export function BookmarksTable({
     [navigate],
   );
 
+  const [isRomansVersion] = useRomansVersion();
+
   const instance = useTreeTableInstance({
     data: bookmarks,
     columns,
@@ -149,6 +152,7 @@ export function BookmarksTable({
       instance={instance}
       hierarchical={false}
       ariaLabel={t`Bookmarks`}
+      withScrollArea={isRomansVersion}
       emptyState={<ListEmptyState label={t`No bookmarks found`} />}
       renderRowLink={renderRowLink}
     />

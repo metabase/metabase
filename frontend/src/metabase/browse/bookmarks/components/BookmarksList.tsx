@@ -1,21 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
-import {
-  Card,
-  Flex,
-  Icon,
-  Input,
-  Stack,
-  TextInput,
-  TreeTableSkeleton,
-} from "metabase/ui";
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
+import { useTableCardProps } from "metabase/common/components/PrototypeBar/use-table-card-props";
+import { Card, Flex, Stack, TreeTableSkeleton } from "metabase/ui";
 
 import type { BookmarkListItem, BookmarkedItemModel } from "../types";
 import { getBookmarkedItemModel } from "../utils";
 
-import { BookmarkTypeFilter } from "./BookmarkTypeFilter";
+import { BookmarksControls } from "./BookmarksControls";
 import { BookmarksTable } from "./BookmarksTable";
 
 const SKELETON_COLUMN_WIDTHS = [0.3, 0.12, 0.2, 0.17, 0.16, 0.05];
@@ -26,6 +20,12 @@ interface BookmarksListProps {
   bookmarks: BookmarkListItem[];
   isLoading: boolean;
   error: unknown;
+  searchQuery: string;
+  modelFilter: BookmarkedItemModel | null;
+  /** False when the page header shows the search input and filter instead. */
+  hasControls: boolean;
+  onSearchQueryChange: (searchQuery: string) => void;
+  onModelFilterChange: (modelFilter: BookmarkedItemModel | null) => void;
   onRemove: (bookmark: BookmarkListItem) => void;
 }
 
@@ -33,13 +33,15 @@ export function BookmarksList({
   bookmarks,
   isLoading,
   error,
+  searchQuery,
+  modelFilter,
+  hasControls,
+  onSearchQueryChange,
+  onModelFilterChange,
   onRemove,
 }: BookmarksListProps) {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [modelFilter, setModelFilter] = useState<BookmarkedItemModel | null>(
-    null,
-  );
-
+  const [isRomansVersion] = useRomansVersion();
+  const tableCardProps = useTableCardProps();
   const bookmarksOfSelectedType = useMemo(
     () =>
       modelFilter === null
@@ -51,28 +53,23 @@ export function BookmarksList({
   );
 
   return (
-    <Stack gap="lg">
-      <Flex gap="lg">
-        <TextInput
-          flex={1}
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder={t`Search by name or collection…`}
-          aria-label={t`Search bookmarks`}
-          leftSection={<Icon name="search" aria-hidden />}
-          rightSection={
-            searchQuery.length > 0 && (
-              <Input.ClearButton
-                aria-label={t`Clear search`}
-                c="text-secondary"
-                onClick={() => setSearchQuery("")}
-              />
-            )
-          }
-        />
-        <BookmarkTypeFilter value={modelFilter} onChange={setModelFilter} />
-      </Flex>
-      <Card withBorder p={0}>
+    // Roman's version: the list is as tall as the page allows, and the rows scroll in the card
+    <Stack gap="lg" mih={isRomansVersion ? 0 : undefined}>
+      {hasControls && (
+        <Flex gap="lg">
+          <BookmarksControls
+            searchQuery={searchQuery}
+            modelFilter={modelFilter}
+            searchInputProps={{
+              flex: 1,
+              placeholder: t`Search by name or collection…`,
+            }}
+            onSearchQueryChange={onSearchQueryChange}
+            onModelFilterChange={onModelFilterChange}
+          />
+        </Flex>
+      )}
+      <Card {...tableCardProps} p={0}>
         {isLoading || error ? (
           <Flex direction="column" justify="center" mih={LOADING_MIN_HEIGHT}>
             <DelayedLoadingAndErrorWrapper

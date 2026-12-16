@@ -9,3 +9,22 @@
 .body {
   overflow: auto;
 }
+
+/* PROTOTYPE: the `withScrollArea` body. The root and viewport size themselves
+   like .body does: as tall as the rows, and no taller than the table. */
+.scrollAreaRoot {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scrollAreaViewport {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* Above the sticky header, which has a z-index of 1. */
+.scrollAreaScrollbar {
+  z-index: 2;
+}

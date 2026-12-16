@@ -16,6 +16,7 @@ import {
   Box,
   Center,
   Flex,
+  ScrollArea,
   TooltipPortalTargetProvider,
   type TreeTableRowPinnedPosition,
 } from "metabase/ui";
@@ -46,6 +47,7 @@ export function TreeTable<TData extends TreeNodeData>({
   renderSubRow,
   hierarchical = true,
   static: isStatic = false,
+  withScrollArea = false,
   classNames,
   styles,
   ariaLabel,
@@ -193,6 +195,77 @@ export function TreeTable<TData extends TreeNodeData>({
     />
   );
 
+  const bodyClassName = cx(classNames?.body, { [S.measuring]: !isMeasured });
+
+  const bodyContent = showEmptyState ? (
+    <Center h="100%" p="xxl" c="text-secondary">
+      {emptyState}
+    </Center>
+  ) : (
+    <>
+      <Box
+        pos="sticky"
+        top={0}
+        style={{ minWidth: totalContentWidth, zIndex: 1 }}
+      >
+        <TreeTableHeader
+          table={table}
+          columnWidths={columnWidths}
+          showCheckboxes={showCheckboxes}
+          headerVariant={headerVariant}
+          classNames={classNames}
+          styles={styles}
+          isMeasured={isMeasured}
+          totalContentWidth={totalContentWidth}
+          getSelectionState={getSelectionState}
+          onHeaderCheckboxClick={onHeaderCheckboxClick}
+          headerCheckboxAriaLabel={headerCheckboxAriaLabel}
+        />
+        {topPinnedRows.length > 0 && (
+          <Box
+            className={classNames?.pinnedTop}
+            style={{
+              minWidth: totalContentWidth,
+              ...styles?.pinnedTop,
+            }}
+          >
+            {topPinnedRows.map((row, index) => renderRow(row, index, "top"))}
+          </Box>
+        )}
+      </Box>
+      <Box
+        pos="relative"
+        style={{ height: totalSize, minWidth: totalContentWidth }}
+      >
+        {virtualRows.map((virtualItem) => {
+          const row = centerRows[virtualItem.index];
+          if (!row) {
+            return null;
+          }
+          const rowIndex = topPinnedRows.length + virtualItem.index;
+          return renderRow(row, rowIndex, virtualItem);
+        })}
+      </Box>
+
+      {bottomPinnedRows.length > 0 && (
+        <Box
+          pos="sticky"
+          bottom={0}
+          className={classNames?.pinnedBottom}
+          style={{
+            minWidth: totalContentWidth,
+            ...styles?.pinnedBottom,
+          }}
+        >
+          {bottomPinnedRows.map((row, index) => {
+            const rowIndex = topPinnedRows.length + centerRows.length + index;
+            return renderRow(row, rowIndex, "bottom");
+          })}
+        </Box>
+      )}
+    </>
+  );
+
   return (
     <TooltipPortalTargetProvider target={portalTarget}>
       <Flex
@@ -209,86 +282,29 @@ export function TreeTable<TData extends TreeNodeData>({
         aria-labelledby={ariaLabelledBy}
         onKeyDown={isStatic ? undefined : handleKeyDownWithFocus}
       >
-        <Box
-          ref={bodyRef}
-          className={cx(S.body, classNames?.body, {
-            [S.measuring]: !isMeasured,
-          })}
-          flex={1}
-          style={styles?.body}
-        >
-          {showEmptyState ? (
-            <Center h="100%" p="xxl" c="text-secondary">
-              {emptyState}
-            </Center>
-          ) : (
-            <>
-              <Box
-                pos="sticky"
-                top={0}
-                style={{ minWidth: totalContentWidth, zIndex: 1 }}
-              >
-                <TreeTableHeader
-                  table={table}
-                  columnWidths={columnWidths}
-                  showCheckboxes={showCheckboxes}
-                  headerVariant={headerVariant}
-                  classNames={classNames}
-                  styles={styles}
-                  isMeasured={isMeasured}
-                  totalContentWidth={totalContentWidth}
-                  getSelectionState={getSelectionState}
-                  onHeaderCheckboxClick={onHeaderCheckboxClick}
-                  headerCheckboxAriaLabel={headerCheckboxAriaLabel}
-                />
-                {topPinnedRows.length > 0 && (
-                  <Box
-                    className={classNames?.pinnedTop}
-                    style={{
-                      minWidth: totalContentWidth,
-                      ...styles?.pinnedTop,
-                    }}
-                  >
-                    {topPinnedRows.map((row, index) =>
-                      renderRow(row, index, "top"),
-                    )}
-                  </Box>
-                )}
-              </Box>
-              <Box
-                pos="relative"
-                style={{ height: totalSize, minWidth: totalContentWidth }}
-              >
-                {virtualRows.map((virtualItem) => {
-                  const row = centerRows[virtualItem.index];
-                  if (!row) {
-                    return null;
-                  }
-                  const rowIndex = topPinnedRows.length + virtualItem.index;
-                  return renderRow(row, rowIndex, virtualItem);
-                })}
-              </Box>
-
-              {bottomPinnedRows.length > 0 && (
-                <Box
-                  pos="sticky"
-                  bottom={0}
-                  className={classNames?.pinnedBottom}
-                  style={{
-                    minWidth: totalContentWidth,
-                    ...styles?.pinnedBottom,
-                  }}
-                >
-                  {bottomPinnedRows.map((row, index) => {
-                    const rowIndex =
-                      topPinnedRows.length + centerRows.length + index;
-                    return renderRow(row, rowIndex, "bottom");
-                  })}
-                </Box>
-              )}
-            </>
-          )}
-        </Box>
+        {withScrollArea ? (
+          <ScrollArea
+            viewportRef={bodyRef}
+            classNames={{
+              root: S.scrollAreaRoot,
+              viewport: cx(S.scrollAreaViewport, bodyClassName),
+              scrollbar: S.scrollAreaScrollbar,
+            }}
+            flex={1}
+            styles={{ viewport: styles?.body }}
+          >
+            {bodyContent}
+          </ScrollArea>
+        ) : (
+          <Box
+            ref={bodyRef}
+            className={cx(S.body, bodyClassName)}
+            flex={1}
+            style={styles?.body}
+          >
+            {bodyContent}
+          </Box>
+        )}
       </Flex>
     </TooltipPortalTargetProvider>
   );

@@ -12,3 +12,9 @@
 .main {
   padding: 0 2.5rem var(--mantine-spacing-xxl);
 }
+
+/* PROTOTYPE: Roman's version. The page is as tall as the window, so the header stays put and the rows scroll. */
+.fixedHeight {
+  height: 100%;
+  overflow: hidden;
+}

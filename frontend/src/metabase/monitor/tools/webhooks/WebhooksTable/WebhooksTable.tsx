@@ -9,6 +9,8 @@ import { useCallback, useEffect, useMemo } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
+import { useTableCardProps } from "metabase/common/components/PrototypeBar/use-table-card-props";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -169,6 +171,9 @@ export const WebhooksTable = ({
     setActiveRowId(selectedRowId);
   }, [selectedRowId, setActiveRowId]);
 
+  const [isRomansVersion] = useRomansVersion();
+  const tableCardProps = useTableCardProps();
+
   useScrollToTop({
     ref: instance.containerRef,
     keys: [page, sorting],
@@ -180,7 +185,7 @@ export const WebhooksTable = ({
       <Card
         flex="0 1 auto"
         mih={0}
-        withBorder
+        {...tableCardProps}
         p="xl"
         data-testid="webhooks-table"
       >
@@ -190,7 +195,11 @@ export const WebhooksTable = ({
   }
 
   return (
-    <MonitorTableCard aria-busy={isFetching} data-testid="webhooks-table">
+    <MonitorTableCard
+      aria-busy={isFetching}
+      data-testid="webhooks-table"
+      cardProps={tableCardProps}
+    >
       {isLoading ? (
         <TreeTableSkeleton
           showCheckboxes
@@ -206,6 +215,7 @@ export const WebhooksTable = ({
             onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
             headerCheckboxAriaLabel={t`Select all`}
             ariaLabel={t`Webhooks`}
+            withScrollArea={isRomansVersion}
             onRowClick={handleRowActivate}
             emptyState={<MonitorEmptyState label={emptyLabel} />}
           />

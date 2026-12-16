@@ -2,3 +2,8 @@
 .content {
   overflow: hidden;
 }
+
+/* PROTOTYPE: Roman's version. Like .content, but it doesn't clip, so the card's shadow shows. */
+.contentWithShadow {
+  min-height: 0;
+}
