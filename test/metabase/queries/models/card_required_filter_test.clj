@@ -53,6 +53,11 @@
 
 (defn- body-query [query] (dissoc query :lib/metadata))
 
+(defn- legacy-orders
+  "An unfiltered `orders` query in the legacy form that API clients can still send."
+  []
+  {:database (mt/id) :type :query :query {:source-table (mt/id :orders)}})
+
 (defn- card-body [query & {:as extra}]
   (merge {:name                   (mt/random-name)
           :type                   "question"
@@ -174,6 +179,8 @@
     (let [before (t2/count :model/Card)]
       (testing "the 400 names the Table and the field"
         (is (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body (orders))))))
+      (testing "a legacy query is rejected the same way"
+        (is (violation-of-orders? (mt/user-http-request :crowberto :post 400 "card" (card-body (legacy-orders))))))
       (testing "the error carries the ids of the Table and the field"
         (mt/with-current-user (mt/user->id :crowberto)
           (is (=? {:status-code 400
@@ -229,7 +236,11 @@
     (let [created (mt/user-http-request :crowberto :post 200 "card" (card-body (with-filter (orders))))]
       (is (violation-of-orders?
            (mt/user-http-request :crowberto :put 400 (str "card/" (:id created))
-                                 {:dataset_query (body-query (orders))}))))))
+                                 {:dataset_query (body-query (orders))})))
+      (testing "with a legacy query"
+        (is (violation-of-orders?
+             (mt/user-http-request :crowberto :put 400 (str "card/" (:id created))
+                                   {:dataset_query (legacy-orders)})))))))
 
 ;;; ---------------------------------------------------- Write paths -----------------------------------------------
 
