@@ -1914,6 +1914,58 @@
               (is (= {:id dashboard-id :name "Detail dashboard" :collection_id coll-id :archived false}
                      (-> detail :payload :dashboard))))))))))
 
+(deftest run-history-matches-the-notification-payload-type-test
+  (testing "a card notification ignores :subscription runs with its id (the v62 backfill wrote pulse ids there)"
+    (mt/with-temp [:model/Card             {card-id :id} {}
+                   :model/NotificationCard {nc :id}      {:card_id card-id}
+                   :model/Notification     {nid :id}     {:payload_type :notification/card
+                                                          :payload_id   nc
+                                                          :creator_id   (mt/user->id :crowberto)}
+                   :model/TaskRun          {alert-run :id} {:run_type        :alert
+                                                            :entity_type     :card
+                                                            :entity_id       card-id
+                                                            :notification_id nid
+                                                            :status          :success
+                                                            :started_at      (t/minus (t/instant) (t/hours 2))
+                                                            :ended_at        (t/minus (t/instant) (t/hours 2))}
+                   :model/TaskHistory      _             {:task         "channel-send"
+                                                          :run_id       alert-run
+                                                          :status       :success
+                                                          :started_at   (t/minus (t/instant) (t/hours 2))
+                                                          :ended_at     (t/minus (t/instant) (t/hours 2))
+                                                          :task_details {:channel_type    "channel/email"
+                                                                         :notification_id nid}}
+                   :model/TaskRun          {sub-run :id} {:run_type        :subscription
+                                                          :entity_type     :dashboard
+                                                          :entity_id       1
+                                                          :notification_id nid
+                                                          :status          :failed
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
+                   :model/TaskHistory      _             {:task         "channel-send"
+                                                          :run_id       sub-run
+                                                          :status       :failed
+                                                          :started_at   (t/instant)
+                                                          :ended_at     (t/instant)
+                                                          :task_details {:channel_type    "channel/slack"
+                                                                         :message         "pulse send failed"
+                                                                         :notification_id nid}}]
+      (testing "list"
+        (is (=? {:last_check {:status "successful"}
+                 :last_send  {:status "successful"}}
+                (->> (mt/user-http-request :crowberto :get 200 "notification/admin" :limit 1000)
+                     :data
+                     (some #(when (= nid (:id %)) %)))))
+        (is (not (contains? (list-ids :last_check_status "failing") nid)))
+        (is (not (contains? (list-ids :last_send_status "failing") nid))))
+      (testing "detail"
+        (let [detail (mt/user-http-request :crowberto :get 200 (str "notification/admin/" nid))]
+          (is (=? {:last_check {:status "successful"}
+                   :last_send  {:status "successful"}}
+                  detail))
+          (is (= ["successful"] (mapv :status (:check_history detail))))
+          (is (= [["channel/email"]] (mapv #(mapv :channel_type (:channels %)) (:send_history detail)))))))))
+
 (deftest bulk-on-dashboard-notifications-test
   (testing "POST /bulk archives and changes the creator of dashboard notifications"
     (mt/with-temp-scheduler!

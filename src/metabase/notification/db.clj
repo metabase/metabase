@@ -689,15 +689,22 @@
 (def ^:private admin-task-channel-send "channel-send")
 (def ^:private admin-terminal-statuses ["success" "failed" "abandoned"])
 
+(def ^:private admin-notification-run-type
+  "The `task_run.run_type` of the notification's own sends: old subscription runs can carry a pulse id that equals a
+  notification id."
+  [:case
+   [:= :notification.payload_type "notification/card"]      "alert"
+   [:= :notification.payload_type "notification/dashboard"] "subscription"])
+
 (defn- latest-run-per-notification
   [lookback]
   ^:allow-subquery
-  {:select [:id :notification_id :status :started_at :ended_at]
+  {:select [:id :notification_id :run_type :status :started_at :ended_at]
    :from   [[^:allow-subquery
-             {:select [:id :notification_id :status :started_at :ended_at
+             {:select [:id :notification_id :run_type :status :started_at :ended_at
                        [[:over [[:row_number]
                                 ^:allow-subquery
-                                {:partition-by [:notification_id]
+                                {:partition-by [:notification_id :run_type]
                                  :order-by     [[:started_at :desc]]}]]
                         :rn]]
               :from   [(t2/table-name :model/TaskRun)]
@@ -713,6 +720,7 @@
   [lookback]
   ^:allow-subquery
   {:select [:lr.notification_id
+            :lr.run_type
             [:lr.run_id          :id]
             [:lr.tick_started_at :started_at]
             [[:case
@@ -728,11 +736,12 @@
              :has_failure]]
    :from   [[^:allow-subquery
              {:select [:tr2.notification_id
+                       :tr2.run_type
                        [:tr2.id         :run_id]
                        [:tr2.started_at :tick_started_at]
                        [[:over [[:row_number]
                                 ^:allow-subquery
-                                {:partition-by [:tr2.notification_id]
+                                {:partition-by [:tr2.notification_id :tr2.run_type]
                                  :order-by     [[:tr2.started_at :desc]]}]]
                         :rn]]
               :from   [[(t2/table-name :model/TaskRun) :tr2]]
@@ -858,8 +867,14 @@
            (sql.helpers/left-join [(t2/table-name :model/User) :cu]         [:= :cu.id :notification.creator_id]))
 
        (not skip-run-joins?)
-       (-> (sql.helpers/left-join [(latest-run-per-notification lookback)       :lc] [:= :lc.notification_id :notification.id])
-           (sql.helpers/left-join [(latest-send-tick-per-notification lookback) :ls] [:= :ls.notification_id :notification.id])))
+       (-> (sql.helpers/left-join [(latest-run-per-notification lookback) :lc]
+                                  [:and
+                                   [:= :lc.notification_id :notification.id]
+                                   [:= :lc.run_type admin-notification-run-type]])
+           (sql.helpers/left-join [(latest-send-tick-per-notification lookback) :ls]
+                                  [:and
+                                   [:= :ls.notification_id :notification.id]
+                                   [:= :ls.run_type admin-notification-run-type]])))
      (admin-list-where-clauses filters))))
 
 (defn- admin-order-by-clauses

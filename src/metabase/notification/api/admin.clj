@@ -43,7 +43,8 @@
 ;; String-literal constants — hoisted to avoid scattered raw strings
 ;; ---------------------------------------------------------------------------
 
-(def ^:private run-types               ["alert" "subscription"])
+(def ^:private payload-type->run-type  {:notification/card      "alert"
+                                        :notification/dashboard "subscription"})
 (def ^:private task-notification-send  "notification-send")
 (def ^:private task-channel-send       "channel-send")
 (def ^:private terminal-statuses       ["success" "failed" "abandoned"])
@@ -380,10 +381,10 @@
                      (:message task_details))}))
 
 (defn- check-history-for-notification
-  "Up to `:result-limit` most-recent terminal alert or subscription TaskRuns for `notification-id`, newest first, as
+  "Up to `:result-limit` most-recent terminal TaskRuns of `run-type` for `notification-id`, newest first, as
   `::run-summary` maps. Attributed directly via `task_run.notification_id`."
-  [notification-id & {:keys [result-limit] :or {result-limit 10}}]
-  (let [runs       (notification.db/terminal-alert-runs run-types
+  [run-type notification-id & {:keys [result-limit] :or {result-limit 10}}]
+  (let [runs       (notification.db/terminal-alert-runs [run-type]
                                                         notification-id
                                                         terminal-statuses
                                                         result-limit)
@@ -396,10 +397,10 @@
           runs)))
 
 (defn- send-history-for-notification
-  "Up to `:result-limit` most-recent send ticks for `notification-id`, newest first, each a
+  "Up to `:result-limit` most-recent send ticks of `run-type` for `notification-id`, newest first, each a
   `::tick-send-entry` rolling up all channels in that tick. Channel-send rows are attributed via
   their run's `task_run.notification_id`."
-  [notification-id & {:keys [result-limit] :or {result-limit 10}}]
+  [run-type notification-id & {:keys [result-limit] :or {result-limit 10}}]
   ;; channel-send rows of one tick share a run_id and are adjacent in started_at-desc order, so
   ;; partition-by run_id segments them into ticks; take `result-limit` ticks. `realize` each row
   ;; before partition-by holds it — reducible-select rows go invalid once `take` closes the cursor.
@@ -413,7 +414,7 @@
                         :status   (if (some #(= :failing (:status %)) channel-entries) :failing :successful)
                         :error    (some :error channel-entries)
                         :channels channel-entries}))))
-        (notification.db/channel-send-history-reducible run-types
+        (notification.db/channel-send-history-reducible [run-type]
                                                         notification-id
                                                         task-channel-send)))
 
@@ -428,8 +429,9 @@
                             first
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
-          check-history (check-history-for-notification id)
-          send-history  (send-history-for-notification id)]
+          run-type      (payload-type->run-type (keyword (:payload_type row)))
+          check-history (check-history-for-notification run-type id)
+          send-history  (send-history-for-notification run-type id)]
       (assoc decorated
              :last_check    (first check-history)
              :last_send     (some-> (first send-history) (select-keys [:at :status :error]))
