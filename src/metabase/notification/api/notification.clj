@@ -123,10 +123,16 @@
         (throw (ex-info (tru "Dashboard notifications need exactly one hourly, daily, weekly or monthly schedule.")
                         {:status-code 400}))))))
 
+(defn- check-payload-type-unchanged!
+  "Throw a 400 if `body` gives the notification `existing` another payload type."
+  [body existing]
+  (when (not= (some-> (:payload_type body) keyword) (some-> (:payload_type existing) keyword))
+    (throw (ex-info (tru "The payload type of a notification cannot be changed.") {:status-code 400}))))
+
 (defn- check-dashboard-id-unchanged!
   "Throw a 400 if `body` moves the dashboard notification `existing` to another dashboard."
   [body existing]
-  (when (and (dashboard-notification? body)
+  (when (and (dashboard-notification? existing)
              (not= (get-in body [:payload :dashboard_id]) (get-in existing [:payload :dashboard_id])))
     (throw (ex-info (tru "The dashboard of a dashboard notification cannot be changed.") {:status-code 400}))))
 
@@ -394,9 +400,10 @@
    body :- ::NotificationApiUpdateInput]
   (check-request-shape ::NotificationApiUpdateInput body)
   (let [existing-notification (fetch-notification id)]
+    (check-payload-type-unchanged! body existing-notification)
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))
-    (check-dashboard-notification! body)
+    (check-dashboard-notification! (assoc body :payload_type (:payload_type existing-notification)))
     (check-dashboard-id-unchanged! body existing-notification)
     (let [body (-> body
                    (body-with-authoritative-ids existing-notification)

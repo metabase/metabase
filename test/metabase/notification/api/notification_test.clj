@@ -1868,6 +1868,31 @@
            (testing "PUT with the same dashboard is fine"
              (mt/user-http-request :crowberto :put 200 url created))))))))
 
+(deftest update-notification-payload-type-is-fixed-test
+  (mt/with-model-cleanup [:model/Notification]
+    (mt/with-temp [:model/Card {card-id :id} {}
+                   :model/PermissionsGroup {group-id :id} {}]
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [dashboard (mt/user-http-request :crowberto :post 200 "notification" (dashboard-body dashboard-id dashcards))
+               card      (mt/user-http-request :crowberto :post 200 "notification" (card-body card-id))
+               url       #(format "notification/%d" (:id %))]
+           (testing "a dashboard notification cannot be sent as a card one, to skip the dashboard rules"
+             (mt/user-http-request :crowberto :put 400 (url dashboard)
+                                   (-> dashboard
+                                       (assoc :payload_type "notification/card" :payload {:card_id card-id})
+                                       (assoc :handlers [(group-handler group-id)]))))
+           (testing "a card notification cannot be sent as a dashboard one"
+             (mt/user-http-request :crowberto :put 400 (url card)
+                                   (assoc (dashboard-body dashboard-id dashcards) :payload_type "notification/dashboard")))
+           (testing "the notifications are as they were"
+             (is (= :notification/dashboard (keyword (:payload_type (mt/user-http-request :crowberto :get 200 (url dashboard))))))
+             (is (= :notification/card (keyword (:payload_type (mt/user-http-request :crowberto :get 200 (url card)))))))
+           (testing "an update that keeps the type is fine"
+             (mt/user-http-request :crowberto :put 200 (url dashboard) dashboard)
+             (mt/user-http-request :crowberto :put 200 (url card) card))))))))
+
 (deftest send-dashboard-notification-api-test
   (notification.tu/with-channel-fixtures [:channel/email :channel/slack]
     (let [handlers [{:channel_type "channel/email"
