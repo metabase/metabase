@@ -196,12 +196,13 @@
   [path]
   (fs/relativize (fs/absolutize ".") path))
 
-(defn- keep-me-resource
-  "A resource at the root of the application: in the jar when the application runs from one."
+(defn- jar-marker-resource
+  "A resource only Metabase ships: in the Metabase jar when Metabase runs from one. Another jar on the classpath cannot
+  shadow it the way it can shadow a resource at the root."
   ^URL []
   (.. (Thread/currentThread)
       getContextClassLoader
-      (getResource ".keep-me")))
+      (getResource "metabase/.keep-me")))
 
 (defn running-from-jar?
   "Returns true iff we are running from a jar.
@@ -210,21 +211,22 @@
 
   More info: https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Thread.html"
   []
-  (= "jar" (.getProtocol (keep-me-resource))))
+  (= "jar" (.getProtocol (jar-marker-resource))))
 
-(defn code-location->path
-  "Convert a code-source location URI into a native filesystem path string."
+(defn- code-location->path
+  "Convert a `file:` URI into a native filesystem path string."
   ^String [^URI uri]
   ;; Paths/get decodes %-escapes AND yields the platform-native form. URI.getPath only decodes: on Windows it returns
   ;; `/C:/...`, which java.nio.file.Path rejects (#81733).
   (str (Paths/get uri)))
 
 (defn jar-holding
-  "Filesystem path of the jar a `jar:file:/...app.jar!/...` resource lives in, or nil for a real file."
+  "Filesystem path of the jar a `jar:file:/...app.jar!/...` resource lives in, or nil for any other URL or nil."
   ^String [^URL url]
-  (let [path (.getFile url)]
-    (when-let [separator (str/index-of path "!/")]
-      (code-location->path (URI. (subs path 0 separator))))))
+  (when (= "jar" (some-> url .getProtocol))
+    (let [path (.getFile url)]
+      (when-let [separator (str/index-of path "!/")]
+        (code-location->path (URI. (subs path 0 separator)))))))
 
 (defn get-jar-path
   "Returns the path to the currently running jar file."
@@ -232,7 +234,7 @@
   (assert (running-from-jar?) "Can only get-jar-path when running from a jar.")
   ;; Not the code source of a class: for a class from a class data sharing archive (`-XX:SharedArchiveFile`) the JVM
   ;; answers the path the jar had when the archive was dumped, and no location once no jar is at that path.
-  (jar-holding (keep-me-resource)))
+  (jar-holding (jar-marker-resource)))
 
 (defn find-in-current-jar
   "Find matching files in the current jar. See

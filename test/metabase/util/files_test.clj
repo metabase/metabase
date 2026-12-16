@@ -1,5 +1,6 @@
 (ns metabase.util.files-test
   (:require
+   [babashka.fs :as fs]
    [clojure.test :refer :all]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -58,24 +59,47 @@
 (deftest ^:parallel code-location->path-test
   (testing "%-escapes decode to native paths"
     (is (= "/tmp/jar location/x.jar"
-           (u.files/code-location->path (URI. "file:/tmp/jar%20location/x.jar")))))
+           (#'u.files/code-location->path (URI. "file:/tmp/jar%20location/x.jar")))))
   (testing "windows-semantics filesystems yield drive-letter native form (#81733)"
     (with-open [fs (Jimfs/newFileSystem (Configuration/windows))]
       (let [uri (.toUri (.getPath fs "C:\\jar location\\x.jar" (u/varargs String)))]
         (is (= "C:\\jar location\\x.jar"
-               (u.files/code-location->path uri)))))))
+               (#'u.files/code-location->path uri)))))))
+
+(defn- do-with-context-class-loader
+  "Run `f` with the context class loader set to a loader with no parent on `jars`, in that order."
+  [jars f]
+  (let [thread (Thread/currentThread)
+        loader (.getContextClassLoader thread)]
+    ;; No parent, so resources come from `jars` and not from the resources directory of the test run.
+    (with-open [jars-loader (URLClassLoader. (into-array URL (for [jar jars] (.toURL (.toUri (u.files/get-path jar)))))
+                                             nil)]
+      (try
+        (.setContextClassLoader thread jars-loader)
+        (f)
+        (finally
+          (.setContextClassLoader thread loader))))))
 
 (deftest get-jar-path-test
-  (testing "the jar's path is where the class loader reads the jar's resources from, not the code source of a class"
-    (mt/with-temp-dir [dir "jar location"]
-      (let [jar    (str (u.files/get-path dir "app.jar"))
-            thread (Thread/currentThread)
-            loader (.getContextClassLoader thread)]
-        (write-test-zip! jar ".keep-me")
-        ;; No parent, so `.keep-me` is found in the jar and not in the resources directory of the test run.
-        (with-open [jar-loader (URLClassLoader. (into-array URL [(.toURL (.toUri (u.files/get-path jar)))]) nil)]
-          (try
-            (.setContextClassLoader thread jar-loader)
-            (is (= jar (u.files/get-jar-path)))
-            (finally
-              (.setContextClassLoader thread loader))))))))
+  (let [root (fs/create-temp-dir)]
+    (try
+      (let [dir     (str (fs/create-dir (fs/path root "jar location")))
+            jar     (str (u.files/get-path dir "app.jar"))
+            foreign (str (u.files/get-path dir "foreign.jar"))]
+        (write-test-zip! jar "metabase/.keep-me")
+        (write-test-zip! foreign ".keep-me")
+        (testing "the jar's path is where the class loader reads the jar's resources from, not the code source of a class"
+          (do-with-context-class-loader [jar] #(is (= jar (u.files/get-jar-path)))))
+        (testing "a jar with a `.keep-me` of its own, first on the classpath, is not taken for the Metabase jar"
+          (do-with-context-class-loader [foreign jar] #(is (= jar (u.files/get-jar-path))))))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest ^:parallel jar-holding-test
+  (testing "a resource in a jar gives the jar's path"
+    (is (= "/tmp/jar location/app.jar"
+           (u.files/jar-holding (URL. "jar:file:/tmp/jar%20location/app.jar!/metabase/.keep-me")))))
+  (testing "a real file gives nil, even under a directory whose name ends in `!`"
+    (is (nil? (u.files/jar-holding (URL. "file:/tmp/wow!/classes/metabase/.keep-me")))))
+  (testing "no resource gives nil"
+    (is (nil? (u.files/jar-holding nil)))))

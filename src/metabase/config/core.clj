@@ -119,7 +119,8 @@
   []
   (= "jar" (.. (Thread/currentThread)
                getContextClassLoader
-               (getResource ".keep-me")
+               ;; Under `metabase/`, so another jar on the classpath cannot shadow it.
+               (getResource "metabase/.keep-me")
                getProtocol)))
 
 ;;; Version stuff
