@@ -18,6 +18,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/settings"
   "Update SAML related settings. You must be a superuser to do this."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    settings :- [:map {:closed true}

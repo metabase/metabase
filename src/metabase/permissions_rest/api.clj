@@ -83,6 +83,7 @@
   `:sandboxes` feature flag is not present.
 
   If the skip-graph query param is truthy, then the graph will not be returned."
+  {:default-worktree-only true}
   [_route-params
    {:keys [skip-graph force]} :- [:map {:closed true}
                                   [:skip-graph {:default false} [:maybe ms/BooleanValue]]
@@ -212,6 +213,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/group"
   "Create a new `PermissionsGroup`."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [name is_tenant_group]} :- [:map {:closed true}
@@ -232,6 +234,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/group/:group-id"
   "Update the name of a `PermissionsGroup`."
+  {:default-worktree-only true}
   [{:keys [group-id]} :- [:map {:closed true}
                           [:group-id ms/PositiveInt]]
    _query-params
@@ -244,6 +247,7 @@
 
 (api.macros/defendpoint :delete "/group/:group-id" :- ::api/generic-204-no-content
   "Delete a specific `PermissionsGroup`."
+  {:default-worktree-only true}
   [{:keys [group-id]} :- [:map {:closed true}
                           [:group-id ms/PositiveInt]]]
   (api/write-check (permissions-rest.db/permissions-group group-id))
@@ -284,6 +288,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/membership"
   "Add a `User` to a `PermissionsGroup`. Returns updated list of members belonging to the group."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [group_id user_id is_group_manager]} :- [:map {:closed true}
@@ -307,6 +312,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/membership/:id"
   "Update a Permission Group membership. Returns the updated record."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -323,6 +329,7 @@
 
 (api.macros/defendpoint :put "/membership/:group-id/clear" :- ::api/generic-204-no-content
   "Remove all members from a `PermissionsGroup`. Returns a 400 (Bad Request) if the group ID is for the admin group."
+  {:default-worktree-only true}
   [{:keys [group-id]} :- [:map {:closed true}
                           [:group-id ms/PositiveInt]]]
   (api/write-check (permissions-rest.db/permissions-group group-id))
@@ -333,6 +340,7 @@
 
 (api.macros/defendpoint :delete "/membership/:id" :- ::api/generic-204-no-content
   "Remove a User from a PermissionsGroup (delete their membership)."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [membership (permissions-rest.db/group-membership id)]

@@ -425,6 +425,7 @@
 (api.macros/defendpoint :post "/providers"
   :- connection-response-schema
   "Create a provider connection. The credentials are verified before the connection is saved."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [type name key config model]} :- [:map {:closed true}
@@ -487,6 +488,7 @@
 (api.macros/defendpoint :put "/providers/:key"
   :- connection-response-schema
   "Update a provider connection. Secret fields the client echoes back masked keep their stored value."
+  {:default-worktree-only true}
   [{conn-key :key} :- [:map {:closed true} [:key connection-key-schema]]
    _query-params
    {:keys [name config model]} :- [:map {:closed true}
@@ -535,6 +537,7 @@
 
 (api.macros/defendpoint :delete "/providers/:key" :- :nil
   "Delete a provider connection."
+  {:default-worktree-only true}
   [{conn-key :key} :- [:map {:closed true} [:key connection-key-schema]]]
   (perms/check-has-application-permission :setting)
   (refresh-settings!)

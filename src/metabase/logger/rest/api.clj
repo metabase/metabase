@@ -191,6 +191,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/adjustment"
   "Temporarily adjust the log levels."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [duration duration_unit log_levels]} :- [:map {:closed true}
@@ -224,6 +225,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :delete "/adjustment"
   "Undo any log level adjustments."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (when-let [task @log-adjustment]

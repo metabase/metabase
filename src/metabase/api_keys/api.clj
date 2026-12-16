@@ -72,6 +72,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/:id"
   "Update an API key by changing its group and/or its name"
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
@@ -90,6 +91,7 @@
                                                    [:masked_key   ::api-keys.schema/key.masked]
                                                    [:prefix       ::api-keys.schema/prefix]]
   "Regenerate an API Key"
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ::api-keys.schema/id]]]
   (api/check-superuser)
@@ -113,6 +115,7 @@
 
 (api.macros/defendpoint :delete "/:id" :- ::api/generic-204-no-content
   "Delete an ApiKey"
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ::api-keys.schema/id]]]
   (api/check-superuser)

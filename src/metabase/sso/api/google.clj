@@ -13,6 +13,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/settings"
   "Update Google Sign-In related settings. You must be a superuser to do this."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [google-auth-client-id google-auth-enabled google-auth-auto-create-accounts-domain]}

@@ -41,6 +41,7 @@
 
 (api.macros/defendpoint :post "/" :- ::EmbeddingTheme
   "Create a new embedding theme."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [name settings]} :- [:map {:closed true}
@@ -51,6 +52,7 @@
 
 (api.macros/defendpoint :put "/:id" :- ::EmbeddingTheme
   "Update an embedding theme."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [name settings]} :- [:map {:closed true}
@@ -64,6 +66,7 @@
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete an embedding theme."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (api/check-404 (embedding-rest.db/embedding-theme-exists? id))
   (embedding-theme/delete-embedding-themes! [id])
@@ -71,6 +74,7 @@
 
 (api.macros/defendpoint :post "/:id/copy" :- ::EmbeddingTheme
   "Copy an embedding theme."
+  {:default-worktree-only true}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (api/check-404 (embedding-rest.db/embedding-theme-exists? id))
   (let [source-theme (embedding-rest.db/embedding-theme id)]
@@ -83,6 +87,7 @@
 
   Idempotent: guarded by the `default-embedding-themes-seeded` setting. Once flipped, subsequent calls
   are no-ops even if the admin has since deleted the seeded themes, so deletions are preserved."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [themes]} :- [:map {:closed true}

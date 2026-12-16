@@ -229,6 +229,7 @@
 
 (api.macros/defendpoint :post "/connection" :- :gsheets/response
   "Hook up a new google drive folder or sheet that will be watched and have its content ETL'd into Metabase."
+  {:default-worktree-only true}
   [{} {} {:keys [url]} :- [:map {:closed true} [:url ms/NonBlankString]]]
   (let [attached-dwh (gsheets.db/attached-dwh-database-id)]
     (when-not (some? attached-dwh)
@@ -357,6 +358,7 @@
   "Force a sync of the connection now.
 
   Returns the gsheets shape, with the attached datawarehouse db id at `:db_id`."
+  {:default-worktree-only true}
   []
   (let [sheet-config (gsheets-safe)]
     (if (empty? sheet-config)
@@ -375,6 +377,7 @@
 
 (api.macros/defendpoint :delete "/connection" :- [:map {:closed true} [:status [:= "not-connected"]]]
   "Disconnect the google service account. There is only one (or zero) at the time of writing."
+  {:default-worktree-only true}
   []
   (analytics.event/track-event! :snowplow/simple_event {:event "sheets_disconnected"})
   (analytics/inc! :metabase-gsheets/connection-deleted)

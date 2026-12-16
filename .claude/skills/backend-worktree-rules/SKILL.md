@@ -73,6 +73,11 @@ and `:each` runs it once in each worktree, the default one first, for a sweep of
 feature a worktree can't run on its own schedule, such as alerts, subscriptions, model indexes or transforms, is
 refused there, or ignored, as model persistence is.
 
+An endpoint that changes what every worktree shares, such as Databases, synced metadata or settings, has
+`{:default-worktree-only true}` in the metadata map of `defendpoint`, which refuses a request in another worktree with a
+400 before the body of the endpoint runs. When only some values of a request, or callers other than an endpoint, must
+be refused, the write function or hook calls `mdb/check-default-worktree`.
+
 Every Honey SQL query a model compiles goes through `sandbox-worktree-query` (`metabase.app-db.query`), which never
 queries: it gives `funnysql/sandbox-query` a `worktree_id` row filter for each hooked table, plus, in a worktree other
 than the default one, `v_worktree_table`/`v_worktree_field` in place of `metabase_table`/`metabase_field`. The sandbox

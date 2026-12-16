@@ -98,6 +98,7 @@
 
 (api.macros/defendpoint :put "/" :- permissions-response-schema
   "Set the MCP tool policy of the given groups, in one transaction, and return the policy of every group."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [permissions]} :- [:map {:closed true}
@@ -125,6 +126,7 @@
 (api.macros/defendpoint :post "/advanced" :- permissions-response-schema
   "Switch to group-level MCP tool access. Removes the rows of All Users and All tenant users, so access comes only
    from the rows of the other groups, and enables Data Analysts with every tool at its default when it has no row."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (premium-features/assert-has-feature :ai-controls (tru "AI Controls"))
@@ -135,6 +137,7 @@
   "Switch back to All Users only. Removes the rows of every group other than Administrators, All Users and All
    tenant users, and enables All Users and All tenant users with every tool at its default, the state the migration
    leaves."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (switch-mode! false)

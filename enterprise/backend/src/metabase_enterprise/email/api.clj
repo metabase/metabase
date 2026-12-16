@@ -31,6 +31,7 @@
 (api.macros/defendpoint :put "/override"
   "Update multiple cloud email Settings. You must be a superuser or have `setting` permission to do this.
   Calling this automatically sets `cloud-smtp-enabled` to true if the settings are valid."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    settings :- [:map {:closed true}
@@ -54,6 +55,7 @@
 
 (api.macros/defendpoint :delete "/override" :- ::api/generic-204-no-content
   "Clear all cloud email related settings. You must be a superuser or have `setting` permission to do this."
+  {:default-worktree-only true}
   []
   (check-features)
   (perms/check-has-application-permission :setting)

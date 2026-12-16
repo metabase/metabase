@@ -61,7 +61,8 @@
 
 (api.macros/defendpoint :post "/upload-dictionary" :- [:map {:closed true} [:success [:= true]]]
   "Upload a CSV of content translations"
-  {:multipart {:max-file-size (long max-content-translation-dictionary-size-bytes)
+  {:default-worktree-only true
+   :multipart {:max-file-size (long max-content-translation-dictionary-size-bytes)
                :max-file-count 1}}
   [_route_params
    _query-params

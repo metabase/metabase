@@ -34,6 +34,7 @@
 (api.macros/defendpoint :put "/" :- permissions-response-schema
   "Update metabot permissions for all groups. Upserts each permission entry and returns the full
    permissions list with defaults filled in."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [permissions]} :- [:map {:closed true}
@@ -76,6 +77,7 @@
 (api.macros/defendpoint :post "/advanced" :- permissions-response-schema
   "Switch to group-level permissions. Removes the permissions of All Users and All tenant users, so nobody has
    access until they are in a group that grants it."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (check-mode-switchable!)
@@ -85,6 +87,7 @@
 (api.macros/defendpoint :delete "/advanced" :- permissions-response-schema
   "Switch back to simple permissions. Removes the permissions of every group other than Administrators, All Users
    and All tenant users."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (check-mode-switchable!)

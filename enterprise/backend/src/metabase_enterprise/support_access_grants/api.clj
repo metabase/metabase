@@ -14,6 +14,7 @@
   "Create a new support access grant.
 
   Requires superuser permissions. Only one active grant can exist at a time."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    body :- ::grants.schema/create-grant-request]
@@ -30,6 +31,7 @@
   "Revoke an existing support access grant.
 
   Requires superuser permissions. Any admin can revoke any grant."
+  {:default-worktree-only true}
   [{id :id} :- [:map {:closed true} [:id ms/PositiveInt]]]
   (api/check-superuser)
   (api/write-check :model/SupportAccessGrantLog id)

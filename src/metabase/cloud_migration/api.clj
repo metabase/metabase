@@ -17,6 +17,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :post "/"
   "Initiate a new cloud migration."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (cond
@@ -53,6 +54,7 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/cancel"
   "Cancel any ongoing cloud migrations, if any."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (cloud-migration.settings/read-only-mode! false)

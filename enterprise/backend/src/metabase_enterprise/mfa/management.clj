@@ -178,6 +178,7 @@
   and the admin UI never collects a code. Self-removal goes through the normal Security page, which
   re-auths with a fresh factor via `/disable`. Without this guard a hijacked admin session could
   strip its own 2FA with only a cookie, turning transient access into a permanent password bypass."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {user-id :user_id} :- [:map {:closed true} [:user_id ms/PositiveInt]]]

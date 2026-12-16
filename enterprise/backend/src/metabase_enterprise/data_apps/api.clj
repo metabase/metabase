@@ -257,6 +257,7 @@
 
 (api.macros/defendpoint :post ["/:slug/groups" :slug slug-regex] :- [:sequential AssignedGroup]
   "Grant a batch of internal or tenant groups read access to a data app's resource collection atomically."
+  {:default-worktree-only true}
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
    {group-ids :group_ids} :- AddGroupsRequest]
@@ -265,6 +266,7 @@
 
 (api.macros/defendpoint :delete ["/:slug/groups/:group-id" :slug slug-regex] :- :nil
   "Revoke a group's access to a data app's resource collection."
+  {:default-worktree-only true}
   [{:keys [slug group-id]} :- [:map {:closed true} [:slug ms/NonBlankString] [:group-id ms/PositiveInt]]]
   (api/check-superuser)
   (data-app.group-access/remove-group! (api/check-404 (data-apps.db/data-app-by-slug slug)) group-id))

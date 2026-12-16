@@ -57,6 +57,7 @@
 (api.macros/defendpoint :post "/api_key"
   "Create a new SCIM API key, or refresh one that already exists. When called for the first time,
   this is equivalent to enabling SCIM."
+  {:default-worktree-only true}
   []
   (api/check-superuser)
   (refresh-scim-api-key! api/*current-user-id*))

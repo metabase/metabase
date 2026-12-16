@@ -155,7 +155,8 @@
 
    A body with `input_schemas` is a 400: create grants every schema with synced
    tables, and `POST /:id/schemas` narrows the workspace after it."
-  {:scope api-scope.workspace-manager/workspace-manager}
+  {:default-worktree-only true
+   :scope api-scope.workspace-manager/workspace-manager}
   [_route-params _query-params params :- CreateWorkspaceParams request]
   (api/create-check :model/Workspace params)
   ;; decoding drops undeclared keys; a client that sends this one expects a narrow workspace
@@ -169,7 +170,8 @@
 
 (api.macros/defendpoint :put "/:id" :- WorkspaceResponse
   "Update a workspace's name."
-  {:scope api-scope.workspace-manager/workspace-manager}
+  {:default-worktree-only true
+   :scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    params :- UpdateWorkspaceParams]
@@ -250,7 +252,8 @@
   those either. Nor does it take away a permission that lets the user give itself access, such as ALTER on a role or
   on the database on SQL Server. Catalog metadata stays readable, such as a table's size and live row count on
   Postgres."
-  {:scope api-scope.workspace-manager/workspace-manager}
+  {:default-worktree-only true
+   :scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    params :- ChangeWorkspaceSchemasParams
@@ -295,7 +298,8 @@
   logs at WARN the identifiers of what may remain. It does so after the busy
   check, so a 409 deletes nothing. Use it only when the warehouse is gone for
   good. Other rows are torn down as without `force`."
-  {:scope api-scope.workspace-manager/workspace-manager}
+  {:default-worktree-only true
+   :scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    {:keys [force]} :- [:map {:closed true} [:force {:default false} ms/BooleanValue]]]
   (api/write-check :model/Workspace id)
@@ -335,7 +339,8 @@
   also failed: the database stays on the workspace as `teardown_failed`, and the
   config download answers 409 until `DELETE /:id/database/:database-id` removes
   it."
-  {:scope api-scope.workspace-manager/workspace-manager}
+  {:default-worktree-only true
+   :scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [database_id]} :- AddWorkspaceDatabaseParams]
@@ -360,7 +365,8 @@
   before the warehouse call leaves its status as it was. When the warehouse is
   gone for good, `DELETE /:id?force=true` deletes the workspace with its
   `teardown_failed` databases."
-  {:scope api-scope.workspace-manager/workspace-manager}
+  {:default-worktree-only true
+   :scope api-scope.workspace-manager/workspace-manager}
   [{:keys [id database-id]} :- [:map {:closed true}
                                 [:id          ms/PositiveInt]
                                 [:database-id ::lib.schema.id/database]]]

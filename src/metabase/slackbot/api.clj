@@ -431,6 +431,7 @@
    All credential fields must be provided together.
    Setting values requires the metabot-v3 feature, but clearing values is always allowed.
    slack-connect-enabled is automatically set to true when credentials are provided, nil when cleared."
+  {:default-worktree-only true}
   [_route-params
    _query-params
    {:keys [slack-connect-client-id

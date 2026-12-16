@@ -3,9 +3,12 @@
   /api/transform/:id (previewing and triggering a DAG-reprocess run)."
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.transforms.jobs :as jobs]
    [metabase.transforms.test-util :refer [parse-instant
@@ -249,6 +252,18 @@
         (mt/with-temp [:model/Transform {tid :id} {:name "Seed"}]
           (mt/user-http-request :rasta :post 403 (str "transform/" tid "/run-dag")
                                 {:direction "upstream"}))))))
+
+(deftest run-dag-in-worktree-test
+  (when config/ee-available?
+    (testing "POST /api/transform/:id/run-dag is refused in a worktree other than the default one, and starts nothing"
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-additional-premium-features #{:transforms-basic}
+          (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Transform {tid :id} {:name "Seed"}]
+                (mt/user-http-request :crowberto :post 403 (str "transform/" tid "/run-dag")
+                                      (worktree.tu/worktree-request-options worktree-id) {:direction "upstream"})
+                (is (not (t2/exists? :model/TransformDagRun :source_transform_id tid)))))))))))
 
 (deftest run-dag-coordinator-failure-logs-error-test
   (testing "POST /api/transform/:id/run-dag logs an ERROR when the DAG run coordinator fails"
