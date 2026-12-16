@@ -23,6 +23,7 @@ import * as Lib from "metabase-lib";
 import { SAMPLE_METADATA, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type {
+  Dataset,
   DatasetColumn,
   DatasetQuery,
   RowValues,
@@ -133,9 +134,14 @@ function createSummaryDataset(datasetQuery: DatasetQuery, rowCount: number) {
 type SetupOpts = {
   query: Lib.Query;
   rowCount?: number;
+  getDataset?: (datasetQuery: DatasetQuery) => Dataset;
 };
 
-function setup({ query, rowCount = 3 }: SetupOpts) {
+function setup({
+  query,
+  rowCount = 3,
+  getDataset = (datasetQuery) => createSummaryDataset(datasetQuery, rowCount),
+}: SetupOpts) {
   const updateQuestion = jest.fn<void, [Question]>();
   let setHostQuestion: (
     update: (question: Question) => Question,
@@ -143,9 +149,7 @@ function setup({ query, rowCount = 3 }: SetupOpts) {
   setupDatabasesEndpoints([createSampleDatabase()]);
   setupAdhocQueryEndpoint(({ options }) => {
     const body: unknown = JSON.parse(String(options.body));
-    return isDatasetQuery(body)
-      ? createSummaryDataset(body, rowCount)
-      : createMockDataset();
+    return isDatasetQuery(body) ? getDataset(body) : createMockDataset();
   });
   // the grid renders only the rows that fit its viewport
   mockGetBoundingClientRect({ height: 1000 });
@@ -229,14 +233,14 @@ describe("Notebook > custom summary preview", () => {
     await waitFor(() => expect(input).not.toHaveValue(""));
     await userEvent.clear(input);
     await userEvent.click(input);
-    await userEvent.paste("Sum([Subtotal]) / Count()");
+    await userEvent.paste("Sum([Subtotal] * 1.5) / Count()");
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
 
     expect(await getPreviewHeaders()).toEqual([
       "Created At: Month",
-      "Sum([Subtotal])",
+      "Sum([Subtotal] * 1.5)",
       "Count()",
-      "Sum of Subtotal ÷ Count",
+      "Sum of (Subtotal × 1.5) ÷ Count",
     ]);
     const rows = getPreviewRows();
     expect(rows).toHaveLength(10);
@@ -261,6 +265,57 @@ describe("Notebook > custom summary preview", () => {
       ["March 2025", "102"],
     ]);
     expect(getPreviewQueries()).toHaveLength(1);
+  });
+
+  it("should show the remapped values of a grouping", async () => {
+    setup({
+      query: Lib.createTestQuery(SAMPLE_PROVIDER, {
+        stages: [
+          {
+            source: { type: "table", id: ORDERS_ID },
+            aggregations: [COUNT],
+            breakouts: [{ type: "column", name: "PRODUCT_ID" }],
+          },
+        ],
+      }),
+      getDataset: () =>
+        createMockDataset({
+          data: {
+            cols: [
+              createMockColumn({
+                id: ORDERS.PRODUCT_ID,
+                name: "PRODUCT_ID",
+                display_name: "Product ID",
+                base_type: "type/Integer",
+                semantic_type: "type/FK",
+                field_ref: ["field", ORDERS.PRODUCT_ID, null],
+                source: "breakout",
+                remapped_to: "TITLE",
+              }),
+              createMockColumn({
+                name: "count",
+                display_name: "Count",
+                base_type: "type/Integer",
+                field_ref: ["aggregation", 0],
+                source: "aggregation",
+              }),
+              createMockColumn({
+                name: "TITLE",
+                display_name: "Product → Title",
+                base_type: "type/Text",
+                field_ref: ["field", "TITLE", { "base-type": "type/Text" }],
+                remapped_from: "PRODUCT_ID",
+              }),
+            ],
+            rows: [[12, 31, "Blue widget"]],
+          },
+        }),
+    });
+
+    await openStepPreview();
+
+    expect(await getPreviewHeaders()).toEqual(["Product → Title", "Count"]);
+    expect(getPreviewRows()).toEqual([["Blue widget", "31"]]);
   });
 
   it("should dim the rows when the grouping changes, and load the new grouping on Refresh", async () => {

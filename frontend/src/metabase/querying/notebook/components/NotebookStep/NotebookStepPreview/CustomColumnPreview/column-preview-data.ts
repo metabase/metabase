@@ -18,7 +18,8 @@ export type ColumnPreviewData = {
  * preview doesn't list are dropped.
  *
  * Null when a calculated column is missing from the result, because the rows can't
- * explain the calculated columns then.
+ * explain the calculated columns then. A summary also needs all its groupings and full
+ * rows, because the groupings identify its rows.
  */
 export function getColumnPreviewData(
   preview: ColumnPreviewSpec,
@@ -43,6 +44,13 @@ export function getColumnPreviewData(
   if (colIndexes.length - calculatedStart < calculatedColumns.length) {
     return null;
   }
+  const isIncompleteSummary =
+    preview.type === "summary" &&
+    (colIndexes.length < previewColumns.length ||
+      rows.some((row) => row.length < cols.length));
+  if (isIncompleteSummary) {
+    return null;
+  }
 
   const previewRows = rows.map((row) => colIndexes.map((index) => row[index]));
   const shownIndexes = sampleRowIndexes(
@@ -52,7 +60,12 @@ export function getColumnPreviewData(
   );
 
   return {
-    cols: colIndexes.map((index) => cols[index]),
+    cols: colIndexes.map((index) => {
+      const title = preview.columnTitles?.get(previewColumns[positions[index]]);
+      return title !== undefined
+        ? { ...cols[index], display_name: title }
+        : cols[index];
+    }),
     rows: shownIndexes.map((index) => previewRows[index]),
     calculatedStart,
   };

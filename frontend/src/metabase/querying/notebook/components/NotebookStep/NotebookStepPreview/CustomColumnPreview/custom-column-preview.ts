@@ -51,6 +51,7 @@ export function getCustomColumnPreview(
   );
 
   return {
+    type: "custom-column",
     query: previewQuery,
     stageIndex,
     inputColumns,

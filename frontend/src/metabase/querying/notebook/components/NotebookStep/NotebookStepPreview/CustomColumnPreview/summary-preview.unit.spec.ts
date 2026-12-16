@@ -1,17 +1,28 @@
+import { createMockMetadata } from "__support__/metadata";
 import {
   type ExpressionPartsPrinter,
   loadExpressionPartsPrinter,
 } from "metabase/querying/expressions";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type {
   TestAggregationSpec,
   TestBreakoutSpec,
   TestExpressionSpec,
 } from "metabase-types/api";
 import { createMockColumn } from "metabase-types/api/mocks";
-import { ORDERS, ORDERS_ID } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS,
+  ORDERS_ID,
+  createOrdersSubtotalField,
+  createOrdersTable,
+  createOrdersTotalField,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
@@ -77,11 +88,18 @@ function getNames(
   );
 }
 
+/** The headers of the preview: the titles of the aggregations inside summaries, else the names. */
 function getPreviewNames(query: Lib.Query, stageIndex = 0) {
   const preview = getPreview(query, stageIndex);
+  const getHeaders = (columns: Lib.ColumnMetadata[]) =>
+    columns.map(
+      (column) =>
+        preview.columnTitles?.get(column) ??
+        Lib.displayInfo(preview.query, stageIndex, column).displayName,
+    );
   return {
-    inputs: getNames(preview.query, stageIndex, preview.inputColumns),
-    calculated: getNames(preview.query, stageIndex, preview.calculatedColumns),
+    inputs: getHeaders(preview.inputColumns),
+    calculated: getHeaders(preview.calculatedColumns),
   };
 }
 
@@ -99,7 +117,7 @@ describe("getSummaryPreview", () => {
     ).toBeNull();
   });
 
-  it("should show the groupings and the aggregations inside a summary, named by their formula, before the summary, for 10 groups", () => {
+  it("should show the groupings and the aggregations inside a summary, titled by their formula, before the summary, for 10 groups", () => {
     const query = createOrdersQuery([AVERAGE_ORDER], [BY_MONTH]);
     const preview = getPreview(query);
 
@@ -112,10 +130,105 @@ describe("getSummaryPreview", () => {
     ).toEqual([
       "Created At: Month",
       "Sum of Total ÷ Count",
-      "Sum([Total])",
-      "Count()",
+      "Sum of Total",
+      "Count",
     ]);
     expect(Lib.currentLimit(preview.query, 0)).toBe(PREVIEW_ROWS_LIMIT);
+  });
+
+  it("should keep the summary's name and leave the aggregations inside it unnamed, so that Lib names them for the driver", () => {
+    const query = createOrdersQuery([
+      {
+        name: "Rate",
+        value: {
+          type: "operator",
+          operator: "/",
+          args: [
+            {
+              type: "operator",
+              operator: "sum",
+              args: [
+                {
+                  type: "operator",
+                  operator: "*",
+                  args: [
+                    { type: "column", name: "TOTAL" },
+                    { type: "literal", value: 1.5 },
+                  ],
+                },
+              ],
+            },
+            COUNT,
+          ],
+        },
+      },
+    ]);
+    const preview = getPreview(query);
+    const [summary, ...parts] = Lib.aggregations(preview.query, 0);
+
+    expect(Lib.displayInfo(preview.query, 0, summary)).toMatchObject({
+      displayName: "Rate",
+      isNamed: true,
+    });
+    expect(
+      parts.map(
+        (part) => Lib.displayInfo(preview.query, 0, part).isNamed === true,
+      ),
+    ).toEqual([false, false]);
+    expect(
+      preview.inputColumns.map(
+        (column) => Lib.displayInfo(preview.query, 0, column).name,
+      ),
+    ).toEqual(["sum", "count"]);
+    expect(getPreviewNames(query).inputs).toEqual([
+      "Sum([Total] * 1.5)",
+      "Count()",
+    ]);
+  });
+
+  it("should keep aggregations of different columns with the same name apart, and number their titles", () => {
+    const fields = [
+      createOrdersSubtotalField({ display_name: "Amount" }),
+      createOrdersTotalField({ display_name: "Amount" }),
+    ];
+    const provider = createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [
+          createSampleDatabase({ tables: [createOrdersTable({ fields })] }),
+        ],
+      }),
+    });
+    const query = Lib.createTestQuery(provider, {
+      stages: [
+        {
+          source: { type: "table", id: ORDERS_ID },
+          aggregations: [
+            {
+              type: "operator",
+              operator: "-",
+              args: [
+                {
+                  type: "operator",
+                  operator: "sum",
+                  args: [{ type: "column", name: "SUBTOTAL" }],
+                },
+                {
+                  type: "operator",
+                  operator: "sum",
+                  args: [{ type: "column", name: "TOTAL" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(getPreviewNames(query).inputs).toEqual([
+      "Sum([Amount])",
+      "Sum([Amount]) (2)",
+    ]);
+    expect(Lib.aggregations(getPreview(query).query, 0)).toHaveLength(3);
   });
 
   it("should show the aggregations inside a summary without groupings", () => {
@@ -294,8 +407,8 @@ describe("getColumnPreviewData with a summary preview", () => {
       createBreakoutColumn("year"),
       createAggregationColumn(0, "Count()"),
       createAggregationColumn(1, "Sum of Total ÷ Count"),
-      createAggregationColumn(2, "Sum([Total])"),
-      createAggregationColumn(3, "Count()"),
+      createAggregationColumn(2, "Sum of Total"),
+      createAggregationColumn(3, "Count"),
     ];
     const rows = [
       ["2025-04-01", "2025-01-01", 52.76, 52.76, 52.75, 1],
@@ -324,6 +437,14 @@ describe("getColumnPreviewData with a summary preview", () => {
       "month",
       "year",
     ]);
+    expect(data.cols.map((col) => col.display_name)).toEqual([
+      "Created At: Month",
+      "Created At: Year",
+      "Sum([Total])",
+      "Count()",
+      "Count()",
+      "Sum of Total ÷ Count",
+    ]);
     expect(data.calculatedStart).toBe(4);
     expect(data.rows).toEqual([
       ["2025-04-01", "2025-01-01", 52.75, 1, 52.76, 52.76],
@@ -343,5 +464,36 @@ describe("getColumnPreviewData with a summary preview", () => {
 
     expect(data.calculatedStart).toBe(0);
     expect(data.rows).toEqual([[18760]]);
+  });
+
+  it("should not show a summary result that misses a grouping or has short rows, and ignore extra columns", () => {
+    const preview = getPreview(
+      createOrdersQuery([COUNT], [{ type: "column", name: "PRODUCT_ID" }]),
+    );
+    const productId = createMockColumn({
+      id: ORDERS.PRODUCT_ID,
+      name: "PRODUCT_ID",
+      display_name: "Product ID",
+      field_ref: ["field", ORDERS.PRODUCT_ID, null],
+      source: "breakout",
+    });
+    const count = createAggregationColumn(0, "Count");
+    const extra = createMockColumn({
+      name: "EXTRA",
+      display_name: "Extra",
+      field_ref: ["field", "EXTRA", { "base-type": "type/Text" }],
+    });
+
+    expect(getColumnPreviewData(preview, [count], [[31], [40]])).toBeNull();
+    expect(
+      getColumnPreviewData(preview, [productId, count], [[12]]),
+    ).toBeNull();
+    expect(
+      getColumnPreviewData(
+        preview,
+        [productId, count, extra],
+        [[12, null, "x"]],
+      )?.rows,
+    ).toEqual([[12, null]]);
   });
 });

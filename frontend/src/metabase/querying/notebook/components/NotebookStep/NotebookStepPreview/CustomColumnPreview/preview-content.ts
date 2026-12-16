@@ -1,5 +1,6 @@
 import { t } from "ttag";
 
+import { extractRemappedColumns } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
 
@@ -49,11 +50,11 @@ export function getLoadedContent(
   if (result === null) {
     return null;
   }
-  const data = getColumnPreviewData(
-    preview,
-    result.data.cols,
-    result.data.rows,
-  );
+  const resultData =
+    preview.type === "summary"
+      ? extractRemappedColumns(result.data)
+      : result.data;
+  const data = getColumnPreviewData(preview, resultData.cols, resultData.rows);
   if (data === null) {
     return {
       type: "error",
@@ -71,7 +72,7 @@ export function getLoadedContent(
       {
         card: question.card(),
         data: {
-          ...result.data,
+          ...resultData,
           cols,
           rows,
           results_metadata: { columns: cols },
