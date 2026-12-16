@@ -105,6 +105,19 @@
               [:model/Card (eid \g)]       #{[:model/Dashboard (eid \c)]}}
              escapes)))))
 
+(deftest ^:parallel click-behavior-dependencies-test
+  (let [dashboard-eid "dash00000000000000001"
+        tab-eid       "tab000000000000000001"
+        link          (fn [dashboard tab]
+                        {:click_behavior {:type "link" :linkType "dashboard" :targetId dashboard :tabId tab}})]
+    (testing "import dependencies of a link to a dashboard tab are the dashboard and the tab"
+      (is (= #{[:model/Dashboard dashboard-eid] [:model/DashboardTab tab-eid]}
+             (serialization/import-visualization-settings-dependencies (link dashboard-eid tab-eid))
+             (serialization/import-visualization-settings-dependencies (link dashboard-eid [dashboard-eid tab-eid])))))
+    (testing "its only export dependency is the dashboard, whose export contains the tab"
+      (is (= #{[:model/Dashboard 1]}
+             (serialization/export-visualization-settings-dependencies (link 1 2)))))))
+
 (deftest ^:parallel dynamic-goals-dependencies-test
   (let [card-eid    "card00000000000000001"
         measure-eid "meas00000000000000007"

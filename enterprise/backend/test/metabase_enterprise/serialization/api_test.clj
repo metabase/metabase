@@ -589,6 +589,16 @@
          {:file ba}
          params))
 
+(deftest import-archive-limits-test
+  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit"
+    (mt/with-premium-features #{:serialization}
+      (let [ba        (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})
+            error-log #(slurp (io/input-stream (post-archive "import" 422 ba)))]
+        (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
+          (is (re-find #"Archive exceeds max entries \(1\)" (error-log))))
+        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
+          (is (re-find #"Archive expands beyond max uncompressed bytes \(6\)" (error-log))))))))
+
 (defn- database-archive!
   "Byte array of an import archive holding a single hand-written Database YAML."
   [db-name engine extra]
@@ -741,12 +751,10 @@
     (mt/with-premium-features #{:serialization}
       (is (= "Cannot unpack archive: Input is not in the .gz format." (lint! 422 (.getBytes "not an archive" "UTF-8"))))
       (is (re-find #"No source dir detected" (lint! 400 (archive-bytes {"other/file.txt" "text"}))))))
-  (testing "an archive that unpacks to more files or bytes than the limits fails with a 422 that names the limit, leaving no files behind"
+  (testing "an archive that unpacks to more files than the limit fails with a 422 that names the limit, leaving no files behind"
     (mt/with-premium-features #{:serialization}
       (let [known-files (set (.list (io/file api.serialization/parent-dir)))
             ba          (archive-bytes {"collections/a.yaml" "a: 1\n" "collections/b.yaml" "b: 2\n"})]
         (with-redefs [api.serialization/unpack-limits {:max-entries 1}]
           (is (= "Cannot unpack archive: Archive exceeds max entries (1)" (lint! 422 ba))))
-        (with-redefs [api.serialization/unpack-limits {:max-uncompressed-bytes 6}]
-          (is (= "Cannot unpack archive: Archive expands beyond max uncompressed bytes (6)" (lint! 422 ba))))
         (is (= known-files (set (.list (io/file api.serialization/parent-dir)))))))))
