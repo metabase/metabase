@@ -53,6 +53,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.util :as u]
@@ -157,7 +158,7 @@
                                        (throw (ex-info "Stage is missing ::desired-alias->escaped"
                                                        {:stage-path stage-path})))]
         (or (get desired-alias->escaped desired-column-alias)
-            (throw (ex-info (format "Missing ::desired-alias->escaped for %s" (pr-str desired-column-alias))
+            (throw (ex-info (lib.util/format "Missing ::desired-alias->escaped for %s" (pr-str desired-column-alias))
                             {:path                   stage-path
                              :desired-alias          desired-column-alias
                              :desired-alias->escaped desired-alias->escaped})))))))
@@ -172,7 +173,7 @@
                                   (throw (ex-info "Stage is missing ::join-alias->escaped"
                                                   {:path stage-path, :join-alias join-alias})))]
       (or (get join-alias->escaped join-alias)
-          (throw (ex-info (format "Missing ::join-alias->escaped entry for %s" (pr-str join-alias))
+          (throw (ex-info (lib.util/format "Missing ::join-alias->escaped entry for %s" (pr-str join-alias))
                           {:path stage-path, :join-alias join-alias}))))))
 
 (defn- source-table [query stage-path col]
@@ -180,10 +181,10 @@
     :source/table-defaults        (:table-id col)
     (:source/joins
      :source/implicitly-joinable) (let [join-alias (or (:lib/join-alias col)
-                                                       (throw (ex-info (format "Column with source %s is missing join alias" (:lib/source col))
+                                                       (throw (ex-info (lib.util/format "Column with source %s is missing join alias" (:lib/source col))
                                                                        {:col col})))]
                                     (or (escaped-join-alias query stage-path join-alias)
-                                        (throw (ex-info (format "Resolved metadata is missing ::escaped-join-alias for %s" (pr-str (:lib/join-alias col)))
+                                        (throw (ex-info (lib.util/format "Resolved metadata is missing ::escaped-join-alias for %s" (pr-str (:lib/join-alias col)))
                                                         {:col col}))))
     (:source/previous-stage
      :source/card)                ::source
@@ -324,8 +325,8 @@
       (->> stage
            (add-source-aliases query stage-path)
            (add-desired-aliases query stage-path))
-      (catch Throwable e
-        (throw (ex-info (format "Error adding alias info to stage: %s" (ex-message e))
+      (catch #?(:clj Throwable :cljs :default) e
+        (throw (ex-info (lib.util/format "Error adding alias info to stage: %s" (ex-message e))
                         {:stage-path stage-path, :stage stage}
                         e))))))
 
@@ -431,8 +432,8 @@
                                 (update-other-ref &match))))]
     (try
       (update join :conditions update-conditions)
-      (catch Throwable e
-        (throw (ex-info (format "Error adding alias info to join: %s" (ex-message e))
+      (catch #?(:clj Throwable :cljs :default) e
+        (throw (ex-info (lib.util/format "Error adding alias info to join: %s" (ex-message e))
                         {:join-path join-path, :join join}
                         e))))))
 
@@ -534,7 +535,7 @@
          add-alias-info**
          clean-up-our-mess
          (dissoc ::original))
-     (catch Throwable e
-       (throw (ex-info (format "Error adding alias info to query: %s" (ex-message e))
+     (catch #?(:clj Throwable :cljs :default) e
+       (throw (ex-info (lib.util/format "Error adding alias info to query: %s" (ex-message e))
                        {:query query, :options options}
                        e))))))

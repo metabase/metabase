@@ -19,6 +19,10 @@ Only fall back to `./bin/mage` commands when clojure-mcp is not available.
 @./../_shared/clojure-style-guide.md
 @./../_shared/clojure-commands.md
 
+Before you write or change a `.cljc` or `.cljs` file, read
+[the guide for `.cljc` and `.cljs` files](../_shared/clojure-cljc-style-guide.md). It is not included above, so that
+work on `.clj` files does not load it.
+
 ## REPL-Driven Development Workflow
 
 - Start with small, fundamental functions:

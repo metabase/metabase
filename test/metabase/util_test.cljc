@@ -820,3 +820,22 @@
        (mt/with-dynamic-fn-redefs [u/now-epoch-seconds (constantly 7)
                                    u/wallclock-ms-in   (constantly 8)]
          (is (= [7 8] [(u/now-epoch-seconds) (u/wallclock-ms-in 5000)]))))))
+
+(deftest ^:parallel full-exception-chain-test
+  (testing "Not an Exception"
+    (is (= nil
+           (u/full-exception-chain nil)))
+    (is (= nil
+           (u/full-exception-chain 100))))
+  (testing "No causes"
+    (let [e (ex-info "A" {:a 1})]
+      (is (= ["A"]
+             (map ex-message (u/full-exception-chain e))))
+      (is (= [{:a 1}]
+             (map ex-data (u/full-exception-chain e))))))
+  (testing "w/ causes"
+    (let [e (ex-info "A" {:a 1} (ex-info "B" {:b 2} (ex-info "C" {:c 3})))]
+      (is (= ["A" "B" "C"]
+             (map ex-message (u/full-exception-chain e))))
+      (is (= [{:a 1} {:b 2} {:c 3}]
+             (map ex-data (u/full-exception-chain e)))))))

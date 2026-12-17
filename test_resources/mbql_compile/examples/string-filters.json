@@ -1,0 +1,20 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "products"],
+      "filters": [
+        ["contains", {"case-sensitive": false}, ["field", {"base-type": "type/Text"}, "title"], "widget"],
+        ["=", {}, ["field", {"base-type": "type/Text"}, "category"], "Gadget", "Gizmo"],
+        ["not-null", {}, ["field", {"base-type": "type/Float"}, "rating"]]
+      ],
+      "fields": [
+        ["field", {"base-type": "type/Integer"}, "id"],
+        ["field", {"base-type": "type/Text"}, "title"]
+      ],
+      "order-by": [
+        ["asc", {}, ["field", {"base-type": "type/Text"}, "title"]]
+      ],
+      "limit": 20
+    }
+  ]
+}

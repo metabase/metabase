@@ -4,7 +4,9 @@
 
     (throw (ex-info (tru \"Don''t know how to parse {0} {1}\" (class x) x)
                     {:type qp.error-type/invalid-parameter}))"
+  #?(:cljs (:require-macros [metabase.query-processor.error-type :refer [deferror]]))
   (:require
+   #?(:clj [net.cgrand.macrovich :as macros])
    [metabase.util :as u]
    [metabase.util.performance :as perf]))
 
@@ -23,15 +25,26 @@
   [error-type]
   (isa? hierarchy error-type :show-in-embeds?))
 
-(defmacro ^:private deferror
-  {:style/indent 1}
-  [error-name docstring & {:keys [parent show-in-embeds?]}]
-  {:pre [(some? parent)]}
-  `(do
-     (def ~error-name ~docstring ~(keyword error-name))
-     (alter-var-root #'hierarchy derive ~(keyword error-name) ~(keyword parent))
-     ~(when show-in-embeds?
-        `(alter-var-root #'hierarchy derive ~(keyword error-name) :show-in-embeds?))))
+#?(:clj
+   (defmacro ^:private deferror
+     {:style/indent 1}
+     [error-name docstring & {:keys [parent show-in-embeds?]}]
+     {:pre [(some? parent)]}
+     (macros/case
+       ;; ClojureScript has no `alter-var-root`
+       :cljs
+       `(do
+          (def ~error-name ~docstring ~(keyword error-name))
+          (set! hierarchy (derive hierarchy ~(keyword error-name) ~(keyword parent)))
+          ~(when show-in-embeds?
+             `(set! hierarchy (derive hierarchy ~(keyword error-name) :show-in-embeds?))))
+
+       :clj
+       `(do
+          (def ~error-name ~docstring ~(keyword error-name))
+          (alter-var-root #'hierarchy derive ~(keyword error-name) ~(keyword parent))
+          ~(when show-in-embeds?
+             `(alter-var-root #'hierarchy derive ~(keyword error-name) :show-in-embeds?))))))
 
 ;;;; ### Client Errors
 

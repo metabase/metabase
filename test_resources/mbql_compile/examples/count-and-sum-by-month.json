@@ -1,0 +1,17 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["count", {}],
+        ["sum", {}, ["field", {"base-type": "type/Float"}, "total"]]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/DateTime", "temporal-unit": "month"}, "created_at"]
+      ],
+      "filters": [
+        ["time-interval", {}, ["field", {"base-type": "type/DateTime"}, "created_at"], -12, "month"]
+      ]
+    }
+  ]
+}

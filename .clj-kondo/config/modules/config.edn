@@ -3682,7 +3682,7 @@
                      util.config
                      util.graph}
    :api  :any
-   :uses #{util.classloader util.config}}
+   :uses #{lib.schema util.classloader util.config}}
 
   util.classloader
   {:team "Gadget"

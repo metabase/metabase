@@ -83,25 +83,6 @@
                     (u/sorted-take size kompare)
                     coll)))))
 
-(deftest ^:parallel full-exception-chain-test
-  (testing "Not an Exception"
-    (is (= nil
-           (u/full-exception-chain nil)))
-    (is (= nil
-           (u/full-exception-chain 100))))
-  (testing "No causes"
-    (let [e (ex-info "A" {:a 1})]
-      (is (= ["A"]
-             (map ex-message (u/full-exception-chain e))))
-      (is (= [{:a 1}]
-             (map ex-data (u/full-exception-chain e))))))
-  (testing "w/ causes"
-    (let [e (ex-info "A" {:a 1} (ex-info "B" {:b 2} (ex-info "C" {:c 3})))]
-      (is (= ["A" "B" "C"]
-             (map ex-message (u/full-exception-chain e))))
-      (is (= [{:a 1} {:b 2} {:c 3}]
-             (map ex-data (u/full-exception-chain e)))))))
-
 (deftest ^:parallel parse-currency-test
   (are [s expected] (= expected
                        (u/parse-currency s))

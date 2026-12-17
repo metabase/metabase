@@ -17,6 +17,10 @@ metadata:
 @./../_shared/clojure-style-guide.md
 @./../_shared/clojure-commands.md
 
+When the change has a `.cljc` or `.cljs` file, read
+[the guide for `.cljc` and `.cljs` files](../_shared/clojure-cljc-style-guide.md) and review those files against it
+too. It is not included above, so that a review of `.clj` files does not load it.
+
 ## Review guidelines
 
 **What to flag:**

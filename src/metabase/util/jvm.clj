@@ -125,12 +125,6 @@
        (doto q
          (.offer item))))))
 
-(defn full-exception-chain
-  "Gather the full exception chain into a sequence."
-  [e]
-  (when (instance? Throwable e)
-    (take-while some? (iterate ex-cause e))))
-
 (defn all-ex-data
   "Like `ex-data`, but merges `ex-data` from causes. If duplicate keys exist, the keys from the highest level are
   preferred.
@@ -147,7 +141,8 @@
    (fn [data e]
      (merge (ex-data e) data))
    nil
-   (full-exception-chain e)))
+   ;; the same sequence as `metabase.util/full-exception-chain`, which this namespace cannot require
+   (take-while some? (iterate ex-cause e))))
 
 (defn all-ex-messages
   "Returns a list of all non-nil messages in an exception, starting from the outermost and working inward.

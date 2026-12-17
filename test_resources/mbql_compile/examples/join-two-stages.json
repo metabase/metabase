@@ -1,0 +1,34 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "joins": [
+        {
+          "alias": "u",
+          "strategy": "inner-join",
+          "stages": [{"source-table": ["public", "users"]}],
+          "conditions": [
+            ["=", {},
+             ["field", {"base-type": "type/Integer"}, "user_id"],
+             ["field", {"base-type": "type/Integer", "join-alias": "u"}, "id"]]
+          ]
+        }
+      ],
+      "aggregation": [
+        ["sum", {"name": "revenue"}, ["field", {"base-type": "type/Float"}, "total"]]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Text", "join-alias": "u"}, "state"]
+      ]
+    },
+    {
+      "filters": [
+        [">", {}, ["field", {"base-type": "type/Float"}, "revenue"], 10000]
+      ],
+      "order-by": [
+        ["desc", {}, ["field", {"base-type": "type/Float"}, "revenue"]]
+      ],
+      "limit": 3
+    }
+  ]
+}

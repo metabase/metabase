@@ -1,0 +1,25 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "joins": [
+        {
+          "alias": "p",
+          "strategy": "left-join",
+          "stages": [{"source-table": ["public", "products"]}],
+          "conditions": [
+            ["=", {},
+             ["field", {"base-type": "type/Integer"}, "product_id"],
+             ["field", {"base-type": "type/Integer", "join-alias": "products"}, "id"]]
+          ]
+        }
+      ],
+      "aggregation": [
+        ["count", {}]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Text", "join-alias": "p"}, "category"]
+      ]
+    }
+  ]
+}

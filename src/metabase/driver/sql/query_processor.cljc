@@ -2,43 +2,46 @@
   "The Query Processor is responsible for translating the Metabase Query Language into HoneySQL SQL forms."
   (:refer-clojure :exclude [some mapv every? get-in select-keys empty? not-empty])
   (:require
+   #?@(:clj
+       ([java-time.api :as t]
+        [metabase.driver.sql.query-processor.deprecated :as sql.qp.deprecated]
+        [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+        [metabase.query-processor.util.persisted-cache :as qp.persisted]
+        [metabase.util.date-2 :as u.date]
+        [toucan2.pipeline :as t2.pipeline]))
+   [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql :as sql]
    [honey.sql.helpers :as sql.helpers]
    [honey.sql.protocols]
-   [java-time.api :as t]
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.driver-api.core :as driver-api]
    [metabase.driver.common :as driver.common]
-   [metabase.driver.sql.query-processor.deprecated :as sql.qp.deprecated]
    [metabase.driver.sql.query-processor.format :as sql.qp.format]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.options :as lib.options]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
+   [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
-   [metabase.query-processor.util.persisted-cache :as qp.persisted]
    [metabase.util :as u]
-   [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :as perf :refer [empty? every? get-in mapv not-empty select-keys some]]
-   [potemkin :as p]
-   [toucan2.pipeline :as t2.pipeline])
-  (:import
-   (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime)
-   (java.util UUID)))
+   [metabase.util.namespaces :as shared.ns]
+   [metabase.util.performance :as perf :refer [empty? every? get-in mapv not-empty select-keys some]])
+  #?(:clj
+     (:import
+      (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime))))
 
-(set! *warn-on-reflection* true)
+#?(:clj (set! *warn-on-reflection* true))
 
-(p/import-vars
+(shared.ns/import-fns
  [sql.qp.format
   format-honeysql
   quote-style])
@@ -61,7 +64,7 @@
   "Single forward pass keeping track of what state we are currently in.
    Returns the index of the last top-level semicolon and the state at the end of the string."
   [^String sql]
-  (let [n (.length sql)]
+  (let [n (count sql)]
     (loop [i 0, state :normal, cut nil]
       (if (>= i n)
         {:cut cut, :state state}
@@ -69,7 +72,7 @@
               next (when (< (inc i) n) (.charAt sql (inc i)))]
           (case state
             :normal        (cond
-                             (Character/isWhitespace c)      (recur (inc i) :normal cut)
+                             (str/blank? (str c))            (recur (inc i) :normal cut)
                              (= c \;)                        (recur (inc i) :normal (or cut i))
                              (and (= c \-) (= next \-))      (recur (+ i 2) :line-comment cut)
                              (and (= c \/) (= next \*))      (recur (+ i 2) :block-comment cut)
@@ -130,13 +133,13 @@
   [sql params]
   (when-not (string? sql)
     (throw (ex-info (tru "Expected native source query to be a string, got: {0}"
-                         (.getCanonicalName (class sql)))
-                    {:type  driver-api/qp.error-type.invalid-query
+                         (pr-str (type sql)))
+                    {:type  qp.error-type/invalid-query
                      :query sql})))
   (when-not ((some-fn nil? sequential?) params)
     (throw (ex-info (tru "Expected native source query parameters to be sequential, got: {0}"
-                         (.getCanonicalName (class params)))
-                    {:type  driver-api/qp.error-type.invalid-query
+                         (pr-str (type params)))
+                    {:type  qp.error-type/invalid-query
                      :query params})))
   {::sql-source-query [sql params]})
 
@@ -148,7 +151,7 @@
   "Wrap number `n` in `:inline` when targeting Honey SQL 2."
   {:added "0.46.0"}
   [n]
-  {:pre [(number? n)]}
+  {:pre [(h2x/inline-number? n)]}
   [:inline n])
 
 (defn inline?
@@ -166,8 +169,10 @@
           (integer? unwrapped))
       unwrapped
 
+      ;; in ClojureScript a floating-point literal that this namespace makes is an `h2x/InlineFloat`; the callers
+      ;; of this function want the number in it
       (inline? unwrapped)
-      (second unwrapped)
+      (h2x/inline-float-value (second unwrapped))
 
       :else
       nil)))
@@ -206,13 +211,16 @@
       (->integer driver h2x-expr)
 
       (float? inline)
-      (h2x/with-database-type-info (inline-num (Math/round ^Double inline)) (integer-dbtype driver))
+      (h2x/with-database-type-info (inline-num (math/round inline)) (integer-dbtype driver))
 
       (integer? inline)
       (h2x/with-database-type-info (inline-num inline) (integer-dbtype driver))
 
       (string? inline)
-      (h2x/with-database-type-info (inline-num (Long/parseLong inline)) (integer-dbtype driver))
+      (h2x/with-database-type-info (inline-num (or (h2x/parse-integer inline true)
+                                                   (throw (ex-info (str "Cannot convert " (pr-str inline) " to integer.")
+                                                                   {:value inline}))))
+                                   (integer-dbtype driver))
 
       :else
       (ex-info (str "Cannot convert " (pr-str h2x-expr) " to integer.")
@@ -252,10 +260,14 @@
       (->float driver value)
 
       (number? inline)
-      (h2x/with-database-type-info (inline-num (double inline)) (float-dbtype driver))
+      (h2x/with-database-type-info (inline-num (h2x/inline-float inline)) (float-dbtype driver))
 
       (string? inline)
-      (h2x/with-database-type-info (inline-num (Double/parseDouble inline)) (float-dbtype driver))
+      (h2x/with-database-type-info (inline-num (h2x/inline-float
+                                                (or (parse-double inline)
+                                                    (throw (ex-info (str "Cannot convert " (pr-str inline) " to float.")
+                                                                    {:value inline})))))
+                                   (float-dbtype driver))
 
       :else
       (ex-info (str "Cannot convert " (pr-str value) " to float.")
@@ -294,22 +306,22 @@
        (vector :round)
        (h2x/maybe-cast (integer-dbtype driver))))
 
-(defmulti ^clojure.lang.MultiFn inline-value
+(defmulti inline-value
   "Return an inline value (as a raw SQL string) for an object `x`, e.g.
 
     (inline-value :postgres (java-time.api/offset-date-time))
     ;; => \"timestamp with time zone '2024-07-01 23:35:18.407 +00:00'\""
   {:added "0.51.0", :arglists '(^String [driver x])}
   (fn [driver x]
-    [(driver/dispatch-on-initialized-driver driver) (class x)])
+    [(driver/dispatch-on-initialized-driver driver) (type x)])
   :hierarchy #'driver/hierarchy)
 
 (defn- sqlize-value [x]
   ;; TODO (Cam 6/20/25) only do this when we're inside a QP context! Don't do this inside of Toucan query compilation!
   ;; This is a hack to attempt to not do it, but I don't think it works everywhere!
   (if (and driver/*driver*
-           (not (or t2.pipeline/*resolved-query*
-                    t2.pipeline/*parsed-args*)))
+           #?(:clj (not (or t2.pipeline/*resolved-query*
+                            t2.pipeline/*parsed-args*))))
     (inline-value driver/*driver* x)
     (honey.sql.protocols/sqlize x)))
 
@@ -317,7 +329,8 @@
 ;;; bound. This way we can have driver-specific inline behavior. Monkey-patching private functions like this is a little
 ;;; questionable for sure but I think it's justified here since there is on other way to consistently guarantee that we
 ;;; hand off to [[sqlize-value]] when compiling something inline.
-(alter-var-root #'sql/sqlize-value (constantly sqlize-value))
+#?(:clj  (alter-var-root #'sql/sqlize-value (constantly sqlize-value))
+   :cljs (set! sql/sqlize-value sqlize-value))
 
 (defmulti ->honeysql
   "Return an appropriate HoneySQL form for an object. Dispatches off both driver and either clause name or object class
@@ -370,16 +383,17 @@
   (boolean (and database-type
                 (not (contains? #{"timestamp" "datetime"} (u/lower-case-en database-type))))))
 
-(defmethod current-datetime-honeysql-form ::pinned-now
-  [driver]
-  (let [clock-form    ((get-method current-datetime-honeysql-form (driver/dispatch-on-initialized-driver driver))
-                       driver)
-        database-type (h2x/database-type clock-form)
-        now           (qp.timezone/now)]
-    (cond-> [:raw (inline-value driver (if (zoned-type? database-type)
-                                         (t/offset-date-time now)
-                                         (t/local-date-time now)))]
-      database-type (h2x/with-database-type-info database-type))))
+#?(:clj
+   (defmethod current-datetime-honeysql-form ::pinned-now
+     [driver]
+     (let [clock-form    ((get-method current-datetime-honeysql-form (driver/dispatch-on-initialized-driver driver))
+                          driver)
+           database-type (h2x/database-type clock-form)
+           now           (qp.timezone/now)]
+       (cond-> [:raw (inline-value driver (if (zoned-type? database-type)
+                                            (t/offset-date-time now)
+                                            (t/local-date-time now)))]
+         database-type (h2x/with-database-type-info database-type)))))
 
 ;; TODO - rename this to `temporal-bucket` or something that better describes what it actually does
 (defmulti date
@@ -511,7 +525,7 @@
   [unit]
   (when-not (contains? driver-api/datetime-interval-units unit)
     (throw (ex-info (tru "Invalid temporal unit: {0}" (pr-str unit))
-                    {:type driver-api/qp.error-type.invalid-query
+                    {:type qp.error-type/invalid-query
                      :unit unit})))
   unit)
 
@@ -523,7 +537,7 @@
     (truncate-fn expr) => truncated-expr"
   [driver      :- :keyword
    truncate-fn :- ifn?
-   expr        :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
+   expr        :- ::h2x/honeysql-form]
   (let [offset (driver.common/start-of-week-offset driver)]
     (if (not= offset 0)
       (add-interval-honeysql-form driver
@@ -543,16 +557,16 @@
   adjusts as needed to match `start-of-week` by the [[driver.common/start-of-week-offset]], which comes
   from [[driver/db-start-of-week]]."
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
+    day-of-week-honeysql-expr :- ::h2x/honeysql-form]
    (adjust-day-of-week driver day-of-week-honeysql-expr (driver.common/start-of-week-offset driver)))
 
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
+    day-of-week-honeysql-expr :- ::h2x/honeysql-form
     offset                    :- :int]
    (adjust-day-of-week driver day-of-week-honeysql-expr offset h2x/mod))
 
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
+    day-of-week-honeysql-expr :- ::h2x/honeysql-form
     offset :- :int
     mod-fn :- ifn?]
    (cond
@@ -586,7 +600,7 @@
 (defmethod cast-temporal-string :default
   [driver coercion-strategy _expr]
   (throw (ex-info (tru "Driver {0} does not support {1}" driver coercion-strategy)
-                  {:type driver-api/qp.error-type.unsupported-feature
+                  {:type qp.error-type/unsupported-feature
                    :coercion-strategy coercion-strategy})))
 
 (defmethod unix-timestamp->honeysql [:sql :milliseconds]
@@ -610,7 +624,7 @@
 (defmethod cast-temporal-byte :default
   [driver coercion-strategy _expr]
   (throw (ex-info (tru "Driver {0} does not support {1}" driver coercion-strategy)
-                  {:type driver-api/qp.error-type.unsupported-feature})))
+                  {:type qp.error-type/unsupported-feature})))
 
 (defmulti apply-top-level-clause
   "Implementations of this methods define how the SQL Query Processor handles various top-level MBQL clauses. Each
@@ -643,53 +657,74 @@
 ;;; we can go ahead and add implementations for the classes that implement [[honey.sql.protocols/InlineValue]], except
 ;;; for `Object`, since we want it to fall back to `:default` and log a warning
 
-(doseq [[klass {method :sqlize}] (:impls honey.sql.protocols/InlineValue)
-        :when (not= klass Object)]
-  (.addMethod inline-value [:sql klass] (fn [_driver x]
-                                          (method x))))
+#?(:clj
+   (doseq [[klass {method :sqlize}] (:impls honey.sql.protocols/InlineValue)
+           :when (not= klass Object)]
+     (.addMethod ^clojure.lang.MultiFn inline-value [:sql klass] (fn [_driver x]
+                                                                   (method x)))))
 
-(defmethod inline-value :default
-  [driver object]
-  ;; if we're seeing this, we need to fix [[sqlize-value]] better so it doesn't do its thing inside of Toucan 2 queries.
-  ;; If [[driver/*driver*]] is bound we should NOT be using that to compile app DB queries.
-  (when (= driver :mongo)
-    (log/errorf "%s is being called inside Toucan query compilation! This is an error and can lead to broken app DB queries." `sqlize-value))
-  ;; default implementation of [[honey.sql.protocols/sqlize]] is just [[clojure.core/str]], that is almost certainly not
-  ;; what we want to do, so log a warning
-  (log/warnf "No implementation of %s for [%s %s], falling back to default implementation of %s"
-             `inline-value
-             driver
-             (some-> object class .getCanonicalName)
-             `honey.sql.protocols/sqlize)
-  (honey.sql.protocols/sqlize object))
+#?(:clj
+   (defmethod inline-value :default
+     [driver object]
+     ;; if we're seeing this, we need to fix [[sqlize-value]] better so it doesn't do its thing inside of Toucan 2 queries.
+     ;; If [[driver/*driver*]] is bound we should NOT be using that to compile app DB queries.
+     (when (= driver :mongo)
+       (log/errorf "%s is being called inside Toucan query compilation! This is an error and can lead to broken app DB queries." `sqlize-value))
+     ;; default implementation of [[honey.sql.protocols/sqlize]] is just [[clojure.core/str]], that is almost certainly not
+     ;; what we want to do, so log a warning
+     (log/warnf "No implementation of %s for [%s %s], falling back to default implementation of %s"
+                `inline-value
+                driver
+                (some-> object class .getCanonicalName)
+                `honey.sql.protocols/sqlize)
+     (honey.sql.protocols/sqlize object))
+   ;; A ClojureScript protocol cannot list the types that implement it, so there is no method for each of them as on
+   ;; the JVM. This hands every value with no method of its own to the protocol, which is what those methods do.
+   :cljs
+   (defmethod inline-value :default
+     [_driver object]
+     (honey.sql.protocols/sqlize object)))
 
-(defmethod inline-value [:sql Number]
+(defmethod inline-value [:sql #?(:clj Number :cljs js/Number)]
   [_driver n]
   (str n))
 
-(defmethod inline-value [:sql LocalTime]
-  [_driver t]
-  (format "time '%s'" (u.date/format "HH:mm:ss.SSS" t)))
+;; ClojureScript has one type of number, so a floating-point literal that this namespace makes is an
+;; `h2x/InlineFloat` there, which says how it is written in SQL.
+#?(:cljs
+   (defmethod inline-value [:sql h2x/InlineFloat]
+     [_driver n]
+     (honey.sql.protocols/sqlize n)))
 
-(defmethod inline-value [:sql OffsetTime]
-  [_driver t]
-  (format "time with time zone '%s'" (u.date/format "HH:mm:ss.SSS xxx" t)))
+#?(:clj
+   (defmethod inline-value [:sql LocalTime]
+     [_driver t]
+     (format "time '%s'" (u.date/format "HH:mm:ss.SSS" t))))
 
-(defmethod inline-value [:sql LocalDate]
-  [_driver t]
-  (format "date '%s'" (u.date/format t)))
+#?(:clj
+   (defmethod inline-value [:sql OffsetTime]
+     [_driver t]
+     (format "time with time zone '%s'" (u.date/format "HH:mm:ss.SSS xxx" t))))
 
-(defmethod inline-value [:sql LocalDateTime]
-  [_driver t]
-  (format "timestamp '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS" t)))
+#?(:clj
+   (defmethod inline-value [:sql LocalDate]
+     [_driver t]
+     (format "date '%s'" (u.date/format t))))
 
-(defmethod inline-value [:sql OffsetDateTime]
-  [_driver t]
-  (format "timestamp with time zone '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS xxx" t)))
+#?(:clj
+   (defmethod inline-value [:sql LocalDateTime]
+     [_driver t]
+     (format "timestamp '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS" t))))
 
-(defmethod inline-value [:sql ZonedDateTime]
-  [driver t]
-  (inline-value driver (t/offset-date-time t)))
+#?(:clj
+   (defmethod inline-value [:sql OffsetDateTime]
+     [_driver t]
+     (format "timestamp with time zone '%s'" (u.date/format "yyyy-MM-dd HH:mm:ss.SSS xxx" t))))
+
+#?(:clj
+   (defmethod inline-value [:sql ZonedDateTime]
+     [driver t]
+     (inline-value driver (t/offset-date-time t))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                           Low-Level ->honeysql impls                                           |
@@ -717,12 +752,12 @@
   [driver x]
   ;; not i18n'ed because this is meant to be developer-facing.
   (throw
-   (ex-info (format "%s called on something already compiled to Honey SQL, or something unknown. See %s for more info."
-                    `->honeysql
-                    `throw-double-compilation-error)
+   (ex-info (lib.util/format "%s called on something already compiled to Honey SQL, or something unknown. See %s for more info."
+                             `->honeysql
+                             `throw-double-compilation-error)
             {:driver driver
              :expr   x
-             :type   driver-api/qp.error-type.driver})))
+             :type   qp.error-type/driver})))
 
 (defmethod ->honeysql :default
   [driver x]
@@ -730,28 +765,28 @@
              (keyword? (first x)))
     (throw-double-compilation-error driver x))
   ;; user-facing only so it doesn't need to be i18n'ed
-  (throw (ex-info (format "Don't know how to compile %s to Honey SQL: implement %s for %s"
-                          (pr-str x)
-                          `->honeysql
-                          (pr-str [driver (driver-api/dispatch-by-clause-name-or-class x)]))
+  (throw (ex-info (lib.util/format "Don't know how to compile %s to Honey SQL: implement %s for %s"
+                                   (pr-str x)
+                                   `->honeysql
+                                   (pr-str [driver (driver-api/dispatch-by-clause-name-or-class x)]))
                   {:driver driver
                    :expr   x
-                   :type   driver-api/qp.error-type.driver})))
+                   :type   qp.error-type/driver})))
 
 (defmethod ->honeysql [:sql nil]
   [_driver _this]
   nil)
 
-(defmethod ->honeysql [:sql Object]
+(defmethod ->honeysql [:sql #?(:clj Object :cljs js/Object)]
   [_driver this]
   this)
 
-(defmethod ->honeysql [:sql clojure.lang.IPersistentMap]
+(defmethod ->honeysql [:sql #?(:clj clojure.lang.IPersistentMap :cljs PersistentArrayMap)]
   [driver _this]
   (throw (ex-info "Unexpected ->honeysql call on a map"
-                  {:driver driver, :type driver-api/qp.error-type.invalid-query})))
+                  {:driver driver, :type qp.error-type/invalid-query})))
 
-(defmethod ->honeysql [:sql Number]
+(defmethod ->honeysql [:sql #?(:clj Number :cljs js/Number)]
   [_driver n]
   (inline-num n))
 
@@ -760,7 +795,7 @@
   [driver value]
   (when (coll? value)
     (throw (ex-info "Unexpected collection in a :value clause"
-                    {:driver driver, :type driver-api/qp.error-type.invalid-query}))))
+                    {:driver driver, :type qp.error-type/invalid-query}))))
 
 (defmethod ->honeysql [:sql :value]
   [driver [_ {:keys [base-type effective-type]} value]]
@@ -770,13 +805,11 @@
       ;; When we are dealing with a uuid type we should try to convert to a real UUID
       ;; If that fails,, we will add a fallback cast to "text"
       :type/UUID (cond
-                   (instance? UUID value) value
-                   (= "" value)           nil ; support is-empty/non-empty checks
-                   (string? value)        (try
-                                            (UUID/fromString value)
-                                            (catch IllegalArgumentException _
-                                              (h2x/with-type-info value {:database-type "varchar"})))
-                   :else                  value)
+                   (uuid? value)   value
+                   (= "" value)    nil ; support is-empty/non-empty checks
+                   (string? value) (or (parse-uuid value)
+                                       (h2x/with-type-info value {:database-type "varchar"}))
+                   :else           value)
       (->honeysql driver value))))
 
 (defn- literal-text-value?
@@ -802,11 +835,11 @@
 
 (defmethod ->honeysql [:sql :expression]
   [driver [_ opts expression-name :as _clause]]
-  (let [source-table (get opts driver-api/qp.add.source-table)
-        source-alias (get opts driver-api/qp.add.source-alias)
+  (let [source-table (get opts ::add/source-table)
+        source-alias (get opts ::add/source-alias)
         expression-definition (expression-by-name *inner-query* expression-name)]
     (cond->>
-     (->honeysql driver (cond (= source-table driver-api/qp.add.source)
+     (->honeysql driver (cond (= source-table ::add/source)
                               (apply h2x/identifier :field source-query-alias source-alias)
 
                               (literal-text-value? expression-definition)
@@ -835,24 +868,26 @@
   [coercion-type]
   (when-not (isa? coercion-type :Coercion/UNIXTime->Temporal)
     (throw (ex-info "Semantic type must be a UNIXTimestamp"
-                    {:type          driver-api/qp.error-type.invalid-query
+                    {:type          qp.error-type/invalid-query
                      :coercion-type coercion-type})))
   (or (get {:Coercion/UNIXNanoSeconds->DateTime  :nanoseconds
             :Coercion/UNIXMicroSeconds->DateTime :microseconds
             :Coercion/UNIXMilliSeconds->DateTime :milliseconds
             :Coercion/UNIXSeconds->DateTime      :seconds}
            coercion-type)
-      (throw (Exception. (tru "No magnitude known for {0}" coercion-type)))))
+      (throw (ex-info (tru "No magnitude known for {0}" coercion-type)
+                      {:coercion-type coercion-type}))))
 
 (defn cast-field-if-needed
   "Wrap a `field-identifier` in appropriate HoneySQL expressions if it refers to a UNIX timestamp Field."
   [driver {:keys [base-type coercion-strategy], :as field} honeysql-form]
   (if (some #(str/includes? (name %) "_") (keys field))
     (do
-      (sql.qp.deprecated/log-deprecation-warning
-       driver
-       "metabase.driver.sql.query-processor/cast-field-id-needed with a legacy (snake_cased) :model/Field"
-       "0.48.0")
+      #?(:clj
+         (sql.qp.deprecated/log-deprecation-warning
+          driver
+          "metabase.driver.sql.query-processor/cast-field-id-needed with a legacy (snake_cased) :model/Field"
+          "0.48.0"))
       (recur driver (perf/update-keys field u/->kebab-case-en) honeysql-form))
     (u/prog1 (cond
                (and (isa? base-type :type/Number) (isa? coercion-strategy :Coercion/UNIXTime->Temporal))
@@ -938,18 +973,18 @@
     true                    (h2x/* bin-width)
     (not (zero? min-value)) (h2x/+ min-value)))
 
-(mu/defn- field-source-table-aliases :- [:maybe [:sequential driver-api/schema.common.non-blank-string]]
+(mu/defn- field-source-table-aliases :- [:maybe [:sequential :metabase.lib.schema.common/non-blank-string]]
   "Get sequence of alias that should be used to qualify a `:field` clause when compiling (e.g. left-hand side of an
   `AS`).
 
     (field-source-table-aliases [:field 1 nil]) ; -> [\"public\" \"venues\"]"
   [[_ opts id-or-name] :- :mbql.clause/field]
-  (let [source-table (or (get opts driver-api/qp.add.source-table)
+  (let [source-table (or (get opts ::add/source-table)
                          (when (integer? id-or-name)
                            (:table-id (driver-api/field (driver-api/metadata-provider) id-or-name))))]
     (cond
-      (= source-table driver-api/qp.add.source) [source-query-alias]
-      (= source-table driver-api/qp.add.none)   nil
+      (= source-table ::add/source) [source-query-alias]
+      (= source-table ::add/none)   nil
       (integer? source-table)       (let [{schema :schema, table-name :name} (driver-api/table
                                                                               (driver-api/metadata-provider)
                                                                               source-table)]
@@ -961,7 +996,7 @@
 
     (field-source-alias [:field 1 nil]) ; -> \"price\""
   [[_field opts id-or-name]]
-  (or (get opts driver-api/qp.add.source-alias)
+  (or (get opts ::add/source-alias)
       (when (string? id-or-name)
         id-or-name)
       (when (integer? id-or-name)
@@ -970,8 +1005,8 @@
 (defn- field-nfc-path
   [[_field opts _id-or-name]]
   ;; ignore nfc paths for fields that don't come from a source table
-  (when (pos-int? (get opts driver-api/qp.add.source-table))
-    (get opts driver-api/qp.add.nfc-path)))
+  (when (pos-int? (get opts ::add/source-table))
+    (get opts ::add/nfc-path)))
 
 (defmethod ->honeysql [:sql ::nfc-path]
   [_driver [_ _opts _nfc-path]]
@@ -1004,13 +1039,13 @@
           ;; For fields with parent-id (struct-type nested fields), include parent field names
           ;; in the identifier so e.g. `result.tag_name` is rendered instead of just `tag_name`.
           ;; A join or an earlier stage already selects the nested field as a column, so there the alias is enough.
-          source-table           (driver-api/qp.add.source-table options)
+          source-table           (::add/source-table options)
           parent-names           (when-not (or (string? source-table)
-                                               (= source-table driver-api/qp.add.source))
+                                               (= source-table ::add/source))
                                    (some-> (:parent-id field-metadata) parent-id->ancestor-names))
           allow-casting?         (and (or (:qp/native-sandbox-column.force-coercion-strategy options)
                                           (and field-metadata
-                                               (or (pos-int? (driver-api/qp.add.source-table options))
+                                               (or (pos-int? (::add/source-table options))
                                                    (:qp/allow-coercion-for-columns-without-integer-qp.add.source-table
                                                     options))))
                                       (not (:qp/ignore-coercion options)))
@@ -1059,7 +1094,7 @@
           (:temporal-unit options) (apply-temporal-bucketing driver options)
           (:binning options)       (apply-binning options))
         (log/trace "Compiled field clause")))
-    (catch Throwable e
+    (catch #?(:clj Throwable :cljs :default) e
       (throw (ex-info (tru "Error compiling :field clause: {0}" (ex-message e))
                       {:clause field-clause}
                       e)))))
@@ -1144,12 +1179,12 @@
 
 (defn- remapped-order-by?
   [[_dir _opts [_ opts _name]]]
-  (driver-api/qp.util.transformations.nest-breakouts.externally-remapped-field
+  (:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field
    opts))
 
 (defn- remapped-breakout?
   [[_ opts _name]]
-  (driver-api/qp.util.transformations.nest-breakouts.externally-remapped-field
+  (:metabase.query-processor.util.transformations.nest-breakouts/externally-remapped-field
    opts))
 
 (defn- window-aggregation-over-expr-for-query-with-breakouts
@@ -1307,12 +1342,12 @@
   [driver [_ _opts & [first-arg & other-args :as args]]]
   (cond (interval? first-arg)
         (throw (ex-info (tru "Interval as first argrument to subtraction is not allowed.")
-                        {:type driver-api/qp.error-type.invalid-query
+                        {:type qp.error-type/invalid-query
                          :args args}))
         (and (some interval? other-args)
              (not (every? interval? other-args)))
         (throw (ex-info (tru "All but first argument to subtraction must be an interval.")
-                        {:type driver-api/qp.error-type.invalid-query
+                        {:type qp.error-type/invalid-query
                          :args args})))
   (if (interval? (first other-args))
     (reduce (fn [hsql-form [_ _opts amount unit]]
@@ -1345,7 +1380,7 @@
       nil
 
       (nil? inline)
-      [:nullif denominator [:inline 0.0]]
+      [:nullif denominator [:inline (h2x/inline-float 0.0)]]
 
       (and (number? inline)
            (zero? inline))
@@ -1372,7 +1407,7 @@
 
 (defmethod ->honeysql [:sql :sum-where]
   [driver [_ _opts arg pred]]
-  (->honeysql driver [:sum {} [:case {} [[pred arg]] {:default 0.0}]]))
+  (->honeysql driver [:sum {} [:case {} [[pred arg]] {:default (h2x/inline-float 0.0)}]]))
 
 (defmethod ->honeysql [:sql :count-where]
   [driver [_ _opts pred]]
@@ -1447,11 +1482,11 @@
 ;;  aggregation REFERENCE e.g. the ["aggregation" 0] fields we allow in order-by
 (defmethod ->honeysql [:sql :aggregation]
   [driver [_ _opts _agg-uuid :as clause]]
-  (driver-api/match-one clause
-    [:aggregation {driver-api/qp.add.desired-alias desired-alias} _agg-uuid]
+  (match/match-one clause
+    [:aggregation {::add/desired-alias desired-alias} _agg-uuid]
     (->honeysql driver (h2x/identifier :field-alias desired-alias))
 
-    [:aggregation {driver-api/qp.add.source-alias source-alias} _agg-uuid]
+    [:aggregation {::add/source-alias source-alias} _agg-uuid]
     (->honeysql driver (h2x/identifier :field-alias source-alias))
 
     [:aggregation {:lib/source-name source-name} _agg-uuid]
@@ -1528,7 +1563,7 @@
     (throw (ex-info (tru "datetimeDiff only allows datetime, timestamp, or date types. Found {0}"
                          (pr-str db-type))
                     {:found db-type
-                     :type  driver-api/qp.error-type.invalid-query}))))
+                     :type  qp.error-type/invalid-query}))))
 
 (defmethod ->honeysql [:sql :datetime-diff]
   [driver [_ _opts x y unit]]
@@ -1550,7 +1585,7 @@
   Optional third parameter `unique-name-fn` is no longer used as of 0.42.0."
   ([driver                                                :- :keyword
     [clause-type opts id-or-name] :- vector?]
-   (let [desired-alias (or (get opts driver-api/qp.add.desired-alias)
+   (let [desired-alias (or (get opts ::add/desired-alias)
                            ;; fallback behavior for anyone using SQL QP functions directly without including the stuff
                            ;; from [[metabase.query-processor.util.add-alias-info]]. We should probably disallow this
                            ;; going forward because it is liable to break
@@ -1564,10 +1599,11 @@
   ([driver         :- :keyword
     field-clause    :- vector?
     _unique-name-fn :- [:maybe ifn?]]
-   (sql.qp.deprecated/log-deprecation-warning
-    driver
-    "metabase.driver.sql.query-processor/field-clause->alias with 3 args"
-    "0.48.0")
+   #?(:clj
+      (sql.qp.deprecated/log-deprecation-warning
+       driver
+       "metabase.driver.sql.query-processor/field-clause->alias with 3 args"
+       "0.48.0"))
    (field-clause->alias driver field-clause)))
 
 (defn as
@@ -1635,8 +1671,8 @@
 (defn- force-using-column-alias-opts
   [opts is-breakout]
   (cond-> (assoc opts
-                 driver-api/qp.add.source-alias        (get opts driver-api/qp.add.desired-alias)
-                 driver-api/qp.add.source-table        driver-api/qp.add.none
+                 ::add/source-alias        (get opts ::add/desired-alias)
+                 ::add/source-table        ::add/none
                  ;; this key will tell the SQL QP not to apply casting here either.
                  :qp/ignore-coercion       true
                  ;; used to indicate that this is a forced alias
@@ -1777,7 +1813,9 @@
    {:keys [case-sensitive] :or {case-sensitive true} :as _options}
    :- [:merge :metabase.lib.schema.common/options :metabase.lib.schema.filter/string-filter-options]]
   (if (= :value type)
-    (->> (update arg 2 #(cond-> (str pre (escape-like-pattern driver %) post)
+    ;; the value is not a string when the column is not a text column, and ClojureScript's `clojure.string/replace`
+    ;; takes only a string
+    (->> (update arg 2 #(cond-> (str pre (escape-like-pattern driver (cond-> % (some? %) str)) post)
                           (not case-sensitive) u/lower-case-en))
          (->honeysql driver)
          (transform-literal-like-pattern-honeysql driver))
@@ -1804,7 +1842,7 @@
   [:or
    :metabase.lib.schema.expression/expression
    uuid?
-   [:tuple [:= ::compiled] [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
+   [:tuple [:= ::compiled] ::h2x/honeysql-form]
    [:and
     vector?
     [:cat
@@ -1942,7 +1980,7 @@
 (defn- unwrap-value-literal
   "Extract value literal from `:value` form or returns form as is if not a `:value` form."
   [maybe-value-form]
-  (driver-api/match-one maybe-value-form
+  (match/match-one maybe-value-form
     [:value _opts x & _] x
     _              maybe-value-form))
 
@@ -2017,7 +2055,7 @@
 
 (mu/defmethod join->honeysql :sql :- HoneySQLJoin
   [driver {:keys [conditions] :as join} :- [:ref :metabase.lib.schema.join/join]]
-  (let [join-alias ((some-fn driver-api/qp.add.alias :alias) join)]
+  (let [join-alias ((some-fn ::add/alias :alias) join)]
     (assert (string? join-alias))
     [[(join-source driver join)
       [(->honeysql driver (h2x/identifier :table-alias join-alias))]]
@@ -2072,7 +2110,7 @@
 (defmethod ->honeysql [:sql :model/Table]
   [driver _table]
   (throw (ex-info "metabase.driver.sql.query-processor/->honeysql is no longer supported for :model/Table, use :metadata/table instead"
-                  {:driver driver, :type driver-api/qp.error-type.driver})))
+                  {:driver driver, :type qp.error-type/driver})))
 
 (defmethod ->honeysql [:sql :metadata/table]
   [driver table]
@@ -2112,7 +2150,7 @@
   [inner-query]
   ;; sort first by any known top-level clauses according to the `top-level-application-clause-order` defined above,
   ;; then sort any unknown clauses by name.
-  (sort-by (fn [clause] [(get top-level-clause-application-order clause Integer/MAX_VALUE) clause])
+  (sort-by (fn [clause] [(get top-level-clause-application-order clause ##Inf) clause])
            (keys inner-query)))
 
 (defn- default-select [driver {[from] :from, :as _honeysql-form}]
@@ -2125,7 +2163,7 @@
         [raw-identifier] (when table-identifier
                            (format-honeysql driver table-identifier))
         expr             (if (seq raw-identifier)
-                           [:raw (format "%s.*" raw-identifier)]
+                           [:raw (lib.util/format "%s.*" raw-identifier)]
                            :*)]
     [[expr]]))
 
@@ -2184,15 +2222,19 @@
   this query (e.g. due to sandboxing or connection impersonation — see
   [[metabase.query-processor.middleware.persistence/substitute-persisted-query]])."
   [source-query]
-  (when-not (:qp/skip-persisted-cache source-query)
-    (when-let [card-id (:qp/stage-is-from-source-card source-query)]
-      (let [mp   (driver-api/metadata-provider)
-            card (lib.metadata.protocols/card mp card-id)]
-        (when-let [persisted-info (:lib/persisted-info card)]
-          (when (qp.persisted/can-substitute? card persisted-info)
-            (qp.persisted/persisted-info-native-query
-             (:id (lib.metadata.protocols/database mp))
-             persisted-info)))))))
+  ;; the ClojureScript build has no model persistence
+  #?(:clj
+     (when-not (:qp/skip-persisted-cache source-query)
+       (when-let [card-id (:qp/stage-is-from-source-card source-query)]
+         (let [mp   (driver-api/metadata-provider)
+               card (lib.metadata.protocols/card mp card-id)]
+           (when-let [persisted-info (:lib/persisted-info card)]
+             (when (qp.persisted/can-substitute? card persisted-info)
+               (qp.persisted/persisted-info-native-query
+                (:id (lib.metadata.protocols/database mp))
+                persisted-info))))))
+     :cljs
+     nil))
 
 (defn- apply-source-query
   "Handle a `:source-query` clause by adding a recursive `SELECT` or native query. If the source query has ambiguous
@@ -2440,7 +2482,7 @@
       (log/trace "Compiling MBQL query")
       (u/prog1 (stages->honeysql driver stages query)
         (log/debug "Compiled HoneySQL form")
-        (driver-api/debug> (list '🍯 <>))))))
+        #?(:clj (driver-api/debug> (list '🍯 <>)))))))
 
 ;;;; MBQL -> Native
 
@@ -2457,53 +2499,50 @@
 
 ;;;; Transforms
 
-(defmethod driver/compile-transform :sql
-  [driver {:keys [query output-db output-table]}]
-  (let [{sql-query :query sql-params :params} query
-        ;; If the workspace remap populated `:output-db`, qualify the output
-        ;; table with that DB so the CTAS lands in the iso database. Used by
-        ;; MySQL workspace transforms today — the iso namespace lives at the
-        ;; AST `:db` position and the canonical `output-table` is bare.
-        ;;
-        ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery
-        ;; cross-DB) aren't expressible here; supporting those would need
-        ;; `output-table` to carry both qualifiers.
-        target-id (cond
-                    (and (not (str/blank? output-db))
-                         (str/blank? (namespace (keyword output-table))))
-                    ;; a dot-joined string, not (keyword output-db name): HoneySQL munges dashes to
-                    ;; underscores in a keyword's namespace, so a catalog named test-data would
-                    ;; target the nonexistent test_data. A string splits on `.`, quoted verbatim.
-                    (str output-db "." (clojure.core/name (keyword output-table)))
-                    :else
-                    (keyword output-table))]
-    [(first (format-honeysql driver
-                             {:create-table-as [target-id]
-                              :raw sql-query}))
-     sql-params]))
-
-(defmethod driver/compile-insert :sql
-  [driver {:keys [query output-table]}]
-  (let [{sql-query :query sql-params :params} query]
-    [(first (format-honeysql driver
-                             {:insert-into [(keyword output-table) {:raw sql-query}]}))
-     sql-params]))
-
-(defmethod driver/temp-table-name :sql
-  [_driver]
-  (str "mb_test_" (str/replace (str (random-uuid)) "-" "")))
-
-(defmethod driver/compile-create-temp-table :sql
-  [driver {:keys [table query]}]
-  (let [{sql-query :query sql-params :params} query]
-    [(first (format-honeysql driver [:raw ["CREATE TEMPORARY TABLE " [:inline (keyword table)] " AS " sql-query]]))
-     sql-params]))
-
-(defmethod driver/compile-drop-temp-table :sql
-  [driver table]
-  [(first (format-honeysql driver [:raw ["DROP TABLE IF EXISTS " [:inline (keyword table)]]]))
-   []])
-
-(defmethod driver/compile-drop-table :sql
-  [driver table]
-  (format-honeysql driver {:drop-table [:if-exists (keyword table)]}))
+#?(:clj
+   (do
+     (defmethod driver/compile-transform :sql
+       [driver {:keys [query output-db output-table]}]
+       (let [{sql-query :query sql-params :params} query
+             ;; If the workspace remap populated `:output-db`, qualify the output
+             ;; table with that DB so the CTAS lands in the iso database. Used by
+             ;; MySQL workspace transforms today — the iso namespace lives at the
+             ;; AST `:db` position and the canonical `output-table` is bare.
+             ;;
+             ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery
+             ;; cross-DB) aren't expressible here; supporting those would need
+             ;; `output-table` to carry both qualifiers.
+             target-id (cond
+                         (and (not (str/blank? output-db))
+                              (str/blank? (namespace (keyword output-table))))
+                         ;; a dot-joined string, not (keyword output-db name): HoneySQL munges dashes to
+                         ;; underscores in a keyword's namespace, so a catalog named test-data would
+                         ;; target the nonexistent test_data. A string splits on `.`, quoted verbatim.
+                         (str output-db "." (clojure.core/name (keyword output-table)))
+                         :else
+                         (keyword output-table))]
+         [(first (format-honeysql driver
+                                  {:create-table-as [target-id]
+                                   :raw sql-query}))
+          sql-params]))
+     (defmethod driver/compile-insert :sql
+       [driver {:keys [query output-table]}]
+       (let [{sql-query :query sql-params :params} query]
+         [(first (format-honeysql driver
+                                  {:insert-into [(keyword output-table) {:raw sql-query}]}))
+          sql-params]))
+     (defmethod driver/temp-table-name :sql
+       [_driver]
+       (str "mb_test_" (str/replace (str (random-uuid)) "-" "")))
+     (defmethod driver/compile-create-temp-table :sql
+       [driver {:keys [table query]}]
+       (let [{sql-query :query sql-params :params} query]
+         [(first (format-honeysql driver [:raw ["CREATE TEMPORARY TABLE " [:inline (keyword table)] " AS " sql-query]]))
+          sql-params]))
+     (defmethod driver/compile-drop-temp-table :sql
+       [driver table]
+       [(first (format-honeysql driver [:raw ["DROP TABLE IF EXISTS " [:inline (keyword table)]]]))
+        []])
+     (defmethod driver/compile-drop-table :sql
+       [driver table]
+       (format-honeysql driver {:drop-table [:if-exists (keyword table)]}))))

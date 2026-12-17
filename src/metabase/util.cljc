@@ -71,7 +71,6 @@
                         encode-base64
                         encode-base64-bytes
                         filtered-stacktrace
-                        full-exception-chain
                         host-port-up?
                         parse-currency
                         poll
@@ -84,6 +83,12 @@
                         with-us-locale]
                        [u.str
                         build-sentence]))
+
+(defn full-exception-chain
+  "Gather the full exception chain into a sequence."
+  [e]
+  (when (instance? #?(:clj Throwable :cljs js/Error) e)
+    (take-while some? (iterate ex-cause e))))
 
 (defmacro or-with
   "Like or, but determines truthiness with `pred`."

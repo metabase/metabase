@@ -2,19 +2,21 @@
   "Middleware that handles limiting the maximum number of rows returned by a query."
   (:refer-clojure :exclude [get-in])
   (:require
+   ;; ClojureScript only needs the alias, for the keywords of the schemas: it does not check them
+   #?(:clj  [metabase.query-processor.schema :as qp.schema]
+      :cljs [metabase.query-processor.schema :as-alias qp.schema])
    [metabase.lib.core :as lib]
    [metabase.lib.schema :as lib.schema]
-   [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.settings :as qp.settings]
    ;; the legacy QP pipeline still conveys the metadata provider via the ambient store; no MBQL 5 path yet
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
-   [metabase.util.performance :refer [get-in]]
-   [potemkin :as p]))
+   [metabase.util.namespaces :as shared.ns]
+   [metabase.util.performance :refer [get-in]]))
 
 ;;; provided as a convenience since this var used to live here. Prefer using directly from `qp.settings` going forward.
-(p/import-vars
+(shared.ns/import-fns
  [qp.settings
   absolute-max-results])
 

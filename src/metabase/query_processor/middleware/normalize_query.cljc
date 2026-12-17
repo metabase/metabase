@@ -4,6 +4,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.util :as lib.util]
    [metabase.query-processor.error-type :as qp.error-type]
    ;; the legacy QP pipeline still conveys the metadata provider via the ambient store; no MBQL 5 path yet
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
@@ -23,8 +24,8 @@
   [query :- :metabase.lib.util/query-like]
   (try
     (normalize* query)
-    (catch Throwable e
-      (throw (ex-info (format "Error normalizing query: %s" (ex-message e))
+    (catch #?(:clj Throwable :cljs :default) e
+      (throw (ex-info (lib.util/format "Error normalizing query: %s" (ex-message e))
                       {:type  qp.error-type/qp
                        :query query}
                       e)))))

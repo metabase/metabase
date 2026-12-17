@@ -12,7 +12,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]))
 
-(set! *warn-on-reflection* true)
+#?(:clj (set! *warn-on-reflection* true))
 
 (defmulti quote-style
   "Return the dialect that should be used by Honey SQL 2 when building a SQL statement. Defaults to `:ansi`, but other
@@ -53,7 +53,7 @@
   (let [dialect (quote-style driver)]
     (try
       (format-honeysql-2 driver dialect honeysql-form)
-      (catch Throwable e
+      (catch #?(:clj Throwable :cljs :default) e
         (try
           (log/error (u/format-color :red "Invalid HoneySQL form: %s" (ex-message e)))
           (finally

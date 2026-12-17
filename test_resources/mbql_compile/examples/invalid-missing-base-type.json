@@ -1,0 +1,10 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["sum", {}, ["field", {}, "total"]]
+      ]
+    }
+  ]
+}
