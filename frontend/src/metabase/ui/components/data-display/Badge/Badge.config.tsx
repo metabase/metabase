@@ -146,10 +146,12 @@ export const badgeOverrides = {
           root["--badge-bg"] = color(INDICATOR_BG[badgeColor]);
         } else if (variant === "filled") {
           // Badge.module.css picks one of these per color scheme.
-          root["--badge-filled-bg-light"] = color(FILLED_BG[badgeColor]);
-          root["--badge-filled-bg-dark"] = color(FILLED_BG_DARK[badgeColor]);
-          root["--badge-bg"] = "var(--badge-filled-bg)";
-          root["--badge-color"] = color(FILLED_TEXT[badgeColor]);
+          Object.assign(root, {
+            "--badge-filled-bg-light": color(FILLED_BG[badgeColor]),
+            "--badge-filled-bg-dark": color(FILLED_BG_DARK[badgeColor]),
+            "--badge-bg": "var(--badge-filled-bg)",
+            "--badge-color": color(FILLED_TEXT[badgeColor]),
+          } satisfies BadgeRootVars);
         } else if (variant === "light") {
           const text = ACCENT_TEXT[badgeColor];
           root["--badge-bg"] = tint(text, LIGHT_BG_PERCENT[badgeColor]);
