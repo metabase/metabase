@@ -7,7 +7,9 @@
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.test :as mt]
-   [metabase.util :as u])
+   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
+   [metabase.util :as u]
+   [next.jdbc :as jdbc])
   (:import
    (java.io Closeable)))
 
@@ -128,6 +130,41 @@
           (is (=? {:index        index
                    :metadata-row (first (semantic.tu/get-metadata-rows pgvector index-metadata))}
                   (sut pgvector index-metadata))))))))
+
+(deftest get-active-index-state-missing-tables-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)]
+    (testing "nil when the bookkeeping tables do not exist"
+      (is (nil? (semantic.index-metadata/get-active-index-state pgvector index-metadata))))
+    (testing "nil, and the transaction stays usable, when called inside a transaction"
+      (jdbc/with-transaction [tx pgvector]
+        (is (nil? (semantic.index-metadata/get-active-index-state tx index-metadata)))
+        (is (= 1 (:one (jdbc/execute-one! tx ["SELECT 1 AS one"]))))))))
+
+(deftest get-active-index-state-one-statement-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)
+        calls          (atom 0)
+        counted        (fn []
+                         (reset! calls 0)
+                         (let [execute-one! (dynamic-redefs/original-fn #'jdbc/execute-one!)
+                               execute!     (dynamic-redefs/original-fn #'jdbc/execute!)]
+                           (mt/with-dynamic-fn-redefs [jdbc/execute-one! (fn [& args] (swap! calls inc) (apply execute-one! args))
+                                                       jdbc/execute!     (fn [& args] (swap! calls inc) (apply execute! args))]
+                             (semantic.index-metadata/get-active-index-state pgvector index-metadata))
+                           @calls))]
+    (testing "tables absent"
+      (is (= 1 (counted))))
+    (with-open [_ (open-tables! pgvector index-metadata)]
+      (semantic.index-metadata/ensure-control-row-exists! pgvector index-metadata)
+      (testing "tables present, no active index"
+        (is (= 1 (counted))))
+      (testing "active index"
+        (let [index    (semantic.index-metadata/qualify-index
+                        (semantic.index/default-index semantic.tu/mock-embedding-model) index-metadata)
+              index-id (semantic.index-metadata/record-new-index-table! pgvector index-metadata index)]
+          (semantic.index-metadata/activate-index! pgvector index-metadata index-id)
+          (is (= 1 (counted))))))))
 
 (deftest revisioned-active-index-state-round-trip-test
   (let [pgvector        (semantic.env/get-pgvector-datasource!)
