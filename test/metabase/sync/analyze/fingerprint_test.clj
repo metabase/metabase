@@ -484,6 +484,43 @@
                      :fingerprint_version sync.interface/*latest-fingerprint-version*}
                     (t2/select-one [:model/Field :fingerprint :fingerprint_version] :id (u/the-id gone-fd))))))))))
 
+(deftest ^:mb/driver-tests fingerprint-sample-error-or-interrupt-stops-the-pass-test
+  (mt/test-driver :h2
+    (doseq [fatal [(OutOfMemoryError. "out of memory")
+                   (AssertionError. "assert failed")
+                   (InterruptedException. "interrupted")
+                   (ex-info "wrapped" {} (InterruptedException. "interrupted"))
+                   ;; control: an ordinary query error does not stop the pass
+                   nil]]
+      (testing (str "sampling a Table fails with " (pr-str fatal))
+        (mt/with-temp [:model/Database db       {:engine :h2}
+                       :model/Table    before   {:db_id (u/the-id db) :name "A_BEFORE"}
+                       :model/Table    failing  {:db_id (u/the-id db) :name "B_FAILING"}
+                       :model/Table    after    {:db_id (u/the-id db) :name "C_AFTER"}
+                       :model/Field    before-f {:table_id (u/the-id before) :base_type :type/Text :fingerprint_version 0}
+                       :model/Field    failing-f {:table_id (u/the-id failing) :base_type :type/Text :fingerprint_version 0}
+                       :model/Field    after-f  {:table_id (u/the-id after) :base_type :type/Text :fingerprint_version 0}]
+          (let [sampled (atom [])]
+            (mt/with-dynamic-fn-redefs [sync.fingerprint/sample-fingerprints
+                                        (fn [table fields]
+                                          (swap! sampled conj (:name table))
+                                          (if (= (u/the-id table) (u/the-id failing))
+                                            (throw (or fatal (SQLException. "table does not exist")))
+                                            (stub-sample-fingerprints table fields)))]
+              (if fatal
+                (do
+                  (is (thrown? Throwable (fingerprint-db! (driver.u/lib-database (u/the-id db)))))
+                  (testing "no Table after the failing one is sampled"
+                    (is (= ["A_BEFORE" "B_FAILING"] @sampled)))
+                  (testing "the Tables before it are saved"
+                    (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id before-f)))))
+                  (testing "the Fields of the failing Table are left for the next sync"
+                    (is (= 0 (t2/select-one-fn :fingerprint_version :model/Field :id (u/the-id failing-f))))))
+                (do
+                  (fingerprint-db! (driver.u/lib-database (u/the-id db)))
+                  (is (= ["A_BEFORE" "B_FAILING" "C_AFTER"] @sampled))
+                  (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id after-f)))))))))))))
+
 (deftest ^:mb/driver-tests fingerprint-save-error-is-not-retried-per-table-test
   (mt/test-driver :h2
     (testing "an Error of saving the fingerprints of all Tables is thrown without saving those of each Table"

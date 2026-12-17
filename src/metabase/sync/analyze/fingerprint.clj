@@ -150,8 +150,8 @@
 
 (defn- table-fingerprints
   "The fingerprints of the first `limit` of `fields` of `table`, unsaved, as `:rows` (the update rows that save them)
-  and `:stats`, where a non-transient error makes the rows advance the fingerprint version of the Fields and a
-  transient one leaves them for the next sync."
+  and `:stats`. A transient error, an Error or an interrupt leaves the Fields for the next sync; another error makes
+  the rows advance the fingerprint version of the Fields."
   [table fields limit]
   (tracing/with-span :sync "sync.fingerprint.table" {:db/id (:db_id table) :sync/table (:name table)}
     (when (> (count fields) limit)
@@ -168,6 +168,7 @@
            :rows   (cond
                      (nil? throwable)                           (:rows sample)
                      (sync-util/transient-exception? throwable) []
+                     (sync-util/fatal-exception? throwable)     []
                      :else                                      (mapv failed-row fields))
            :stats  (if throwable
                      (merge (empty-stats-map 0) sample)
@@ -220,7 +221,8 @@
 
 (defn- fingerprint-group!
   "Fingerprint the Tables of `group` one by one and save their fingerprints at once, returning `acc` with their stats
-  added, `reduced` once `continue?` says to stop or a Table could not reach its database."
+  added, `reduced` once `continue?` says to stop or a Table could not reach its database. When sampling a Table
+  throws an Error or an interrupt, saves the fingerprints of the Tables before it and throws that."
   [acc group log-progress-fn continue?]
   (let [limit                    (sync.settings/fingerprint-max-fields-per-table)
         table-id->fields         (fields-to-fingerprint group (inc limit))
@@ -230,13 +232,16 @@
                                            (let [result  (table-fingerprints table (table-id->fields (:id table)) limit)
                                                  running (add-table-stats running (:stats result))
                                                  state   {:results (conj results result) :running running}]
-                                             (if (and (continue? running) (not (sync-util/abandon-sync? (:stats result))))
+                                             (if (and (continue? running)
+                                                      (not (sync-util/abandon-sync? (:stats result)))
+                                                      (not (sync-util/fatal-exception? (:throwable (:stats result)))))
                                                state
                                                (reduced (assoc state :stop? true)))))
                                          {:results [] :running acc}
                                          group)
         acc                      (transduce (map :stats) (completing add-table-stats) acc
                                             (save-fingerprints-of-tables! results))]
+    (run! #(sync-util/rethrow-fatal (:throwable (:stats %))) results)
     (cond-> acc
       stop? reduced)))
 
