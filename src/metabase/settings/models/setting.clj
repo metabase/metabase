@@ -85,6 +85,12 @@
     "agent-api-enabled?"
     "deprecated-agent-api-enabled?"})
 
+(defn retired?
+  "True when `setting-name`, a keyword or string, names a setting that earlier versions of Metabase had and this one
+  removed."
+  [setting-name]
+  (contains? retired-setting-names (name setting-name)))
+
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *allow-retired-setting-names*
   "A dynamic val that controls whether it's allowed to use retired settings.
