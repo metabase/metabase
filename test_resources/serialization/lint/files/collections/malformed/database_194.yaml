@@ -1,5 +1,0 @@
-name: Malformed 194
-serdes/meta:
-- model: Database
-write_data_details:
-- - unexpected

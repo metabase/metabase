@@ -1,7 +1,0 @@
-name: Collection 7
-entity_id: collection_0000000007
-slug: collection_7
-type: library-dashboards
-parent_id: library_0000000000000
-serdes/meta:
-- model: Collection

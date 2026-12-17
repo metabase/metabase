@@ -1,8 +1,0 @@
-name:
-  unexpected: true
-entity_id:
-  unexpected: true
-slug:
-  unexpected: true
-serdes/meta:
-- model: Collection

@@ -1,9 +1,0 @@
-name: Snippet 1
-description: text
-entity_id: snippet_0000000000001
-collection_id: snippets_000000000000
-content: text
-creator_id: user@example.com
-template_tags: {}
-serdes/meta:
-- model: NativeQuerySnippet

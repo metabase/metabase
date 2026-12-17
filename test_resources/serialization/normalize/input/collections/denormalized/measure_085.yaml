@@ -1,9 +1,0 @@
-creator_id: user@example.com
-definition:
-  stages:
-  - lib/type: mbql.stage/native
-description: null
-entity_id: denormalized_00000085
-name: Measure 1
-serdes/meta:
-- model: Measure

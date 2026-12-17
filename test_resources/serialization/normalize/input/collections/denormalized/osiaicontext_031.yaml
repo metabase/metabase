@@ -1,7 +1,0 @@
-ai_context:
-  unexpected: true
-entity_id: null
-entity_local_id: denormalized_00000031
-entity_type: card
-serdes/meta:
-- model: OsiAiContext

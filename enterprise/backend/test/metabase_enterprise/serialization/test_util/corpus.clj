@@ -14,24 +14,37 @@
 (set! *warn-on-reflection* true)
 
 (defn- file-path
-  "The path of the file `n` of an entity of `model` in `folder`."
-  [folder model n]
-  (let [file-name (format "%s_%03d" (u/lower-case-en (name model)) n)]
-    (case model
-      :model/DataApp         (format "data_apps/%s_%s/data_app.yaml" folder file-name)
-      :model/CustomVizPlugin (format "custom_viz_plugins/%s_%s/custom_viz_plugin.yaml" folder file-name)
-      (format "collections/%s/%s.yaml" folder file-name))))
+  "The path of the file `file-name` of an entity of `model` in `folder`."
+  [folder model file-name]
+  (case model
+    :model/DataApp         (format "data_apps/%s_%s/data_app.yaml" folder file-name)
+    :model/CustomVizPlugin (format "custom_viz_plugins/%s_%s/custom_viz_plugin.yaml" folder file-name)
+    (format "collections/%s/%s.yaml" folder file-name)))
+
+(defn- file-names
+  "`<entity>_<case>` for each of `entities`, with a number for the later ones with the same."
+  [entities]
+  (first
+   (reduce (fn [[file-names counts] [model case-name]]
+             (let [file-name (str (u/->snake_case_en (name model)) "_" case-name)
+                   n         (inc (counts file-name 0))]
+               [(conj file-names (cond-> file-name (< 1 n) (str "_" n)))
+                (assoc counts file-name n)]))
+           [[] {}]
+           entities)))
 
 (defn- entity-files
-  "The text of the file of each of `entities`, pairs of a model and an entity, and of its resources, by path."
+  "The text of the file of each of `entities`, the model, the name of the case and the entity, and of its resources, by
+  path."
   [folder entities]
   (into {}
-        (map-indexed (fn [n [model entity]]
-                       (let [path (file-path folder model n)
-                             dir  (subs path 0 (inc (str/last-index-of path "/")))]
-                         (into {path (serialization/yaml-content (dissoc entity :serdes/resources))}
-                               (update-keys (:serdes/resources entity) (partial str dir))))))
-        entities))
+        (mapcat (fn [file-name [model _ entity]]
+                  (let [path (file-path folder model file-name)
+                        dir  (subs path 0 (inc (str/last-index-of path "/")))]
+                    (into {path (serialization/yaml-content (dissoc entity :serdes/resources))}
+                          (update-keys (:serdes/resources entity) (partial str dir)))))
+                (file-names entities)
+                entities)))
 
 (defn- parsed-by-model
   "The entities of `entities`, pairs of a model and an entity, by model, as their files read."
@@ -63,17 +76,18 @@
 (defn import-files
   "The files of the entities of `cases` that an import takes as they are."
   [cases]
-  (entity-files "generated" (entities/entities cases :importable? true)))
+  (entity-files "generated" (for [[model entity] (entities/entities cases :importable? true)] [model "case" entity])))
 
 (defn- cycle-of
   "Two entities of `model` with the keys of `entity` that refer to each other, as `refer` adds a reference."
   [model entity refer]
   (for [[own other] [[1 2] [2 1]]]
-    [model (-> (merge {:serdes/meta [{:model (name model)}]
-                       :entity_id   (entity-id (str "cycle" (u/lower-case-en (subs (name model) 0 4))) own)
-                       :name        (str "Cycle " own)}
-                      entity)
-               (refer (entity-id (str "cycle" (u/lower-case-en (subs (name model) 0 4))) other)))]))
+    [model (str "cycle_" own)
+     (-> (merge {:serdes/meta [{:model (name model)}]
+                 :entity_id   (entity-id (str "cycle" (u/lower-case-en (subs (name model) 0 4))) own)
+                 :name        (str "Cycle " own)}
+                entity)
+         (refer (entity-id (str "cycle" (u/lower-case-en (subs (name model) 0 4))) other)))]))
 
 (def ^:private cycles
   "Entities of each model whose entities can refer to each other that do so in a cycle."
@@ -113,17 +127,27 @@
    "collections/unreadable/invalid_timestamp.yaml" "created_at: text\nname: text\nserdes/meta:\n- model: Card\n"
    "settings.yaml"                                 "site-name: [text\n"})
 
+(defn- mistake-name
+  "The name of a file with `changes`: what is wrong with it when that is one thing."
+  [changes]
+  (let [kinds {:type "wrong", :missing "missing", :unknown "unknown_key_in"}]
+    (if-let [[{[[parent k] kind] :id}] (when-not (next changes) changes)]
+      (str/replace (str (kinds kind) "_" (u/->snake_case_en (if (= k "item") (str parent "_" k) k))) #"[^a-z0-9]+" "_")
+      (if-let [[kind] (when (apply = (map (comp peek :id) changes)) (map (comp peek :id) changes))]
+        ({:type "wrong_values", :missing "missing_keys", :unknown "unknown_keys"} kind)
+        "bad_properties"))))
+
 (defn lint-files
   "The files that the lint reports: those of the entities of `cases` with every place broken or referring to no entity,
   of the [[cycles]], and the [[unreadable-files]]."
   [cases]
   (let [entities  (parsed-by-model (concat (entities/entities cases) (entities/legacy-entities cases)))
         malformed (map-indexed (fn [n {:keys [model entity changes]}]
-                                 [model (identified model "malformed" n (map :path changes) entity)])
+                                 [model (mistake-name changes) (identified model "malformed" n (map :path changes) entity)])
                                (variations/malformed entities))
         keys-of   (into #{rules/database} (comp cat (map (comp second serialization/key-of))) (vals entities))
         dangling  (map-indexed (fn [n {:keys [model entity missing]}]
-                                 [model (identified model "dangling" n (keep (fn [[_ [parent k]]] (when (= parent (name model)) [(keyword k)])) missing) entity)])
+                                 [model "missing_references" (identified model "dangling" n (keep (fn [[_ [parent k]]] (when (= parent (name model)) [(keyword k)])) missing) entity)])
                                (variations/dangling entities (into #{} (filter #(or (vector? %) (= rules/database %) (= 21 (count (str %))))) keys-of)))]
     (merge unreadable-files
            (entity-files "cyclic" cycles)
@@ -164,14 +188,16 @@
   [cases]
   (let [legacy   (entities/legacy-entities cases)
         entities (parsed-by-model (concat (entities/entities cases) legacy))]
-    (merge (entity-files "legacy" legacy)
+    (merge (entity-files "legacy" (map (fn [[model entity] case-name] [model case-name entity])
+                                       legacy
+                                       ["mbql_query" "native_query" "deprecated_clauses"]))
            (entity-files "denormalized"
                          (map-indexed (fn [n {:keys [model entity changes]}]
-                                        [model (identified model "denormalized" n (map :path changes) entity)])
+                                        [model "nils_and_unknown_keys" (identified model "denormalized" n (map :path changes) entity)])
                                       (variations/denormalized entities)))
            (entity-files "earlier"
                          (map-indexed (fn [n [model [entity]]]
-                                        [model (earlier-form model (identified model "earlier" n [] entity))])
+                                        [model "full_path" (earlier-form model (identified model "earlier" n [] entity))])
                                       entities)))))
 
 (defn- identity-keys
@@ -225,15 +251,17 @@
 (def ^:private unswapped-keys
   "The keys that [[swapped-files]] leaves alone besides [[fixed-keys]]: names, the places of entities, references that
   would make a cycle, and columns that a model sets from others."
-  {:model/Action            #{:type :model_id :query :http :implicit}
+  {:model/Action            #{:type :model_id :query :http :implicit :archived :archived_directly}
    :model/Card              #{:type :dashboard_id :document_id :source_card_id :dataset_query :parameters
                               :visualization_settings :result_metadata :archived :archived_directly}
-   :model/Collection        #{:slug :is_remote_synced}
+   :model/Collection        #{:slug :is_remote_synced :archived :archived_directly}
    :model/Dashboard         #{:archived :archived_directly}
+   :model/Dimension         #{:type}
    :model/Document          #{:archived :archived_directly}
    :model/FieldUserSettings #{:description :semantic_type :fk_target_field_id}
    :model/Table             #{:active :deactivated_at :archived_at :data_authority :data_source :field_order}
-   :model/TableUserSettings #{:data_authority :data_source :data_source_set :data_layer :data_layer_set :description}})
+   :model/TableUserSettings #{:data_authority :data_source :data_source_set :data_layer :data_layer_set :description
+                              :is_published}})
 
 (defn- rename-children
   "`entity`, an entity of `model`, with other entity ids for its children."
@@ -245,16 +273,19 @@
              ids))))
 
 (defn swapped-files
-  "`files` with each entity but the first of its model holding the values of the next one: an earlier version of the same
-  entities, with other values, other children, and values where there are none."
+  "`files` with each entity that holds the values of the next one of its model: an earlier version of the same entities,
+  with other values, other children, and values where there are none. Those that others refer to stay as they are."
   [files]
-  (update-entities files
-                   (fn [model [entity & entities]]
-                     (let [fixed (-> (identity-keys model)
-                                     (into [:name :slug :path :collection_id :parent_id])
-                                     (into (fixed-keys model))
-                                     (into (unswapped-keys model)))]
-                       (cons entity
-                             (map (fn [entity other] (merge (select-keys entity fixed) (apply dissoc (rename-children model other) fixed)))
-                                  entities
-                                  (concat (rest entities) (take 1 entities))))))))
+  (letfn [(referenced? [{entity-name :name}]
+            (str/ends-with? (str entity-name) "referenced"))
+          (swapped [model entity other]
+            (let [fixed (-> (identity-keys model)
+                            (into [:name :slug :path :collection_id :parent_id :public_uuid])
+                            (into (fixed-keys model))
+                            (into (unswapped-keys model)))]
+              (merge (select-keys entity fixed) (apply dissoc (rename-children model other) fixed))))]
+    (update-entities files
+                     (fn [model entities]
+                       (map (fn [entity other] (if (referenced? entity) entity (swapped model entity other)))
+                            entities
+                            (concat (rest entities) (take 1 entities)))))))

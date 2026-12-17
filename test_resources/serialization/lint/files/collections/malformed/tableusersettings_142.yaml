@@ -1,6 +1,0 @@
-table_id:
-- Fixture Database
-- unexpected: true
-- TABLE_1
-serdes/meta:
-- model: TableUserSettings

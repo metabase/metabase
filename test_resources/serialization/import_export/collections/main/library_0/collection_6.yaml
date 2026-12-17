@@ -1,7 +1,0 @@
-name: Collection 6
-entity_id: collection_0000000006
-slug: collection_6
-type: library-metrics
-parent_id: library_0000000000000
-serdes/meta:
-- model: Collection

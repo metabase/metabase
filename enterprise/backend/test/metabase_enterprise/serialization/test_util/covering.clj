@@ -4,10 +4,12 @@
   allowed, or an empty collection. The same schema and rules always give the same values in the same order.
 
   A collection holds as many of the values of its items as it can, and a map makes one choice for each of its keys, so
-  a map has about as many values as its key with the most. A combination that breaks a rule across keys, such as a
+  a map has about as many values as its key with the most, the first of which has the largest value of every key. A
+  required key without a choice left has its smallest value. A combination that breaks a rule across keys, such as a
   `:fn` in an `:and`, is never made. A choice that no valid value can make is reported by [[dropped]]."
   (:require
    [malli.core :as mc]
+   [medley.core :as m]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -90,10 +92,12 @@
     false))
 
 (defn- look-alike-cases
-  "Those of the `:look-alikes` of `ctx` that `schema` takes."
+  "The first list and the first map of the `:look-alikes` of `ctx` that `schema` takes."
   [{:keys [look-alikes stack valid? finish] :as ctx} schema]
   (when (holds-data? schema)
-    (into [] (comp (filter (validator-of ctx schema)) (map finish) (filter valid?)) (look-alikes stack))))
+    (->> (look-alikes stack)
+         (into [] (comp (filter (validator-of ctx schema)) (map finish) (filter valid?)))
+         (m/distinct-by map?))))
 
 (defn cases
   "The values of `schema` in `ctx`, without duplicates, that its `:valid?` accepts."
@@ -106,6 +110,16 @@
                      rule       (filterv (:valid? ctx) rule)
                      :else      (values))))))
 
+(defn- smallest
+  "The first of `values` that is not a collection, or the collection that takes the least text."
+  [values]
+  (first (sort-by #(if (coll? %) (count (pr-str %)) 0) values)))
+
+(defn- largest-first
+  "`values` with the collections among them first, by the text they take."
+  [values]
+  (sort-by (fn [x] (if (coll? x) (- (count (pr-str x))) 0)) values))
+
 (defn- map-cases
   [{:keys [valid? skip?] :as ctx} schema]
   (let [finish   (:finish ctx)
@@ -114,13 +128,13 @@
                        :when (and (not= k ::mc/default) (not (skip? (:owner ctx) k)))]
                    [k optional (cases (-> ctx (assoc :valid? accept-all) (update :path conj k) (assoc :entry [(:owner ctx) k]))
                                       child)])
-        defaults (into {} (for [[k optional values] entries :when (and (not optional) (seq values))] [k (first values)]))
+        defaults (into {} (for [[k optional values] entries :when (and (not optional) (seq values))] [k (smallest values)]))
         complete (fn [row] (finish (into {} (remove (comp #{::absent} val)) (merge defaults row))))]
     (if (empty? entries)
       (filterv valid? [{}])
       (mapv complete
             (pack ctx
-                  (for [[k optional values] entries] [k (cond-> (vec values) optional (conj ::absent))])
+                  (for [[k optional values] entries] [k (cond-> (vec (largest-first values)) optional (conj ::absent))])
                   (comp valid? complete))))))
 
 (defn- segment-cases

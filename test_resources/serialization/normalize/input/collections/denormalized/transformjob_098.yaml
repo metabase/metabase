@@ -1,6 +1,0 @@
-entity_id: denormalized_00000098
-job_tags: null
-name: TransformJob 1
-schedule: 0 0 0 * * ? *
-serdes/meta:
-- model: TransformJob

@@ -1,9 +1,0 @@
-field_id:
-- Fixture Database
-- PUBLIC
-- ORDERS
-- DENORMALIZED_51
-human_readable_values: []
-type: full
-serdes/meta:
-- model: FieldValues

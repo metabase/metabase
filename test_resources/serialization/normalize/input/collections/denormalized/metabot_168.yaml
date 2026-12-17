@@ -1,7 +1,0 @@
-name: Metabot 1
-description: null
-entity_id: denormalized_00000168
-serdes/meta:
-- model: Metabot
-collection_id: null
-prompts: null

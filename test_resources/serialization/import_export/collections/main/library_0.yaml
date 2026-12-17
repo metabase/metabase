@@ -1,6 +1,0 @@
-name: Library 0
-entity_id: library_0000000000000
-slug: library_0
-type: library
-serdes/meta:
-- model: Collection

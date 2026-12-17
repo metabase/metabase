@@ -1,6 +1,0 @@
-name:
-  unexpected: true
-engine:
-  unexpected: true
-serdes/meta:
-- model: Database

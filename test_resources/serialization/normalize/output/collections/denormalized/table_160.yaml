@@ -1,9 +1,0 @@
-name: DENORMALIZED_160
-db_id: Fixture Database
-schema: text
-active: false
-field_order: database
-serdes/meta:
-- model: Table
-data_authority: unconfigured
-data_layer: internal

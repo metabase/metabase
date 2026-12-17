@@ -1,9 +1,0 @@
-entity_id: denormalized_00000077
-name: EmbeddingTheme 2
-settings:
-  card_id: null
-  database: null
-  field: null
-  source-table: null
-serdes/meta:
-- model: EmbeddingTheme

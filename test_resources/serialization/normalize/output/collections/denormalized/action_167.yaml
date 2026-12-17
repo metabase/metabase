@@ -1,5 +1,0 @@
-entity_id: denormalized_00000167
-name: Action 2
-type: query
-serdes/meta:
-- model: Action

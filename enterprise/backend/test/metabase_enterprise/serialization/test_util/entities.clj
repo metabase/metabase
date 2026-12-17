@@ -2,6 +2,7 @@
   "The entities of every exported model that cover its schema, with the identities and the references that make them one
   export: each is in exactly the form an export writes, so that importing and exporting them changes nothing."
   (:require
+   [clojure.string :as str]
    [clojure.walk :as walk]
    [malli.core :as mc]
    [medley.core :as m]
@@ -9,8 +10,6 @@
    [metabase-enterprise.serialization.test-util.rules :as rules :refer [entity-id]]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
    [metabase.lib-be.schema :as lib-be.schema]
-   [metabase.lib.schema :as lib.schema]
-   [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]))
@@ -32,29 +31,90 @@
   (covering/cases (context cache) schema))
 
 (defn- legacy-queries
-  "`queries`, the cases of a legacy query, with those of `aggregations` that refer to no other, and each of `filters`
-  that can be one of several, in the first that has a filter."
-  [queries filters aggregations]
+  "One MBQL query with the largest value of each key of `queries`, the cases of a legacy query, their nested queries in
+  joins, those of `aggregations` that refer to no other, and each of `filters` that can be one of several, and one with
+  the largest of `natives`."
+  [queries natives filters aggregations]
   (let [valid?  (rules/validator (mc/schema [:schema {:registry lib-be.schema/external-registry} :metabase.legacy-mbql.schema/Filter]))
         filters (filter #(valid? ["and" % ["not-null" ["expression" "text"]]]) filters)
-        i       (first (keep-indexed (fn [i query] (when (get-in query [:query :filter]) i)) queries))]
-    (update (vec queries) i update :query assoc
-            :filter      (into ["and"] filters)
-            :aggregation (into [] (remove #(= "aggregation" (first %))) aggregations))))
+        merged  (partial apply merge-with (fn [& values] (first (rules/largest 1 values))))
+        inner   (merged (map :query queries))
+        nested  (for [[i query] (map-indexed vector (distinct (keep (comp :source-query :query) queries)))]
+                  {:alias        (str "Nested " i)
+                   :condition    ["=" ["field" rules/field nil] ["field" "ID" {:base-type "type/Integer", :join-alias (str "Nested " i)}]]
+                   :source-query query})]
+    [(assoc (merged queries)
+            :database rules/database
+            :query    (-> (dissoc inner :source-query)
+                          (update :joins (comp vec concat) nested)
+                          (assoc :filter      (into ["and"] filters)
+                                 :aggregation (into [] (remove #(= "aggregation" (first %))) aggregations))))
+     {:database rules/database, :type "native", :native (first (rules/largest 1 natives))}]))
+
+(defn- traits
+  "The `[key value]` of everything in the maps of `entity` that its name can tell: its type first, then what it has, and
+  what is false or empty last."
+  [entity]
+  (letfn [(pairs [prefix x]
+            (mapcat (fn [[k v]]
+                      (let [path (conj prefix (name k))]
+                        (cond
+                          (or (str/ends-with? (name k) "_id") (#{:name :slug :query :creator_id :serdes/meta} k)) nil
+                          (and (map? v) (< (count path) 2))                                                       (pairs path v)
+                          (coll? v)                                                                               [[path (if (seq v) :some :empty)]]
+                          :else                                                                                   [[path v]])))
+                    x))]
+    (sort-by (fn [[path value]]
+               [(cond (= "type" (peek path)) 0, (#{false :empty} value) 2, :else 1) (count path) (str/join "_" path)])
+             (pairs [] entity))))
+
+(defn- trait-name
+  [[path value]]
+  (let [k    (str/join "_" path)
+        slug (fn [x] (str/replace (u/lower-case-en (str/replace (str x) #"^\w+/" "")) #"[^a-z0-9]+" "_"))]
+    (slug (cond
+            (and (string? value) (= "type" (peek path)))                              value
+            (and (string? value) (not= "text" value) (re-matches #"[\w/-]+" value)) (str k "_" (slug value))
+            (false? value)                                                            (str "not_" k)
+            (= :empty value)                                                          (str "empty_" k)
+            (= ::without value)                                                       (str "without_" k)
+            (true? value)                                                             k
+            :else                                                                     (str "with_" k)))))
+
+(defn- case-names
+  "A name for each of `entities`: the first of its [[traits]], or of the keys it lacks, that none before it has. The
+  first one has every key, and no other name when it has no type."
+  [entities]
+  (let [ks (distinct (mapcat #(map first (traits %)) entities))]
+    (first
+     (reduce (fn [[names seen] entity]
+               (let [own    (traits entity)
+                     all    (concat own (for [k (remove (set (map first own)) ks)] [k ::without]))
+                     unused (remove (set names) (map trait-name (remove seen all)))]
+                 [(conj names (or (when-not (or (seq names) (contains? entity :type)) "every_key")
+                                  (first unused)
+                                  (str "other_values_" (inc (count names))))) (into seen all)]))
+             [[] #{}]
+             entities))))
+
+(defn- case-name
+  "The name of the case `n` of `model` of `cases`."
+  [cases model n]
+  (nth (get-in cases [:names model]) (dec n)))
 
 (defn cases
-  "The cases of each exported model, by model, and those of the filters and the aggregations of a query and of legacy
-  queries."
+  "The cases of each exported model, by model, the `:names` of them, and the `:legacy-queries`."
   []
   (let [cache (atom {})
-        part  (fn [k] (cases-of cache (mc/schema [:schema {:registry lib-be.schema/external-registry} k])))]
-    (into {:filters        (part ::lib.schema/filters)
-           :aggregations   (part ::lib.schema.aggregation/aggregations)
+        part  (fn [k] (cases-of cache (mc/schema [:schema {:registry lib-be.schema/external-registry} k])))
+        by-model (into {} (for [model serdes.models/exported-models]
+                            [model (cases-of cache (serialization.spec/schema model))]))]
+    (assoc by-model
+           :names          (update-vals by-model case-names)
            :legacy-queries (legacy-queries (part :metabase.legacy-mbql.schema/Query)
+                                           (part :metabase.legacy-mbql.schema/TopLevelNativeInnerQuery)
                                            (part :metabase.legacy-mbql.schema/Filter)
-                                           (part :metabase.legacy-mbql.schema/Aggregation))}
-          (for [model serdes.models/exported-models]
-            [model (cases-of cache (serialization.spec/schema model))]))))
+                                           (part :metabase.legacy-mbql.schema/Aggregation)))))
 
 (defn- table-query [& {:as stage}]
   {:database rules/database
@@ -75,42 +135,42 @@
                                   :parent_id     (when-let [parent (seq (pop names))] (into table parent))
                                   :base_type     "type/Integer"
                                   :database_type "INTEGER"})
-     :model/Collection         [{:entity_id (entity-id "collection" 0), :name "Collection 0", :slug "collection_0"}
-                                {:entity_id (entity-id "snippets" 0), :name "Snippets 0", :slug "snippets_0", :namespace "snippets"}
-                                {:entity_id (entity-id "transforms" 0), :name "Transforms 0", :slug "transforms_0", :namespace "transforms"}
-                                {:entity_id (entity-id "dataapps" 0), :name "Data apps 0", :slug "data_apps_0", :namespace "data-apps"}
-                                {:entity_id (entity-id "dataapps" 1), :name "Data apps 1", :slug "data_apps_1", :namespace "data-apps"}
-                                {:entity_id (entity-id "library" 0), :name "Library 0", :slug "library_0", :type "library"}
-                                {:entity_id (entity-id "data" 0), :name "Data 0", :slug "data_0", :type "library-data"
+     :model/Collection         [{:entity_id (entity-id "collection" 0), :name "Collection referenced", :slug "collection_0"}
+                                {:entity_id (entity-id "snippets" 0), :name "Collection snippets", :slug "snippets_0", :namespace "snippets"}
+                                {:entity_id (entity-id "transforms" 0), :name "Collection transforms", :slug "transforms_0", :namespace "transforms"}
+                                {:entity_id (entity-id "dataapps" 0), :name "Collection first app", :slug "data_apps_0", :namespace "data-apps"}
+                                {:entity_id (entity-id "dataapps" 1), :name "Collection second app", :slug "data_apps_1", :namespace "data-apps"}
+                                {:entity_id (entity-id "library" 0), :name "Collection library", :slug "library_0", :type "library"}
+                                {:entity_id (entity-id "data" 0), :name "Collection library data", :slug "data_0", :type "library-data"
                                  :parent_id (entity-id "library" 0)}]
-     :model/Card               [(assoc card :entity_id (entity-id "card" 0), :name "Card 0")
+     :model/Card               [(assoc card :entity_id (entity-id "card" 0), :name "Card referenced")
                                 (assoc card
-                                       :entity_id (entity-id "model" 0), :name "Model 0", :type "model"
+                                       :entity_id (entity-id "model" 0), :name "Card referenced model", :type "model"
                                        :result_metadata [{:name "ID", :display_name "ID", :visibility_type "normal"}])
                                 (assoc card
-                                       :entity_id (entity-id "metric" 0), :name "Metric 0", :type "metric"
+                                       :entity_id (entity-id "metric" 0), :name "Card referenced metric", :type "metric"
                                        :dataset_query (table-query :aggregation [["count" {}]]))]
      :model/Dashboard          [{:entity_id  (entity-id "dashboard" 0)
-                                 :name       "Dashboard 0"
+                                 :name       "Dashboard referenced"
                                  :creator_id user
                                  :tabs       [{:entity_id (entity-id "tab" 0), :name "Tab 0", :position 0}]
                                  :dashcards  [{:entity_id (entity-id "dashcard" 0), :card_id (entity-id "card" 0)
                                                :dashboard_tab_id (entity-id "tab" 0)
                                                :size_x 4, :size_y 4, :row 0, :col 0, :series []}]}]
-     :model/Document           [{:entity_id (entity-id "document" 0), :name "Document 0", :creator_id user
+     :model/Document           [{:entity_id (entity-id "document" 0), :name "Document referenced", :creator_id user
                                  :content_type "application/json+vnd.prose-mirror"
                                  :document {:type "doc", :content []}}]
-     :model/Segment            [{:entity_id (entity-id "segment" 0), :name "Segment 0", :creator_id user, :table_id rules/table
+     :model/Segment            [{:entity_id (entity-id "segment" 0), :name "Segment referenced", :creator_id user, :table_id rules/table
                                  :definition (table-query :filters [["not-null" {} ["field" {} rules/field]]])}]
-     :model/Measure            [{:entity_id (entity-id "measure" 0), :name "Measure 0", :creator_id user, :table_id rules/table
+     :model/Measure            [{:entity_id (entity-id "measure" 0), :name "Measure referenced", :creator_id user, :table_id rules/table
                                  :definition (table-query :aggregation [["count" {}]])}]
-     :model/NativeQuerySnippet [{:entity_id (entity-id "snippet" 0), :name "Snippet 0", :creator_id user, :content "1 = 1"}]
-     :model/Transform          [{:entity_id (entity-id "transform" 0), :name "Transform 0", :creator_id user
+     :model/NativeQuerySnippet [{:entity_id (entity-id "snippet" 0), :name "Native query snippet referenced", :creator_id user, :content "1 = 1"}]
+     :model/Transform          [{:entity_id (entity-id "transform" 0), :name "Transform referenced", :creator_id user
                                  :source_database_id rules/database
                                  :source {:type "query", :query (table-query)}
                                  :target {:type "table", :schema "PUBLIC", :name "transform_0", :database rules/database}}]
-     :model/TransformTag       [{:entity_id (entity-id "tag" 0), :name "Tag 0"}]
-     :model/Action             [{:entity_id (entity-id "action" 0), :name "Action 0", :creator_id user, :type "implicit"
+     :model/TransformTag       [{:entity_id (entity-id "tag" 0), :name "Transform tag referenced"}]
+     :model/Action             [{:entity_id (entity-id "action" 0), :name "Action referenced", :creator_id user, :type "implicit"
                                  :model_id (entity-id "model" 0), :implicit [{:kind "row/create"}]}]
      :model/Dimension          []}))
 
@@ -150,35 +210,47 @@
   {:arglists '([model cases n entity])}
   (fn [model _cases _n _entity] model))
 
-(defmethod identified :default [model _ n entity]
+(defn- entity-name
+  "The name of the case `n` of `model` of `cases`, which the path of its file comes from."
+  [cases model n]
+  (u/capitalize-en (str/replace (str (u/->snake_case_en (name model)) "_" (case-name cases model n)) "_" " ")))
+
+(defn- column-name
+  "The name of the case `n` of `model`, Table or Field, of `cases`."
+  [cases model n]
+  (u/upper-case-en (str (name model) "_" (case-name cases model n))))
+
+(defmethod identified :default [model cases n entity]
   (cond-> (match-rows (assoc entity :entity_id (entity-id (id-kind model) n)))
-    (:name entity) (assoc :name (str (name model) " " n))))
+    (:name entity) (assoc :name (entity-name cases model n))))
 
-(defmethod identified :model/Database [_ _ n entity] (assoc entity :name (str "Database " n)))
+(defmethod identified :model/Database [model cases n entity] (assoc entity :name (entity-name cases model n)))
 
-(defmethod identified :model/Channel [_ _ n {:keys [details] :as entity}]
+(defmethod identified :model/Channel [model cases n {:keys [details] :as entity}]
   (assoc entity
-         :name (str "Channel " n)
+         :name (entity-name cases model n)
          :type (condp #(contains? %2 %1) details
                  :url     "channel/http"
                  :channel "channel/slack"
                  "channel/email")))
 
-(defmethod identified :model/Table [_ _ n entity] (assoc entity :name (str "TABLE_" n)))
+(defmethod identified :model/Table [model cases n entity] (assoc entity :name (column-name cases model n)))
 
 (defmethod identified :model/TableUserSettings [_ cases n entity]
   (assoc entity :table_id (if-let [table (get (:model/Table cases) (dec n))]
-                            (table-ref (assoc table :name (str "TABLE_" n)))
+                            (table-ref (assoc table :name (column-name cases :model/Table n)))
                             rules/schemaless-table)))
 
-(defmethod identified :model/Field [_ _ n {:keys [parent_id] :as entity}]
-  (cond-> (assoc entity :name (str "FIELD_" n), :table_id rules/table)
+(defmethod identified :model/Field [model cases n {:keys [parent_id] :as entity}]
+  (cond-> (assoc entity :name (column-name cases model n), :table_id rules/table)
     parent_id (assoc :table_id rules/schemaless-table, :parent_id (conj rules/schemaless-table "PAYLOAD"))))
 
 (defn- generated-field
-  "The ref of the Field that the case `n` of the Fields of `cases` is."
+  "The ref of the Field that the case `n` of the Fields of `cases` is, or of the referenced Field after the last one."
   [cases n]
-  (field-ref (identified :model/Field cases n (nth (:model/Field cases) (dec n)))))
+  (if-let [field (get (:model/Field cases) (dec n))]
+    (field-ref (identified :model/Field cases n field))
+    rules/field))
 
 (defmethod identified :model/Dimension [_ cases n entity]
   (assoc entity :field_id (generated-field cases n), :entity_id (entity-id "dimension" n)))
@@ -204,13 +276,13 @@
 (defmethod identified :model/PythonLibrary [_ _ n entity]
   (assoc entity :entity_id (entity-id "pythonlibrary" n), :path (str "library_" n ".py")))
 
-(defmethod identified :model/DataApp [_ _ n entity]
+(defmethod identified :model/DataApp [model cases n entity]
   (assoc entity
-         :entity_id (entity-id "dataapp" n), :name (str "DataApp " n), :slug (str "data-app-" n)
+         :entity_id (entity-id "dataapp" n), :name (entity-name cases model n), :slug (str "data-app-" n)
          :collection (entity-id "dataapps" (dec n))))
 
-(defmethod identified :model/NativeQuerySnippet [_ _ n entity]
-  (cond-> (assoc entity :entity_id (entity-id "snippet" n), :name (str "Snippet " n))
+(defmethod identified :model/NativeQuerySnippet [model cases n entity]
+  (cond-> (assoc entity :entity_id (entity-id "snippet" n), :name (entity-name cases model n))
     (:collection_id entity) (assoc :collection_id (entity-id "snippets" 0))))
 
 (defn- number-tags
@@ -218,28 +290,28 @@
   [items]
   (map-indexed (fn [i item] (assoc item :tag_id (entity-id "tag" i))) items))
 
-(defmethod identified :model/Transform [_ _ n entity]
-  (cond-> (-> (assoc entity :entity_id (entity-id "transform" n), :name (str "Transform " n))
+(defmethod identified :model/Transform [model cases n entity]
+  (cond-> (-> (assoc entity :entity_id (entity-id "transform" n), :name (entity-name cases model n))
               (update :tags number-tags)
               (update :indexes (partial map-indexed (fn [i index] (assoc index :index_name (format "index_%02d" i))))))
     (:collection_id entity) (assoc :collection_id (entity-id "transforms" 0))))
 
-(defmethod identified :model/TransformJob [_ _ n entity]
-  (-> (assoc entity :entity_id (entity-id "transformjob" n), :name (str "TransformJob " n))
+(defmethod identified :model/TransformJob [model cases n entity]
+  (-> (assoc entity :entity_id (entity-id "transformjob" n), :name (entity-name cases model n))
       (update :job_tags number-tags)))
 
-(defmethod identified :model/TestSuite [_ _ n {:keys [members] :as entity}]
+(defmethod identified :model/TestSuite [model cases n {:keys [members] :as entity}]
   (assoc entity
          :entity_id (entity-id "testsuite" n)
-         :name      (str "TestSuite " n)
+         :name      (entity-name cases model n)
          :members   (map-indexed (fn [i {:keys [test_type] :as member}]
                                    (assoc member :position i, :test_entity_id (entity-id (str test_type "test") 1)))
                                  members)))
 
-(defmethod identified :model/Dashboard [_ _ n {:keys [tabs dashcards] :as entity}]
+(defmethod identified :model/Dashboard [model cases n {:keys [tabs dashcards] :as entity}]
   (assoc entity
          :entity_id (entity-id "dashboard" n)
-         :name      (str "Dashboard " n)
+         :name      (entity-name cases model n)
          :tabs      (map-indexed (fn [i tab] (assoc tab :name (str "Tab " i), :position i)) tabs)
          :dashcards (map-indexed (fn [i dashcard]
                                    (cond-> (assoc dashcard :row (* 4 i))
@@ -346,17 +418,9 @@
         (remove (fn [[k v]] (and (#{:details :write_data_details} k) (string? v))))
         (assoc (dissoc entity :is_audit :router_database_id) :engine (:engine entity "postgres"))))
 
-(defn- table-filters
-  "Those of `filters` that a query without joins, expressions and aggregations can have."
-  [filters]
-  (->> filters
-       (remove (fn [clause] (some #{"expression" "aggregation"} (tree-seq coll? seq clause))))
-       (walk/postwalk (fn [x] (cond-> x (map? x) (dissoc :join-alias))))
-       vec))
-
-(defmethod stored :model/Segment [_ cases n {:keys [archived show_in_getting_started] :as entity}]
+(defmethod stored :model/Segment [_ _ n {:keys [archived show_in_getting_started] :as entity}]
   (when (or (= n 1) archived show_in_getting_started)
-    (assoc entity :definition (table-query :filters (table-filters (first (:filters cases)))))))
+    (assoc entity :definition rules/smoke-query)))
 
 (defmethod stored :model/Measure [_ _ n entity]
   (when (<= n 2)
@@ -393,12 +457,11 @@
 
 (defmethod stored :model/FieldValues [_ _ _ entity] (dissoc entity :hash_key))
 
-(defmethod stored :model/Collection [_ _ n {:keys [namespace parent_id type] :as entity}]
-  (let [taken? (#{"trash" "remote-synced" "library" "library-data"} type)]
-    (cond-> (assoc (dissoc entity :personal_owner_id) :slug (str "collection_" n))
-      taken?                     (dissoc :type)
+(defmethod stored :model/Collection [_ _ _ {:keys [namespace parent_id type] :as entity}]
+  (when-not (#{"trash" "remote-synced" "library" "library-data"} type)
+    (cond-> (assoc (dissoc entity :personal_owner_id) :slug (u/slugify (:name entity)))
       (= namespace "transforms") (assoc :archived false, :archived_directly false)
-      (#{"library-metrics" "library-dashboards"} type) (assoc :parent_id (entity-id "library" 0))
+      (#{"library-metrics" "library-dashboards"} type) (assoc :parent_id (entity-id "library" 0), :is_remote_synced false)
       parent_id                  (assoc :parent_id (entity-id (or namespace "collection") 0)))))
 
 (defmethod stored :model/TableUserSettings [_ _ _ entity]

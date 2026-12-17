@@ -1,9 +1,0 @@
-name: Dashboard 2
-entity_id: denormalized_00000050
-creator_id: user@example.com
-archived: null
-enable_embedding: null
-show_in_getting_started: null
-serdes/meta:
-- model: Dashboard
-archived_directly: null

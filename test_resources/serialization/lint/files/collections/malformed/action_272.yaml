@@ -1,8 +1,0 @@
-implicit:
-- kind: row/create
-- kind:
-    unexpected: true
-- {}
-- unexpected: true
-serdes/meta:
-- model: Action

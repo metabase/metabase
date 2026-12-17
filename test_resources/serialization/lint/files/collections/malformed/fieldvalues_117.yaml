@@ -1,9 +1,0 @@
-field_id:
-- Fixture Database
-- null
-- EVENTS
-- PAYLOAD
-- unexpected: true
-type: full
-serdes/meta:
-- model: FieldValues

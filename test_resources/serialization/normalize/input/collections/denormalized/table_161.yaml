@@ -1,7 +1,0 @@
-name: DENORMALIZED_161
-db_id: Fixture Database
-active: true
-is_upload: null
-show_in_getting_started: null
-serdes/meta:
-- model: Table

@@ -1,7 +1,0 @@
-creator_id: user@example.com
-entity_id: timeline_000000000010
-events: []
-icon: event
-name: Timeline 10
-serdes/meta:
-- model: Timeline

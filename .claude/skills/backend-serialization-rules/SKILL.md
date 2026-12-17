@@ -85,6 +85,10 @@ every change above:
 | `refused/files/`, `refused/errors.edn` | files that only an import refuses, and what its log says | by hand |
 | `export.edn` | for the parameters of an export, the files it takes or its error | the parameters by hand, the rest generated |
 
+A file is named `<entity>_<case>`. Keep the corpus small: every mistake that fits goes into one file, all shapes of a query
+are in one MBQL Card and one native Card, and other models with queries only have a smoke case, since they share the code.
+Do the same for other shared parts: cover them in one place and give the rest a short value in `serialization.test-util.rules`.
+
 The tests also import the corpus over files with only the required keys, over files with swapped values, and next to every
 broken file. `test-util.corpus` lists the keys that an import cannot change (`fixed-keys`, `unswapped-keys`). These are the
 only tests of the EE module: cover a change with a file, not with a test of a function.

@@ -391,8 +391,8 @@
   "The `:field` clause for `x`, a clause of an older MBQL version that wraps `wrapped-ref`, with the options
   `options-fn` returns for those of the wrapped one. Returns `x` when `wrapped-ref` is no Field reference, for the schema
   to reject."
-  [normalize-field x wrapped-ref options-fn]
-  (let [field (normalize-field wrapped-ref)]
+  [normalize-ref x wrapped-ref options-fn]
+  (let [field (normalize-ref wrapped-ref)]
     (if (helpers/is-clause? :field field)
       (let [[_tag id-or-name opts] field]
         (if (or (nil? opts) (map? opts))

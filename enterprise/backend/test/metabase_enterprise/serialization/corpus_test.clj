@@ -106,14 +106,32 @@
    (import-files! files)
    (export-files {})))
 
+(defn- error-counts
+  "How often each error of `detail`, the parsed detail of a schema error, occurs, by its message after the keys that lead
+  to it, without the positions in lists."
+  [detail]
+  (letfn [(messages [path x]
+            (cond
+              (map? x)        (mapcat (fn [[k v]] (messages (conj path k) v)) x)
+              (sequential? x) (mapcat #(messages path %) x)
+              (some? x)       [(str (str/join "." path) ": " x)]))]
+    (into (sorted-map) (frequencies (messages [] detail)))))
+
+(defn- schema-finding
+  "`result`, the lint result of a schema error, with the [[error-counts]] of its detail, which its message repeats."
+  [result]
+  (-> result
+      (update :detail (comp error-counts json/decode))
+      (update :message #(first (str/split % #": " 2)))))
+
 (defn- findings
-  "What the lint reports for `files`, by the path of the file, with the detail of a schema error parsed."
+  "What the lint reports for `files`, by the path of the file."
   [files]
   (do-with-features
    (->> (:results (post-archive 200 "lint" files))
-        (map (fn [{:keys [rule_id detail] :as result}]
+        (map (fn [{:keys [rule_id] :as result}]
                (cond-> (into (sorted-map) result)
-                 (= "schema-error" rule_id) (assoc :detail (json/decode detail)))))
+                 (= "schema-error" rule_id) schema-finding)))
         (group-by :file)
         (into (sorted-map) (map (fn [[file results]] [file (mapv #(dissoc % :file) results)]))))))
 

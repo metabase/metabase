@@ -1,8 +1,0 @@
-active: false
-details:
-  auth-method: none
-  url: https://example.com
-name: Channel 6
-type: channel/http
-serdes/meta:
-- model: Channel

@@ -1,5 +1,0 @@
-entity_id: denormalized_00000164
-name: Action 0
-type: implicit
-serdes/meta:
-- model: Action

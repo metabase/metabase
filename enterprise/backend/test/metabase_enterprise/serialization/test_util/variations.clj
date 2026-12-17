@@ -4,16 +4,19 @@
   changes.
 
   A place is a key below the nearest key or MBQL clause around it, like the `:alias` of `:joins` or the first argument
-  of `starts-with`, wherever it is. As many changes as can be told apart go to one entity."
+  of `starts-with`, wherever it is. As many changes as can be told apart go to one entity, and as few entities as a
+  greedy search finds have all places."
   (:require
    [clojure.string :as str]
    [malli.core :as mc]
    [malli.transform :as mtx]
+   [medley.core :as m]
    [metabase-enterprise.serialization.test-util.rules :as rules]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.spec :as serialization.spec]
    [metabase.util :as u]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -80,45 +83,41 @@
   (and (<= (count a) (count b)) (= a (subvec b 0 (count a)))))
 
 (defn- compatible
-  "As many of `changes` as can be made at once, at most `limit` and in order: those in items of the same `:list`, or in
-  places of which none holds the other."
+  "As many of `changes` as can be made at once, at most `limit` and in order: none may be at or around the place, or the
+  `:list`, of another. Those in a `:list` are made in a copy of its item, so they stay out of the way of others."
   [limit changes]
-  (loop [made [], regions #{}, [{:keys [path] own :list :as change} & more] changes]
-    (if (or (nil? change) (= limit (count made)))
-      made
-      (let [region (or own path)]
-        (if (or (and own (contains? regions [region own]))
-                (not-any? (fn [[other]] (or (prefix? other region) (prefix? region other))) regions))
-          (recur (conj made change) (conj regions [region own]) more)
-          (recur made regions more))))))
-
-(defn- change-items
-  "`[entity changes]`: `entity` whose list at `list-path` holds its first item, which the rest of the entity can refer
-  to, and a copy of an item for each of `changes`, changed when `change?`, and the changes with the path each is `:at`."
-  [entity list-path changes change?]
-  (let [items (get-in entity list-path)
-        below #(subvec (:path %) (inc (count list-path)))
-        item  (fn [{:keys [path] :as item-change}]
-                (let [item (nth items (nth path (count list-path)))]
-                  (cond
-                    (not change?)              item
-                    (seq (below item-change))  (change item (below item-change) item-change)
-                    :else                      (:put item-change))))]
-    [(update-at entity list-path (constantly (into [(first items)] (map item) changes)))
-     (map-indexed (fn [i item-change] (assoc item-change :at (into (conj list-path (inc i)) (below item-change)))) changes)]))
+  (letfn [(clash? [{path :path own :list} {other :path, others :list}]
+            (cond
+              (and own others) false
+              own              (prefix? other own)
+              others           (prefix? path others)
+              :else            (or (prefix? path other) (prefix? other path))))]
+    (reduce (fn [made change]
+              (cond
+                (= limit (count made))     (reduced made)
+                (some #(clash? % change) made) made
+                :else                      (conj made change)))
+            []
+            changes)))
 
 (defn- change-all
   "`[entity changes]`: `entity` with each of `changes`, [[compatible]] ones, made when `change?`, and the changes with
-  the path each is `:at`."
+  the path each is `:at`. A change in a `:list` is made in a copy of its item, added to the list."
   [entity changes change?]
-  (let [by-list (group-by :list changes)
-        direct  (get by-list nil)]
-    (reduce-kv (fn [[x made] list-path in-list]
-                 (let [[x in-list] (change-items x list-path in-list change?)]
-                   [x (into made in-list)]))
-               [(if change? (reduce (fn [x c] (change x (:path c) c)) entity direct) entity)
-                (mapv #(assoc % :at (:path %)) direct)]
-               (dissoc by-list nil))))
+  (let [changed (fn [x path c] (cond
+                                 (not change?) x
+                                 (seq path)    (change x path c)
+                                 :else         (:put c)))]
+    (reduce (fn [[x made] {:keys [path] own :list :as c}]
+              (if own
+                (let [n     (count own)
+                      below (subvec path (inc n))
+                      item  (changed (nth (get-in entity own) (nth path n)) below c)]
+                  [(update-at x own #(conj (vec %) item))
+                   (conj made (assoc c :at (into (conj own (count (get-in x own))) below)))])
+                [(changed x path c) (conj made (assoc c :at path))]))
+            [entity []]
+            (sort-by (comp some? :list) changes))))
 
 (def ^:private decoder+explainer
   (memoize (fn [model]
@@ -140,6 +139,11 @@
           (:errors (try
                      (explain (decode (serialization.entity/external-entity model entity)))
                      (catch Exception _ {:errors [{:in [], :path [::thrown]}]}))))))
+
+(defn- anywhere
+  "`errors`, whichever items of their lists they are in, with how often each occurs."
+  [errors]
+  (frequencies (map (fn [[in path]] [(remove int? in) (remove int? path)]) errors)))
 
 (defn- reported
   "Those of `changes` that the schema of `model` reports when all are made in `entity`: an error is at or in the changed
@@ -172,92 +176,138 @@
           (next batch) (recur candidates (quot (count batch) 2) solved)
           :else        (recur (concat (rest candidates) (some-> (next (first candidates)) vec list)) 2 solved))))))
 
-(def ^:private max-changes
-  "The most changes to make in one entity, which keeps what the lint reports about it readable."
-  20)
-
 (defn- pack
-  "The lists of changes of `solved` in as few lists of at most [[max-changes]] as a greedy search finds, each still
-  `accepted` as a whole."
+  "The lists of changes of `solved` in as few lists as a greedy search finds, each still `accepted` as a whole."
   [solved accepted]
   (reduce (fn [packed changes]
             (or (first (keep-indexed (fn [i others]
                                        (let [together (compatible Long/MAX_VALUE (into others changes))]
-                                         (when (and (<= (count together) max-changes)
-                                                    (= (count together) (+ (count others) (count changes)))
+                                         (when (and (= (count together) (+ (count others) (count changes)))
                                                     (= (count together) (count (accepted together))))
                                            (assoc packed i together))))
                                      packed))
                 (conj packed (vec changes))))
           []
-          (sort-by (comp - count) (mapcat (partial partition-all max-changes) solved))))
+          (sort-by (comp - count) solved)))
 
-(defn- shrunk
-  "`x` without the keys, and with only the first of the items, that are not at or around one of `paths` and that `same?`
-  holds without."
-  ([x paths same?]
-   (shrunk x [] paths same?))
-  ([x path paths same?]
-   (let [value   (if (seq path) (get-in x path) x)
-         around? (fn [path] (some (partial prefix? path) paths))
-         below   (fn [x k]
-                   (let [path (conj path k)]
-                     (if (some #(prefix? % path) paths)
-                       x
-                       (shrunk x path paths same?))))]
-     (cond
-       (map? value)
-       (reduce (fn [x k]
-                 (let [smaller (change x (conj path k) {:remove? true})]
-                   (if (and (not (around? (conj path k))) (not= [:serdes/meta] (conj path k)) (same? smaller))
-                     smaller
-                     (below x k))))
-               x
-               (keys value))
+(defn- without
+  "`x` without the keys and the items at the set of paths `dropped`."
+  [x path dropped]
+  (letfn [(kept [[k v]]
+            (let [path (conj path k)]
+              (when-not (dropped path)
+                [[k (without v path dropped)]])))]
+    (cond
+      (map? x)        (into (empty x) (mapcat kept) x)
+      (sequential? x) (into [] (comp (map-indexed vector) (mapcat kept) (map peek)) x)
+      :else           x)))
 
-       (and (sequential? value) (seq path))
-       (let [smaller (when (and (next value) (not (clause? value)) (not (around? path)))
-                       (change x path {:put [(first value)]}))]
-         (if (and smaller (same? smaller))
-           (below smaller 0)
-           (reduce below x (range (count value)))))
+(defn- spare-parts
+  "The paths of the largest parts of what is at `path` of `x` that are not at or around one of `paths`: the keys of its
+  maps, or with `items?` the items of its lists."
+  [x path paths items?]
+  (let [value (if (seq path) (get-in x path) x)]
+    (when (and (coll? value) (not-any? #(prefix? % path) paths))
+      (mapcat (fn [k]
+                (let [path (conj path k)]
+                  (cond
+                    (= [:serdes/meta] path)                  nil
+                    (some (partial prefix? path) paths)      (spare-parts x path paths items?)
+                    (if items?
+                      (and (sequential? value) (not (clause? value)))
+                      (map? value))                          [path]
+                    :else                                    (spare-parts x path paths items?))))
+              (if (map? value) (keys value) (range (count value)))))))
 
-       :else x))))
+(defn- without-keys
+  "`x` without the keys, at any depth, that are not at or around one of `paths` and that its errors, the result of
+  `errors-of`, stay the same without. Each error that a missing key makes or hides tells the keys to keep."
+  [x paths errors-of]
+  (let [expected (errors-of x)
+        related? (fn [part [in]]
+                   (let [part (comparable-path part)] (or (prefix? part in) (prefix? in part))))]
+    (loop [dropped #{}
+           parts   (spare-parts x [] paths false)
+           kept    []]
+      (if (empty? parts)
+        (if (empty? kept)
+          (without x [] dropped)
+          (recur dropped (mapcat #(spare-parts x % paths false) kept) []))
+        (let [actual  (errors-of (without x [] (into dropped parts)))
+              changed (concat (remove expected actual) (remove actual expected))
+              needed  (filter (fn [part] (some (partial related? part) changed)) parts)]
+          (cond
+            (empty? changed) (recur (into dropped parts) nil kept)
+            (seq needed)     (recur dropped (remove (set needed) parts) (into kept needed))
+            :else            (recur dropped nil (into kept parts))))))))
 
-(defn- unseen-changes
-  "The `alternatives-of` each place of `entity`, lists of alternatives by their kind, with the `:id`s that the volatile
-  set `seen` does not hold yet, which it adds to it."
-  [seen model entity alternatives-of]
-  (into []
-        (for [{:keys [place] :as at}  (places model entity (constantly false))
-              [kind alternatives]     (alternatives-of at)
-              :let                    [id [place kind]]
-              :when                   (and (seq alternatives) (not (contains? @seen id)))]
-          (do (vswap! seen conj id)
-              (mapv #(merge (select-keys at [:path :place]) {:id id} %) alternatives)))))
+(defn- without-items
+  "`x` without the items of its lists that are not at or around one of `paths` and that `same?` holds without."
+  [x paths same?]
+  (letfn [(drop-parts [dropped parts]
+            (let [more (into dropped parts)]
+              (cond
+                (empty? parts)              dropped
+                (same? (without x [] more)) more
+                (next parts)                (reduce drop-parts dropped (split-at (quot (count parts) 2) parts))
+                :else                       dropped)))]
+    (without x [] (drop-parts #{} (spare-parts x [] paths true)))))
+
+(defn- cover
+  "`[model entity items]` for few of the entities of `model->entities` that together have every item, each with those of
+  its items that the ones before it lack. `items-of` gives the items of a model and an entity, and `id-of` what makes
+  two items the same. The models come in their order, but Dashboard and Card first: their lists of dashcards and stages
+  have room for every mistake in the settings and queries that others have too."
+  [model->entities items-of id-of]
+  (let [models (concat (filter model->entities [:model/Dashboard :model/Card]) (keys model->entities))]
+    (loop [[model & more :as models] (distinct models)
+           remaining                 nil
+           seen                      #{}
+           covering                  []]
+      (if-not model
+        covering
+        (let [unseen                (fn [[entity items]] [entity (into [] (remove (comp seen id-of)) items)])
+              remaining             (or remaining (mapv (juxt identity (partial items-of model)) (get model->entities model)))
+              remaining             (filterv (comp seq peek) (map unseen remaining))
+              [entity items :as at] (first (sort-by (comp - count peek) remaining))]
+          (if at
+            (recur models remaining (into seen (map id-of) items) (conj covering [model entity items]))
+            (recur more nil seen covering)))))))
+
+(defn- reference?
+  "Whether `x` is a reference to a Table or a Field, which breaks as a whole."
+  [x]
+  (and (sequential? x) (= rules/database (first x))))
+
+(defn- changes-of
+  "The `alternatives-of` each place of `entity`, lists of alternatives by their kind, once for each place and kind."
+  [alternatives-of model entity]
+  (->> (for [{:keys [place] :as at} (places model entity reference?)
+             [kind alternatives]    (alternatives-of entity at)
+             :when                  (seq alternatives)]
+         (mapv #(merge (select-keys at [:path :place]) {:id [place kind]} %) alternatives))
+       (m/distinct-by (comp :id first))
+       vec))
 
 (defn- vary
   "The `{:model model :entity entity :changes changes}` that make the changes `alternatives-of` gives for each place of
-  the entities of `model->entities`. `accepted-of` is a fn of the model and the entity, returning the fn that [[solve]]
-  takes, and `same-of` one of the model, returning what stays the same when the entity gets smaller."
-  [model->entities alternatives-of accepted-of same-of]
-  (let [seen  (volatile! #{})
-        cases (vec (for [[model entities] model->entities
-                         entity           entities]
-                     [model entity (unseen-changes seen model entity (partial alternatives-of entity))]))]
+  the entities of `model->entities`, without the parts of the entities that their errors do not need, which
+  `errors-of` gives for a model and an entity. `accepted-of` is a fn of the model and the entity, returning the fn that
+  [[solve]] takes."
+  [model->entities alternatives-of accepted-of errors-of]
+  (let [cases (cover model->entities (partial changes-of alternatives-of) (comp :id first))]
     (into []
           cat
           (pmap (fn [[model entity candidates]]
                   (let [accepted (accepted-of model entity)]
                     (mapv (fn [changes]
                             (let [[changed made] (change-all entity changes true)
-                                  expected       (same-of model changed)
-                                  identity-paths (map vector (serialization.spec/identity-columns model))]
+                                  paths          (into (mapv vector (serialization.spec/identity-columns model)) (map :at) made)
+                                  expected       (anywhere (errors-of model changed))]
                               {:model   model
-                               :entity  (shrunk changed
-                                                (concat identity-paths (map :at made))
-                                                #(= expected (same-of model %)))
-                               :changes (mapv #(select-keys % [:path :place :put]) changes)}))
+                               :entity  (-> (without-keys changed paths (partial errors-of model))
+                                            (without-items paths #(= expected (anywhere (errors-of model %)))))
+                               :changes (mapv #(select-keys % [:id :path :put]) changes)}))
                           (pack (solve candidates accepted) accepted))))
                 cases))))
 
@@ -290,6 +340,13 @@
       (second (first (into [] (serialization/normalize-all [k] (constantly [entity]))))))
     (catch Exception _ nil)))
 
+(defn- decoded-errors
+  "The [[errors]] of `entity`, an entity of `model`, that are left once it is decoded as normalization does."
+  [model entity]
+  (errors model (try
+                  ((mu.decoder/decoder (serialization.spec/schema model)) (serialization.entity/external-entity model entity))
+                  (catch Exception _ entity))))
+
 (defn- normalization-changes?
   [entity]
   (when-let [result (normalized entity)]
@@ -310,7 +367,7 @@
                        (or (next changes)
                            (normalization-changes? (first (change-all entity changes true)))))
               changes)))
-        (fn [_model entity] (some? (normalized entity)))))
+        decoded-errors))
 
 (defn- missing-reference
   "The reference number `n` to no entity, in place of `x`."
@@ -325,20 +382,18 @@
   "The `{:model model :entity entity :missing {reference place}}` with a reference to no entity at every place of the
   entities of `model->entities` that holds one of the set `references`."
   [model->entities references]
-  (let [seen (volatile! #{})]
-    (vec (for [[model entities] model->entities
-               :let             [identity? (set (serialization.spec/identity-columns model))
-                                 own?      (fn [{:keys [path value]}]
-                                             (and (string? value) (= 1 (count path)) (identity? (peek path))))]
-               entity           entities
-               :let             [[x missing]
-                                 (reduce (fn [[x missing] {:keys [path place value]}]
-                                           (if-not (and (contains? references value) (not (contains? @seen place)))
-                                             [x missing]
-                                             (let [reference (missing-reference value (count @seen))]
-                                               (vswap! seen conj place)
-                                               [(update-at x path (constantly reference)) (assoc missing reference place)])))
-                                         [entity {}]
-                                         (remove own? (places model entity references)))]
-               :when            (seq missing)]
-           {:model model, :entity x, :missing missing}))))
+  (let [places-of (fn [model entity]
+                    (let [identity? (set (serialization.spec/identity-columns model))]
+                      (->> (places model entity references)
+                           (filter (comp references :value))
+                           (remove (fn [{:keys [path value]}]
+                                     (and (string? value) (= 1 (count path)) (identity? (peek path)))))
+                           (m/distinct-by :place)
+                           vec)))
+        numbers   (volatile! -1)]
+    (mapv (fn [[model entity places]]
+            (let [missing (mapv #(assoc % :reference (missing-reference (:value %) (vswap! numbers inc))) places)]
+              {:model   model
+               :entity  (reduce (fn [x {:keys [path reference]}] (update-at x path (constantly reference))) entity missing)
+               :missing (into {} (map (juxt :reference :place)) missing)}))
+          (cover model->entities places-of :place))))

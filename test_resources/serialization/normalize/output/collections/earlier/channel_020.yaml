@@ -1,8 +1,0 @@
-active: false
-description: text
-details:
-  channel: text
-name: Earlier 20
-type: channel/slack
-serdes/meta:
-- model: Channel

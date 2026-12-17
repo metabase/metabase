@@ -1,8 +1,0 @@
-document:
-  content:
-    unexpected: true
-  type:
-    unexpected: true
-  unexpected: true
-serdes/meta:
-- model: Document

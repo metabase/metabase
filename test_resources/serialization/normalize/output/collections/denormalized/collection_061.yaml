@@ -1,4 +1,0 @@
-name: Collection 2
-entity_id: denormalized_00000061
-serdes/meta:
-- model: Collection

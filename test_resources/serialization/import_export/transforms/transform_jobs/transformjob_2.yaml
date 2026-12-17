@@ -1,7 +1,0 @@
-entity_id: transformjob_00000002
-job_tags: []
-name: TransformJob 2
-schedule: 0 0 0 * * ? *
-ui_display_type: cron/builder
-serdes/meta:
-- model: TransformJob

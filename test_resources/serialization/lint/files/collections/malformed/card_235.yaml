@@ -1,9 +1,0 @@
-name: Legacy card 0
-entity_id: malformed_00000000235
-creator_id: user@example.com
-dataset_query:
-  query:
-    unexpected: true
-  type: query
-serdes/meta:
-- model: Card

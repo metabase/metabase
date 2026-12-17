@@ -190,10 +190,10 @@
       (update-map :column_settings #(update-keys % (partial walk-column-settings-key walk-column)))))
 
 (defn- walk-click-behaviors
-  "`settings` with the click behavior of the chart and of each of its columns replaced by `walk-click-behavior`."
-  [walk-click-behavior settings]
-  (-> (walk-click-behavior settings)
-      (update-map :column_settings #(update-vals % walk-click-behavior))))
+  "`settings` with the click behavior of the chart and of each of its columns replaced by `walk`."
+  [walk settings]
+  (-> (walk settings)
+      (update-map :column_settings #(update-vals % walk))))
 
 (defn- update-chart-settings
   "`settings` with `f` applied to them and to the settings of the chart that a visualizer dashcard nests in them."

@@ -1,8 +1,0 @@
-ai_context: {}
-entity_local_id:
-- unexpected: true
-- unexpected: true
-- unexpected: true
-entity_type: table
-serdes/meta:
-- model: OsiAiContext

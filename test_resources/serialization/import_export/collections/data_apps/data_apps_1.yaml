@@ -1,6 +1,0 @@
-name: Data apps 1
-entity_id: dataapps_000000000001
-slug: data_apps_1
-namespace: data-apps
-serdes/meta:
-- model: Collection

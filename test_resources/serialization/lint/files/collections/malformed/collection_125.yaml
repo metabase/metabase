@@ -1,6 +1,0 @@
-name: Snippets 0
-entity_id: malformed_00000000125
-namespace:
-  unexpected: true
-serdes/meta:
-- model: Collection

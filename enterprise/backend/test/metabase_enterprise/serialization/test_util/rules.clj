@@ -5,6 +5,7 @@
   (:require
    [malli.core :as mc]
    [malli.transform :as mtx]
+   [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
@@ -236,17 +237,89 @@
       (not (#{"question" "dashboard"} link))          (dissoc :targetId)
       (not= link "dashboard")                         (dissoc :tabId))))
 
+(def ^:private query-owner
+  "The schema of the entity whose query takes every value. The others have [[smoke-query]] and [[smoke-native-query]], since all export, import,
+  lint and normalize a query in the same way."
+  :metabase.queries.schema/external-card)
+
+(def smoke-query
+  "An MBQL query that refers to other entities."
+  {:database database
+   :lib/type "mbql/query"
+   :stages   [{:lib/type     "mbql.stage/mbql"
+               :source-table table
+               :filters      [["not-null" {} ["field" {} field]] ["segment" {} (entity-id "segment" 0)]]}]})
+
+(def ^:private smoke-native-query
+  "A native query that refers to another entity."
+  {:database database
+   :lib/type "mbql/query"
+   :stages   [{:lib/type      "mbql.stage/native"
+               :native        "SELECT * FROM {{#card}}"
+               :template-tags [{:id           uuid
+                                :name         "#card"
+                                :display-name "Card"
+                                :type         "card"
+                                :card-id      (entity-id "card" 0)}]}]})
+
+(defn largest
+  "The `n` of `values` that take the most text."
+  [n values]
+  (take n (sort-by (comp - count pr-str) values)))
+
+(defn- combined-stages
+  "The lists of stages `values` as one MBQL query and one native query, with the rest of them in joins of the first."
+  [values]
+  (let [native?         #(= "mbql.stage/native" (:lib/type (first %)))
+        [[query & mbql]
+         [sql & natives]] (map (partial largest (count values)) [(remove native? values) (filter native? values)])
+        joins           (for [stages (concat mbql natives)]
+                          {:lib/type "mbql/join", :stages stages, :conditions [["=" {} ["field" {} field] ["field" {} field]]]})
+        named           (fn [joins] (vec (map-indexed (fn [i join] (assoc join :alias (str "Join " (inc i)))) joins)))]
+    [(update-in query [0 :joins] #(named (concat % joins)))
+     sql]))
+
+(defn- largest-of
+  "A rule giving the `n` largest values, where another place covers the rest: a list, or an entity with a list."
+  [n]
+  (fn [_ctx value] (largest n (value))))
+
+(defn- smallest-items
+  "A rule giving the largest list with only its two smallest items, for a list that another place covers."
+  [_ctx value]
+  (for [items (largest 1 (value))]
+    (vec (reverse (take-last 2 (largest (count items) items))))))
+
 (def rules
   "The `:rules` of [[metabase-enterprise.serialization.test-util.covering/context]]."
   (merge id-rules
          (update-vals expression-leaves (partial below expression-boundaries))
          (update-vals legacy-leaves (partial below legacy-boundaries))
-         {::lib.schema/stages                   (below [::lib.schema.join/join]
-                                                       [[{:lib/type "mbql.stage/mbql", :source-table table}]
-                                                        [{:lib/type "mbql.stage/mbql", :source-card (entity-id "card" 0)}
-                                                         {:lib/type "mbql.stage/mbql", :limit 1}]
-                                                        [{:lib/type "mbql.stage/native", :native "SELECT 1"}]])
-          :metabase.lib-be.schema/maybe-legacy-query    (fn [{:keys [named]} _value] (named ::lib.schema/query))
+         {::lib.schema/stages                   (fn [{:keys [stack]} value]
+                                                  (if-not (stack ::lib.schema.join/join)
+                                                    (combined-stages (value))
+                                                    [[{:lib/type "mbql.stage/mbql", :source-table table}]
+                                                     [{:lib/type "mbql.stage/mbql", :source-card (entity-id "card" 0)}
+                                                      {:lib/type "mbql.stage/mbql", :limit 1}]
+                                                     [{:lib/type "mbql.stage/native", :native "SELECT 1"}]]))
+          [query-owner :visualization_settings] (largest-of 1)
+          [:metabase.actions.schema/external-action :visualization_settings] [{:map.region "text"}]
+          [:metabase.actions.schema/external-action :parameters] smallest-items
+          [:metabase.actions.schema/external-action :parameter_mappings] smallest-items
+          [:metabase.dashboards.schema/external-dashboard :parameters] smallest-items
+          [:metabase.warehouse-schema.schema/external-field :settings] [{:map.region "text"}]
+          [:metabase.warehouse-schema.schema/external-field-user-settings :settings] [{:map.region "text"}]
+          [:metabase.timeline.schema/external-timeline :icon] ["cake"]
+          [:metabase.collections.schema/external-collection :type] ["instance-analytics" "tenant-specific-root-collection"
+                                                                    "library-metrics" "library-dashboards" "library" "library-data"
+                                                                    "remote-synced" "trash"]
+          :metabase.transforms.schema/checkpoint-strategy (largest-of 2)
+          [:metabase-enterprise.data-testing.schema/external-action-test :expectations] (largest-of 1)
+          [:metabase-enterprise.data-testing.schema/external-measure-test :expectations] (largest-of 1)
+          [:metabase-enterprise.data-testing.schema/external-segment-test :expectations] (largest-of 1)
+          [:metabase-enterprise.data-testing.schema/external-transform-test :expectations] (largest-of 1)
+          ::lib-be.schema/maybe-legacy-query    (fn [{:keys [named stack]} _value]
+                                                  (if (stack query-owner) (named ::lib.schema/query) [smoke-query smoke-native-query]))
           ::lib.schema.common/options           (only-in clause-options-carrier)
           ::lib.schema.common/external-options  (only-in clause-options-carrier)
           ::lib.schema.ref/ref                  (fn [{:keys [named]} _value]
@@ -399,6 +472,6 @@
   "The options of [[metabase-enterprise.serialization.test-util.covering/context]] for exported entities."
   {:rules rules, :finishers finishers, :skip? skip?, :validator validator, :candidates candidates
    :look-alikes look-alikes
-   :boundaries (conj (into expression-boundaries legacy-boundaries) clause-options-carrier ::lib.schema.visualization/column-name-or-ref
+   :boundaries (conj (into expression-boundaries legacy-boundaries) clause-options-carrier query-owner ::lib.schema.visualization/column-name-or-ref
                      ::lib.schema.visualization/column-names-or-refs
                      ::lib.schema.visualization/table.column-formatting-rule)})
