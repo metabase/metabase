@@ -4,6 +4,7 @@
   (:require
    [clojure.string :as str]
    [metabase.filters.ask-ai.columns :as ask-ai.columns]
+   [metabase.filters.ask-ai.logic :as ask-ai.logic]
    [metabase.filters.ask-ai.prompt :as ask-ai.prompt]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.expression :as lib.schema.expression]
@@ -108,12 +109,35 @@
         (throw (invalid-answer "no known value" {:column column-key, :operator operator})))
       (clause column operator values))))
 
+(defn- logic-tree
+  "The tree of the answer's `logic` for `filter-count` filters, as [[ask-ai.logic/parse]] returns it. A blank logic
+  joins all the filters with `and`. Throws a 422 for a logic that doesn't parse: it never falls back to `and`, because
+  the user asked for something else."
+  [logic filter-count]
+  (if (str/blank? logic)
+    (into [:and] (range filter-count))
+    (or (ask-ai.logic/parse logic filter-count)
+        (throw (invalid-answer "invalid logic" {:logic logic, :filter-count filter-count})))))
+
+(defn- combined
+  [clauses tree]
+  (if (int? tree)
+    (nth clauses tree)
+    (apply (case (first tree) :and lib/and :or lib/or)
+           (map #(combined clauses %) (rest tree)))))
+
 (mu/defn filter-clauses :- [:sequential ::lib.schema.expression/boolean]
-  "The MBQL filter clauses of the `:filters` of `answer`, in order, for the prompt `columns` that
-  [[metabase.filters.ask-ai.columns/prompt-columns]] returned. Throws a 422 with the error code `rejected` when the
-  answer is rejected or has no filters, and one with `invalid_filters` when any filter can't be built."
-  [columns :- [:sequential ::ask-ai.columns/prompt-column]
-   answer  :- ask-ai.prompt/answer-schema]
+  "The MBQL filter clauses of `answer`, to be applied together, for the prompt `columns` that
+  [[metabase.filters.ask-ai.columns/prompt-columns]] returned. Its `:filters` combine as its `:logic` says: each part of
+  a top-level `and` is a clause of its own, and an `or` is one clause. Throws a 422 with the error code `rejected` when
+  the answer is rejected or has no filters, and one with `invalid_filters` when the logic is invalid or any filter can't
+  be built."
+  [columns                            :- [:sequential ::ask-ai.columns/prompt-column]
+   {:keys [filters logic] :as answer} :- ask-ai.prompt/answer-schema]
   (check-not-rejected answer)
-  (let [columns-by-key (u/index-by :key columns)]
-    (mapv #(filter-clause columns-by-key %) (:filters answer))))
+  (let [tree           (logic-tree logic (count filters))
+        columns-by-key (u/index-by :key columns)
+        clauses        (mapv #(filter-clause columns-by-key %) filters)]
+    (if (and (vector? tree) (= :and (first tree)))
+      (mapv #(combined clauses %) (rest tree))
+      [(combined clauses tree)])))

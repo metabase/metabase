@@ -127,3 +127,36 @@
                             (clauses {:column "c0" :operator "=" :values ["Red Medicine"]} a-filter)))
       (is (= {:status-code 422, :error-code "invalid_filters"}
              (try (clauses a-filter) (catch clojure.lang.ExceptionInfo e (ex-data e))))))))
+
+(defn- logic-clauses [logic & filters]
+  (ask-ai.clauses/filter-clauses (prompt-columns) {:status "ok", :filters (vec filters), :logic logic}))
+
+(deftest ^:parallel logic-test
+  (let [red   {:column "c0" :operator "=" :values ["Red Medicine"]}
+        low   {:column "c2" :operator "<" :values ["2"]}
+        north {:column "c1" :operator ">" :values ["40"]}]
+    (testing "each part of a top-level and is a clause of its own, so the filter bar shows it as a pill"
+      (is (=? [[:= {} [:field {} (meta/id :venues :name)] "Red Medicine"]
+               [:or {}
+                [:< {} [:field {} (meta/id :venues :category-id)] 2]
+                [:> {} [:field {} (meta/id :venues :latitude)] 40]]]
+              (logic-clauses "0 and (1 or 2)" red low north))))
+    (testing "a top-level or is one clause"
+      (is (=? [[:or {}
+                [:and {}
+                 [:= {} [:field {} (meta/id :venues :name)] "Red Medicine"]
+                 [:< {} [:field {} (meta/id :venues :category-id)] 2]]
+                [:> {} [:field {} (meta/id :venues :latitude)] 40]]]
+              (logic-clauses "0 and 1 or 2" red low north))))
+    (testing "a blank logic joins all the filters with and"
+      (is (= 2 (count (logic-clauses " " red low)))))
+    (testing "the filter bar reads an or clause back as a group"
+      (let [[clause] (logic-clauses "0 or 1" red low)]
+        (is (= :or (:operator (lib/expression-parts (lib/query meta/metadata-provider (meta/table-metadata :venues))
+                                                    0
+                                                    clause))))))
+    (testing "an invalid logic fails the request and never falls back to and"
+      (doseq [logic ["0 or 1" "0 or 1 or 1" "0 xor 1 or 2"]]
+        (is (= {:status-code 422, :error-code "invalid_filters"
+                :message     "Some of these filters could not be created with the columns of this question."}
+               (error-data #(logic-clauses logic red low north))))))))
