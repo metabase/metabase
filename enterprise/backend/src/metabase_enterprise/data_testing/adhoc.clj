@@ -1,10 +1,12 @@
 (ns metabase-enterprise.data-testing.adhoc
   "Ad hoc runs: the transform tests in a serialization archive, each run against the transform it names and with the
-  fixtures its inputs name, taken from the archive first and from the instance second. Nothing is saved."
+  fixtures its inputs name, taken from the archive first and from the instance second. A saved test of another type is
+  refused, since ad hoc runs do not run it yet. Nothing is saved."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.serialization.core :as ee.serialization]
@@ -23,15 +25,22 @@
     (import-values serialization/app-db-store entities (mapv (or as k) entities) {:create-missing? false})))
 
 (defn- entities
-  "Each entity of `model` in `ingestion` whose entity id `wanted?` holds, normalized by its model's schema, with the
-  path of its file under `::file`."
-  [ingestion model wanted?]
-  (let [ks (filterv (fn [[k-model eid]] (and (= model k-model) (wanted? eid)))
-                    (ee.serialization/ingest-list ingestion))]
-    (mapv (fn [k entity]
-            (assoc (serialization/check-entity model entity) ::file (ee.serialization/ingest-path ingestion k)))
+  "Each entity in `ingestion` whose `[model entity-id]` key `wanted?` holds, normalized by its model's schema, with its
+  model under `::model` and the path of its file under `::file`."
+  [ingestion wanted?]
+  (let [ks (filterv wanted? (ee.serialization/ingest-list ingestion))]
+    (mapv (fn [[model :as k] entity]
+            (assoc (serialization/check-entity model entity)
+                   ::model model
+                   ::file  (ee.serialization/ingest-path ingestion k)))
           ks
           (ee.serialization/ingest-many ingestion ks))))
+
+(defn- of-model
+  "A `wanted?` of [[entities]]: the entities of `model` whose entity id `wanted-eids` holds."
+  [model wanted-eids]
+  (fn [[k-model eid]]
+    (and (= model k-model) (contains? wanted-eids eid))))
 
 (defn- transform-definition
   "The archive Transform `entity` as the runner takes an unsaved transform."
@@ -99,12 +108,28 @@
              :error  {:message (tru "Neither the archive nor this instance has a transform with entity id {0}."
                                     subject-eid)}))))
 
+(defn- unsupported-result
+  "The [[::data-testing.schema/adhoc-run.result]] of the archive saved test `entity`, of a type that ad hoc runs do not
+  run yet: refused."
+  [entity]
+  (let [{:keys [test-type subject-key]} (data-testing.models/saved-test-spec (::model entity))]
+    {:test_type test-type
+     :entity_id (:entity_id entity)
+     :name      (:name entity)
+     :file      (::file entity)
+     :subject   {:entity_id (subject-key entity)
+                 :from      nil}
+     :status    :refused
+     :error     {:error_code (data-testing.errors/code (str (name test-type) "-test")
+                                                       ::data-testing.errors/unsupported-test-type)
+                 :message    (tru "Ad hoc runs do not run {0} tests yet, only transform tests." (name test-type))}}))
+
 (defn- fixtures-by-entity-id
   "The fixtures that the inputs of `tests` name, by entity id: those in `ingestion`, and the others from this instance."
   [ingestion tests]
   (let [inputs   (mapv :inputs tests)
         named    (into #{} (mapcat data-testing.fixture/fixture-ids) inputs)
-        archived (entities ingestion :model/TestFixture named)]
+        archived (entities ingestion (of-model :model/TestFixture named))]
     (merge (data-testing.fixture/fixtures-by-entity-id inputs)
            (into {}
                  (map (fn [{:keys [entity_id columns rows]}] [entity_id {:columns columns :rows rows}]))
@@ -112,18 +137,25 @@
 
 (mu/defn run-archive! :- ::data-testing.schema/adhoc-run
   "Run every TransformTest in `ingestion`, the ingested serialization archive, and return each test's result, by file.
-  Records nothing.
+  Each saved test of another type is refused. Records nothing.
 
   Assumes a valid archive, as serialization lint reports one: an entity that a run reads and that does not match its
   model's schema throws."
   [ingestion :- [:fn {:error/message "an ingested serialization archive"}
                  #(satisfies? ee.serialization/Ingestable %)]]
-  (let [tests    (sort-by ::file (entities ingestion :model/TransformTest (constantly true)))
+  (let [tests    (entities ingestion (fn [[model]] (= :model/TransformTest model)))
+        ;; Every other saved-test model derives from `::saved-test`, so a test type added later is refused here until
+        ;; ad hoc runs run it, rather than left out of the results.
+        others   (entities ingestion (fn [[model]] (and (not= :model/TransformTest model)
+                                                        (isa? model ::data-testing.models/saved-test))))
         archived (into {}
                        (map (juxt :entity_id identity))
-                       (entities ingestion :model/Transform (into #{} (map :transform_id) tests)))
+                       (entities ingestion (of-model :model/Transform (into #{} (map :transform_id) tests))))
         fixtures (fixtures-by-entity-id ingestion tests)
         verdicts (atom {})
-        results  (mapv #(test-result % archived fixtures verdicts) tests)]
+        results  (->> (concat (mapv #(test-result % archived fixtures verdicts) tests)
+                              (map unsupported-result others))
+                      (sort-by :file)
+                      vec)]
     {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
      :results results}))

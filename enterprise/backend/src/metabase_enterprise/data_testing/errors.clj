@@ -62,6 +62,7 @@
 
    ;; 501 — not built yet
    ::unsupported-format         501  ; The expectation is of a type the schema knows and no `build` method handles.
+   ::unsupported-test-type      501  ; An ad hoc run of a test of a type that ad hoc runs do not run yet.
    ::now-on-native-sql          501}); The test sets `now` on SQL written by hand; pinning the clock there is not built.
 
 (def all

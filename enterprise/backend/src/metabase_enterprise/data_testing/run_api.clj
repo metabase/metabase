@@ -143,7 +143,8 @@
   name on this instance, as an import resolves them, and are never created.
 
   Each result's `status` is `passed` or `failed` when the run happened, `refused` with the `error_code` the saved
-  test's run endpoint gives, `missing` when no transform has the entity id, or `error`. `status` is `passed` when every
+  test's run endpoint gives, `missing` when no transform has the entity id, or `error`. A test of another type, such as
+  a card test, is `refused` with the `error_code` `<type>-test.unsupported-test-type`. `status` is `passed` when every
   test passed.
 
   Takes an archive that `POST /api/ee/serialization/lint` accepts: a 422 when an entity that a run reads does not read

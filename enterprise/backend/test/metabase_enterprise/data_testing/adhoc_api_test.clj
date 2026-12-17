@@ -4,13 +4,18 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.lib.core :as lib]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util.compress :as u.compress]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+;; The tests count app DB rows before their first request.
+(use-fixtures :once (fixtures/initialize :db :test-users))
 
 (defn- post-archive
   "The response of `user` sending `entities`, a map from a path to an entity, to the ad hoc run endpoint, as an
@@ -66,6 +71,24 @@
    :expectations expectations
    :serdes/meta  [{:model "TransformTest"}]})
 
+(def ^:private card-test-entity
+  "A CardTest as an export writes it, of a card that no instance needs to have: ad hoc runs refuse card tests."
+  {:name         "a card test"
+   :entity_id    "adhocCardTest00000001"
+   :creator_id   "someone@example.com"
+   :card_id      "adhocSomeCard00000001"
+   :inputs       []
+   :expectations [{:type "empty" :name "nothing" :sql "SELECT 1 WHERE 1 = 0"}]
+   :serdes/meta  [{:model "CardTest"}]})
+
+(def ^:private card-test-result
+  "The result of [[card-test-entity]] in an ad hoc run."
+  {:test_type "card"
+   :entity_id "adhocCardTest00000001"
+   :subject   {:entity_id "adhocSomeCard00000001" :from nil}
+   :status    "refused"
+   :error     {:error_code "card-test.unsupported-test-type"}})
+
 (defn- no-null-names
   "An expectation that no row of the output has a null name."
   []
@@ -90,7 +113,7 @@
   (into {}
         (map (fn [model] [model (t2/count model)]))
         [:model/Transform :model/TransformTest :model/TestFixture :model/DataTestRun :model/Revision
-         :model/AuditLog]))
+         :model/AuditLog :model/Database :model/Table :model/Field]))
 
 (deftest adhoc-run-test
   (mt/test-driver :postgres
@@ -105,23 +128,28 @@
                         :rows        ann+bob
                         :serdes/meta [{:model "TestFixture"}]}
             dir        "collections/transforms/people_summary/"
+            ;; Built before the counts, since building it can load the test data.
+            archive    {"collections/transforms/people_summary.yaml"
+                        (transform-entity)
+                        (str dir "a_passes.yaml")
+                        (test-entity "adhocTestPasses000001" transform-eid
+                                     [(people-input ann+nobody)] [(no-null-names)])
+                        (str dir "b_fails.yaml")
+                        (test-entity "adhocTestFails0000001" transform-eid
+                                     [(people-input "adhocFixturePeople001")] [(only-ann)])
+                        (str dir "c_refused.yaml")
+                        (test-entity "adhocTestRefused00001" transform-eid [] [(no-null-names)])
+                        (str dir "d_missing.yaml")
+                        (test-entity "adhocTestMissing00001" "adhocNoSuchTransform1" [] [(no-null-names)])
+                        (str dir "e_card.yaml")
+                        card-test-entity
+                        "data_test_fixtures/people.yaml"
+                        fixture}
             before     (row-counts)
-            response   (post-archive
-                        :crowberto 200
-                        {"collections/transforms/people_summary.yaml"
-                         (transform-entity)
-                         (str dir "a_passes.yaml")
-                         (test-entity "adhocTestPasses000001" transform-eid
-                                      [(people-input ann+nobody)] [(no-null-names)])
-                         (str dir "b_fails.yaml")
-                         (test-entity "adhocTestFails0000001" transform-eid
-                                      [(people-input "adhocFixturePeople001")] [(only-ann)])
-                         (str dir "c_refused.yaml")
-                         (test-entity "adhocTestRefused00001" transform-eid [] [(no-null-names)])
-                         (str dir "d_missing.yaml")
-                         (test-entity "adhocTestMissing00001" "adhocNoSuchTransform1" [] [(no-null-names)])
-                         "data_test_fixtures/people.yaml"
-                         fixture})]
+            [response events]
+            (snowplow-test/with-fake-snowplow-collector
+              [(post-archive :crowberto 200 archive)
+               (snowplow-test/pop-event-data-and-user-id!)])]
         (testing "each test of the archive runs against the archive's transform, in file order"
           (is (=? {:status  "failed"
                    :results [{:test_type "transform"
@@ -142,10 +170,12 @@
                               :error     {:error_code "transform-test.missing-inputs"}}
                              {:entity_id "adhocTestMissing00001"
                               :subject   {:entity_id "adhocNoSuchTransform1" :from nil}
-                              :status    "missing"}]}
+                              :status    "missing"}
+                             card-test-result]}
                   response)))
-        (testing "saves nothing"
-          (is (= before (row-counts))))))))
+        (testing "saves nothing and sends no event"
+          (is (= before (row-counts)))
+          (is (empty? events)))))))
 
 (deftest adhoc-run-instance-subject-test
   (testing "a test whose transform is not in the archive runs against this instance's transform"
@@ -181,3 +211,33 @@
         (post-archive :rasta 403 archive))
       (testing "an entity that does not match its model's schema is a 422"
         (post-archive :crowberto 422 (update-vals archive #(dissoc % :expectations)))))))
+
+(deftest adhoc-run-other-test-types-test
+  (testing "an archive whose only tests are of a type ad hoc runs do not run yet fails, rather than passing empty"
+    (mt/with-premium-features #{:transforms-testing}
+      (is (=? {:status  "failed"
+               :results [card-test-result]}
+              (post-archive :crowberto 200 {"collections/cards/a_card/a_card_test.yaml" card-test-entity}))))))
+
+(deftest adhoc-run-creates-no-metadata-test
+  (testing "an archive transform naming a database, table and field this instance lacks creates none of them"
+    (mt/with-premium-features #{:transforms-testing}
+      (let [table   ["No such database" "PUBLIC" "NO_SUCH_TABLE"]
+            ;; Built before the counts, since building it can load the test data.
+            archive {"collections/transforms/people_summary.yaml"
+                     (assoc (transform-entity)
+                            :source {:type  "query"
+                                     :query {:lib/type "mbql/query"
+                                             :database (first table)
+                                             :stages   [{:lib/type     "mbql.stage/mbql"
+                                                         :source-table table
+                                                         :fields       [["field" {} (conj table "NO_SUCH_FIELD")]]}]}}
+                            :target {:type "table" :database (first table) :schema "PUBLIC" :name "out"})
+                     "collections/transforms/people_summary/a_test.yaml"
+                     (test-entity "adhocTestPasses000001" transform-eid [] [(no-null-names)])}
+            before  (row-counts)]
+        (is (=? {:status  "failed"
+                 :results [{:subject {:entity_id transform-eid :from "archive"}
+                            :status  "error"}]}
+                (post-archive :crowberto 200 archive)))
+        (is (= before (row-counts)))))))

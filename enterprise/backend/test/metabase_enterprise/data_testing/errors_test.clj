@@ -68,6 +68,7 @@
    ::errors/writable-default-login     422
    ::errors/privilege-check-failed     422
    ::errors/unsupported-format         501
+   ::errors/unsupported-test-type      501
    ::errors/now-on-native-sql          501})
 
 (defn- types-with-status
@@ -126,7 +127,7 @@
              ::errors/privilege-check-failed}
            (types-with-status 422))))
   (testing "what is not built yet is 501"
-    (is (= #{::errors/unsupported-format ::errors/now-on-native-sql}
+    (is (= #{::errors/unsupported-format ::errors/unsupported-test-type ::errors/now-on-native-sql}
            (types-with-status 501))))
   (testing "nothing is declared 500"
     ;; `api-exception-response` structures a body only for a non-500 status carrying `:error-code`,
@@ -182,6 +183,7 @@
    ::errors/setup-failed               "transform-test.setup-failed"
    ::errors/expectation-failed         "transform-test.expectation-failed"
    ::errors/unsupported-format         "transform-test.unsupported-format"
+   ::errors/unsupported-test-type      "transform-test.unsupported-test-type"
    ::errors/now-on-native-sql          "transform-test.now-on-native-sql"})
 
 (deftest code-is-exhaustive-over-all-test
