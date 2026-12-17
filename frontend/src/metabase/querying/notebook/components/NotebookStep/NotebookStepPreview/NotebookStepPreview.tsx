@@ -14,6 +14,7 @@ import {
   CustomColumnPreview,
   CustomColumnPreviewBoundary,
   CustomColumnPreviewLoader,
+  FilterPreview,
 } from "./CustomColumnPreview";
 import { StepResultPreview } from "./StepResultPreview";
 import { type StepPreviewRun, getStepPreviewRun } from "./step-preview-run";
@@ -106,19 +107,30 @@ const StepPreviewContent = ({
   const [crashedRun, setCrashedRun] = useState<StepPreviewRun | null>(null);
   const hasCrashed = crashedRun === activeRun;
 
-  if (activeRun.columnPreview) {
+  const { columnPreview } = activeRun;
+  if (columnPreview) {
     return (
       <CustomColumnPreviewBoundary
         hasCrashed={hasCrashed}
         onCrash={() => setCrashedRun(activeRun)}
       >
-        <CustomColumnPreview
-          labelId={labelId}
-          preview={activeRun.columnPreview}
-          question={activeRun.question}
-          isStale={isStale}
-          onRefresh={refresh}
-        />
+        {columnPreview.type === "filter" ? (
+          <FilterPreview
+            labelId={labelId}
+            preview={columnPreview}
+            question={activeRun.question}
+            isStale={isStale}
+            onRefresh={refresh}
+          />
+        ) : (
+          <CustomColumnPreview
+            labelId={labelId}
+            preview={columnPreview}
+            question={activeRun.question}
+            isStale={isStale}
+            onRefresh={refresh}
+          />
+        )}
       </CustomColumnPreviewBoundary>
     );
   }

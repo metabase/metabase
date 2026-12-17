@@ -18,9 +18,29 @@ export type ColumnPreviewSpec = {
   columnTitles?: ReadonlyMap<Lib.ColumnMetadata, string>;
 };
 
+/**
+ * Previews the filters of a stage as calculated columns: `query` returns the rows that the
+ * filters keep, and `excludedQuery` the rows that they remove.
+ */
+export type FilterPreviewSpec = Omit<ColumnPreviewSpec, "type"> & {
+  type: "filter";
+  excludedQuery: Lib.Query;
+};
+
+export type StepPreviewSpec = ColumnPreviewSpec | FilterPreviewSpec;
+
+export type FilterOutcomes = {
+  inResultIndex: number | null;
+};
+
 export type PreviewResult =
   | { type: "empty" }
-  | { type: "table"; series: RawSeries; calculatedStart: number };
+  | {
+      type: "table";
+      series: RawSeries;
+      calculatedStart: number;
+      filterOutcomes?: FilterOutcomes;
+    };
 
 export type LoadedContent =
   | PreviewResult

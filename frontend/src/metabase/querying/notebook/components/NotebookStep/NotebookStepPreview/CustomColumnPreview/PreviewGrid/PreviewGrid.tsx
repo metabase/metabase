@@ -27,6 +27,9 @@ import type {
   RowValues,
 } from "metabase-types/api";
 
+import type { FilterOutcomes } from "../types";
+
+import { FilterOutcomeCell } from "./FilterOutcomeCell";
 import S from "./PreviewGrid.module.css";
 import { PreviewHeaderCell } from "./PreviewHeaderCell";
 
@@ -42,19 +45,22 @@ const GRID_STYLES: DataGridStylesProps["styles"] = {
 type PreviewGridProps = {
   series: RawSeries;
   calculatedStart: number;
+  filterOutcomes?: FilterOutcomes;
   labelId?: string;
   isInert?: boolean;
 };
 
 /**
  * The preview rows in the shared data grid, without the interactions of a table
- * question. A divider separates the input columns from the calculated columns.
+ * question. A divider separates the input columns from the calculated columns, and the
+ * filter outcomes from the In result column.
  *
  * Titles and values go through the content translation dictionary, as in a table question.
  */
 export function PreviewGrid({
   series,
   calculatedStart,
+  filterOutcomes,
   labelId,
   isInert = false,
 }: PreviewGridProps) {
@@ -72,14 +78,21 @@ export function PreviewGrid({
     const settings = getComputedSettingsForSeries(series);
     return cols.map((col, index): ColumnOptions<RowValues, RowValue> => {
       const columnSettings = settings.column?.(col) ?? {};
-      const align = columnSettings.text_align;
+      const isFilterOutcome =
+        filterOutcomes !== undefined && index >= calculatedStart;
+      const inResultIndex = filterOutcomes?.inResultIndex ?? null;
+      const isInResultColumn = index === inResultIndex;
+      const align = isFilterOutcome ? "left" : columnSettings.text_align;
       const cellVariant = getCellVariant(col);
       const name = PLUGIN_CONTENT_TRANSLATION.translateColumnDisplayName({
         displayName: getTitleForColumn(col, series, settings),
         tc,
         locale,
       });
-      const dividerClassName = getDividerClassName(index, calculatedStart);
+      const dividerClassName = cx(
+        getDividerClassName(index, calculatedStart),
+        inResultIndex !== null && getDividerClassName(index, inResultIndex),
+      );
       const cellClassName = cx(S.cell, dividerClassName);
       return {
         id: col.name,
@@ -88,13 +101,20 @@ export function PreviewGrid({
         align,
         cellVariant,
         formatter: (value) =>
-          formatValue(tc(value), {
-            ...columnSettings,
-            type: "cell",
-            jsx: true,
-            rich: true,
-            collapseNewlines: true,
-          }),
+          isFilterOutcome ? (
+            <FilterOutcomeCell
+              isMatch={value === true}
+              isInResultColumn={isInResultColumn}
+            />
+          ) : (
+            formatValue(tc(value), {
+              ...columnSettings,
+              type: "cell",
+              jsx: true,
+              rich: true,
+              collapseNewlines: true,
+            })
+          ),
         getCellClassName: () => cellClassName,
         header: () => (
           <PreviewHeaderCell
@@ -107,7 +127,7 @@ export function PreviewGrid({
         ),
       };
     });
-  }, [series, cols, calculatedStart, tc, locale]);
+  }, [series, cols, calculatedStart, filterOutcomes, tc, locale]);
 
   const grid = useDataGridInstance<RowValues, RowValue>({
     data: rows,
@@ -146,10 +166,10 @@ function getCellVariant(col: DatasetColumn): BodyCellVariant {
   return isPK(col) || isFK(col) ? "pill" : "text";
 }
 
-function getDividerClassName(index: number, calculatedStart: number) {
-  const hasDivider = calculatedStart > 0;
+function getDividerClassName(index: number, dividerIndex: number) {
+  const hasDivider = dividerIndex > 0;
   return cx({
-    [S.beforeDivider]: hasDivider && index === calculatedStart - 1,
-    [S.afterDivider]: hasDivider && index === calculatedStart,
+    [S.beforeDivider]: hasDivider && index === dividerIndex - 1,
+    [S.afterDivider]: hasDivider && index === dividerIndex,
   });
 }

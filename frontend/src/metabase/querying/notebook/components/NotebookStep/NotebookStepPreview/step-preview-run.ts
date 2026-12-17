@@ -7,15 +7,16 @@ import type Question from "metabase-lib/v1/Question";
 import type { NotebookStep } from "../../../types";
 
 import {
-  type ColumnPreviewSpec,
+  type StepPreviewSpec,
   getCustomColumnPreview,
+  getFilterPreview,
   getSummaryPreview,
 } from "./CustomColumnPreview";
 import { PREVIEW_ROWS_LIMIT } from "./constants";
 
 export type StepPreviewRun = {
   question: Question;
-  columnPreview: ColumnPreviewSpec | null;
+  columnPreview: StepPreviewSpec | null;
 };
 
 /**
@@ -36,7 +37,7 @@ export const getStepPreviewRun = (
 
 const getPreviewQuestion = (
   step: NotebookStep,
-  columnPreview: ColumnPreviewSpec | null,
+  columnPreview: StepPreviewSpec | null,
   buildQuestion: DraftQuestionBuilder,
 ) => {
   if (columnPreview) {
@@ -64,7 +65,7 @@ const buildTableQuestion = (
 const getColumnPreviewForStep = (
   step: NotebookStep,
   summaryPrinter: ExpressionPartsPrinter | null,
-) => {
+): StepPreviewSpec | null => {
   const { previewQuery, stageIndex } = step;
   if (!isNotNull(previewQuery)) {
     return null;
@@ -75,6 +76,9 @@ const getColumnPreviewForStep = (
     }
     if (step.type === "summarize" && summaryPrinter !== null) {
       return getSummaryPreview(previewQuery, stageIndex, summaryPrinter);
+    }
+    if (step.type === "filter") {
+      return getFilterPreview(previewQuery, stageIndex);
     }
     return null;
   } catch {

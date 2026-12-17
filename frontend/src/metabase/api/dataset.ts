@@ -9,6 +9,7 @@ import type {
   JsonQuery,
   NativeDatasetResponse,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 import { Api, type RtkCacheKeyed } from "./api";
 import {
@@ -52,6 +53,26 @@ const getMetabotChartRunHeaders = ({
   ...(message_id ? { [METABOT_MESSAGE_ID_HEADER]: message_id } : {}),
   [METABOT_RERUN_HEADER]: String(rerun),
 });
+
+/**
+ * The request error, or the error of a query that ran and failed. A query error is
+ * wrapped because RTK fails a query only on a truthy error, and its message can be blank.
+ */
+function getAdhocQueryError({
+  data,
+  error,
+}: {
+  data?: unknown;
+  error?: unknown;
+}) {
+  if (error !== undefined) {
+    return error;
+  }
+  const queryError = isObject(data) ? data.error : undefined;
+  return queryError === null || queryError === undefined
+    ? undefined
+    : { error: queryError };
+}
 
 export type DownloadDatasetArgs = {
   method: "GET" | "POST";
@@ -111,6 +132,37 @@ export const datasetApi = Api.injectEndpoints({
       // in Lib UUIDs (see `serializeQueryArgs`).
       keepUnusedDataFor: 0,
     }),
+    /**
+     * Runs the queries in parallel as one cache entry, so their results always come from
+     * the same run. The first request that fails, or whose query fails, fails the run
+     * at once.
+     */
+    getAdhocQueries: builder.query<Dataset[], DatasetQuery[]>({
+      queryFn: (queries, _api, _extraOptions, baseQuery) =>
+        Promise.all(
+          queries.map(async (body) => {
+            const response = await baseQuery({
+              method: "POST",
+              url: "/api/dataset",
+              body,
+            });
+            const error = getAdhocQueryError(response);
+            if (error !== undefined) {
+              return Promise.reject({ error });
+            }
+            // POST /api/dataset responds with a dataset, which `getAdhocQuery` types the same way
+            return response.data as Dataset;
+          }),
+        ).then(
+          (datasets) => ({ data: datasets }),
+          (failure: { error: unknown }) => failure,
+        ),
+      serializeQueryArgs: ({ queryArgs }) => ({
+        queries: queryArgs.map((query) => Lib.canonicalizeLibUuids(query)),
+      }),
+      providesTags: () => provideAdhocDatasetTags(),
+      keepUnusedDataFor: 0,
+    }),
     getAdhocPivotQuery: builder.query<
       Dataset,
       JsonQuery & {
@@ -167,6 +219,7 @@ export const {
   useDownloadDatasetMutation,
   useGetAdhocQueryQuery,
   useLazyGetAdhocQueryQuery,
+  useGetAdhocQueriesQuery,
   useGetAdhocPivotQueryQuery,
   useGetAdhocQueryMetadataQuery,
   useLazyGetAdhocQueryMetadataQuery,

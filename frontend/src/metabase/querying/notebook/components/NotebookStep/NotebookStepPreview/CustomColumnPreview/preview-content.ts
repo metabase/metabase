@@ -2,16 +2,22 @@ import { t } from "ttag";
 
 import { extractRemappedColumns } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
-import type { Dataset } from "metabase-types/api";
+import type { Dataset, DatasetData } from "metabase-types/api";
 
 import { getPreviewErrorMessage } from "../utils";
 
 import {
+  type ColumnPreviewData,
   getColumnPreviewData,
   hasOneValuePerColumn,
 } from "./column-preview-data";
+import {
+  type FilterPreviewData,
+  getFilterPreviewData,
+} from "./filter-preview-data";
 import type {
   ColumnPreviewSpec,
+  FilterPreviewSpec,
   LoadedContent,
   PreviewContent,
   PreviewResult,
@@ -63,13 +69,40 @@ export function getLoadedContent(
     ? extractRemappedColumns(result.data)
     : result.data;
   const data = getColumnPreviewData(preview, resultData.cols, resultData.rows);
+  return getTableContent(question, resultData, data);
+}
+
+/** Null until both queries have a result, or one has an error. */
+export function getFilterLoadedContent(
+  preview: FilterPreviewSpec,
+  question: Question,
+  results: Dataset[] | null,
+  error: unknown,
+): LoadedContent | null {
+  const errorMessage = getPreviewErrorMessage(error, null);
+  if (errorMessage !== null) {
+    return { type: "error", message: errorMessage, isRetryable: true };
+  }
+  if (results === null) {
+    return null;
+  }
+  const [matches, excluded] = results;
+  const data = getFilterPreviewData(preview, matches.data, excluded.data);
+  return getTableContent(question, matches.data, data);
+}
+
+function getTableContent(
+  question: Question,
+  resultData: DatasetData,
+  data: (ColumnPreviewData & Partial<FilterPreviewData>) | null,
+): LoadedContent {
   if (data === null) {
     return getUnmappableResultError();
   }
   if (data.rows.length === 0) {
     return { type: "empty" };
   }
-  const { cols, rows, calculatedStart } = data;
+  const { cols, rows, calculatedStart, filterOutcomes } = data;
   return {
     type: "table",
     series: [
@@ -84,6 +117,7 @@ export function getLoadedContent(
       },
     ],
     calculatedStart,
+    filterOutcomes,
   };
 }
 

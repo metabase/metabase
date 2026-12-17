@@ -4,7 +4,7 @@ import type { DatasetColumn, RowValues } from "metabase-types/api";
 import { PREVIEW_ROWS_LIMIT } from "../constants";
 
 import { sampleRowIndexes } from "./sample-rows";
-import type { ColumnPreviewSpec } from "./types";
+import type { ColumnPreviewSpec, StepPreviewSpec } from "./types";
 
 export type ColumnPreviewData = {
   cols: DatasetColumn[];
@@ -26,6 +26,45 @@ export function getColumnPreviewData(
   cols: DatasetColumn[],
   rows: RowValues[],
 ): ColumnPreviewData | null {
+  const layout = getPreviewColumnLayout(preview, cols);
+  if (layout === null) {
+    return null;
+  }
+  const { colIndexes, calculatedStart } = layout;
+  const isIncompleteSummary =
+    preview.type === "summary" &&
+    (colIndexes.length <
+      preview.inputColumns.length + preview.calculatedColumns.length ||
+      !hasOneValuePerColumn(cols, rows));
+  if (isIncompleteSummary) {
+    return null;
+  }
+
+  const previewRows = getPreviewRows(rows, colIndexes);
+  const shownIndexes = sampleRowIndexes(
+    previewRows,
+    calculatedStart,
+    PREVIEW_ROWS_LIMIT,
+  );
+
+  return {
+    cols: getPreviewCols(preview, cols, layout),
+    rows: shownIndexes.map((index) => previewRows[index]),
+    calculatedStart,
+  };
+}
+
+export type PreviewColumnLayout = {
+  colIndexes: number[];
+  shownColumns: Lib.ColumnMetadata[];
+  calculatedStart: number;
+};
+
+/** Null when a calculated column is missing from the result. */
+export function getPreviewColumnLayout(
+  preview: StepPreviewSpec,
+  cols: DatasetColumn[],
+): PreviewColumnLayout | null {
   const { query, stageIndex, inputColumns, calculatedColumns } = preview;
   const previewColumns = [...inputColumns, ...calculatedColumns];
   const positions = cols.map((col) =>
@@ -44,35 +83,32 @@ export function getColumnPreviewData(
   if (colIndexes.length - calculatedStart < calculatedColumns.length) {
     return null;
   }
-  const isIncompleteSummary =
-    preview.type === "summary" &&
-    (colIndexes.length < previewColumns.length ||
-      !hasOneValuePerColumn(cols, rows));
-  if (isIncompleteSummary) {
-    return null;
-  }
-
-  const previewRows = rows.map((row) => colIndexes.map((index) => row[index]));
-  const shownIndexes = sampleRowIndexes(
-    previewRows,
-    calculatedStart,
-    PREVIEW_ROWS_LIMIT,
-  );
-
   return {
-    cols: colIndexes.map((index) => {
-      const title = preview.columnTitles?.get(previewColumns[positions[index]]);
-      return title !== undefined
-        ? { ...cols[index], display_name: title }
-        : cols[index];
-    }),
-    rows: shownIndexes.map((index) => previewRows[index]),
+    colIndexes,
+    shownColumns: colIndexes.map((index) => previewColumns[positions[index]]),
     calculatedStart,
   };
 }
 
 export function hasOneValuePerColumn(cols: DatasetColumn[], rows: RowValues[]) {
   return rows.every((row) => row.length === cols.length);
+}
+
+export function getPreviewRows(rows: RowValues[], colIndexes: number[]) {
+  return rows.map((row) => colIndexes.map((index) => row[index]));
+}
+
+export function getPreviewCols(
+  preview: StepPreviewSpec,
+  cols: DatasetColumn[],
+  { colIndexes, shownColumns }: PreviewColumnLayout,
+): DatasetColumn[] {
+  return colIndexes.map((index, position) => {
+    const title = preview.columnTitles?.get(shownColumns[position]);
+    return title !== undefined
+      ? { ...cols[index], display_name: title }
+      : cols[index];
+  });
 }
 
 function findPreviewColumnIndex(
