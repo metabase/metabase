@@ -54,16 +54,6 @@
   "The longest error text that a doctor tool shows for one task, connection test or query run."
   500)
 
-(def ^:private line-breaks
-  "A run of whitespace, also the Unicode line and paragraph separators and the next-line character, which a reader of
-  the output can take for the end of a line."
-  #"(?U)\s+")
-
-(mu/defn- joined-lines :- :string
-  "`s` on one line: each run of whitespace in it is one space."
-  [s :- :string]
-  (str/trim (str/replace s line-breaks " ")))
-
 (mu/defn error-text :- :string
   "`error` as one line of at most `max-length` characters, by default [[max-error-length]]. It first puts the whole
   error through [[redact/redact]], so that a secret is not split by a line break or by the cut. Then it joins the lines
@@ -73,7 +63,7 @@
    (error-text error max-error-length))
   ([error      :- [:maybe :string]
     max-length :- pos-int?]
-   (u.str/elide (joined-lines (redact/redact error)) max-length)))
+   (u.str/elide (str/trim (str/replace (redact/redact error) #"\s+" " ")) max-length)))
 
 (mu/defn label :- :string
   "The name and the id of a database, a table or a question, as a tool shows it."
@@ -113,22 +103,12 @@
                             (str/replace #"(?s)^.*@" "")
                             (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
 
-(mu/defn one-line :- :string
-  "`s`, a name or other text that a person wrote, on one line of at most [[max-name-length]] characters."
-  [s :- [:maybe :string]]
-  (u.str/elide (joined-lines (str s)) max-name-length))
-
-(mu/defn quoted :- :string
-  "`text`, a name that a person wrote, in quotes, and `(id <id>)` after it, as a tool names a thing."
-  [text :- [:maybe :string]
-   id   :- [:or :string :int]]
-  (str "\"" (one-line text) "\" (id " (one-line (str id)) ")"))
-
 (mu/defn qualified-name :- :string
-  "A table name with its schema in front, as `schema.name`, each on one line."
-  [schema :- [:maybe :string]
-   name   :- [:maybe :string]]
-  (str (some-> schema one-line (str ".")) (one-line name)))
+  "The `names` of a table or a column and of what holds it, outermost first, joined with `.`, as
+  `\"schema\".\"table\"`. It leaves out a nil name, such as the schema of a table with none, and quotes each other name
+  as [[quoted-name]] does."
+  [& names :- [:* [:maybe :string]]]
+  (str/join "." (map quoted-name (remove nil? names))))
 
 (def max-candidates
   "How many things that match a name a tool lists."
