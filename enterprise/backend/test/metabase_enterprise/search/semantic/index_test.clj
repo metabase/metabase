@@ -156,6 +156,19 @@
       (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
                    sql)))))
 
+(deftest search-query-does-not-carry-content-test
+  (testing "the embeddable text is not read by scoring or result building, so no search query projects it"
+    (let [index   {:table-name "idx_tbl"}
+          ctx     {:search-string "pasta" :archived? false}
+          queries (into {:scored (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx {})}
+                        (for [strategy [:brute-force :hnsw]]
+                          [strategy (#'semantic.index/hybrid-search-query
+                                     index [0.1 0.2 0.3] (assoc ctx :vector-search {:strategy strategy}))]))]
+      (doseq [[label query] queries
+              :let [[sql] (semantic.index/sql-format-quoted query)]]
+        (testing label
+          (is (not (re-find #"\"content\"" sql))))))))
+
 (deftest floor-preserves-keyword-hits-at-results-limit-test
   (mt/with-premium-features #{:semantic-search}
     (mt/with-temporary-setting-values [semantic-search-results-limit 1000]
