@@ -125,7 +125,7 @@ Gotchas:
 
 ## E. Errors and wrong results
 
-[E1] CHECK: Call `read_logs` with words of the exact error text. If that does not explain it, link a docs search for the error text. Then:
+[E1] CHECK: Call `read_logs` with words of the exact error text. If that does not explain it, search the docs for the error text with `search_docs`, and read the section that fits with `read_doc`. Then:
 - Typed dates are read in the wrong order (day and month swapped) → EXIT-E3
 - The numbers look wrong → compare the SQL Metabase generates in the working and failing cases. For example, changing the time grouping recalculates ratios over the whole period, which is expected.
 - Filters aren't passed when someone clicks through from a dashboard in an SDK embed → EXIT-ESC
@@ -159,3 +159,8 @@ Gotchas:
 - EXIT-LOG: The cause is still unknown. Only if "linked" (a linked filter, or locked parameters in a guest or legacy static embed), the linked filter logs can help; they don't help with a filter that isn't linked, so skip them otherwise. Have the admin load the "Linked filters troubleshooting" preset on the Log levels page (its path is in the `read_logs` output) for a limited time. Then ask them to open the dashboard in a new browser tab and use the filter, keeping this chat open, and to tell you when they've done it. Read the lines yourself with `read_logs`, the namespace `metabase.parameters.chain-filter` and level `debug` (these lines are debug, not warnings). "Could not choose between multiple FKs for a chain filters join" means two foreign key paths lead to the linked column: go to the foreign key check (A4). If nothing shows up, say so: no log line does not rule out a foreign key problem, so still do the foreign key check (A4) if it hasn't been done.
   Then go to the end of the general troubleshooting steps.
 - EXIT-ESC: Likely a bug. Go to the end of the general troubleshooting steps.
+
+Docs pages for this problem:
+- https://www.metabase.com/docs/latest/troubleshooting-guide/filters.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/linked-filters.html
+- https://www.metabase.com/docs/latest/embedding/parameters.html

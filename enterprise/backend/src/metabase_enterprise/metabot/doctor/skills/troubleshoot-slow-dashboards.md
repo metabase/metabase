@@ -30,4 +30,8 @@ Everything, or only at certain times
 - If `instance_status` shows the H2 application database, flag that H2 isn't meant for production.
 
 Embedded only
-- Use the embedded dashboard section of the slow dashboard troubleshooting page: https://www.metabase.com/docs/latest/troubleshooting-guide/my-dashboard-is-slow
+- Read the section about embedded dashboards (the second docs page below) with `read_doc`, and check its causes.
+
+Docs pages for this problem:
+- https://www.metabase.com/docs/latest/troubleshooting-guide/my-dashboard-is-slow.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/my-dashboard-is-slow.html#embedded-dashboard-is-slow-compared-to-original-dashboard

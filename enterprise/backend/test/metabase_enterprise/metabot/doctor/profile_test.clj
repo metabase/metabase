@@ -156,13 +156,27 @@
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
 
+(deftest doctor-prompt-docs-pages-test
+  (testing "each docs page that the how-to lines of the prompt name is a page of the docs"
+    (let [pages (re-seq #"https://www\.metabase\.com/docs/latest/[\w/#-]+\.html" (render-doctor-prompt {}))]
+      (is (seq pages))
+      (doseq [page pages]
+        (is (some? (:text (doctor.docs/read-doc page))) page)))))
+
 (deftest doctor-prompt-rules-test
   (let [prompt (render-doctor-prompt {})]
     (testing "the doctor lists the databases, subscriptions, sign-in methods or users that have a problem, and asks"
       (is (str/includes? prompt "list them, with the name and the error of each, and ask which one the admin means")))
     (testing "the support email holds the setup of the content"
       (is (str/includes? prompt (str "the setup when the problem is about content (a dashboard or a question, "
-                                     "built with the query builder or in SQL, embedded or not)"))))))
+                                     "built with the query builder or in SQL, embedded or not)"))))
+    (testing "the one rule of each how-to topic"
+      (doseq [line ["to restrict access, start with the All Users group"
+                    "ask whether the viewers log in, and whether each viewer must see only their own data"
+                    "the first step is always a backup of the application database"
+                    "sends only when its results meet a condition"
+                    "Say how a field filter differs from a basic variable"]]
+        (is (str/includes? prompt line) line)))))
 
 (deftest doctor-skill-safety-lines-test
   (testing "the lines of the new skills that keep an admin from showing data to the wrong people, or from a wrong fix"

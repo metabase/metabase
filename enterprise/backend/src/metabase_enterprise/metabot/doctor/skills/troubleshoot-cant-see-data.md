@@ -24,3 +24,8 @@ Causes to check, most common first:
 - Row and column security filters what they see. It doesn't apply to SQL questions, and people with SQL access aren't limited by it.
 - A guest or legacy static embed, or a public link, has no Metabase user, so groups, permissions and row and column security don't apply. Its viewers see the rows the dashboard or question shows with its filters, and for an embed, narrowed by the locked parameters of the token. For an embed, check which parameters are locked and the values the token passes. Missing data there is not a Metabase permissions problem.
 - A "permission denied" error from the database itself is about the database user Metabase connects with, not Metabase permissions.
+
+Docs pages for this problem:
+- https://www.metabase.com/docs/latest/troubleshooting-guide/cant-view-or-edit.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/data-permissions.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/row-and-column-security.html
