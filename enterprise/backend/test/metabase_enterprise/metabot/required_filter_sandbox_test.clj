@@ -1,6 +1,6 @@
 (ns metabase-enterprise.metabot.required-filter-sandbox-test
-  "The rule for new queries in the Table details that agents read, for a user whose column sandbox hides the required
-  field."
+  "The rule for new queries in the Table details that agents read, for a user whose column sandbox hides or keeps the
+  required field."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -46,22 +46,26 @@
                                                       :table_id   (mt/id :orders)
                                                       :definition (-> (lib/query mp orders)
                                                                       (lib/filter (lib/> quantity 4)))}]
-        (try
-          (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
-                             :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
-                             :default_segment_id       segment-id})
-          (let [rule {:note            (str "New queries on this table need a filter on a column the user cannot "
-                                            "access, so the user cannot start a new query from this table and should "
-                                            "use saved questions or queries built on them. New queries on this table "
-                                            "start with the segment \"Big orders\" (id " segment-id "): add it, and "
-                                            "leave it out only when the user asks for all rows.")
-                      :default_segment {:id segment-id :name "Big orders"}}]
-            (testing "Metabot Table details name no part of the required filter, and keep the segment"
-              (is (= rule (-> (entity-details/get-table-details {:entity-type :table :entity-id (mt/id :orders)})
-                              :structured-output :new_query_rule))))
-            (testing "MCP get_fields name no part of the required filter, and keep the segment"
-              (is (= rule (get-fields-rule)))))
-          (finally
-            (set-orders-rule! {:required_filter_field_id nil
-                               :required_filter_default  nil
-                               :default_segment_id       nil})))))))
+        (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                           :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                           :default_segment_id       segment-id})
+        (let [rule {:note            (str "New queries on this table need a filter on a column the user cannot "
+                                          "access, so the user cannot start a new query from this table and should "
+                                          "use saved questions or queries built on them. New queries on this table "
+                                          "start with the segment \"Big orders\" (id " segment-id "): add it, and "
+                                          "leave it out only when the user asks for all rows.")
+                    :default_segment {:id segment-id :name "Big orders"}}]
+          (testing "Metabot Table details name no part of the required filter, and keep the segment"
+            (is (= rule (-> (entity-details/get-table-details {:entity-type :table :entity-id (mt/id :orders)})
+                            :structured-output :new_query_rule))))
+          (testing "MCP get_fields name no part of the required filter, and keep the segment"
+            (is (= rule (get-fields-rule)))))
+        (set-orders-rule! {:required_filter_field_id (mt/id :orders :total)
+                           :required_filter_default  nil
+                           :default_segment_id       nil})
+        (let [rule {:required_filter {:field_id (mt/id :orders :total)}}]
+          (testing "Metabot Table details name a required field that the sandbox keeps"
+            (is (=? rule (-> (entity-details/get-table-details {:entity-type :table :entity-id (mt/id :orders)})
+                             :structured-output :new_query_rule))))
+          (testing "MCP get_fields name a required field that the sandbox keeps"
+            (is (=? rule (get-fields-rule)))))))))

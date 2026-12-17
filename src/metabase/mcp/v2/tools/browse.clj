@@ -375,39 +375,47 @@
                 (update :fields (partial mapv #(dissoc % :fingerprint)))))
             tables))))
 
-(defn- database-new-query-rules
-  "`[table-id rule]` pairs for `db-tables`, the tables of Database `db-id` that have a rule, with their Lib metadata
-  loaded in one batch. `visible-field?` says whether the current user can see a column."
-  [db-id db-tables visible-field?]
-  (let [mp (lib-be/application-database-metadata-provider db-id)]
-    (lib.metadata/bulk-metadata mp :metadata/table (map :id db-tables))
+(defn- rule-metadata-provider
+  "The Lib metadata provider of Database `db-id`, with the Tables, required fields and default segments of `db-tables`
+  loaded in one bulk read per kind."
+  [db-id db-tables]
+  (u/prog1 (lib-be/application-database-metadata-provider db-id)
+    (lib.metadata/bulk-metadata <> :metadata/table (map :id db-tables))
     (when-let [field-ids (seq (keep :required_filter_field_id db-tables))]
-      (lib.metadata/bulk-metadata mp :metadata/column field-ids))
+      (lib.metadata/bulk-metadata <> :metadata/column field-ids))
     (when-let [segment-ids (seq (keep :default_segment_id db-tables))]
-      (lib.metadata/bulk-metadata mp :metadata/segment segment-ids))
-    (for [{:keys [id]} db-tables
-          :let [table (lib.metadata/table mp id)
-                rule  (when table
-                        (metabot.required-filter/table-rule-details (lib/query mp table) visible-field?))]
-          :when rule]
-      [id rule])))
+      (lib.metadata/bulk-metadata <> :metadata/segment segment-ids))))
 
 (defn- attach-new-query-rules
   "Assoc `:new_query_rule` onto each table in `tables` that has a required field or a default segment in effect. Tables
-  with neither setting cost nothing; the rest load their Lib metadata in one batch per Database. A rule masks a
-  required field that the user's column sandbox hides."
+  with neither setting cost nothing. A rule masks a required field that the user's column sandbox hides, by the same
+  filter as the columns of related tables."
   [tables]
-  (let [ruled          (filterv #(or (:required_filter_field_id %) (:default_segment_id %)) tables)
-        restricted     (when-let [table-ids (not-empty (into #{} (comp (filter :required_filter_field_id) (map :id))
-                                                             ruled))]
-                         (metabot.perms/sandbox-restricted-fields table-ids))
-        visible-field? (fn [{:keys [id table-id]}]
-                         (if-let [allowed-ids (get restricted table-id)]
-                           (contains? allowed-ids id)
-                           true))
+  (let [tables-by-db   (group-by :db_id (filter #(or (:required_filter_field_id %) (:default_segment_id %)) tables))
+        mps            (into {} (map (fn [[db-id db-tables]] [db-id (rule-metadata-provider db-id db-tables)]))
+                             tables-by-db)
+        required       (for [[db-id db-tables] tables-by-db
+                             {field-id :required_filter_field_id} db-tables
+                             :let  [column (some->> field-id (lib.metadata/field (mps db-id)))]
+                             :when column]
+                         column)
+        visible-ids    (when (seq required)
+                         (into #{}
+                               (comp cat (map :id))
+                               (vals (schema.table/batch-filter-sandboxed-fields
+                                      (update-vals (group-by :table-id required)
+                                                   (partial mapv #(select-keys % [:id :name])))))))
+        visible-field? #(contains? visible-ids (:id %))
         rules          (into {}
-                             (mapcat (fn [[db-id db-tables]] (database-new-query-rules db-id db-tables visible-field?)))
-                             (group-by :db_id ruled))]
+                             (for [[db-id db-tables] tables-by-db
+                                   {:keys [id]} db-tables
+                                   :let  [mp    (mps db-id)
+                                          table (lib.metadata/table mp id)
+                                          rule  (when table
+                                                  (metabot.required-filter/table-rule-details (lib/query mp table)
+                                                                                              visible-field?))]
+                                   :when rule]
+                               [id rule]))]
     (mapv #(m/assoc-some % :new_query_rule (rules (:id %))) tables)))
 
 (defn- brief-row

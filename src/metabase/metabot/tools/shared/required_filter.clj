@@ -7,7 +7,7 @@
 
 (defn- note
   "What an agent has to do for new queries on the Table, in a few sentences. `required-filter` is nil when the Table has
-  a required field that the user cannot see."
+  no required field or the user cannot see it."
   [field {:keys [field_id field_display_name default_filter] :as required-filter} segment]
   (str/join " " (cond-> []
                   (and field (not required-filter))
