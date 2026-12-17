@@ -185,7 +185,7 @@
       (is (some #(= "\t... 90 more causes cut" %) lines))
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
-  (testing "it keeps at most 10000 characters of lines: the first and the last lines, so the innermost cause stays"
+  (testing "it keeps at most 10000 characters of lines: the first lines and the innermost cause"
     (let [long-message (fn [i] (str/join "\n" (repeat 10 (str "cause " i " " (apply str (repeat 490 "x"))))))
           chain        (reduce (fn [cause i] (ex-info (long-message i) {} cause))
                                (ex-info (long-message 0) {})
@@ -196,6 +196,13 @@
       (is (some #(str/includes? % "cause 0 ") lines))
       (testing "it cuts the lines between them"
         (is (not-any? #(str/includes? % "cause 5 ") lines)))))
+  (testing "a long innermost cause keeps its first line, which has its class and the start of its message"
+    (let [message   (fn [first-line] (str/join "\n" (cons first-line (repeat 9 (apply str (repeat 490 "x"))))))
+          innermost (caught (message "ERRCODE-42P01"))
+          lines     (logger/exception-lines (caught (message "outer exception") innermost))]
+      (is (= 1 (count (filter #(re-find #"^Caused by: .*ERRCODE-42P01" %) lines))))
+      (is (= 20 (count (filter #(str/starts-with? % "\tat ")
+                               (drop-while #(not (str/includes? % "ERRCODE-42P01")) lines)))))))
   (testing "an exception without causes keeps 20 frames"
     (let [lines (logger/exception-lines (caught "no cause"))]
       (is (= (+ 1 20 1) (count lines)))))
@@ -221,6 +228,28 @@
       (let [lines (logger/exception-lines e)]
         (is (= "\tSuppressed: clojure.lang.ExceptionInfo: suppressed error" (last lines)))
         (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))))
+
+(deftest ^:parallel cut-to-max-chars-test
+  ;; each line holds 1000 characters, so at most 10 lines stay, and at most 5 of them from before the innermost cause
+  (let [lines (fn [prefix n] (mapv #(format "%-1000s" (str prefix %)) (range n)))
+        cut   (fn [before-count innermost-count]
+                (mapv str/trim (#'logger/cut-to-max-chars (lines "b" before-count) (lines "i" innermost-count))))]
+    (are [before-count innermost-count expected] (= expected (cut before-count innermost-count))
+      ;; all the lines fit
+      4  6  ["b0" "b1" "b2" "b3" "i0" "i1" "i2" "i3" "i4" "i5"]
+      ;; both parts are too long
+      7  8  ["b0" "b1" "b2" "b3" "b4" "... 2 more lines cut" "i0" "... 3 more lines cut" "i4" "i5" "i6" "i7"]
+      ;; only the innermost cause is too long: it gets the characters that the lines before it do not use
+      2  10 ["b0" "b1" "i0" "... 2 more lines cut" "i3" "i4" "i5" "i6" "i7" "i8" "i9"]
+      ;; only the lines before the innermost cause are too long
+      12 2  ["b0" "b1" "b2" "b3" "b4" "... 7 more lines cut" "i0" "i1"]
+      ;; the innermost cause has no frames and a message of one line
+      12 1  ["b0" "b1" "b2" "b3" "b4" "... 7 more lines cut" "i0"]
+      ;; no causes
+      0  12 ["i0" "... 2 more lines cut" "i3" "i4" "i5" "i6" "i7" "i8" "i9" "i10" "i11"])
+    (testing "the result is not a part of a longer vector, which would keep the cut lines in memory"
+      (is (instance? clojure.lang.PersistentVector
+                     (#'logger/cut-to-max-chars (lines "b" 12) (lines "i" 12)))))))
 
 (deftest ^:parallel buffer-with-test
   (let [entry  (fn [n chars] {:msg (apply str n (repeat (dec chars) "x"))})

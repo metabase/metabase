@@ -155,21 +155,33 @@
 (defn- count-within
   "How many of the first `lines` together hold at most `max-chars` characters."
   [lines max-chars]
-  (count (take-while #(<= % max-chars) (reductions + (map count lines)))))
+  (count (take-while #(<= % max-chars) (rest (reductions + 0 (map count lines))))))
 
 (defn- cut-to-max-chars
-  "The vector `lines` when it holds at most [[max-exception-chars]] characters. Else its first lines and its last lines,
-  each part with at most half of that, and between them a line that tells how many lines it cut. The last lines are
-  the innermost cause."
-  [lines]
-  (if (<= (transduce (map count) + lines) max-exception-chars)
-    lines
-    (let [half   (quot max-exception-chars 2)
-          n-head (count-within lines half)
-          n-tail (count-within (rseq lines) half)]
-      (-> (subvec lines 0 n-head)
-          (conj (str "\t... " (- (count lines) n-head n-tail) " more lines cut"))
-          (into (subvec lines (- (count lines) n-tail)))))))
+  "One vector of the lines `before` the innermost cause and the lines of the `innermost` cause, both vectors, cut to
+  [[max-exception-chars]] characters. It always keeps the first line of the innermost cause, which has its class and
+  the start of its message. When it cuts, it keeps the first lines of `before`, with at most half of the characters,
+  and the last lines of `innermost`, with the characters that are left. A line in each place where it cut lines tells
+  how many."
+  [before innermost]
+  (let [lines       (into before innermost)
+        total-chars (fn [lines] (transduce (map count) + lines))]
+    (if (<= (total-chars lines) max-exception-chars)
+      lines
+      (let [head       (subvec before 0 (count-within before (quot max-exception-chars 2)))
+            first-line (first innermost)
+            others     (subvec innermost 1)
+            tail-chars (- max-exception-chars (total-chars head) (count first-line))
+            tail-start (- (count others) (count-within (rseq others) tail-chars))
+            cut-line   (fn [cut]
+                         (when (pos? cut)
+                           [(str "\t... " cut " more lines cut")]))]
+        ;; a new vector: a vector made from a `subvec` keeps all the lines of its source in memory, also the cut ones
+        (into [] cat [head
+                      (cut-line (- (count before) (count head)))
+                      [first-line]
+                      (cut-line tail-start)
+                      (subvec others tail-start)])))))
 
 (defn exception-lines
   "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
@@ -182,21 +194,20 @@
   [^Throwable throwable]
   (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
         lines   (fn [i max-frames]
-                  (if (zero? i)
-                    (throwable-lines (chain i) nil nil max-frames)
-                    (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i))) max-frames)))
+                  (map #(u.str/elide % max-exception-line-length)
+                       (if (zero? i)
+                         (throwable-lines (chain i) nil nil max-frames)
+                         (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i)))
+                                          max-frames))))
         last-i  (dec (count chain))
         middles (range (max 1 (- last-i max-middle-causes)) last-i)
-        cut     (- last-i 1 (count middles))]
-    (cut-to-max-chars
-     (into []
-           (map #(u.str/elide % max-exception-line-length))
-           (if (zero? last-i)
-             (lines 0 max-innermost-frames)
-             (concat (lines 0 max-outer-frames)
-                     (when (pos? cut) [(str "\t... " cut " more causes cut")])
-                     (mapcat #(lines % max-middle-frames) middles)
-                     (lines last-i max-innermost-frames)))))))
+        cut     (- last-i 1 (count middles))
+        ;; no lines when the exception has no causes: then it is its own innermost cause
+        before  (when (pos? last-i)
+                  (concat (lines 0 max-outer-frames)
+                          (when (pos? cut) [(str "\t... " cut " more causes cut")])
+                          (mapcat #(lines % max-middle-frames) middles)))]
+    (cut-to-max-chars (vec before) (vec (lines last-i max-innermost-frames)))))
 
 (defn message-text
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
