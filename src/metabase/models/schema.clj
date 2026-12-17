@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.config.core :as config]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -19,6 +20,10 @@
   [:tuple {:decode/normalize normalize-external-meta}
    [:map {:closed true}
     [:model :string]]])
+
+(mr/def ::external-child-entity-id
+  "The entity id of a serialized entity that nests in its parent, by default a new one, as an import gives it."
+  [:schema {:default/fn u/generate-nano-id} ms/NanoIdString])
 
 (mr/def ::external-date
   "A timestamp as serialization exports it, or as ingestion parses it back from an `_at` key."
