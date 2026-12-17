@@ -124,7 +124,7 @@
                     t-yaml        (some->> t-path (remote-sync.tu/read-file! url "main"))
                     changed-yaml  (-> (str t-yaml)
                                       (str/replace "name: Refunds one order" "name: Remote name")
-                                      (str/replace "id: 1" "id: 2"))
+                                      (str/replace #"(?m)^(\s+)id: 1$" "$1id: 2"))
                     pulled-test   #(t2/select-one :model/ActionTest :entity_id (:entity_id t))
                     revisions     #(t2/count :model/Revision :model "ActionTest")
                     before        (revisions)
