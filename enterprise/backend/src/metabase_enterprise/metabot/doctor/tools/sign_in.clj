@@ -176,6 +176,16 @@
                                                   "this account through SCIM, also after an admin changes it")
                                       (str (get sso-sources source source) " SSO")))))
 
+(defn- forced-reset-line
+  "What an account needs after an admin forced a password reset. The forced reset emails no link to an account whose
+  SSO method is on, also when that account has used a password."
+  [{sso-source :sso_source}]
+  (str "  - Password reset forced by an admin: yes. The old password no longer works"
+       (if (and sso-source (sso/sso-source-enabled? sso-source))
+         ". The reset emailed no link, because the SSO method of this account is on: the person signs in with SSO"
+         (str ", and the person must set a new one from a reset link. `notification_channels` shows whether Metabase "
+              "can email that link"))))
+
 (defn- account-lines
   "The lines of one account. Of `facts`, by user id: `group-ids`, the groups of each account; `identities`, its
   AuthIdentity rows; `reset-ids`, the accounts with a password reset that an admin forced. By other id: `groups`, the
@@ -203,8 +213,7 @@
        [(str "  - Signs in only with SSO: a password reset email tells this person to sign in with SSO, and has no "
              "reset link")])
      (when (contains? reset-ids id)
-       [(str "  - Password reset forced by an admin: yes. The old password no longer works, and the person must set "
-             "a new one from a reset link. `notification_channels` shows whether Metabase can email that link")])
+       [(forced-reset-line user)])
      [(two-factor-line identities)])))
 
 (defn- user-status

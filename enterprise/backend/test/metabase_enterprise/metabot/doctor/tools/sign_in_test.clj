@@ -133,6 +133,24 @@
         (is (not (str/includes? out "JBSWY3DPEHPK3PXP")))
         (is (not (str/includes? out "code-1")))))))
 
+(deftest user-status-forced-reset-of-an-sso-account-test
+  (mt/with-premium-features #{:sso-jwt}
+    (mt/with-temp [:model/User {user-id :id} {:first_name "Kite" :last_name "Jwt" :email "kite.jwt@example.com"
+                                              :sso_source :jwt}]
+      (auth-identity/set-password! user-id "p4ssw0rd-kite")
+      (auth-identity/force-password-resets! [user-id] (mt/user->id :crowberto))
+      (testing "while its SSO method is on, the forced reset emailed no link, so the output does not point to email"
+        (mt/with-temporary-setting-values [jwt-enabled true]
+          (let [out (user-status "kite.jwt@example.com")]
+            (is (str/includes? out (str "  - Password reset forced by an admin: yes. The old password no longer works. "
+                                        "The reset emailed no link, because the SSO method of this account is on")))
+            (is (not (str/includes? out "from a reset link")))
+            (is (not (str/includes? out "`notification_channels`"))))))
+      (testing "while its SSO method is off, the person needs a reset link"
+        (mt/with-temporary-setting-values [jwt-enabled false]
+          (is (str/includes? (user-status "kite.jwt@example.com")
+                             "must set a new one from a reset link. `notification_channels` shows")))))))
+
 (deftest user-status-two-factor-setup-not-finished-test
   (testing "an authenticator app that the person added but did not confirm is a setup that is not finished"
     (mt/with-temp [:model/User {user-id :id} {:first_name "Kite" :last_name "Black" :email "kite.black@example.com"}
