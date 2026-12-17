@@ -145,4 +145,4 @@
                  (security-advisory/record-advisory-evaluation!
                   (:id advisory)
                   {:match_status (version/effective-match-status-or-stored (assoc advisory :match_status :error)
-                                                                          instance-version)}))))))))
+                                                                           instance-version)}))))))))
