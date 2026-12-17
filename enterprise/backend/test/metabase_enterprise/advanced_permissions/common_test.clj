@@ -1243,11 +1243,11 @@
   (testing "A sandboxed group whose create-queries is stored at the DB level (a state the graph API produces) gets
             :blocked view-data on a new table; its create-queries and download-results must not still grant access"
     (mt/with-premium-features #{:advanced-permissions :sandboxes}
-      (mt/with-model-cleanup [:model/Sandbox :model/Table]
-        (mt/with-temp [:model/PermissionsGroup {gid :id} {}
-                       :model/Card             {cid :id} {:dataset_query (let [mp (mt/metadata-provider)]
-                                                                           (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                                                                                       (lib/= (lib.metadata/field mp (mt/id :venues :category_id)) 50)))}]
+      (mt/with-temp [:model/PermissionsGroup {gid :id} {}
+                     :model/Card             {cid :id} {:dataset_query (let [mp (mt/metadata-provider)]
+                                                                         (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                                     (lib/= (lib.metadata/field mp (mt/id :venues :category_id)) 50)))}]
+        (mt/with-model-cleanup [:model/Sandbox :model/Table]
           (mt/user-http-request
            :crowberto :put 200 "permissions/graph"
            (-> (data-perms.graph/api-graph)
