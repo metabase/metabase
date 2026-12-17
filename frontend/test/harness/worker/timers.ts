@@ -257,16 +257,18 @@ export function withDeadline<T>(
 // that the body left running would get a different number of turns.
 function runInNextTurn<T>(run: () => T | Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    void Promise.resolve()
-      .then(() => {
+    void Promise.resolve().then(() => {
+      try {
         const returned = run();
         if (returned instanceof Promise) {
           returned.then(resolve, reject);
         } else {
           resolve(returned);
         }
-      })
-      .catch(reject);
+      } catch (error) {
+        reject(error);
+      }
+    });
   });
 }
 
