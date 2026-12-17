@@ -103,11 +103,20 @@
     (scan-map query-map)))
 
 (defn native-anywhere?
-  "True when `query-map` holds native SQL along its query-nesting structure, as [[native-query?]] reads it, or a
-  native-SQL marker in any map within it.
-  Wider than [[native-query?]]: it also counts an expression or template tag named `native`."
+  "True when a native-SQL marker appears in any map within `query-map`, including inside a JSON string on a
+  query-nesting edge.
+  Wider than [[native-query?]], which it covers: it also counts an expression or template tag named `native`."
   [query-map]
   ;; For a check that only decides whether to withhold a query, where a false positive hides a query and a false
-  ;; negative shows SQL.
-  (or (native-query? query-map)
-      (marker-anywhere? query-map)))
+  ;; negative shows SQL. Every entry is walked, including those whose key is neither keyword nor string.
+  (letfn [(walk [node]
+            (cond
+              (map? node)  (or (native-marker? node)
+                               (some (fn [[k v]]
+                                       (let [t (key-token k)]
+                                         (walk (cond-> v
+                                                 (and (string? v) (or (seq-edges t) (map-edges t))) try-decode-json))))
+                                     node))
+              (coll? node) (some walk node)
+              :else        false))]
+    (boolean (walk query-map))))
