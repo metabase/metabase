@@ -22,20 +22,18 @@ import {
 import * as Lib from "metabase-lib";
 import { getParameterType } from "metabase-lib/v1/parameters/utils/parameter-type";
 import type {
-  Channel,
   ChannelRecipient,
-  DashboardSubscription,
-  DashboardSubscriptionData,
+  DashboardNotificationHandler,
+  NotificationHandler,
   Parameter,
   ScheduleDayType,
   ScheduleFrameType,
+  ScheduleSettings,
+  User,
 } from "metabase-types/api";
 import { isUserRecipient } from "metabase-types/guards";
 
-type ChannelSchedule = Pick<
-  Channel,
-  "schedule_type" | "schedule_day" | "schedule_frame" | "schedule_hour"
->;
+import { getShownRecipients } from "../dashboard-subscription";
 
 /**
  * A schedule with the fields its type needs. One that misses any is `unset`:
@@ -60,7 +58,7 @@ function getSubscriptionSchedule({
   schedule_day,
   schedule_frame,
   schedule_hour,
-}: ChannelSchedule): SubscriptionSchedule {
+}: ScheduleSettings): SubscriptionSchedule {
   return match({ schedule_type, schedule_day, schedule_frame, schedule_hour })
     .returnType<SubscriptionSchedule>()
     .with({ schedule_type: "hourly" }, () => ({ type: "hourly" }))
@@ -118,22 +116,26 @@ function formatDayOfWeek(day: ScheduleDayType) {
  * "Sent to #sales hourly".
  */
 export function formatSubscriptionDelivery(
-  channel: ChannelSchedule & Pick<Channel, "channel_type" | "details">,
+  handler: NotificationHandler,
+  scheduleSettings: ScheduleSettings,
 ): string {
-  const schedule = getSubscriptionSchedule(channel);
+  const schedule = getSubscriptionSchedule(scheduleSettings);
   if (schedule.type === "unset") {
     return t`Schedule not set`;
   }
   const when = formatScheduleInSentence(schedule);
-  const slackChannel = channel.details?.channel;
-  return match(channel.channel_type)
+  const slackChannel =
+    handler.channel_type === "channel/slack"
+      ? handler.recipients[0]?.details.value
+      : undefined;
+  return match(handler.channel_type)
     .with(
-      "email",
+      "channel/email",
       () =>
         c("{0} is when a subscription sends, like 'daily at 8:00 AM'")
           .t`Emailed ${when}`,
     )
-    .with("slack", () =>
+    .with("channel/slack", () =>
       slackChannel
         ? c(
             "{0} is a Slack channel, and {1} is when a subscription sends, like 'daily at 8:00 AM'",
@@ -142,7 +144,7 @@ export function formatSubscriptionDelivery(
             .t`Sent ${when}`,
     )
     .with(
-      "http",
+      "channel/http",
       () =>
         c("{0} is when a subscription sends, like 'daily at 8:00 AM'")
           .t`Sent ${when}`,
@@ -186,15 +188,15 @@ export type SubscriptionRecipient =
  * and as a plain email is listed as the user.
  */
 export function getChannelRecipients(
-  channel: Pick<Channel, "recipients">,
+  channelRecipients: ChannelRecipient[],
 ): SubscriptionRecipient[] {
-  const recipients = (channel.recipients ?? []).map(getRecipient);
+  const recipients = channelRecipients.map(getRecipient);
   const userEmails = new Set(
     recipients
       .filter((recipient) => recipient.type === "user")
       .map((recipient) => recipient.email),
   );
-  // /api/pulse lists an address twice when it was saved both as a user and as a plain email
+  // a subscription lists an address twice when it was saved both as a user and as a plain email
   const withoutShadowedExternals = recipients.filter(
     (recipient) =>
       recipient.type === "user" || !userEmails.has(recipient.email),
@@ -217,18 +219,21 @@ function getRecipient(recipient: ChannelRecipient): SubscriptionRecipient {
 }
 
 /**
- * The first email recipient and how many more there are, counted as
- * `getChannelRecipients` lists them, or an empty string when there are none.
+ * The first recipient the sidebar shows of an email handler and how many more
+ * there are, counted as `getChannelRecipients` lists them, or an empty string
+ * when there are none.
  */
-export function buildRecipientText({
-  channels: [firstChannel],
-}: Pick<DashboardSubscription, "channels">): string {
-  if (firstChannel?.channel_type !== "email") {
+export function buildRecipientText(
+  handler: DashboardNotificationHandler | undefined,
+  users: User[],
+): string {
+  if (handler?.channel_type !== "channel/email") {
     return "";
   }
 
-  const [firstRecipient, ...otherRecipients] =
-    getChannelRecipients(firstChannel);
+  const [firstRecipient, ...otherRecipients] = getChannelRecipients(
+    getShownRecipients(handler, users),
+  );
   if (firstRecipient == null) {
     return "";
   }
@@ -282,10 +287,10 @@ function getFilterValues(parameter: Parameter): string[] {
  * as there is no value to show for it.
  */
 export function getActiveFilters(
-  pulse: DashboardSubscriptionData,
+  subscriptionParameters: Parameter[],
   parameters: Parameter[],
 ): Parameter[] {
-  return getActivePulseParameters(pulse, parameters).filter(
+  return getActivePulseParameters(subscriptionParameters, parameters).filter(
     (parameter) => getFilterValues(parameter).length > 0,
   );
 }
@@ -300,10 +305,10 @@ export function formatFilter(parameter: Parameter): string {
  * and how many other filters there are, or an empty string when none is active.
  */
 export function buildFilterText(
-  pulse: DashboardSubscriptionData,
+  subscriptionParameters: Parameter[],
   parameters: Parameter[],
 ): string {
-  const activeParameters = getActiveFilters(pulse, parameters);
+  const activeParameters = getActiveFilters(subscriptionParameters, parameters);
 
   if (_.isEmpty(activeParameters)) {
     return "";

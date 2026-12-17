@@ -1,10 +1,9 @@
 import MetabaseSettings from "metabase/utils/settings";
-import type { DashboardSubscriptionData, Parameter } from "metabase-types/api";
+import type { Parameter } from "metabase-types/api";
 
 import {
   type RecipientPickerValue,
   getActivePulseParameters,
-  getPulseParameters,
   recipientIsValid,
 } from "./pulse";
 
@@ -53,28 +52,8 @@ describe("recipientIsValid", () => {
   });
 });
 
-describe("getPulseParameters", () => {
-  it("returns a pulse's parameters", () => {
-    const pulse: DashboardSubscriptionData = {
-      cards: [],
-      channels: [],
-      parameters: [
-        { id: "foo", name: "foo", type: "string", slug: "foo", value: ["foo"] },
-      ],
-    };
-    expect(getPulseParameters(pulse)).toEqual([
-      { id: "foo", name: "foo", type: "string", slug: "foo", value: ["foo"] },
-    ]);
-  });
-
-  it("defaults to an empty array", () => {
-    const pulse: DashboardSubscriptionData = { cards: [], channels: [] };
-    expect(getPulseParameters(pulse)).toEqual([]);
-  });
-});
-
 describe("getActivePulseParameters", () => {
-  let pulse: DashboardSubscriptionData;
+  let pulseParameters: Parameter[];
   let parametersList: Parameter[];
 
   const param = (
@@ -87,20 +66,16 @@ describe("getActivePulseParameters", () => {
   });
 
   beforeEach(() => {
-    pulse = {
-      cards: [],
-      channels: [],
-      parameters: [
-        param({ id: "no default value", value: ["foo"] }),
-        param({ id: "overridden default value", value: ["baz"] }),
-        param({ id: "does not exist", value: ["does not exist"] }),
-        param({ id: "null value that should be filtered out", value: null }),
-        param({
-          id: "undefined value that should be overridden by default",
-          value: undefined,
-        }),
-      ],
-    };
+    pulseParameters = [
+      param({ id: "no default value", value: ["foo"] }),
+      param({ id: "overridden default value", value: ["baz"] }),
+      param({ id: "does not exist", value: ["does not exist"] }),
+      param({ id: "null value that should be filtered out", value: null }),
+      param({
+        id: "undefined value that should be overridden by default",
+        value: undefined,
+      }),
+    ];
 
     parametersList = [
       param({ id: "no default value" }),
@@ -120,7 +95,7 @@ describe("getActivePulseParameters", () => {
   });
 
   it("should return a list of parameters that are applied to the pulse data", () => {
-    expect(getActivePulseParameters(pulse, parametersList)).toEqual([
+    expect(getActivePulseParameters(pulseParameters, parametersList)).toEqual([
       expect.objectContaining({
         id: "no default value",
         value: ["foo"],

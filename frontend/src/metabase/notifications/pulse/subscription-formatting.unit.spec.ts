@@ -1,11 +1,17 @@
 import { mockSettings } from "__support__/settings";
 import { createMockUiParameter } from "metabase-lib/v1/parameters/mock";
-import type { ParameterValueOrArray } from "metabase-types/api";
+import type {
+  NotificationRecipientRawValue,
+  ParameterValueOrArray,
+} from "metabase-types/api";
 import {
-  createMockChannel,
-  createMockDashboardSubscription,
+  createMockNotificationDashboardHandlerEmail,
+  createMockNotificationHandlerHttp,
+  createMockNotificationHandlerSlack,
+  createMockNotificationRecipientUser,
   createMockParameter,
   createMockUser,
+  createMockUserInfo,
 } from "metabase-types/api/mocks";
 
 import {
@@ -34,41 +40,40 @@ describe("buildFilterText", () => {
     type: "string/=",
   });
 
-  const buildPulse = (value: ParameterValueOrArray) =>
-    createMockDashboardSubscription({
-      parameters: [createMockParameter({ id: "1", value })],
-    });
+  const buildParameters = (value: ParameterValueOrArray) => [
+    createMockParameter({ id: "1", value }),
+  ];
 
   it("returns an empty string when no parameters have values", () => {
-    expect(
-      buildFilterText(createMockDashboardSubscription(), [stateParameter]),
-    ).toBe("");
+    expect(buildFilterText([], [stateParameter])).toBe("");
   });
 
   it("renders a single value", () => {
-    expect(buildFilterText(buildPulse("CA"), [stateParameter])).toBe(
+    expect(buildFilterText(buildParameters("CA"), [stateParameter])).toBe(
       "State: CA",
     );
   });
 
   it("renders a single-element array value", () => {
-    expect(buildFilterText(buildPulse(["CA"]), [stateParameter])).toBe(
+    expect(buildFilterText(buildParameters(["CA"]), [stateParameter])).toBe(
       "State: CA",
     );
   });
 
   it("renders a numeric value", () => {
-    expect(buildFilterText(buildPulse(42), [stateParameter])).toBe("State: 42");
-  });
-
-  it("summarizes multi-value selections", () => {
-    expect(buildFilterText(buildPulse(["CA", "NY"]), [stateParameter])).toBe(
-      "State: 2 selections",
+    expect(buildFilterText(buildParameters(42), [stateParameter])).toBe(
+      "State: 42",
     );
   });
 
+  it("summarizes multi-value selections", () => {
+    expect(
+      buildFilterText(buildParameters(["CA", "NY"]), [stateParameter]),
+    ).toBe("State: 2 selections");
+  });
+
   it("omits a filter whose only entries are nullish", () => {
-    expect(buildFilterText(buildPulse([null]), [stateParameter])).toBe("");
+    expect(buildFilterText(buildParameters([null]), [stateParameter])).toBe("");
   });
 
   it("mentions the number of additional filters", () => {
@@ -78,15 +83,13 @@ describe("buildFilterText", () => {
       slug: "city",
       type: "string/=",
     });
-    const pulse = createMockDashboardSubscription({
-      parameters: [
-        createMockParameter({ id: "1", value: "CA" }),
-        createMockParameter({ id: "2", value: "SF" }),
-      ],
-    });
-    expect(buildFilterText(pulse, [stateParameter, cityParameter])).toBe(
-      "State: CA and 1 more filter",
-    );
+    const subscriptionParameters = [
+      createMockParameter({ id: "1", value: "CA" }),
+      createMockParameter({ id: "2", value: "SF" }),
+    ];
+    expect(
+      buildFilterText(subscriptionParameters, [stateParameter, cityParameter]),
+    ).toBe("State: CA and 1 more filter");
   });
 
   it("formats date parameter values", () => {
@@ -96,10 +99,10 @@ describe("buildFilterText", () => {
       slug: "created_at",
       type: "date/single",
     });
-    const pulse = createMockDashboardSubscription({
-      parameters: [createMockParameter({ id: "3", value: "2024-01-15" })],
-    });
-    expect(buildFilterText(pulse, [dateParameter])).toBe(
+    const subscriptionParameters = [
+      createMockParameter({ id: "3", value: "2024-01-15" }),
+    ];
+    expect(buildFilterText(subscriptionParameters, [dateParameter])).toBe(
       "Created At: January 15, 2024",
     );
   });
@@ -111,15 +114,13 @@ describe("buildFilterText", () => {
       slug: "created_at",
       type: "date/single",
     });
-    const pulse = createMockDashboardSubscription({
-      parameters: [
-        createMockParameter({ id: "3", value: "not a date" }),
-        createMockParameter({ id: "1", value: "CA" }),
-      ],
-    });
-    expect(buildFilterText(pulse, [dateParameter, stateParameter])).toBe(
-      "State: CA",
-    );
+    const subscriptionParameters = [
+      createMockParameter({ id: "3", value: "not a date" }),
+      createMockParameter({ id: "1", value: "CA" }),
+    ];
+    expect(
+      buildFilterText(subscriptionParameters, [dateParameter, stateParameter]),
+    ).toBe("State: CA");
   });
 });
 
@@ -135,16 +136,15 @@ describe("getActiveFilters", () => {
       name: "State",
       type: "string/=",
     });
-    const pulse = createMockDashboardSubscription({
-      parameters: [
-        createMockParameter({ id: "3", value: "not a date" }),
-        createMockParameter({ id: "1", value: "CA" }),
-      ],
-    });
+    const subscriptionParameters = [
+      createMockParameter({ id: "3", value: "not a date" }),
+      createMockParameter({ id: "1", value: "CA" }),
+    ];
     expect(
-      getActiveFilters(pulse, [dateParameter, stateParameter]).map(
-        (parameter) => parameter.name,
-      ),
+      getActiveFilters(subscriptionParameters, [
+        dateParameter,
+        stateParameter,
+      ]).map((parameter) => parameter.name),
     ).toEqual(["State"]);
   });
 });
@@ -196,64 +196,65 @@ describe("formatFilter", () => {
 });
 
 describe("formatSubscriptionDelivery", () => {
+  const email = createMockNotificationDashboardHandlerEmail();
+
   afterEach(() => {
     mockSettings();
   });
 
   it("says how and when a subscription sends", () => {
     expect(
-      formatSubscriptionDelivery(
-        createMockChannel({ schedule_type: "daily", schedule_hour: 8 }),
-      ),
+      formatSubscriptionDelivery(email, {
+        schedule_type: "daily",
+        schedule_hour: 8,
+      }),
     ).toBe("Emailed daily at 8:00 AM");
     expect(
       formatSubscriptionDelivery(
-        createMockChannel({
-          channel_type: "slack",
-          details: { channel: "#sales" },
-          schedule_type: "hourly",
+        createMockNotificationHandlerSlack({
+          recipients: [
+            {
+              type: "notification-recipient/raw-value",
+              details: { value: "#sales" },
+            },
+          ],
         }),
+        { schedule_type: "hourly" },
       ),
     ).toBe("Sent to #sales hourly");
     expect(
-      formatSubscriptionDelivery(
-        createMockChannel({
-          channel_type: "http",
-          schedule_type: "weekly",
-          schedule_day: "mon",
-          schedule_hour: 8,
-        }),
-      ),
+      formatSubscriptionDelivery(createMockNotificationHandlerHttp(), {
+        schedule_type: "weekly",
+        schedule_day: "mon",
+        schedule_hour: 8,
+      }),
     ).toBe("Sent Monday at 8:00 AM");
   });
 
   it("formats monthly schedules with and without a day of the week", () => {
     expect(
-      formatSubscriptionDelivery(
-        createMockChannel({
-          schedule_type: "monthly",
-          schedule_frame: "first",
-          schedule_day: "mon",
-          schedule_hour: 8,
-        }),
-      ),
+      formatSubscriptionDelivery(email, {
+        schedule_type: "monthly",
+        schedule_frame: "first",
+        schedule_day: "mon",
+        schedule_hour: 8,
+      }),
     ).toBe("Emailed monthly on the first Monday at 8:00 AM");
     expect(
-      formatSubscriptionDelivery(
-        createMockChannel({
-          schedule_type: "monthly",
-          schedule_frame: "first",
-          schedule_hour: 8,
-        }),
-      ),
+      formatSubscriptionDelivery(email, {
+        schedule_type: "monthly",
+        schedule_frame: "first",
+        schedule_hour: 8,
+      }),
     ).toBe("Emailed monthly on the first calendar day at 8:00 AM");
   });
 
   it("says the schedule is not set when it misses its hour", () => {
     expect(
-      formatSubscriptionDelivery(
-        createMockChannel({ schedule_type: "daily", schedule_hour: null }),
-      ),
+      formatSubscriptionDelivery(email, {
+        schedule_type: "daily",
+        schedule_hour: null,
+      }),
     ).toBe("Schedule not set");
   });
 
@@ -261,34 +262,40 @@ describe("formatSubscriptionDelivery", () => {
     mockSettings({
       "custom-formatting": { "type/Temporal": { time_style: "HH:mm" } },
     });
-    const channel = createMockChannel({
-      schedule_type: "daily",
-      schedule_hour: 20,
-    });
 
-    expect(formatSubscriptionDelivery(channel)).toBe("Emailed daily at 20:00");
+    expect(
+      formatSubscriptionDelivery(email, {
+        schedule_type: "daily",
+        schedule_hour: 20,
+      }),
+    ).toBe("Emailed daily at 20:00");
   });
 });
 
 describe("buildRecipientText", () => {
-  const buildPulse = (recipientNames: string[]) =>
-    createMockDashboardSubscription({
-      channels: [
-        createMockChannel({
-          recipients: recipientNames.map((common_name, index) =>
-            createMockUser({ common_name, email: `user${index}@example.com` }),
-          ),
-        }),
-      ],
+  const userRecipient = (common_name: string, email: string) =>
+    createMockNotificationRecipientUser({
+      user: createMockUserInfo({ common_name, email }),
+    });
+  const rawRecipient = (email: string): NotificationRecipientRawValue => ({
+    type: "notification-recipient/raw-value",
+    details: { value: email },
+  });
+  const buildHandler = (recipientNames: string[]) =>
+    createMockNotificationDashboardHandlerEmail({
+      recipients: recipientNames.map((common_name, index) =>
+        userRecipient(common_name, `user${index}@example.com`),
+      ),
     });
 
   it("names the first email recipient and counts the others", () => {
-    expect(buildRecipientText(buildPulse(["Ada Lovelace"]))).toBe(
+    expect(buildRecipientText(buildHandler(["Ada Lovelace"]), [])).toBe(
       "Ada Lovelace",
     );
     expect(
       buildRecipientText(
-        buildPulse(["Ada Lovelace", "Alan Turing", "Grace Hopper"]),
+        buildHandler(["Ada Lovelace", "Alan Turing", "Grace Hopper"]),
+        [],
       ),
     ).toBe("Ada Lovelace and 2 others");
   });
@@ -296,20 +303,14 @@ describe("buildRecipientText", () => {
   it("counts an address saved both as a user and as a plain email once", () => {
     expect(
       buildRecipientText(
-        createMockDashboardSubscription({
-          channels: [
-            createMockChannel({
-              recipients: [
-                { email: "ada@example.com" },
-                createMockUser({
-                  common_name: "Ada Lovelace",
-                  email: "ada@example.com",
-                }),
-                { email: "ext@partner.com" },
-              ],
-            }),
+        createMockNotificationDashboardHandlerEmail({
+          recipients: [
+            rawRecipient("ada@example.com"),
+            userRecipient("Ada Lovelace", "ada@example.com"),
+            rawRecipient("ext@partner.com"),
           ],
         }),
+        [],
       ),
     ).toBe("Ada Lovelace and 1 other");
   });
@@ -317,32 +318,25 @@ describe("buildRecipientText", () => {
   it("names a recipient outside Metabase by their address", () => {
     expect(
       buildRecipientText(
-        createMockDashboardSubscription({
-          channels: [
-            createMockChannel({ recipients: [{ email: "ada@example.com" }] }),
-          ],
+        createMockNotificationDashboardHandlerEmail({
+          recipients: [rawRecipient("ada@example.com")],
         }),
+        [],
       ),
     ).toBe("ada@example.com");
   });
 
   it("returns an empty string for a subscription without a channel", () => {
-    expect(
-      buildRecipientText(createMockDashboardSubscription({ channels: [] })),
-    ).toBe("");
+    expect(buildRecipientText(undefined, [])).toBe("");
   });
 
   it("returns an empty string for a Slack channel", () => {
     expect(
       buildRecipientText(
-        createMockDashboardSubscription({
-          channels: [
-            createMockChannel({
-              channel_type: "slack",
-              details: { channel: "#sales" },
-            }),
-          ],
+        createMockNotificationHandlerSlack({
+          recipients: [rawRecipient("#sales")],
         }),
+        [],
       ),
     ).toBe("");
   });
@@ -373,21 +367,13 @@ describe("getChannelRecipients", () => {
       common_name: "Ada Lovelace",
       email: "ada@example.com",
     });
-    const channel = createMockChannel({
-      recipients: [{ email: "ada@example.com" }, user],
-    });
-
-    expect(getChannelRecipients(channel)).toEqual([
+    expect(getChannelRecipients([{ email: "ada@example.com" }, user])).toEqual([
       { type: "user", name: "Ada Lovelace", email: "ada@example.com" },
     ]);
   });
 
   it("keeps an address outside Metabase as an external recipient", () => {
-    const channel = createMockChannel({
-      recipients: [{ email: "ext@partner.com" }],
-    });
-
-    expect(getChannelRecipients(channel)).toEqual([
+    expect(getChannelRecipients([{ email: "ext@partner.com" }])).toEqual([
       { type: "external", email: "ext@partner.com" },
     ]);
   });

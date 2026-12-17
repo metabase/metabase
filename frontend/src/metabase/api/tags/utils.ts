@@ -17,7 +17,6 @@ import type {
   Comment,
   Dashboard,
   DashboardQueryMetadata,
-  DashboardSubscription,
   Database,
   DatabaseXray,
   Field,
@@ -676,23 +675,8 @@ export function provideSnippetTags(
   return [idTag("snippet", snippet.id)];
 }
 
-export function provideSubscriptionListTags(
-  subscriptions: DashboardSubscription[],
-): TagDescription<TagType>[] {
-  return [
-    listTag("subscription"),
-    ...subscriptions.flatMap(provideSubscriptionTags),
-  ];
-}
-
 export function provideSubscriptionChannelListTags(): TagDescription<TagType>[] {
   return [listTag("subscription-channel")];
-}
-
-export function provideSubscriptionTags(
-  subscription: DashboardSubscription,
-): TagDescription<TagType>[] {
-  return [idTag("subscription", subscription.id)];
 }
 
 export function provideTableIndexTags(

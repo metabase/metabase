@@ -3,12 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "__support__/ui";
 import { createMockUiParameter } from "metabase-lib/v1/parameters/mock";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
-import type { Dashboard, DashboardSubscription } from "metabase-types/api";
+import type { Dashboard, Parameter } from "metabase-types/api";
 import {
   createMockActionDashboardCard,
   createMockDashboard,
   createMockDashboardCard,
-  createMockDashboardSubscription,
 } from "metabase-types/api/mocks";
 
 import { MutableParametersSection } from "./MutableParametersSection";
@@ -16,17 +15,17 @@ import { MutableParametersSection } from "./MutableParametersSection";
 type SetupOpts = {
   parameters: UiParameter[];
   dashboard: Dashboard;
-  pulse: DashboardSubscription;
+  subscriptionParameters: Parameter[];
 };
 
-function setup({ parameters, dashboard, pulse }: SetupOpts) {
+function setup({ parameters, dashboard, subscriptionParameters }: SetupOpts) {
   const setPulseParameters = jest.fn();
 
   renderWithProviders(
     <MutableParametersSection
       parameters={parameters}
       dashboard={dashboard}
-      pulse={pulse}
+      subscriptionParameters={subscriptionParameters}
       setPulseParameters={setPulseParameters}
     />,
   );
@@ -50,9 +49,7 @@ describe("MutableParametersSection", () => {
       const { setPulseParameters } = setup({
         parameters: [parameter],
         dashboard: createMockDashboard(),
-        pulse: createMockDashboardSubscription({
-          parameters: [parameter],
-        }),
+        subscriptionParameters: [parameter],
       });
 
       await userEvent.click(screen.getByText("Text"));
@@ -76,9 +73,7 @@ describe("MutableParametersSection", () => {
     const { setPulseParameters } = setup({
       parameters: [parameter],
       dashboard: createMockDashboard(),
-      pulse: createMockDashboardSubscription({
-        parameters: [parameter],
-      }),
+      subscriptionParameters: [parameter],
     });
 
     await userEvent.click(screen.getByText("Text"));
@@ -100,9 +95,7 @@ describe("MutableParametersSection", () => {
     const { setPulseParameters } = setup({
       parameters: [parameter],
       dashboard: createMockDashboard(),
-      pulse: createMockDashboardSubscription({
-        parameters: [{ ...parameter, value: null }],
-      }),
+      subscriptionParameters: [{ ...parameter, value: null }],
     });
 
     await userEvent.click(
@@ -137,7 +130,7 @@ describe("MutableParametersSection", () => {
       setup({
         parameters: [inlineParam, dashboardParam], // Pass inline first
         dashboard,
-        pulse: createMockDashboardSubscription(),
+        subscriptionParameters: [],
       });
 
       const parameterWidgets = screen.getAllByTestId("parameter-widget");
@@ -200,7 +193,7 @@ describe("MutableParametersSection", () => {
       setup({
         parameters: [param3, param2, param4, param1], // Pass in random order
         dashboard,
-        pulse: createMockDashboardSubscription(),
+        subscriptionParameters: [],
       });
 
       const parameterWidgets = screen.getAllByTestId("parameter-widget");
@@ -253,7 +246,7 @@ describe("MutableParametersSection", () => {
       setup({
         parameters: [inlineParam2, dashboardParam, inlineParam1],
         dashboard,
-        pulse: createMockDashboardSubscription(),
+        subscriptionParameters: [],
       });
 
       const parameterWidgets = screen.getAllByTestId("parameter-widget");
@@ -299,7 +292,7 @@ describe("MutableParametersSection", () => {
       setup({
         parameters: [param2, param3, param1], // Pass param2 first to test ordering
         dashboard,
-        pulse: createMockDashboardSubscription(),
+        subscriptionParameters: [],
       });
 
       const parameterWidgets = screen.getAllByTestId("parameter-widget");
@@ -332,7 +325,7 @@ describe("MutableParametersSection", () => {
       setup({
         parameters: [dashboardParam],
         dashboard,
-        pulse: createMockDashboardSubscription(),
+        subscriptionParameters: [],
       });
 
       const parameterWidgets = screen.getAllByTestId("parameter-widget");

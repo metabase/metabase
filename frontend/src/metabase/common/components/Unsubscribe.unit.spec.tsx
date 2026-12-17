@@ -40,7 +40,6 @@ const UNSUBSCRIBE_RESPONSE = {
 type LinkType = "pulse-id" | "notification-handler-id";
 
 const ENDPOINT = "/api/notification/unsubscribe";
-const PULSE_ENDPOINT = "/api/pulse/unsubscribe";
 
 interface SetupOpts {
   loginPageIllustration?: IllustrationSettingValue;
@@ -195,12 +194,6 @@ describe.each(["pulse-id", "notification-handler-id"] as const)(
         .lastCall(`path:${endpoint}/undo`)
         ?.request?.json();
       expect(secondUndoBody).toEqual({ undo_token: "second-undo-token" });
-      expect(
-        fetchMock.callHistory.calls(`path:${PULSE_ENDPOINT}`),
-      ).toHaveLength(0);
-      expect(
-        fetchMock.callHistory.calls(`path:${PULSE_ENDPOINT}/undo`),
-      ).toHaveLength(0);
     });
 
     it("hides subscription actions while unsubscribe is pending", async () => {

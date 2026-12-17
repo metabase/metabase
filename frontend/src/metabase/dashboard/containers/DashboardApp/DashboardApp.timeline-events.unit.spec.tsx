@@ -17,8 +17,8 @@ import {
   setupLastDownloadFormatEndpoints,
   setupTimelineStoreEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
