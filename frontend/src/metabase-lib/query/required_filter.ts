@@ -26,6 +26,17 @@ export function applyNewQueryDefaults(query: Query): {
   return ML.apply_new_query_defaults(query);
 }
 
+/**
+ * Adds the required filter with its default value to a query that starts from a Table, and no default segment.
+ * `needsValue` is set when the rule has no default value, and the query then has no required filter.
+ */
+export function applyRequiredFilterDefault(query: Query): {
+  query: Query;
+  needsValue: RequiredFilterViolation | null;
+} {
+  return ML.apply_required_filter_default(query);
+}
+
 export function requiredFilterViolation(
   query: Query,
 ): RequiredFilterViolation | null {

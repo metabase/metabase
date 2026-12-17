@@ -135,22 +135,28 @@
        (some-> offset_unit keyword)
        (when (some? include_current) {:include-current include_current})))))
 
-(mu/defn apply-new-query-defaults :- [:map
-                                      [:query ::lib.schema/query]
-                                      [:needs-value {:optional true} ::violation]]
-  "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
-  from a Table. Returns `{:query query}`. When the rule is in effect and has no default value that fits the field, adds
-  no filter and also returns the violation under `:needs-value`. A query that already has the required filter gets no
-  second one."
+(mr/def ::defaults-result
+  [:map
+   [:query ::lib.schema/query]
+   [:needs-value {:optional true} ::violation]])
+
+(mu/defn apply-required-filter-default :- ::defaults-result
+  "Adds the required filter with its default value to the first stage of a `query` that starts from a Table and has no
+  filter on the required field. Returns `{:query query}`. When the rule is in effect and has no default value that
+  fits the field, adds no filter and also returns the violation under `:needs-value`."
   [query :- ::lib.schema/query]
-  (if-let [table (starting-table query)]
-    (let [segment   (some->> (:default-segment-id table) (lib.metadata/segment query))
-          query     (cond-> query
-                      segment (lib.filter/filter 0 segment))
-          violation (required-filter-violation query)]
-      (if-not violation
-        {:query query}
-        (if-let [clause (default-filter-clause violation)]
-          {:query (lib.filter/filter query 0 clause)}
-          {:query query, :needs-value violation})))
+  (if-let [violation (required-filter-violation query)]
+    (if-let [clause (default-filter-clause violation)]
+      {:query (lib.filter/filter query 0 clause)}
+      {:query query, :needs-value violation})
     {:query query}))
+
+(mu/defn apply-new-query-defaults :- ::defaults-result
+  "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
+  from a Table. Returns what [[apply-required-filter-default]] returns. A query that already has the required filter
+  gets no second one."
+  [query :- ::lib.schema/query]
+  (apply-required-filter-default
+   (if-let [segment (some->> (starting-table query) :default-segment-id (lib.metadata/segment query))]
+     (lib.filter/filter query 0 segment)
+     query)))

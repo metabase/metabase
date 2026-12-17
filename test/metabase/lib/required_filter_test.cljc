@@ -226,6 +226,18 @@
           (testing "applying the defaults twice is the same as once"
             (is (= once (lib/apply-new-query-defaults (:query once))))))))))
 
+(deftest ^:parallel apply-required-filter-default-test
+  (testing "the default filter is added, and no segment"
+    (is (=? {:query {:stages [{:filters [[:time-interval {} [:field {} (meta/id :orders :created-at)] -30 :day]]}]}}
+            (lib/apply-required-filter-default (orders-query (provider))))))
+  (testing "no default value: the query is unchanged and the field needs a value"
+    (let [mp    (provider {:required-filter-default nil})
+          query (orders-query mp)]
+      (is (= {:query       query
+              :needs-value {:table (lib.metadata/table mp (meta/id :orders))
+                            :field (field mp :orders :created-at)}}
+             (lib/apply-required-filter-default query))))))
+
 (deftest ^:parallel required-filter-clause?-test
   (let [mp                      (provider)
         created-at              (field mp :orders :created-at)
