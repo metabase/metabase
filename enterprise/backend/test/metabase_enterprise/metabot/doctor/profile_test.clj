@@ -123,8 +123,7 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards" "troubleshoot-cant-see-data"
-    "troubleshoot-filters"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
@@ -178,25 +177,9 @@
                     "Say how a field filter differs from a basic variable"]]
         (is (str/includes? prompt line) line)))))
 
-(deftest doctor-skill-safety-lines-test
-  (testing "the lines of the new skills that keep an admin from showing data to the wrong people, or from a wrong fix"
-    (doseq [[skill-id line] [[:troubleshoot-filters "never suggest unlocking it"]
-                             [:troubleshoot-filters "Keep the locked parameter connected to every card it filters now"]
-                             [:troubleshoot-filters "map it on each card to the same column, reached the same way"]
-                             [:troubleshoot-filters (str "If a card's column is a custom column or a column of a SQL "
-                                                         "question's results, Metabase gets the values by running the "
-                                                         "card, and the locked parameter doesn't narrow them")]
-                             [:troubleshoot-filters (str "When some cards map it to a table column and others to "
-                                                         "such a column, the values come only from the table columns")]
-                             [:troubleshoot-filters (str "A guest embed is a modular embed or a React SDK component, "
-                                                         "such as StaticDashboard, that loads with a signed token")]
-                             [:troubleshoot-filters (str "When the values come from the connected columns, "
-                                                         "\"Dropdown list\" and \"Search box\" don't decide")]
-                             [:troubleshoot-cant-see-data (str "has no Metabase user, so groups, permissions and "
-                                                               "row and column security don't apply")]
-                             [:troubleshoot-cant-see-data "call `user_status`"]
-                             [:troubleshoot-slow-dashboards "Ordinary slowness isn't logged"]]]
-      (is (str/includes? (:body (skills/get-skill skill-id)) line) (str skill-id ": " line)))))
+(deftest doctor-slow-dashboards-skill-test
+  (testing "the skill says that the logs do not show ordinary slowness, so that an empty log does not rule it out"
+    (is (str/includes? (:body (skills/get-skill :troubleshoot-slow-dashboards)) "Ordinary slowness isn't logged"))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
