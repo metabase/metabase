@@ -273,6 +273,12 @@
                 (import-files! (merge valid older))
                 {:site-name (setting/get :site-name)
                  :site-url  (setting/get :site-url)}))))
+      (testing "an import that turned on the removed Agent API says what replaces it"
+        (is (=? [{:level   :warn
+                  :message #"Skipping Setting deprecated-agent-api-enabled\?: .*Use the MCP server instead\."}]
+                (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.load :warn]]
+                  (do-in-empty-app-db (import-files! (merge valid older)))
+                  (filter #(re-find #"Agent API" (:message %)) (messages))))))
       (testing "a Database file with connection details is imported without their low-level keys"
         (is (=? {:details                     {:host                        "localhost"
                                                :port                        5432
