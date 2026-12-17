@@ -154,8 +154,9 @@
   "The value of the fingerprint part at `path`, one of [[catalog-paths]], from the sample's `sample-value` and the
   catalog's `from-catalog` of the kind `kind`, or nil to keep the sample's. The catalog's distinct count and nil
   fraction replace the sample's, except a distinct count of 0: a catalog gives 0 when it does not know the count, or
-  when it does not count NULL and the column has only NULLs. A distinct count that is not exact is at least the
-  sample's, and a nil fraction that is not exact does not say 0 or 1 where the sample saw the opposite."
+  when it does not count NULL and the column has only NULLs. A distinct count that is not exact and is lower than the
+  sample's keeps the sample's, and a nil fraction that is not exact does not say 0 or 1 where the sample saw the
+  opposite."
   [path         :- [:sequential :keyword]
    sample-value :- ::fingerprint-value
    from-catalog :- ::fingerprint-value
@@ -163,10 +164,11 @@
   (let [exact? (= kind :exact)]
     (cond
       (nil? from-catalog)                 nil
-      (= path [:global :distinct-count])  (when (pos? from-catalog)
-                                            (if (or exact? (not (number? sample-value)))
-                                              from-catalog
-                                              (max from-catalog sample-value)))
+      (= path [:global :distinct-count])  (when (and (pos? from-catalog)
+                                                     (or exact?
+                                                         (not (number? sample-value))
+                                                         (>= from-catalog sample-value)))
+                                            from-catalog)
       (= path [:global :nil%])            (when (or exact? (not (contradicted-nil-fraction? sample-value from-catalog)))
                                             from-catalog))))
 
