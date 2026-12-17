@@ -169,8 +169,12 @@ export function countTests(count: number) {
   return ngettext(msgid`${count} test`, `${count} tests`, count);
 }
 
+export function getTestStatus(test: SavedTest) {
+  return test.run?.status ?? "none";
+}
+
 export function getOutcome(test: SavedTest): TestResultOutcome {
-  const status = test.run?.status ?? "none";
+  const status = getTestStatus(test);
   switch (status) {
     case "started":
       return "running";
@@ -179,4 +183,18 @@ export function getOutcome(test: SavedTest): TestResultOutcome {
     default:
       return status;
   }
+}
+
+export function getLatestRunTime(tests: SavedTest[]) {
+  let latest: string | undefined;
+  for (const { run } of tests) {
+    if (
+      run &&
+      Number.isFinite(Date.parse(run.start_time)) &&
+      (!latest || Date.parse(run.start_time) > Date.parse(latest))
+    ) {
+      latest = run.start_time;
+    }
+  }
+  return latest;
 }

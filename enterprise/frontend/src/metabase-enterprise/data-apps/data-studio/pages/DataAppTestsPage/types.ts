@@ -33,3 +33,8 @@ export type TestStatus =
   | DataTestRunStatus
   | "none"
   | NonNullable<DependencyTests["emptyStatus"]>;
+
+export type FilteredDependency = DependencyTests & {
+  visibleTests: SavedTest[];
+  visible: boolean;
+};
