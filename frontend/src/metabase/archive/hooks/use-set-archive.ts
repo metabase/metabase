@@ -12,7 +12,6 @@ import {
   useUpdateNotificationMutation,
   useUpdateSegmentMutation,
   useUpdateSnippetMutation,
-  useUpdateSubscriptionMutation,
   useUpdateTimelineEventMutation,
   useUpdateTimelineMutation,
 } from "metabase/api";
@@ -23,7 +22,6 @@ import type {
   Collection,
   Dashboard,
   DashboardNotification,
-  DashboardSubscription,
   Document,
   Exploration,
   NativeQuerySnippet,
@@ -53,7 +51,6 @@ export type ArchivableItem =
   | Archivable<"segment", Segment>
   | Archivable<"timeline", Timeline>
   | Archivable<"timeline-event", TimelineEvent>
-  | Archivable<"pulse", DashboardSubscription>
   | (Archivable<"dashboard-notification", DashboardNotification> & {
       // the whole notification, as an update replaces it whole
       notification: UpdateDashboardNotificationRequest;
@@ -120,11 +117,6 @@ const LABELS = {
     archived: () => t`archived`,
     unarchived: () => t`unarchived`,
   },
-  pulse: {
-    subject: () => t`subscription`,
-    archived: () => t`deleted`,
-    unarchived: () => t`restored`,
-  },
   "dashboard-notification": {
     subject: () => t`subscription`,
     archived: () => t`deleted`,
@@ -168,7 +160,6 @@ export function useSetArchive() {
   const [updateSegment] = useUpdateSegmentMutation();
   const [updateTimeline] = useUpdateTimelineMutation();
   const [updateTimelineEvent] = useUpdateTimelineEventMutation();
-  const [updateSubscription] = useUpdateSubscriptionMutation();
   const [updateNotification] = useUpdateNotificationMutation();
   const [updateSnippet] = useUpdateSnippetMutation();
   const [updateExploration] = useUpdateExplorationMutation();
@@ -207,9 +198,6 @@ export function useSetArchive() {
         .with({ model: "timeline-event" }, ({ id }) =>
           updateTimelineEvent({ id, archived }),
         )
-        .with({ model: "pulse" }, ({ id }) =>
-          updateSubscription({ id, archived }),
-        )
         .with({ model: "dashboard-notification" }, ({ notification }) =>
           updateNotification({ ...notification, active: !archived }),
         )
@@ -227,7 +215,6 @@ export function useSetArchive() {
       updateSegment,
       updateTimeline,
       updateTimelineEvent,
-      updateSubscription,
       updateNotification,
       updateSnippet,
       updateExploration,

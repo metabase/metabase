@@ -588,7 +588,6 @@ describe("DashboardSubscriptionsSidebar", () => {
           },
         ],
       });
-      expect(fetchMock.callHistory.called("path:/api/pulse")).toBe(false);
     });
 
     it(`should keep the recipient of an existing subscription when it is edited and ${testScenarioCondition}`, async () => {
@@ -734,6 +733,56 @@ describe("DashboardSubscriptionsSidebar", () => {
                 type: "notification-recipient/raw-value",
                 details: { value: "#random", channel_id: "C002" },
               },
+            ],
+          },
+        ],
+      });
+    });
+
+    it("should keep the id of the Slack recipient when the channel is picked again", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationHandlerSlack({
+            id: 13,
+            details: createMockNotificationHandlerDetails(),
+            recipients: [
+              {
+                id: 41,
+                type: "notification-recipient/raw-value",
+                details: { value: "#general", channel_id: "C001" },
+              },
+            ],
+          }),
+        ],
+      });
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Sent to #general hourly"));
+      const channelInput = screen.getByPlaceholderText(
+        "Pick a user or channel...",
+      );
+      await userEvent.clear(channelInput);
+      await userEvent.type(channelInput, "#general");
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification/10", {
+            method: "PUT",
+          }),
+        ).toHaveLength(1),
+      );
+      expect(
+        await getLastRequestBody("path:/api/notification/10", "PUT"),
+      ).toMatchObject({
+        handlers: [
+          {
+            id: 13,
+            recipients: [
+              { id: 41, details: { value: "#general", channel_id: "C001" } },
             ],
           },
         ],

@@ -7,7 +7,7 @@ import bridgeImage from "assets/img/bridge.svg?url";
 import noResultsSource from "assets/img/no_results.svg";
 import type { AdminPathKey, State } from "metabase/redux/store";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
-import type { Dashboard, DraftDashboardSubscription } from "metabase-types/api";
+import type { Dashboard, Parameter } from "metabase-types/api";
 
 import { definePluginSlot } from "../slot";
 
@@ -29,7 +29,7 @@ interface PluginDashboardSubscriptionParametersSectionOverride {
     parameters: UiParameter[];
     hiddenParameters?: string;
     dashboard: Dashboard;
-    pulse: DraftDashboardSubscription;
+    subscriptionParameters: Parameter[];
     setPulseParameters: (parameters: UiParameter[]) => void;
   }>;
 }

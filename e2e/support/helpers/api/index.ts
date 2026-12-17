@@ -24,7 +24,6 @@ export {
   createDashboardSubscription,
   createQuestionAlert,
 } from "./createNotification";
-export { createPulse } from "./createPulse";
 export { createQuestion } from "./createQuestion";
 export type {
   QuestionDetails,

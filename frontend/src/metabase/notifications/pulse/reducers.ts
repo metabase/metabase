@@ -1,9 +1,9 @@
 import { handleActions } from "redux-actions";
 
+import type { DashboardSubscriptionDraft } from "metabase/notifications/dashboard-subscription";
 import type {
   ChannelApiResponse,
   DashboardSubscription,
-  DraftDashboardSubscription,
 } from "metabase-types/api";
 
 import {
@@ -15,14 +15,9 @@ import {
   UPDATE_EDITING_PULSE,
 } from "./actions";
 
-const DEFAULT_EDITING_PULSE: DraftDashboardSubscription = {
-  cards: [],
-  channels: [],
-};
-
 export const editingPulse = handleActions<
-  DraftDashboardSubscription,
-  DraftDashboardSubscription
+  DashboardSubscriptionDraft | null,
+  DashboardSubscriptionDraft | null
 >(
   {
     [SET_EDITING_PULSE]: {
@@ -35,10 +30,10 @@ export const editingPulse = handleActions<
       next: (_state, { payload }) => payload,
     },
     [CANCEL_EDITING_PULSE]: {
-      next: () => DEFAULT_EDITING_PULSE,
+      next: () => null,
     },
   },
-  DEFAULT_EDITING_PULSE,
+  null,
 );
 
 export const formInput = handleActions(

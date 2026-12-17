@@ -3,20 +3,15 @@ import { t } from "ttag";
 
 import { notificationApi, subscriptionApi } from "metabase/api";
 import { findErrorMessage } from "metabase/api/utils/errors";
+import type { DashboardSubscriptionDraft } from "metabase/notifications/dashboard-subscription";
 import { createThunkAction } from "metabase/redux";
 import { addUndo } from "metabase/redux/undo";
 import type {
   ChannelApiResponse,
-  DashboardId,
-  DashboardNotification,
-  DashboardSubscription,
-  DraftDashboardSubscription,
+  CreateDashboardNotificationRequest,
+  UpdateDashboardNotificationRequest,
 } from "metabase-types/api";
 
-import {
-  getCreateDashboardNotificationRequest,
-  getUpdateDashboardNotificationRequest,
-} from "./dashboard-notification";
 import { getEditingPulse } from "./selectors";
 
 export const SET_EDITING_PULSE = "SET_EDITING_PULSE";
@@ -30,50 +25,42 @@ export const FETCH_PULSE_FORM_INPUT = "FETCH_PULSE_FORM_INPUT";
 export const FETCH_PULSE_LIST_BY_DASHBOARD_ID =
   "FETCH_PULSE_LIST_BY_DASHBOARD_ID";
 
-export const updateEditingPulse = createAction<
-  DashboardSubscription | DraftDashboardSubscription
->(UPDATE_EDITING_PULSE);
+export const updateEditingPulse =
+  createAction<DashboardSubscriptionDraft>(UPDATE_EDITING_PULSE);
 export const cancelEditingPulse = createAction(CANCEL_EDITING_PULSE);
 
-type SaveEditingPulseOpts = {
-  dashboardId: DashboardId;
-  notification?: DashboardNotification;
-};
-
 /**
- * Saves the editing subscription as a dashboard notification: over
- * `notification` when given, as a new one otherwise. Shows a toast and
- * rethrows when the save fails.
+ * Saves the editing subscription with `request`: an update when it has an id,
+ * a creation otherwise. Shows a toast and rethrows when the save fails.
  */
 export const saveEditingPulse = createThunkAction(
   SAVE_EDITING_PULSE,
-  function ({ dashboardId, notification }: SaveEditingPulseOpts) {
+  function (
+    request:
+      | CreateDashboardNotificationRequest
+      | UpdateDashboardNotificationRequest,
+  ) {
     return async function (
       dispatch,
       getState,
-    ): Promise<DraftDashboardSubscription> {
+    ): Promise<DashboardSubscriptionDraft | null> {
       const editingPulse = getEditingPulse(getState());
-      const isEdit = notification != null;
+      const isEdit = "id" in request;
 
       try {
         const saved = isEdit
           ? await dispatch(
-              notificationApi.endpoints.updateNotification.initiate(
-                getUpdateDashboardNotificationRequest(
-                  editingPulse,
-                  notification,
-                ),
-              ),
+              notificationApi.endpoints.updateNotification.initiate(request),
             ).unwrap()
           : await dispatch(
-              notificationApi.endpoints.createNotification.initiate(
-                getCreateDashboardNotificationRequest(
-                  editingPulse,
-                  dashboardId,
-                ),
-              ),
+              notificationApi.endpoints.createNotification.initiate(request),
             ).unwrap();
-        return { ...editingPulse, id: saved.id };
+        return editingPulse != null
+          ? {
+              ...editingPulse,
+              notification: { ...editingPulse.notification, id: saved.id },
+            }
+          : null;
       } catch (error) {
         const errorMessage =
           findErrorMessage(error) ??
@@ -94,18 +81,13 @@ export const saveEditingPulse = createThunkAction(
   },
 );
 
-/** Sends the subscription once, unsaved, as a notification of the dashboard `dashboardId`. */
+/** Sends the subscription of `request` once, unsaved. */
 export const testPulse = createThunkAction(
   TEST_PULSE,
-  function (
-    pulse: DashboardSubscription | DraftDashboardSubscription,
-    dashboardId: DashboardId,
-  ) {
+  function (request: CreateDashboardNotificationRequest) {
     return async function (dispatch) {
       return await dispatch(
-        notificationApi.endpoints.sendUnsavedNotification.initiate(
-          getCreateDashboardNotificationRequest(pulse, dashboardId),
-        ),
+        notificationApi.endpoints.sendUnsavedNotification.initiate(request),
       ).unwrap();
     };
   },

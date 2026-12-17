@@ -15,9 +15,9 @@ import {
   setupFieldParameterValuesEndpoints,
   setupSearchEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import { setupListDashboardNotificationsEndpoint } from "__support__/server-mocks/notification";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";

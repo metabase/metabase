@@ -268,7 +268,6 @@ describe("disconnecting Slack with application routes", () => {
     fetchMock.get("path:/api/user/current", () => response.promise, {
       name: "current-user-refresh",
     });
-    fetchMock.get("path:/api/pulse", []);
     fetchMock.get("path:/api/notification", []);
     const { router, disconnect } = setupAccountPassword({
       user,

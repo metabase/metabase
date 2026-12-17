@@ -16,8 +16,8 @@ import {
   setupDatabasesEndpoints,
   setupLastDownloadFormatEndpoints,
 } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { createMockDashboardState } from "__support__/state";
 import { screen } from "__support__/ui";
 import { SdkInternalNavigationProvider } from "embedding-sdk-bundle/components/private/SdkInternalNavigation/SdkInternalNavigationProvider";

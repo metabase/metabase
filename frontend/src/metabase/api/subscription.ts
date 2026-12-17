@@ -1,72 +1,10 @@
-import type {
-  ChannelApiResponse,
-  CreateSubscriptionRequest,
-  DashboardSubscription,
-  DashboardSubscriptionData,
-  ListSubscriptionsRequest,
-  UpdateSubscriptionRequest,
-} from "metabase-types/api";
+import type { ChannelApiResponse } from "metabase-types/api";
 
 import { Api } from "./api";
-import {
-  idTag,
-  invalidateTags,
-  listTag,
-  provideSubscriptionChannelListTags,
-  provideSubscriptionListTags,
-} from "./tags";
+import { provideSubscriptionChannelListTags } from "./tags";
 
 export const subscriptionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
-    listSubscriptions: builder.query<
-      DashboardSubscription[],
-      ListSubscriptionsRequest
-    >({
-      query: (params) => ({
-        method: "GET",
-        url: "/api/pulse",
-        params,
-      }),
-      providesTags: (subscriptions = []) =>
-        provideSubscriptionListTags(subscriptions),
-    }),
-    createSubscription: builder.mutation<
-      DashboardSubscription,
-      CreateSubscriptionRequest
-    >({
-      query: (body) => ({
-        method: "POST",
-        url: "/api/pulse",
-        body,
-      }),
-      invalidatesTags: (_, error) =>
-        invalidateTags(error, [listTag("subscription")]),
-    }),
-    updateSubscription: builder.mutation<
-      DashboardSubscription,
-      UpdateSubscriptionRequest
-    >({
-      query: ({ id, ...body }) => ({
-        method: "PUT",
-        url: `/api/pulse/${id}`,
-        body,
-      }),
-      invalidatesTags: (_, error, { id }) =>
-        invalidateTags(error, [
-          listTag("subscription"),
-          idTag("subscription", id),
-        ]),
-    }),
-    testSubscription: builder.mutation<
-      { ok: boolean },
-      DashboardSubscriptionData
-    >({
-      query: (body) => ({
-        method: "POST",
-        url: "/api/pulse/test",
-        body,
-      }),
-    }),
     getChannelInfo: builder.query<ChannelApiResponse, void>({
       query: () => ({
         method: "GET",
@@ -77,10 +15,4 @@ export const subscriptionApi = Api.injectEndpoints({
   }),
 });
 
-export const {
-  useListSubscriptionsQuery,
-  useCreateSubscriptionMutation,
-  useUpdateSubscriptionMutation,
-  useTestSubscriptionMutation,
-  useGetChannelInfoQuery,
-} = subscriptionApi;
+export const { useGetChannelInfoQuery } = subscriptionApi;

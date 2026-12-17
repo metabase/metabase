@@ -7,19 +7,13 @@ import { CollapseSection } from "metabase/common/components/CollapseSection";
 import CS from "metabase/css/core/index.css";
 import { ParametersList } from "metabase/parameters/components/ParametersList";
 import { getVisibleParameters } from "metabase/parameters/utils/ui";
-import { getPulseParameters } from "metabase/pulse";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import { deriveFieldOperatorFromParameter } from "metabase-lib/v1/parameters/utils/operators";
 import {
   PULSE_PARAM_USE_DEFAULT,
   getDefaultValuePopulatedParameters,
 } from "metabase-lib/v1/parameters/utils/parameter-values";
-import type {
-  Dashboard,
-  DraftDashboardSubscription,
-  Parameter,
-  ParameterId,
-} from "metabase-types/api";
+import type { Dashboard, Parameter, ParameterId } from "metabase-types/api";
 
 import { getSortedParameters } from "./utils";
 
@@ -27,7 +21,7 @@ export type MutableParametersSectionProps = {
   className?: string;
   parameters: UiParameter[];
   dashboard: Dashboard;
-  pulse: DraftDashboardSubscription;
+  subscriptionParameters: Parameter[];
   setPulseParameters: (parameters: UiParameter[]) => void;
   hiddenParameters?: string;
 };
@@ -36,7 +30,7 @@ export const MutableParametersSection = ({
   className,
   parameters,
   dashboard,
-  pulse,
+  subscriptionParameters,
   setPulseParameters,
   hiddenParameters,
 }: MutableParametersSectionProps) => {
@@ -44,8 +38,7 @@ export const MutableParametersSection = ({
     return getSortedParameters(dashboard, parameters);
   }, [parameters, dashboard]);
 
-  const pulseParameters = getPulseParameters(pulse);
-  const pulseParamValuesById = pulseParameters.reduce<
+  const pulseParamValuesById = subscriptionParameters.reduce<
     Record<string, Parameter["value"]>
   >((map, parameter) => {
     map[parameter.id] = parameter.value;
@@ -63,7 +56,7 @@ export const MutableParametersSection = ({
       return;
     }
     const operator = deriveFieldOperatorFromParameter(parameter);
-    const filteredParameters = pulseParameters.filter(
+    const filteredParameters = subscriptionParameters.filter(
       (parameter) => parameter.id !== id,
     );
     const newParameter: Parameter = {

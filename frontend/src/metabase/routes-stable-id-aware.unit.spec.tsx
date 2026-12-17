@@ -30,7 +30,7 @@ import {
   setupTimelineByEntityIdEndpoint,
   setupTimelineEventByEntityIdEndpoint,
 } from "__support__/server-mocks";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import { mockSettings } from "__support__/settings";
 import { createMockEntitiesState } from "__support__/store";
 import { renderRoutes, screen, waitForDashboardToLoad } from "__support__/ui";

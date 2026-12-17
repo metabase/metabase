@@ -1,43 +1,24 @@
-import { type JSX, useCallback } from "react";
+import type { JSX } from "react";
 import { t } from "ttag";
 
 import { ActionButton } from "metabase/common/components/ActionButton";
-import { cleanPulse } from "metabase/pulse";
-import type {
-  Channel,
-  ChannelSpecs,
-  DashboardSubscriptionData,
-} from "metabase-types/api";
 
-type SendTestPulseProps<T extends DashboardSubscriptionData> = {
-  channel: Channel;
-  channelSpecs: Partial<ChannelSpecs>;
-  pulse: T;
-  testPulse: (pulse: T) => Promise<unknown>;
+type SendTestPulseProps = {
+  testPulse: () => Promise<unknown>;
   disabled: boolean;
   normalText: string;
   successText: string;
 };
 
-export function SendTestPulse<T extends DashboardSubscriptionData>({
-  channel,
-  channelSpecs,
-  pulse,
+export function SendTestPulse({
   testPulse,
   disabled,
   normalText,
   successText,
-}: SendTestPulseProps<T>): JSX.Element {
-  const onTestPulseChannel = useCallback(() => {
-    const channelPulse = { ...pulse, channels: [channel] };
-    const cleanedPulse = cleanPulse(channelPulse, channelSpecs, false);
-
-    return testPulse(cleanedPulse);
-  }, [pulse, channel, channelSpecs, testPulse]);
-
+}: SendTestPulseProps): JSX.Element {
   return (
     <ActionButton
-      actionFn={onTestPulseChannel}
+      actionFn={testPulse}
       disabled={disabled}
       normalText={normalText}
       activeText={t`Sending…`}
