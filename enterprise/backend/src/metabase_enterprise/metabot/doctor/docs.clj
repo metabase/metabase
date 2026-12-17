@@ -114,12 +114,23 @@
   "An `include_file` tag, with its attributes."
   #"\{%-?\s*include_file\s([^%]*?)-?%\}")
 
+(defn- resolve-link
+  "The path from the docs root of `link`, a relative link in the page at `path`: `../databases/sync.md` in
+  `questions/start.md` gives `databases/sync.md`. Nil when `link` goes above the docs root."
+  [path link]
+  (loop [parts (pop (str/split path #"/")), [part & more] (str/split link #"/")]
+    (cond
+      (nil? part)       (str/join "/" parts)
+      (#{"." ""} part)  (recur parts more)
+      (= ".." part)     (when (seq parts) (recur (pop parts) more))
+      :else             (recur (conj parts part) more))))
+
 (defn- included-path
   "The path from the docs root of the Markdown file that an `include_file` tag with `attributes` names in the page at
   `path`, or nil when the tag names another kind of file."
   [path attributes]
   (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
-    (str (second (re-find #"^(.*/)" path)) included)))
+    (resolve-link path included)))
 
 (defn- included-markdown
   "The Markdown that an `include_file` tag with `attributes` adds to the page at `path`: the included file, or only
@@ -148,17 +159,6 @@
       (str/replace #"\{%-?\s*include\s+plans-blockquote\.html([^%]*?)-?%\}"
                    (fn [[_ attributes]] (render-plans-blockquote attributes)))
       (str/replace #"\{%.*?%\}" "")))
-
-(defn- resolve-link
-  "The path from the docs root of `link`, a relative link in the page at `path`: `../databases/sync.md` in
-  `questions/start.md` gives `databases/sync.md`. Nil when `link` goes above the docs root."
-  [path link]
-  (loop [parts (pop (str/split path #"/")), [part & more] (str/split link #"/")]
-    (cond
-      (nil? part)       (str/join "/" parts)
-      (#{"." ""} part)  (recur parts more)
-      (= ".." part)     (when (seq parts) (recur (pop parts) more))
-      :else             (recur (conj parts part) more))))
 
 (defn- root-links
   "`text` of the page at `path` with each relative link to a page (`.md` or `.html`), inline (`[Name](../x.md#a)`) or
@@ -372,11 +372,11 @@
 (defn- included-paths
   "The paths of the Markdown files that the `include_file` tags of `files` name."
   [files]
-  (into #{}
-        (mapcat (fn [[path text]]
-                  (keep (fn [[_ attributes]] (included-path path attributes))
-                        (re-seq include-file-re text))))
-        files))
+  (set (for [[path text]    files
+             [_ attributes] (re-seq include-file-re text)
+             :let           [included (included-path path attributes)]
+             :when          included]
+         included)))
 
 (defn- index-pages
   "The index of the pages in `files`, a map of `{relative-path text}`: `{path page}`, with each page from
@@ -464,7 +464,6 @@
     (some (fn [line]
             (let [line (str/trim line)]
               (when-let [index (and (not (re-find #"^(#|```)" line))
-                                    (some terms (tokens line))
                                     (first-match-index line terms))]
                 (if (or (<= (count line) max-snippet-length) (< index 60))
                   (u/truncate line max-snippet-length)
@@ -494,26 +493,25 @@
                  {:hits [], :per-page {}}
                  sections)))
 
-(mu/defn search :- [:maybe [:sequential ::search-hit]]
+(mu/defn search :- [:sequential ::search-hit]
   "The sections that best match `query`, best first, at most [[max-hits]] and at most [[max-hits-per-page]] of one page.
   Empty when the query has no words to match."
   [query :- :string]
   (let [terms (distinct (tokens query))
         pages (docs-index)]
-    (when (seq terms)
-      (->> (vals pages)
-           (remove :link-only?)
-           (mapcat :sections)
-           (keep #(some->> (section-score % terms) (assoc % :score)))
-           (sort-by (juxt (comp - :score) :path :start))
-           top-sections
-           (mapv (fn [{:keys [path anchor title heading] :as section}]
-                   {:path    path
-                    :anchor  anchor
-                    :title   title
-                    :heading heading
-                    :url     (doc-url path anchor)
-                    :snippet (snippet (get pages path) section terms)}))))))
+    (->> (vals pages)
+         (remove :link-only?)
+         (mapcat :sections)
+         (keep #(some->> (section-score % terms) (assoc % :score)))
+         (sort-by (juxt (comp - :score) :path :start))
+         top-sections
+         (mapv (fn [{:keys [path anchor title heading] :as section}]
+                 {:path    path
+                  :anchor  anchor
+                  :title   title
+                  :heading heading
+                  :url     (doc-url path anchor)
+                  :snippet (snippet (get pages path) section terms)})))))
 
 ;;; ------------------------------------------------ Read ------------------------------------------------
 

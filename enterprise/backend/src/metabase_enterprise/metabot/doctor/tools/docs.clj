@@ -184,7 +184,7 @@
       (let [hits (doctor.docs/search query)]
         ;; `compose` reads the hits of each query, to cut them and to mark the hits that an earlier query listed.
         (assoc (doctor.common/tool-output (queries-text [{:item {:query query}, :structured-output hits}]))
-               :structured-output (vec hits)))
+               :structured-output hits))
       (doctor.common/tool-output no-docs)))
 
   tools/BatchedTool

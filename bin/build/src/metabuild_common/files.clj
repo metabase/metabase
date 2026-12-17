@@ -69,15 +69,17 @@
         (shell/sh "cp" source dest))))
   (assert-file-exists dest))
 
-(defn- ->Path ^Path [^String filename]
-  (.toPath (File. filename)))
+(defn nio-path
+  "Convert a String `path` to a `java.nio.file.Path`, for use with NIO methods."
+  ^Path [^String path]
+  (.getPath (FileSystems/getDefault) path (misc/varargs String)))
 
 (defn find-files
   "Pure Java version of `find`. Recursively find files in `dir-path` that satisfy `pred`, which has the signature
 
     (pred filename-string) -> Boolean"
   [^String dir-path pred]
-  (->> (Files/find (->Path dir-path)
+  (->> (Files/find (nio-path dir-path)
                    Integer/MAX_VALUE
                    (reify BiPredicate
                      (test [_ path _]
@@ -130,11 +132,6 @@
     (delete-file-if-exists! dest-path)
     (shell/sh {:quiet? true} "wget" "--quiet" "--no-cache" "--output-document" dest-path url)
     (assert-file-exists dest-path)))
-
-(defn nio-path
-  "Convert a String `path` to a `java.nio.file.Path`, for use with NIO methods."
-  ^Path [^String path]
-  (.getPath (FileSystems/getDefault) path (misc/varargs String)))
 
 (defn file-size
   "Get the size, in bytes, of the file at `path`."
