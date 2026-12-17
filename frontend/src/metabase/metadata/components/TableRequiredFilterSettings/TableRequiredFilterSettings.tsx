@@ -281,6 +281,7 @@ function DefaultValueInput({
       className={className}
       classNames={{ label: classNames?.label }}
       label={label}
+      labelProps={{ c: disabled ? "text-disabled" : undefined }}
     >
       <Popover
         opened={isOpen}
