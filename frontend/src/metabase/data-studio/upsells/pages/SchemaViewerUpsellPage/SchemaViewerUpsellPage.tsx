@@ -13,6 +13,7 @@ export function SchemaViewerUpsellPage() {
     <BaseUpsellPage
       campaign="data-studio-schema-viewer"
       location="data-studio-schema-viewer-page"
+      feature="schema-viewer"
       header={t`Schema viewer`}
       title={t`Visualize your database structure`}
       description={t`Explore tables and their relationships at a glance. Follow foreign keys, expand into related tables, and see how your schema fits together.`}
