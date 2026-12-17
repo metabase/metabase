@@ -12,16 +12,28 @@ import {
   useListSegmentTestsQuery,
   useListTransformTestsQuery,
 } from "metabase-enterprise/api";
-import type { DataApp, DataTestType } from "metabase-types/api";
+import type {
+  DataApp,
+  DataTestType,
+  ListCollectionItemsRequest,
+} from "metabase-types/api";
 
 import { getDependencies, getDependencyTests } from "./utils";
 
-export function useDependencyTests(app: DataApp) {
-  const items = useListCollectionItemsQuery({
-    id: app.resource_collection_id,
+export function getAppItemsRequest(
+  id: DataApp["resource_collection_id"],
+): ListCollectionItemsRequest {
+  return {
+    id,
     models: ["card", "dataset", "metric", "action"],
     "show-dashboard-questions": true,
-  });
+  };
+}
+
+export function useDependencyTests(app: DataApp) {
+  const items = useListCollectionItemsQuery(
+    getAppItemsRequest(app.resource_collection_id),
+  );
   const graph = useGetDependencyGraphQuery(
     PLUGIN_DEPENDENCIES.isEnabled
       ? { type: "data-app", id: app.id }

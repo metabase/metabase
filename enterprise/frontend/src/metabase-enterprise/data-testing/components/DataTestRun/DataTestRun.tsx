@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { Box, Flex, Stack, Text, Title } from "metabase/ui";
+import { DataAppTestRunActions } from "metabase-enterprise/data-apps/data-studio/components/DataAppTestRunActions";
 import type { DataTestRunDetail, DataTestType } from "metabase-types/api";
 
 import { getDataTestTypeDefinition } from "../../test-types";
@@ -41,6 +42,7 @@ export function DataTestRun<K extends DataTestType>({
       <Stack flex="0 1 20rem" gap="lg">
         <SubjectLink test={test} />
         <DataTestRunInfo run={run} />
+        <DataAppTestRunActions testType={testType} test={test} run={run} />
       </Stack>
     </Flex>
   );

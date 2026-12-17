@@ -1,14 +1,20 @@
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpoint,
+  setupDataAppEndpoint,
+  setupDataAppEndpointWithError,
   setupDatabasesEndpoints,
+  setupDependencyGraphsEndpoint,
   setupGetDataTestEndpoint,
   setupGetDataTestRunEndpoint,
   setupGetDataTestRunEndpointWithError,
 } from "__support__/server-mocks";
 import type { MockResponse } from "__support__/server-mocks/types";
+import { mockSettings } from "__support__/settings";
 import {
   act,
   mockGetBoundingClientRect,
@@ -17,17 +23,25 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
+import { dataAppApi } from "metabase-enterprise/api";
 import type { DataTestRunDetail } from "metabase-types/api";
 import {
   createMockCard,
+  createMockCardDependencyNode,
   createMockCardTest,
   createMockCollection,
+  createMockCollectionItem,
+  createMockDataApp,
   createMockDataTestRunDetail,
   createMockDatabase,
+  createMockTokenFeatures,
+  createMockTransformDependencyNode,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { CardTestRunPage } from "./CardTestRunPage";
@@ -64,11 +78,19 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   run?: DataTestRunDetail;
+  search?: string;
+  isAdmin?: boolean;
   runResponse?: MockResponse<DataTestRunDetail>;
   runError?: { status: number; body: string };
 };
 
-function setup({ run = RUN, runResponse = run, runError }: SetupOpts = {}) {
+function setup({
+  run = RUN,
+  runResponse = run,
+  runError,
+  search = "",
+  isAdmin = false,
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({ id: 1, native_permissions: "write" }),
@@ -81,7 +103,7 @@ function setup({ run = RUN, runResponse = run, runError }: SetupOpts = {}) {
   );
   setupGetDataTestEndpoint(
     "card",
-    createMockCardTest({ id: 2, card_id: 1, name: "Refunds" }),
+    createMockCardTest({ id: 2, card_id: 1, name: "Refunds", last_run: RUN }),
   );
   if (runError !== undefined) {
     setupGetDataTestRunEndpointWithError(run.id, runError);
@@ -99,7 +121,11 @@ function setup({ run = RUN, runResponse = run, runError }: SetupOpts = {}) {
     />,
     {
       withRouter: true,
-      initialRoute: Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), run.id),
+      initialRoute:
+        Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), run.id) + search,
+      storeInitialState: {
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      },
     },
   );
 }
@@ -259,5 +285,144 @@ describe("CardTestRunPage", () => {
     expect(
       screen.queryByText("This run is still in progress."),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("data app context on a failed card test run", () => {
+  const app = createMockDataApp({ resource_collection_id: 42 });
+  const search = `?dataApp=${app.slug}`;
+  const link = { name: "Back to Sales tests" };
+  const collection = { id: app.resource_collection_id };
+
+  beforeEach(() => {
+    mockSettings({
+      "token-features": createMockTokenFeatures({
+        "data-apps": true,
+        "transforms-testing": true,
+        dependencies: true,
+      }),
+    });
+    setupEnterpriseOnlyPlugin("data-apps");
+    setupEnterpriseOnlyPlugin("data-testing");
+  });
+
+  afterEach(() => {
+    reinitialize();
+  });
+
+  it("links to the app for a direct dependency without listing tests or fetching the run twice", async () => {
+    setupDataAppEndpoint(app);
+    setupCollectionItemsEndpoint({
+      collection,
+      collectionItems: [
+        createMockCollectionItem({ model: "metric", id: 1, name: "Revenue" }),
+      ],
+    });
+    const { router } = setup({ search, isAdmin: true });
+    expect(await screen.findByRole("link", link)).toHaveAttribute(
+      "href",
+      Urls.dataStudioDataAppTests(app.slug),
+    );
+    expect(
+      fetchMock.callHistory.calls("path:/api/ee/data-test-run/7"),
+    ).toHaveLength(1);
+    expect(fetchMock.callHistory.calls("path:/api/ee/card-test")).toHaveLength(
+      0,
+    );
+    expect(
+      fetchMock.callHistory.calls(/test-suite|dependencies\/graph/),
+    ).toHaveLength(0);
+
+    act(() =>
+      router?.navigate(
+        Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), RUN.id),
+      ),
+    );
+    expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+  });
+
+  it("recognizes the current app’s readable upstream dependencies", async () => {
+    setupEnterpriseOnlyPlugin("dependencies");
+    setupDataAppEndpoint(app);
+    setupCollectionItemsEndpoint({ collection, collectionItems: [] });
+    setupDependencyGraphsEndpoint([
+      {
+        entity: { type: "data-app", id: app.id },
+        graph: { nodes: [createMockCardDependencyNode({ id: 1 })], edges: [] },
+      },
+    ]);
+    setup({ search, isAdmin: true });
+    expect(await screen.findByRole("link", link)).toBeVisible();
+  });
+
+  it("does not accept a dependency of a different type with the same ID", async () => {
+    setupEnterpriseOnlyPlugin("dependencies");
+    setupDataAppEndpoint(app);
+    setupCollectionItemsEndpoint({ collection, collectionItems: [] });
+    setupDependencyGraphsEndpoint([
+      {
+        entity: { type: "data-app", id: app.id },
+        graph: {
+          nodes: [createMockTransformDependencyNode({ id: 1 })],
+          edges: [],
+        },
+      },
+    ]);
+    setup({ search, isAdmin: true });
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.called("path:/api/ee/dependencies/graph"),
+      ).toBe(true),
+    );
+    await act(() => fetchMock.callHistory.flush(true));
+    expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+  });
+
+  it("does not look up dependencies before revalidating a cached app", async () => {
+    setupDataAppEndpointWithError(app.slug);
+    setupCollectionItemsEndpoint({ collection, collectionItems: [] });
+    const response = defer<DataTestRunDetail>();
+    const { store } = setup({
+      search,
+      isAdmin: true,
+      runResponse: () => response.promise,
+    });
+    await act(async () => {
+      await store.dispatch(
+        dataAppApi.util.upsertQueryData("getDataApp", app.slug, app),
+      );
+    });
+    response.resolve(RUN);
+    await waitFor(() =>
+      expect(fetchMock.callHistory.called("path:/api/ee/apps/sales")).toBe(
+        true,
+      ),
+    );
+    await act(() => fetchMock.callHistory.flush(true));
+    expect(
+      fetchMock.callHistory.calls(/collection\/42|dependencies\/graph/),
+    ).toHaveLength(0);
+    expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { reason: "ordinary run visit", search: "" },
+    { reason: "invalid app slug", search: "?dataApp=.." },
+    { reason: "no admin access", isAdmin: false },
+    { reason: "restricted result", run: { ...RUN, can_read_result: false } },
+    { reason: "wrong run returned", runResponse: { ...RUN, id: 8 } },
+    { reason: "disabled plugins", disabled: true },
+  ])("skips all app lookups for $reason", async ({ disabled, ...options }) => {
+    if (disabled) {
+      reinitialize();
+    }
+    setup({ search, isAdmin: true, ...options });
+    await screen.findByRole("region", { name: "Result" });
+    expect(
+      fetchMock.callHistory.calls(
+        /ee\/apps\/|collection\/42|dependencies\/graph/,
+      ),
+    ).toHaveLength(0);
+    expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
   });
 });

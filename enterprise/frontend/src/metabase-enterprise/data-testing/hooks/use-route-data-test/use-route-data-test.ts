@@ -1,7 +1,7 @@
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
-import { useParams } from "metabase/router";
+import { useLocation, useParams } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { DataTestType } from "metabase-types/api";
 
@@ -10,6 +10,7 @@ import type { DataTestSubjectId } from "../../types";
 
 type DataTestRouteParams = {
   testId: string;
+  runId?: string;
 };
 
 export function useRouteDataTest<K extends DataTestType>(
@@ -17,6 +18,8 @@ export function useRouteDataTest<K extends DataTestType>(
   subjectId: DataTestSubjectId | undefined,
 ) {
   const params = useParams<DataTestRouteParams>();
+  const { search } = useLocation();
+  const isAppRun = !!params.runId && new URLSearchParams(search).has("dataApp");
   const testId = Urls.extractEntityId(params.testId);
   const definition = getDataTestTypeDefinition(testType);
   const canRequestTest = subjectId !== undefined && testId !== undefined;
@@ -24,8 +27,10 @@ export function useRouteDataTest<K extends DataTestType>(
     currentData: test,
     isFetching,
     error,
-  } = definition.useGetTestQuery(canRequestTest ? testId : skipToken);
-  const isLoading = isFetching && test === undefined;
+  } = definition.useGetTestQuery(canRequestTest ? testId : skipToken, {
+    refetchOnMountOrArgChange: isAppRun,
+  });
+  const isLoading = isFetching && (isAppRun || test === undefined);
 
   const isMissing =
     !canRequestTest ||
