@@ -145,7 +145,7 @@
    :columns      ::fixture-columns
    :rows         ::fixture-row-list
    :fixture_rows ::fixture-row-list
-   :creator_id   ::lib.schema.id/user
+   :creator_id   ::models.schema/creator-id
    :creator      :metabase.users.schema/user
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
@@ -385,7 +385,7 @@
    :action       :metabase.actions.schema/action
    :segment      :metabase.segments.schema/segment
    :measure      :metabase.measures.schema/measure
-   :creator_id   ::lib.schema.id/user
+   :creator_id   ::models.schema/creator-id
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
    :serdes/meta  ::models.schema/external-meta})
@@ -698,7 +698,7 @@
    :entity_id   ms/NanoIdString
    :name        ::lib.schema.common/non-blank-string
    :description :string
-   :creator_id  ::lib.schema.id/user
+   :creator_id  ::models.schema/creator-id
    :created_at  ms/TemporalInstant
    :updated_at  ms/TemporalInstant
    :serdes/meta ::models.schema/external-meta})
