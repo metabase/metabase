@@ -1,0 +1,10 @@
+creator_id: user@example.com
+description: null
+entity_id: denormalized_00000033
+expectations: []
+inputs: []
+name: Transform test every key
+now: null
+transform_id: transform_00000000000
+serdes/meta:
+- model: TransformTest

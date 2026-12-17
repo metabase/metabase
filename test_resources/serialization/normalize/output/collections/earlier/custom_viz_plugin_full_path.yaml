@@ -1,0 +1,15 @@
+bundle: text
+display_name: text
+enabled: false
+icon: text
+identifier: earlier-0
+manifest:
+  icon: text
+  metabase:
+    version: text
+  name: text
+  sdk:
+    version: text
+metabase_version: text
+serdes/meta:
+- model: CustomVizPlugin

@@ -1,0 +1,64 @@
+name: Legacy query
+entity_id: older_card_legacy_que
+creator_id: user@example.com
+display: table
+parameters:
+- id: a
+  name: A
+  slug: a
+  type: category
+- id: b
+  name: B
+  slug: b
+  type: category
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  stages:
+  - aggregation:
+    - - count
+      - {}
+    breakout:
+    - - field
+      - base-type: type/Integer
+        temporal-unit: day
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+    filters:
+    - - =
+      - {}
+      - - field
+        - base-type: type/Integer
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+      - 1
+    - - not-null
+      - {}
+      - - field
+        - base-type: type/Integer
+        - ID
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+visualization_settings:
+  table.columns:
+  - enabled: true
+    fieldRef:
+    - field
+    - - Fixture Database
+      - PUBLIC
+      - ORDERS
+      - ID
+    - null
+    name: ID
+card_schema: 24
+serdes/meta:
+- model: Card
+type: question

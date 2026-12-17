@@ -1,0 +1,35 @@
+name: Denormalized 53
+description: null
+engine: null
+creator_id: null
+timezone: null
+auto_run_queries: null
+refingerprint: null
+is_full_sync: null
+is_sample: null
+metadata_sync_schedule: null
+cache_field_values_schedule: null
+settings: null
+caveats: null
+points_of_interest: null
+initial_sync_status: null
+details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+  unexpected: true
+serdes/meta:
+- model: Database
+admin_details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+  unexpected: true
+write_data_details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+  unexpected: true

@@ -1,0 +1,5 @@
+entity_id: denormalized_00000078
+name: Action query
+type: query
+serdes/meta:
+- model: Action

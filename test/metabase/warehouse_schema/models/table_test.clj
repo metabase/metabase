@@ -827,6 +827,20 @@
         (serialization/load :model/Table [(assoc (export-of visible-id) :visibility_type nil)])
         (is (= :internal (layer visible-id)))))))
 
+(deftest missing-data-authority-serdes-import-test
+  (testing "Importing a Table without a data_authority keeps the configured value of the stored Table"
+    (mt/with-temp [:model/Database {db-id :id}   {}
+                   :model/Table    {other :id}   {:db_id db-id}
+                   :model/Table    {none :id}    {:db_id db-id}
+                   :model/Table    {unnamed :id} {:db_id db-id :data_authority :authoritative}]
+      (doseq [[table-id authority] [[other "authoritative"] [none nil] [unnamed nil]]]
+        (let [extracted (first (serialization/export-batch :model/Table [(t2/select-one :model/Table :id table-id)]))]
+          (serialization/load :model/Table [(assoc extracted :data_authority authority)])))
+      (is (= {other   :authoritative
+              none    :unconfigured
+              unnamed :authoritative}
+             (t2/select-pk->fn :data_authority :model/Table :id [:in [other none unnamed]]))))))
+
 (deftest curation-column-defaults-test
   (testing "a new table gets consistent non-null data_layer and data_authority defaults"
     (testing "via the model before-insert (the path sync uses)"

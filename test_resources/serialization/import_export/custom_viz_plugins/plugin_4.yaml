@@ -1,0 +1,5 @@
+display_name: Plugin 4
+enabled: false
+identifier: plugin-4
+serdes/meta:
+- model: CustomVizPlugin

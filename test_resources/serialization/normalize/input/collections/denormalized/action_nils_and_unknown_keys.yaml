@@ -1,0 +1,14 @@
+collection_id: null
+creator_id: null
+description: null
+entity_id: denormalized_00000076
+implicit: null
+made_public_by_id: null
+name: Action implicit
+parameter_mappings: null
+parameters: null
+query: null
+type: implicit
+visualization_settings: null
+serdes/meta:
+- model: Action

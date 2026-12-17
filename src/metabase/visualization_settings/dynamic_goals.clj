@@ -103,12 +103,12 @@
        viz
        (case kind
          :value    (update viz setting f)
-         :segments (update viz setting (fn [segments]
-                                         (mapv (fn [segment]
-                                                 (cond-> segment
-                                                   (some? (:min segment)) (update :min f)
-                                                   (some? (:max segment)) (update :max f)))
-                                               segments))))))
+         :segments (cond-> viz
+                     (sequential? (get viz setting))
+                     (update setting (partial mapv (fn [segment]
+                                                     (cond-> segment
+                                                       (some? (:min segment)) (update :min f)
+                                                       (some? (:max segment)) (update :max f)))))))))
    viz-settings
    settings))
 

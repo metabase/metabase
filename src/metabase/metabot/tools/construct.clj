@@ -3,6 +3,7 @@
   (:require
    [clojure.string :as str]
    [clojure.walk :as walk]
+   [malli.core :as mc]
    [malli.error :as me]
    [metabase.agent-lib.representations :as repr]
    [metabase.agent-lib.representations.repair :as repr.repair]
@@ -849,7 +850,7 @@
     (first (serialization/export-in-bulk (serialization.protocol.mp/export-store metadata-provider
                                                                                  permission-aware-content-store)
                                          [field-ref]
-                                         serialization/walk-export-refs))))
+                                         serialization/walk-export-clause))))
 
 (defn- foreign-key-target-table-id
   [metadata-provider field]
@@ -1054,8 +1055,8 @@
       missing
       (format "missing `%s`" (name missing))
 
-      ;; `:metabase.lib.schema.aggregation/aggregation`'s check, whose message is a function that calls `tru`
-      (and (fn? message) (= :aggregation (last (butlast (:in error)))))
+      ;; `:metabase.lib.schema.aggregation/aggregation`'s check, whose message is translated
+      (and (:error/friendly (mc/properties (:schema error))) (= :aggregation (last (butlast (:in error)))))
       "Aggregations should contain at least one aggregation function. Wrap the calculation in one, such as `sum` or `count`, or move a per-row calculation to `expressions:`"
 
       ;; the message of `::lib.schema.expression/expression.definition`'s aggregation check

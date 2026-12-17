@@ -1,0 +1,7 @@
+name: Metabot every key
+description: null
+entity_id: denormalized_00000079
+serdes/meta:
+- model: Metabot
+collection_id: null
+prompts: null

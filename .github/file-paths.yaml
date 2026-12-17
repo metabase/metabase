@@ -482,10 +482,6 @@ embedder_plugin:
   - "src/metabase/search/embeddings/startup.clj"
   - "test/metabase/search/embeddings/embedder_plugin_artifact_test.clj"
 
-serialization_baseline:
-  - ".github/workflows/serialization.yml"
-  - "test_resources/serialization_baseline/**"
-
 openapi:
   - ".github/workflows/lint.yml"
   - "src/metabase/api/**"

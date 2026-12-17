@@ -1,0 +1,14 @@
+name: DENORMALIZED_48
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Integer
+position: 0
+database_position: 0
+settings:
+  unexpected: true
+serdes/meta:
+- model: Field

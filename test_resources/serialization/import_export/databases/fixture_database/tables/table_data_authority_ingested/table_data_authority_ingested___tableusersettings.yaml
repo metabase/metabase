@@ -1,0 +1,8 @@
+data_authority: ingested
+field_order: smart
+table_id:
+- Fixture Database
+- null
+- TABLE_DATA_AUTHORITY_INGESTED
+serdes/meta:
+- model: TableUserSettings

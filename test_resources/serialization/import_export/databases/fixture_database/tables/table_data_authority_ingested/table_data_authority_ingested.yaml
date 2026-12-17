@@ -1,0 +1,8 @@
+name: TABLE_DATA_AUTHORITY_INGESTED
+db_id: Fixture Database
+active: false
+field_order: smart
+serdes/meta:
+- model: Table
+data_authority: ingested
+data_layer: internal

@@ -1,0 +1,4 @@
+name: Collection instance analytics
+entity_id: denormalized_00000034
+serdes/meta:
+- model: Collection

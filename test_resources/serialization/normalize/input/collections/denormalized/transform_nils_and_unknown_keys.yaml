@@ -1,0 +1,51 @@
+collection_id: null
+creator_id: null
+description: null
+entity_id: denormalized_00000045
+indexes: null
+name: Transform every key
+owner_email: null
+owner_user_id: null
+source:
+  query:
+    database: Fixture Database
+    stages:
+    - native: SELECT * FROM {{#card}}
+      template-tags:
+      - card-id: card_0000000000000000
+        display-name: Card
+        name: '#card'
+        type: card
+      lib/type: mbql.stage/native
+    unexpected: true
+    lib/type: null
+  source-incremental-strategy:
+    checkpoint-filter-field-id:
+    - Fixture Database
+    - null
+    - EVENTS
+    - PAYLOAD
+    - KIND
+    lookback:
+      unexpected: true
+      unit: millisecond
+      value: 1
+    type: checkpoint
+    unexpected: true
+  type: query
+  unexpected: true
+source_database_id: null
+tags: null
+target:
+  name: text
+  schema: null
+  target-incremental-strategy:
+    type: merge
+    unexpected: true
+    unique-key:
+    - field-id: null
+      unexpected: true
+  type: table-incremental
+  unexpected: true
+serdes/meta:
+- model: Transform

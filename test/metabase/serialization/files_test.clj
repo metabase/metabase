@@ -158,6 +158,11 @@ type: question
            (pr-str (serialization.files/serialization-deep-sort (serialization.files/serialization-deep-sort example-card [:Card]) [:Card]))))
     (is (= expected-yaml (serialization/yaml-content example-card)))))
 
+(deftest ^:parallel yaml-content-mixed-keys-test
+  (testing "a map whose keys parse partly as keywords and partly as strings is written like one with keyword keys"
+    (is (= (serialization/yaml-content {:settings {(keyword "My Col") 1, :count 2}})
+           (serialization/yaml-content {:settings {"My Col" 1, :count 2}})))))
+
 (deftest ^:parallel resolve-path-test
   (let [resolve-path @#'serialization.files/resolve-path]
     (testing "basic slugification"

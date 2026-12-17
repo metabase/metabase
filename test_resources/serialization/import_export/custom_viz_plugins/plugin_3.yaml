@@ -1,0 +1,6 @@
+display_name: Plugin 3
+enabled: false
+identifier: plugin-3
+manifest: {}
+serdes/meta:
+- model: CustomVizPlugin

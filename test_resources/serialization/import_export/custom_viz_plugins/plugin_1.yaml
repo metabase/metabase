@@ -1,0 +1,15 @@
+bundle: cHJldGVuZCB0Z3ogYnl0ZXM=
+display_name: Plugin 1
+enabled: false
+icon: text
+identifier: plugin-1
+manifest:
+  icon: text
+  metabase:
+    version: text
+  name: text
+  sdk:
+    version: text
+metabase_version: text
+serdes/meta:
+- model: CustomVizPlugin
