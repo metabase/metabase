@@ -159,10 +159,12 @@
         (comp (map str/trim) (remove str/blank?))
         (str/split-lines (slurp file))))
 
-(defrecord ^:private BackendTestSelection [roots partition request])
+(defrecord ^:private BackendTestSelection [roots partition request recorded-decision])
 
 (defmethod hawk/find-tests BackendTestSelection
-  [{:keys [roots partition request]} options]
+  [{:keys [roots partition request recorded-decision]} options]
+  (when recorded-decision
+    (reset! recorded-decision nil))
   (let [plan (try
                ((requiring-resolve 'dev.backend-test-selection/verified-plan) request)
                (catch Exception e
@@ -183,6 +185,8 @@
         decision {:configuration (select-keys original-opts [:only :only-tags :exclude-tags :partition/total :partition/index])
                   :original (count original), :selected (count chosen)
                   :reason (or fallback (if (seq chosen) :affected-namespaces :verified-empty))}]
+    (when recorded-decision
+      (reset! recorded-decision decision))
     (when-not fallback
       (log/infof "Backend test selection evidence: %s" (pr-str (select-keys plan [:identity :changes :reasons]))))
     (log/infof "Backend test selection decision: %s" (pr-str decision))
@@ -225,7 +229,7 @@
       (let [partition (select-keys base [:partition/total :partition/index])]
         (-> base
             (dissoc :partition/total :partition/index)
-            (assoc :only (->BackendTestSelection (:only base) partition (selection-request request)))))
+            (assoc :only (->BackendTestSelection (:only base) partition (selection-request request) (atom nil)))))
       base)))
 
 (comment
@@ -272,6 +276,18 @@
     (doseq [a-var test-vars]
       (alter-meta! a-var assoc :parallel parallel?))
     (log/infof "Tests tagged ^:mb/report-timezone-parallel: %d, parallel: %s" (count test-vars) parallel?)))
+
+(methodical/defmethod mb.hawk.hooks/before-run ::initialize-selected-db
+  "Initialize the root app DB before narrowed non-migration runs so the first selected namespace does not depend on an
+  earlier omitted namespace's fixture."
+  [options]
+  (let [selection (:only options)
+        decision  (when (instance? BackendTestSelection selection)
+                    (some-> (:recorded-decision selection) deref))]
+    (when (and (= :affected-namespaces (:reason decision))
+               (pos? (long (:selected decision 0)))
+               (not (some #{:mb/app-db-migrations-test} (get-in decision [:configuration :only-tags]))))
+      (initialize/initialize-if-needed! :db))))
 
 (defn find-and-run-tests-repl
   "Find and run tests from the REPL."

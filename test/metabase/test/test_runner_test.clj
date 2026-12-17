@@ -2,7 +2,10 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
-   [metabase.test-runner :as test-runner]))
+   [mb.hawk.core :as hawk]
+   [mb.hawk.hooks :as hawk.hooks]
+   [metabase.test-runner :as test-runner]
+   [metabase.test.initialize :as initialize]))
 
 (set! *warn-on-reflection* true)
 
@@ -39,3 +42,51 @@
             :when  file]
       (testing (str v)
         (is (test-runner/may-have-only-tags? file tags))))))
+
+(deftest selected-db-initialization-hook-test
+  (testing "narrowed nonempty non-migration selection initializes :db in before-run"
+    (let [verified-plan (requiring-resolve 'dev.backend-test-selection/verified-plan)
+          run-case      (fn [opts plan]
+                          (let [initialized (atom [])
+                                parsed      (test-runner/parse-options opts)
+                                record!     (fn [& steps] (swap! initialized conj (vec steps)))
+                                redefs      (cond-> {#'initialize/initialize-if-needed! record!}
+                                              plan (assoc verified-plan (constantly plan)))]
+                            (with-redefs-fn redefs
+                              (fn []
+                                (let [found           (vec (hawk/find-tests-with-options parsed))
+                                      after-discovery @initialized]
+                                  (hawk.hooks/before-run parsed)
+                                  {:found           found
+                                   :after-discovery after-discovery
+                                   :after-hook      @initialized})))))]
+      (testing "narrowed nonempty non-migration run initializes :db only in before-run, not during discovery"
+        (let [result (run-case {:only                   "test/metabase/util/json_test.clj"
+                                :backend-test-selection {}}
+                               {:affected {'metabase.util.json-test {}}})]
+          (is (seq (:found result)))
+          (is (= [] (:after-discovery result)))
+          (is (= [[:db]] (:after-hook result)))))
+      (testing "ordinary non-selected run does not trigger selected :db initialization"
+        (let [result (run-case {:only "test/metabase/util/json_test.clj"} nil)]
+          (is (seq (:found result)))
+          (is (= [] (:after-hook result)))))
+      (testing "fallback run does not trigger selected :db initialization"
+        (let [result (run-case {:only                   "test/metabase/util/json_test.clj"
+                                :backend-test-selection {}}
+                               {:fallback "Changed global registrations"})]
+          (is (seq (:found result)))
+          (is (= [] (:after-hook result)))))
+      (testing "verified-empty run does not trigger selected :db initialization"
+        (let [result (run-case {:only                   "test/metabase/util/json_test.clj"
+                                :backend-test-selection {}}
+                               {:affected {'metabase.unrelated-test {}}})]
+          (is (empty? (:found result)))
+          (is (= [] (:after-hook result)))))
+      (testing "migration-only shard does not trigger selected :db initialization"
+        (let [result (run-case {:only                   "test/metabase/app_db/schema_migrations_test.clj"
+                                :only-tags              [:mb/app-db-migrations-test]
+                                :backend-test-selection {}}
+                               {:affected {'metabase.app-db.schema-migrations-test {}}})]
+          (is (seq (:found result)))
+          (is (= [] (:after-hook result))))))))
