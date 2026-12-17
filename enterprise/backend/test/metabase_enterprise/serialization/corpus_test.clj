@@ -398,7 +398,9 @@
     (write-findings! by-file)
     (write-files! "normalize/input" input)
     (write-files! "normalize/output" (normalized input))
-    (write-files! "older/output" (round-trip-older! valid (read-files "older/input")))
+    ;; Blank, as in [[older-corpus-test]]: the older settings file sets `site-name`.
+    (mt/with-temp-env-var-value! [mb-site-name ""]
+      (write-files! "older/output" (round-trip-older! valid (read-files "older/input"))))
     (write-results! (do-in-empty-app-db
                      (import-files! valid)
                      (export-results (keys (read-edn "export.edn")))))
