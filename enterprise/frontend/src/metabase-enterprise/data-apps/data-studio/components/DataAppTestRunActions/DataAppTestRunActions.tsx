@@ -11,7 +11,7 @@ import {
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useLocation, useParams } from "metabase/router";
-import { Anchor, Stack } from "metabase/ui";
+import { Anchor, Group, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
   dataAppApi,
@@ -34,6 +34,7 @@ import { getDependencies } from "../../pages/DataAppTestsPage/utils";
 import { getFixTestPrompt } from "../../test-prompts";
 
 import { CopyFailureButton } from "./CopyFailureButton";
+import { FixInMBCodeButton } from "./FixInMBCodeButton";
 import { getReadableFailure } from "./prompt-access";
 
 type DataAppTestRunActionsProps<K extends DataTestType> = {
@@ -160,9 +161,12 @@ function DependencyFailureActions({
       >
         {t`Back to ${failure.appName} tests`}
       </Anchor>
-      {typeof navigator.clipboard?.writeText === "function" && (
-        <CopyFailureButton text={prompt} />
-      )}
+      <Group gap="lg" justify="end">
+        <FixInMBCodeButton prompt={prompt} />
+        {typeof navigator.clipboard?.writeText === "function" && (
+          <CopyFailureButton text={prompt} />
+        )}
+      </Group>
     </Stack>
   );
 }

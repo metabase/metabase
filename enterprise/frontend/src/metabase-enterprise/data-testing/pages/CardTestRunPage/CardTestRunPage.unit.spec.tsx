@@ -294,6 +294,7 @@ describe("data app context on a failed card test run", () => {
   const search = `?dataApp=${app.slug}`;
   const link = { name: "Back to Sales tests" };
   const copy = { name: "Copy prompt to fix" };
+  const fix = { name: "Fix in MB Code" };
   const collection = { id: app.resource_collection_id };
 
   beforeEach(() => {
@@ -323,7 +324,7 @@ describe("data app context on a failed card test run", () => {
     return setup({ search, isAdmin: true });
   }
 
-  it("copies only the direct dependency failure context and clears the action outside the app", async () => {
+  it("offers one prompt for both actions and clears them outside the app", async () => {
     const writeText = jest.mocked(navigator.clipboard.writeText).mockClear();
     const { router } = setupDirectDependency();
     expect(await screen.findByRole("link", link)).toHaveAttribute(
@@ -333,12 +334,15 @@ describe("data app context on a failed card test run", () => {
     expect(writeText).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", copy));
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText).toHaveBeenCalledWith(
-      [
-        'In the "Sales" data app, the test "Refunds" (test ID "card-test-1") failed for "Revenue".',
-        'The expectation "no refunds" failed.',
-        "Find and fix the cause without changing the test expectations. Rerun the test to verify the fix.",
-      ].join("\n"),
+    const prompt = [
+      'In the "Sales" data app, the test "Refunds" (test ID "card-test-1") failed for "Revenue".',
+      'The expectation "no refunds" failed.',
+      "Find and fix the cause without changing the test expectations. Rerun the test to verify the fix.",
+    ].join("\n");
+    expect(writeText).toHaveBeenCalledWith(prompt);
+    expect(screen.getByRole("link", fix)).toHaveAttribute(
+      "href",
+      `mbcode://chat?prompt=${encodeURIComponent(prompt)}`,
     );
     expect(
       fetchMock.callHistory.calls("path:/api/ee/data-test-run/7"),
@@ -356,6 +360,7 @@ describe("data app context on a failed card test run", () => {
       ),
     );
     expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", fix)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", copy)).not.toBeInTheDocument();
   });
 
@@ -371,15 +376,17 @@ describe("data app context on a failed card test run", () => {
     ]);
     setup({ search, isAdmin: true });
     expect(await screen.findByRole("link", link)).toBeVisible();
+    expect(screen.getByRole("link", fix)).toBeVisible();
     expect(screen.getByRole("button", copy)).toBeVisible();
   });
 
-  it("keeps the app link when clipboard support is unavailable", async () => {
+  it("keeps both links when clipboard support is unavailable", async () => {
     const clipboard = navigator.clipboard;
     try {
       Object.assign(navigator, { clipboard: undefined });
       setupDirectDependency();
       expect(await screen.findByRole("link", link)).toBeVisible();
+      expect(screen.getByRole("link", fix)).toBeVisible();
       expect(screen.queryByRole("button", copy)).not.toBeInTheDocument();
     } finally {
       Object.assign(navigator, { clipboard });
@@ -407,6 +414,7 @@ describe("data app context on a failed card test run", () => {
     );
     await act(() => fetchMock.callHistory.flush(true));
     expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", fix)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", copy)).not.toBeInTheDocument();
   });
 
@@ -435,6 +443,7 @@ describe("data app context on a failed card test run", () => {
       fetchMock.callHistory.calls(/collection\/42|dependencies\/graph/),
     ).toHaveLength(0);
     expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", fix)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", copy)).not.toBeInTheDocument();
   });
 
@@ -457,6 +466,7 @@ describe("data app context on a failed card test run", () => {
       ),
     ).toHaveLength(0);
     expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", fix)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", copy)).not.toBeInTheDocument();
   });
 });
