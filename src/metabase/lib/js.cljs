@@ -1270,8 +1270,8 @@
   "Adds the default segment and the required filter to a new query that starts from a Table. Returns
   `{query, needsValue}`; `needsValue` is the violation, `{table, column}`, when the rule has no default value."
   [a-query]
-  (let [{:keys [query needs-value]} (lib.core/apply-new-query-defaults a-query)]
-    #js {:query      query
+  (let [{defaulted :query, :keys [needs-value]} (lib.core/apply-new-query-defaults a-query)]
+    #js {:query      defaulted
          :needsValue (some-> needs-value required-filter-violation->js)}))
 
 (defn ^:export required-filter-violation

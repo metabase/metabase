@@ -64,6 +64,9 @@
    filter-clause :- ::lib.schema.expression/boolean]
   (boolean
    (and (zero? (lib.util/canonical-stage-index query stage-number))
+        ;; Only a clause on the required field can be the one that satisfies the rule. Checking that first keeps the
+        ;; removal below off every other clause, and off every query on a Table with no rule.
+        (some->> (starting-table query) (required-field query) (refers-to-field? filter-clause))
         (nil? (required-filter-violation query))
         (required-filter-violation (lib.remove-replace/remove-clause query stage-number filter-clause)))))
 
@@ -73,7 +76,7 @@
   (let [a (u.time/coerce-to-timestamp a)
         b (u.time/coerce-to-timestamp b)]
     #?(:clj  (.isBefore ^java.time.OffsetDateTime a ^java.time.OffsetDateTime b)
-       :cljs (.isBefore a b))))
+       :cljs (.isBefore ^js a b))))
 
 (mu/defn pre-existing-question? :- :boolean
   "Whether a saved question created at `created-at`, with the stored query `stored-query`, is pre-existing for the
