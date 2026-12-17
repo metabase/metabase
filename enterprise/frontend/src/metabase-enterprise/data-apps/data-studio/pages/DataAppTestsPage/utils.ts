@@ -1,18 +1,37 @@
-import { msgid, ngettext } from "ttag";
+import { msgid, ngettext, t } from "ttag";
 
 import type { TestResultOutcome } from "metabase/ui";
 import { getDataTestTypeDefinition } from "metabase-enterprise/data-testing/test-types";
 import type { DataTestByType } from "metabase-enterprise/data-testing/types";
+import { formatDataTestRunStatus } from "metabase-enterprise/data-testing/utils";
 import {
   getDependencyGroupTypeInfo,
+  getNodeIcon,
   getNodeIconWithType,
   getNodeId,
+  getNodeLabel,
+  getNodeTypeInfo,
 } from "metabase-enterprise/dependencies/utils";
-import type { CollectionItem } from "metabase-types/api";
+import type {
+  CollectionItem,
+  DataApp,
+  DataTestType,
+  DependencyGraph,
+} from "metabase-types/api";
+import { isDataTestType } from "metabase-types/guards";
 
-import type { Dependency, DependencyTests, SavedTest } from "./types";
+import type {
+  Dependency,
+  DependencyTests,
+  SavedTest,
+  TestStatus,
+} from "./types";
 
-export function getDependencies(items: CollectionItem[]) {
+export function getDependencies(
+  app: DataApp,
+  items: CollectionItem[],
+  graph?: DependencyGraph,
+) {
   const dependencies = new Map<string, Dependency>();
   for (const item of items) {
     if (
@@ -32,17 +51,48 @@ export function getDependencies(items: CollectionItem[]) {
       type,
       id: item.id,
       name: item.name,
+      scope: "direct",
       icon: getNodeIconWithType(type, cardType, item.display),
       label: getDependencyGroupTypeInfo(type === "action" ? "action" : cardType)
         .label,
     });
+  }
+  const direct = new Set(
+    graph?.edges
+      .filter(
+        (edge) =>
+          edge.from_entity_type === "data-app" &&
+          edge.from_entity_id === app.id,
+      )
+      .map((edge) => getNodeId(edge.to_entity_id, edge.to_entity_type)),
+  );
+  for (const node of graph?.nodes ?? []) {
+    if (node.type === "data-app" && node.id === app.id) {
+      continue;
+    }
+    const key = getNodeId(node.id, node.type);
+    const existing = dependencies.get(key);
+    if (node.type === "action" && node.data.type === "implicit" && existing) {
+      existing.implicitAction = true;
+    }
+    if (!existing) {
+      dependencies.set(key, {
+        id: node.id,
+        type: node.type,
+        name: getNodeLabel(node),
+        icon: getNodeIcon(node),
+        label: getNodeTypeInfo(node).label,
+        implicitAction: node.type === "action" && node.data.type === "implicit",
+        scope: direct.has(key) ? "direct" : "upstream",
+      });
+    }
   }
   return [...dependencies.values()].sort((a, b) =>
     a.name.localeCompare(b.name),
   );
 }
 
-type Catalogs = { [K in Dependency["type"]]: DataTestByType[K][] | undefined };
+type Catalogs = { [K in DataTestType]: DataTestByType[K][] | undefined };
 
 export function getDependencyTests(
   dependencies: Dependency[],
@@ -52,7 +102,7 @@ export function getDependencyTests(
   const subjects = new Set(
     dependencies.map(({ id, type }) => getNodeId(id, type)),
   );
-  function indexTests<K extends Dependency["type"]>(
+  function indexTests<K extends DataTestType>(
     type: K,
     tests: DataTestByType[K][] | undefined,
   ) {
@@ -79,11 +129,40 @@ export function getDependencyTests(
   }
   indexTests("card", catalogs.card);
   indexTests("action", catalogs.action);
+  indexTests("transform", catalogs.transform);
+  indexTests("measure", catalogs.measure);
+  indexTests("segment", catalogs.segment);
 
-  return dependencies.map((dependency) => ({
-    ...dependency,
-    tests: bySubject.get(getNodeId(dependency.id, dependency.type)) ?? [],
-  }));
+  return dependencies.map((dependency) => {
+    const { id, type } = dependency;
+    const tests = bySubject.get(getNodeId(id, type)) ?? [];
+    if (tests.length) {
+      return { ...dependency, tests };
+    }
+    if (!isDataTestType(type) || dependency.implicitAction) {
+      return { ...dependency, tests, emptyStatus: "unsupported" };
+    }
+    return {
+      ...dependency,
+      tests,
+      emptyStatus: catalogs[type] ? "untested" : "unavailable",
+    };
+  });
+}
+
+export function formatStatus(status: TestStatus) {
+  switch (status) {
+    case "none":
+      return t`No result`;
+    case "unsupported":
+      return t`Unsupported`;
+    case "unavailable":
+      return t`Unavailable`;
+    case "untested":
+      return t`Untested`;
+    default:
+      return formatDataTestRunStatus(status);
+  }
 }
 
 export function countTests(count: number) {

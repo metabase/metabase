@@ -11,12 +11,19 @@ import {
   type TestResultTreeRow,
   formatTestRunDuration,
 } from "metabase/ui";
-import { formatDataTestRunStatus } from "metabase-enterprise/data-testing/utils";
 
 import type { DependencyTests, SavedTest } from "./types";
-import { countTests, getOutcome } from "./utils";
+import { countTests, formatStatus, getOutcome } from "./utils";
 
-export function DependencyTestTree({ rows }: { rows: DependencyTests[] }) {
+type DependencyTestTreeProps = {
+  rows: DependencyTests[];
+  incompleteDependencies: boolean;
+};
+
+export function DependencyTestTree({
+  rows,
+  incompleteDependencies,
+}: DependencyTestTreeProps) {
   const timezone = useSetting("system-timezone");
 
   function getTestRow(test: SavedTest): TestResultTreeRow {
@@ -26,7 +33,7 @@ export function DependencyTestTree({ rows }: { rows: DependencyTests[] }) {
     return {
       id: `${type}-${id}`,
       name,
-      status: run ? formatDataTestRunStatus(run.status) : t`No result`,
+      status: formatStatus(run?.status ?? "none"),
       muted: !run,
       outcome: getOutcome(test),
       duration:
@@ -39,30 +46,59 @@ export function DependencyTestTree({ rows }: { rows: DependencyTests[] }) {
     };
   }
 
-  function getDependencyRow(row: DependencyTests): TestResultTreeRow {
+  function group(
+    name: string,
+    dependencies: DependencyTests[],
+    partial = false,
+  ) {
+    const tests = dependencies.flatMap((row) => row.tests);
+    const incomplete =
+      partial || dependencies.some((row) => row.emptyStatus === "unavailable");
     return {
-      id: `${row.type}-${row.id}`,
-      icon: row.icon,
-      name: row.name,
-      count: `${row.label} · ${countTests(row.tests.length)}`,
-      outcomes: row.tests.map(getOutcome),
-      children: row.tests.map(getTestRow),
+      name,
+      count: incomplete ? undefined : countTests(tests.length),
+      outcomes: tests.map(getOutcome),
+      incomplete,
     };
   }
 
-  const tests = rows.flatMap((row) => row.tests);
+  function getDependencyRow(row: DependencyTests): TestResultTreeRow {
+    const { name, label, tests, emptyStatus } = row;
+    const base = { id: `${row.type}-${row.id}`, icon: row.icon, name };
+    if (emptyStatus) {
+      return {
+        ...base,
+        count: label,
+        muted: true,
+        status: formatStatus(emptyStatus),
+      };
+    }
+    return {
+      ...base,
+      ...group(name, [row]),
+      count: `${label} · ${countTests(tests.length)}`,
+      children: tests.map(getTestRow),
+    };
+  }
+
+  const groups: TestResultTreeRow[] = [];
+  for (const scope of ["direct", "upstream"] as const) {
+    const dependencies = rows.filter((row) => row.scope === scope);
+    if (!dependencies.length) {
+      continue;
+    }
+    const name =
+      scope === "direct" ? t`Direct dependencies` : t`Upstream dependencies`;
+    groups.push({
+      id: scope,
+      icon: scope === "direct" ? "app" : "dependencies",
+      ...group(name, dependencies, incompleteDependencies),
+      children: dependencies.map(getDependencyRow),
+    });
+  }
   return (
     <TestResultTree
-      rows={[
-        {
-          id: "direct",
-          icon: "app",
-          name: t`Direct dependencies`,
-          count: countTests(tests.length),
-          outcomes: tests.map(getOutcome),
-          children: rows.map(getDependencyRow),
-        },
-      ]}
+      rows={groups}
       labels={{
         tree: t`Test results`,
         name: t`Test`,
