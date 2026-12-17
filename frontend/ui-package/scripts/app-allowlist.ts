@@ -8,6 +8,7 @@ const src = resolve(repoRoot, "frontend/src");
 export const APP_ALLOWLIST: Record<string, string> = {
   "metabase-types/api/color-settings": `${src}/metabase-types/api/color-settings.ts`,
   "metabase-types/api/icon": `${src}/metabase-types/api/icon.ts`,
+  "metabase/utils/formatting/format-duration-long": `${src}/metabase/utils/formatting/format-duration-long.ts`,
   "metabase/utils/color-scheme": `${src}/metabase/utils/color-scheme.ts`,
   "metabase/utils/resize-observer": `${src}/metabase/utils/resize-observer.ts`,
   "metabase/utils/measure-container": `${src}/metabase/utils/measure-container.ts`,

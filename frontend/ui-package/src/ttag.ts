@@ -1,3 +1,3 @@
 import ttag from "ttag";
 
-export const { c, t } = ttag;
+export const { c, msgid, ngettext, t } = ttag;

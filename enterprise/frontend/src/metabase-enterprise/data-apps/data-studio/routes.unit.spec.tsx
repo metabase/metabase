@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupActionEndpoints,
   setupCardEndpoints,
@@ -11,9 +12,11 @@ import {
   setupDataAppRepoStatusEndpoint,
   setupDatabaseListEndpoint,
   setupListDataAppsEndpoint,
+  setupListDataTestsEndpoint,
   setupTableQueryMetadataEndpoint,
   setupUserAcknowledgementEndpoints,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
@@ -21,17 +24,22 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
 import type { DataApp } from "metabase-types/api";
 import {
+  createMockActionTest,
   createMockCard,
+  createMockCardTest,
   createMockCollectionItem,
   createMockDataApp,
+  createMockDataTestRun,
   createMockDatabase,
   createMockDataset,
   createMockField,
   createMockImplicitQueryAction,
   createMockTable,
+  createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import { getDataStudioDataAppRoutes } from "./routes";
@@ -90,7 +98,10 @@ function setup({ initialRoute }: SetupOpts) {
   setupDataAppRepoStatusEndpoint({ configured: false, url: null });
 
   return renderWithProviders(
-    <Route path="/data-studio">{getDataStudioDataAppRoutes(IsAdmin)}</Route>,
+    <Route path="/data-studio">
+      {getDataStudioDataAppRoutes(IsAdmin)}
+      <Route path="*" element={<div>Other page</div>} />
+    </Route>,
     { withRouter: true, initialRoute },
   );
 }
@@ -160,6 +171,123 @@ describe("data app routes in Data Studio", () => {
     expect(screen.getByTestId("data-studio-breadcrumbs")).toHaveTextContent(
       "teamList",
     );
+  });
+
+  describe("Tests tab", () => {
+    const initialRoute = "/data-studio/apps/teams/tests";
+    const failedTest = createMockCardTest({
+      name: "Has an owner",
+      can_run: false,
+      last_run: createMockDataTestRun({
+        id: 103,
+        test_type: "card",
+        status: "failed",
+      }),
+    });
+
+    beforeEach(() => {
+      setupDataAppEndpoint(TEAMS_APP);
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          "transforms-testing": true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("data-testing");
+      setupCollectionItemsEndpoint({
+        collection: { id: TEAMS_APP.resource_collection_id },
+        collectionItems: [
+          createMockCollectionItem({ model: "card", id: 1, name: "Projects" }),
+        ],
+      });
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("groups direct tests under their own app items and keeps the tab unbadged", async () => {
+      setupCollectionItemsEndpoint({
+        collection: { id: TEAMS_APP.resource_collection_id },
+        collectionItems: [
+          createMockCollectionItem({ model: "card", id: 1, name: "Projects" }),
+          createMockCollectionItem({
+            model: "action",
+            id: 1,
+            name: "Update project",
+          }),
+          createMockCollectionItem({ model: "card", id: 77, archived: true }),
+        ],
+      });
+      setupListDataTestsEndpoint("card", [
+        failedTest,
+        failedTest,
+        createMockCardTest({ id: 2, card_id: 77, name: "Archived" }),
+        createMockCardTest({ id: 3, card_id: 88, name: "Unrelated" }),
+      ]);
+      setupListDataTestsEndpoint("action", [
+        createMockActionTest({ name: "Saves the owner" }),
+      ]);
+      const { router } = setup({ initialRoute: "/data-studio/apps/teams" });
+      await userEvent.click(await screen.findByRole("tab", { name: "Tests" }));
+      const tree = within(
+        await screen.findByRole("region", { name: "Test results" }),
+      );
+      expect(router?.location.pathname).toBe(initialRoute);
+      expect(
+        screen.getByRole("tab", { name: "Tests", selected: true }),
+      ).toHaveTextContent(/^Tests$/);
+      expect(tree.getByText("Has an owner")).toBeVisible();
+      expect(tree.getByText("Failed")).toBeVisible();
+      expect(tree.getByText("Saves the owner")).toBeVisible();
+      expect(tree.queryByText("Archived")).not.toBeInTheDocument();
+      expect(tree.queryByText("Unrelated")).not.toBeInTheDocument();
+      await userEvent.click(tree.getByRole("button", { name: /Projects/ }));
+      expect(tree.queryByText("Has an owner")).not.toBeInTheDocument();
+      expect(tree.getByText("Saves the owner")).toBeVisible();
+      expect(
+        fetchMock.callHistory.calls(/test-suite|data-test-run/),
+      ).toHaveLength(0);
+    });
+
+    it("withholds a last run from a different test", async () => {
+      setupListDataTestsEndpoint("card", [
+        createMockCardTest({
+          name: "Unique projects",
+          last_run: createMockDataTestRun({
+            test_type: "card",
+            test_id: 99,
+            status: "failed",
+          }),
+        }),
+      ]);
+      setup({ initialRoute });
+      const tree = within(
+        await screen.findByRole("region", { name: "Test results" }),
+      );
+      expect(tree.getByText("Unique projects")).toBeVisible();
+      expect(tree.queryByText("Failed")).not.toBeInTheDocument();
+      expect(tree.getAllByText("No result").length).toBeGreaterThan(0);
+      expect(fetchMock.callHistory.called("path:/api/ee/action-test")).toBe(
+        false,
+      );
+    });
+  });
+
+  it("hides the Tests tab without the data testing plugin", async () => {
+    setupDataAppEndpoint(TEAMS_APP);
+    setup({ initialRoute: "/data-studio/apps/teams" });
+
+    await screen.findByRole("tab", { name: "Overview" });
+    expect(
+      screen.queryByRole("tab", { name: "Tests" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("doesn't register the tests route without the data testing plugin", async () => {
+    setup({ initialRoute: "/data-studio/apps/teams/tests" });
+
+    expect(await screen.findByText("Other page")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("path:/api/ee/apps/teams")).toBe(false);
   });
 
   it("opens an app's action from the Actions tab", async () => {
