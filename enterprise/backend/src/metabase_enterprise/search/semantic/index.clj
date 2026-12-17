@@ -653,13 +653,32 @@
      [:= :root_collection_type nil]
      [:not= :root_collection_type collection/instance-analytics-collection-type]]))
 
+(defn- with-collection-scope
+  "Resolve the `:collection-id` filter of `search-context`, if any, to the IDs of that Collection and its descendants,
+  once, so that every arm of a search (and the diagnosis) shares one app DB lookup."
+  [search-context]
+  (let [collection-id (get-in search-context [:filters :collection-id])]
+    (cond-> search-context
+      (and collection-id (not (contains? search-context ::collection-scope-ids)))
+      (assoc ::collection-scope-ids (semantic-search.db/collection-and-descendant-ids collection-id)))))
+
+(defn- collection-scope-filter
+  "WHERE condition keeping the documents in the `:collection-id` Collection or below it, or nil without that filter.
+  Documents without a Collection never match, as in the appdb engine. The IDs go in as one array literal, so the
+  statement does not grow a parameter per Collection."
+  [search-context]
+  (when-let [ids (::collection-scope-ids (with-collection-scope search-context))]
+    [:= :collection_id [:any [:cast [:inline (str "{" (str/join "," (sort ids)) "}")] [:raw "int[]"]]]]))
+
 (defn- filter-conditions
-  "Named predicates for structural filters in semantic search. Collection hierarchy is checked after hydration."
+  "Named predicates for structural filters in semantic search. The `:collection-id` filter is applied here by Collection
+  ID, and again after hydration by [[apply-collection-id-filter]]."
   [{:keys [models], :as search-context}]
   (concat
    (keep (fn [[k clause]] (when clause [k clause]))
          [[:personal-collection (personal-collection-filter search-context)]
           [:analytics-cards (analytics-cards-filter search-context)]
+          [:collection-scope (collection-scope-filter search-context)]
           [:curated (when (get-in search-context [:filters :curated])
                       (collections.curation/curated-index-honeysql identity (collections.curation/official-signals)))]
           [:models (cond
@@ -1269,7 +1288,7 @@
             index-state (when (contains? search.config/hnsw-index-backed-strategies
                                          (vector-search-strategy search-context))
                           (semantic.util/index-state db index-name))
-            search-context (cond-> search-context
+            search-context (cond-> (with-collection-scope search-context)
                              (= :building index-state) (assoc-in [:vector-search :strategy] :brute-force))]
         ;; `[:vector-search :allow-missing-index?]` is a deliberate opt-out for callers that want the inner
         ;; query to run without the HNSW index (e.g. the strategy matrix test probing the exact seq-scan
@@ -1439,7 +1458,8 @@
   every engine-owned stage. Under `:floor`, `:needs-ranked-search` defers the verdict on a far hit to the ranked
   search."
   [db index search-context model id]
-  (let [table (keyword (:table-name index))
+  (let [search-context (with-collection-scope search-context)
+        table (keyword (:table-name index))
         row   (jdbc/execute-one! db (sql-format-quoted
                                      {:select [:model :model_id :legacy_input]
                                       :from   [table]
