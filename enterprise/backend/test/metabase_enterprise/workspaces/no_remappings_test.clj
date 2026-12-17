@@ -70,7 +70,7 @@
   (with-no-remappings!
     (fn []
       (let [db-id (mt/id)
-            spec  {:db nil :schema "PUBLIC" :name "VENUES"}]
+            spec  {:schema "PUBLIC" :name "VENUES"}]
         (is (zero? (call-count
                     #(do
                        (oss.table-remapping/table-remappings-exist? db-id)
@@ -80,8 +80,7 @@
                        (oss.table-remapping/filter-workspace-side-tables #{spec} db-id)
                        (oss.table-remapping/inject-workspace-canonical-tuples #{spec} db-id)
                        (oss.table-remapping/expand-schema-names-with-workspace ["PUBLIC"] db-id)
-                       (oss.table-remapping/rewrite-fk-result-canonical [] db-id)
-                       (oss.table-remapping/call-with-fk-probe-iso-dbs db-id (constantly nil))))))))))
+                       (oss.table-remapping/rewrite-fk-result-canonical [] db-id)))))))))
 
 (deftest sync-costs-no-remapping-statements-test
   (testing "metadata sync makes the same app-DB statements as with the OSS fallbacks of the workspace hooks"
@@ -140,10 +139,8 @@
               ;; a plain HoneySQL insert skips the model hooks, so this process's cache isn't invalidated
               (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                              :values      [{:database_id     (mt/id)
-                                            :from_db         ""
                                             :from_schema     "PUBLIC"
                                             :from_table_name "VENUES"
-                                            :to_db           ""
                                             :to_schema       "ws_other"
                                             :to_table_name   "VENUES"
                                             :created_at      [:now]}]})
@@ -267,10 +264,8 @@
               ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
               (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                              :values      [{:database_id     db-id
-                                            :from_db         ""
                                             :from_schema     "PUBLIC"
                                             :from_table_name "VENUES"
-                                            :to_db           ""
                                             :to_schema       "ws_kept"
                                             :to_table_name   "PUBLIC__VENUES"
                                             :created_at      [:now]}]})
@@ -283,8 +278,8 @@
               (is (not (ws/workspace-mode?)) "premise: workspace mode ended")
               (is (t2/exists? :model/TableRemapping :database_id db-id) "premise: the row was kept")
               (is (true? (ws.remapping/enabled-for-db? db-id)))
-              (is (= {:db "" :schema "ws_kept" :table "PUBLIC__VENUES"}
-                     (ws.remapping/get-mapping db-id {:db "" :schema "PUBLIC" :table "VENUES"})))
+              (is (= {:schema "ws_kept" :table "PUBLIC__VENUES"}
+                     (ws.remapping/get-mapping db-id {:schema "PUBLIC" :table "VENUES"})))
               (is (re-find #"(?i)ws_kept" (rewritten)) "a query of PUBLIC.VENUES reads the copy")))
           (finally
             (ws/clear-instance-workspace!)
@@ -301,10 +296,8 @@
         ;; a plain HoneySQL insert skips the model hooks, as another node's insert does
         (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                        :values      [{:database_id     db-id
-                                      :from_db         ""
                                       :from_schema     "PUBLIC"
                                       :from_table_name "VENUES"
-                                      :to_db           ""
                                       :to_schema       "ws_expire"
                                       :to_table_name   "VENUES"
                                       :created_at      [:now]}]})
@@ -319,10 +312,8 @@
   [table to-schema]
   (t2/query-one {:insert-into (t2/table-name :model/TableRemapping)
                  :values      [{:database_id     (mt/id)
-                                :from_db         ""
                                 :from_schema     "PUBLIC"
                                 :from_table_name table
-                                :to_db           ""
                                 :to_schema       to-schema
                                 :to_table_name   (str "PUBLIC__" table)
                                 :created_at      [:now]}]}))

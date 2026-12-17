@@ -1196,8 +1196,8 @@
              config    (downloaded-config ws-id)
              remapping (fn [db-id output-namespace]
                          {:database_id db-id
-                          :from_db     "" :from_schema "public"         :from_table_name "birds"
-                          :to_db       "" :to_schema   output-namespace :to_table_name   "birds"})
+                          :from_schema "public"         :from_table_name "birds"
+                          :to_schema   output-namespace :to_table_name   "birds"})
              calls     (atom [])]
          (t2/insert! :model/TableRemapping [(remapping db1-id (:output_namespace row1))
                                             (remapping db2-id (:output_namespace row2))])

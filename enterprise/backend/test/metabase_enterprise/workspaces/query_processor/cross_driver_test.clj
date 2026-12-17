@@ -32,35 +32,32 @@
 ;;; ----------------------------- Per-driver DDL ---------------------------------
 
 (defn- quoted-namespace
-  "Driver-correct quoted reference to a schema (or database, for schema-less
-   drivers like MySQL). Used in CREATE/DROP statements where the helper builds
+  "Driver-correct quoted reference to a schema (or database, on ClickHouse). Used in CREATE/DROP statements where the helper builds
    the SQL by string concatenation."
   [driver namespace-name]
   (case driver
     (:postgres :redshift :h2) (str \" namespace-name \")
     :sqlserver                            (str \[ namespace-name \])
-    (:mysql :clickhouse)                  (str \` namespace-name \`)))
+    :clickhouse                           (str \` namespace-name \`)))
 
 (defn- create-namespace-sql
-  "DDL to create a fresh per-run schema (or database, for schema-less drivers
-   like MySQL/ClickHouse)."
+  "DDL to create a fresh per-run schema (or database, on ClickHouse)."
   [driver namespace-name]
   (case driver
     (:postgres :redshift :h2) (str "CREATE SCHEMA " (quoted-namespace driver namespace-name))
     :sqlserver                            (str "CREATE SCHEMA " (quoted-namespace driver namespace-name))
-    (:mysql :clickhouse)                  (str "CREATE DATABASE " (quoted-namespace driver namespace-name))))
+    :clickhouse                           (str "CREATE DATABASE " (quoted-namespace driver namespace-name))))
 
 (defn- drop-namespace-sqls
   "DDL to drop the per-run namespace and any tables left in it. Schema'd
-   drivers with CASCADE (postgres/redshift/h2) and database-as-namespace
-   drivers (mysql/clickhouse) take a single statement; SQL Server has no DROP
+   drivers with CASCADE (postgres/redshift/h2) and ClickHouse take a single statement; SQL Server has no DROP
    SCHEMA CASCADE so the source table has to be dropped explicitly first."
   [driver namespace-name table-name]
   (case driver
     (:postgres :redshift :h2) [(str "DROP SCHEMA " (quoted-namespace driver namespace-name) " CASCADE")]
     :sqlserver                            [(str "DROP TABLE " (quoted-namespace driver namespace-name) "." (quoted-namespace driver table-name))
                                            (str "DROP SCHEMA " (quoted-namespace driver namespace-name))]
-    (:mysql :clickhouse)                  [(str "DROP DATABASE " (quoted-namespace driver namespace-name))]))
+    :clickhouse                           [(str "DROP DATABASE " (quoted-namespace driver namespace-name))]))
 
 (defn- qualify
   "Per-driver quoted `schema.table` (or `database.table` for schema-less drivers)."
@@ -160,7 +157,7 @@
   "Insert a TableRemapping row pointing canonical -> workspace, run `body-fn`,
    delete the row on the way out.
 
-   Nil schema (MySQL/ClickHouse) is normalized to the empty-string sentinel so the
+   Nil schema is normalized to the empty-string sentinel so the
    row can be persisted regardless of warehouse. The QP rewriter prunes the sentinel
    before handing the key to SQLGlot."
   [from-schema from-name to-schema to-name body-fn]

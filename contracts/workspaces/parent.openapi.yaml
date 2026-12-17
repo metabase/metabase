@@ -11,7 +11,7 @@ info:
     - Workspace: a row in the parent's app DB, with its workspace databases.
     - Workspace database: one of the parent's Databases, attached to a workspace. For each one the parent creates
       one output namespace and one workspace user in the warehouse.
-    - Output namespace: the schema (on MySQL, a database) that the workspace user writes to. It is
+    - Output namespace: the schema that the workspace user writes to. It is
       `output_namespace` in this API and `output` in `config.yml`.
     - Workspace user: the warehouse login that the parent creates for one workspace database. It reads the input
       schemas. Metabase grants it write privileges only on the output namespace; privileges the warehouse grants
@@ -69,11 +69,11 @@ info:
     every unknown key and every query parameter but `dry_run` (#88738), and createWorkspace refuses `input_schemas`.
 
     Engines: a database is eligible when its driver reports `:workspace`. A plugin driver whose parent is
-    `:postgres` or `:mysql` inherits the flag unless it opts out, and `:mysql` also serves MariaDB. The eligible
-    engines that Metabase tests are Postgres, MySQL, Redshift, ClickHouse and SQL Server.
-    MB Code version 1 supports workspaces on Postgres only (decision 0036). The other four engines are on master
-    too. The engine PRs are: Postgres #86587, #86588, #87047 and #87242; MySQL/MariaDB #86797; Redshift #86798;
-    ClickHouse #87217; SQL Server #86786 and #86801. #86800 (the password generator) covers every engine.
+    `:postgres` inherits the flag unless it opts out. The eligible engines that Metabase tests are Postgres,
+    Redshift, ClickHouse and SQL Server. MySQL and MariaDB databases are not eligible.
+    MB Code version 1 supports workspaces on Postgres only (decision 0036). The other three engines are on master
+    too. The engine PRs are: Postgres #86587, #86588, #87047 and #87242; Redshift #86798; ClickHouse #87217;
+    SQL Server #86786 and #86801. #86800 (the password generator) covers every engine.
     Words such as "role" and "PUBLIC" below are Postgres terms; other engines have the same concept under another
     name (the `public` role on SQL Server).
 
@@ -139,8 +139,7 @@ paths:
 
         Read boundary: the input schemas, plus what the engine grants every login (catalogs, objects granted to
         PUBLIC). On Postgres the workspace user can read the catalogs and the objects readable by PUBLIC in every
-        database it can connect to. On MySQL the workspace user reads the database that the
-        parent's connection is bound to. Tables created in an input schema after the create:
+        database it can connect to. Tables created in an input schema after the create:
         - Postgres: readable if the admin login created them, or if they were created by a role that owned a
           relation in that input schema when read access was granted (#87047). Not readable: tables created by a
           role that owned nothing there at that time, or by a member of an owner role acting as itself.
@@ -252,8 +251,6 @@ paths:
             a warehouse lock timed out. An existing role or schema is left unchanged, and a new create takes
             another name. Nothing is left behind (`cleanup_required: false`).
             The other engines refuse in the same way, before any DDL, and leave what exists unchanged:
-            - MySQL and MariaDB (#86797): a user with the workspace user's name, or a database with the output
-              namespace's name, already exists.
             - Redshift (#86798): a user with the workspace user's name, or a schema with the output namespace's
               name, already exists.
             - ClickHouse (#87217): a user with the workspace user's name, or a database with the output namespace's
@@ -289,11 +286,6 @@ paths:
               databases; or PUBLIC can write to a table of an input schema.
             - ClickHouse (#87217, decisions 0002 and 0040): the admin login lacks `SELECT ON system.processes`; or
               every login can read `system.*`.
-            - MySQL and MariaDB (#86797, decisions 0023, 0030, 0038): the admin login lacks PROCESS, or lacks the
-              privilege to end other users' sessions: CONNECTION_ADMIN or SUPER on MySQL; SUPER on MariaDB before
-              10.5; CONNECTION ADMIN or SUPER on MariaDB 10.5 to 10.11; only CONNECTION ADMIN on MariaDB 11.0 and
-              later. ALL PRIVILEGES ON `*.*` also passes. Or `mandatory_roles` is set; on MariaDB 10.11 and later, PUBLIC holds a grant;
-              or the server is MariaDB older than 10.4.
             - SQL Server (#86801): the admin login lacks VIEW SERVER STATE (on SQL Server 2022 and later, VIEW
               SERVER PERFORMANCE STATE is enough) or ALTER ANY CONNECTION.
             Some checks run after the parent created the workspace user: the Postgres checks of the input schemas
@@ -412,8 +404,6 @@ paths:
         sidecar loses its connection.
         - Postgres (#86587): DELETE ends the workspace user's sessions, stops it from logging in (NOLOGIN) and
           revokes its grants, each step committed before the next. These steps stay done when DELETE fails.
-        - MySQL and MariaDB (#86797): DELETE locks the account, then ends the sessions. Each drop waits at most
-          30 s for a lock; after that DELETE answers 409.
         - Redshift (#86798): DELETE sets the workspace user's connection limit to 0 and commits that. Then it ends
           the sessions, revokes the grants and runs the drops in one transaction. When setting the limit fails,
           the drops still run.
@@ -469,11 +459,10 @@ paths:
             - a warehouse lock timed out: retry.
             Of these four, only the lock timeout clears by retrying.
 
-            No `error-code`, MySQL, MariaDB (#86797) and SQL Server (#86801), when one database's teardown is the
-            only failure: another session held a lock that a drop needs for more than 30 s. Retry once that session
-            ends. On SQL Server the 409 comes only when the lock timeout (error 1222) is the first statement error
-            of the teardown; otherwise the answer is that first error.
-          x-pr: [86789, 86587, 86797, 86801]
+            No `error-code`, SQL Server (#86801), when one database's teardown is the only failure: another session
+            held a lock that a drop needs for more than 30 s. Retry once that session ends. The 409 comes only when
+            the lock timeout (error 1222) is the first statement error of the teardown; otherwise the answer is that first error.
+          x-pr: [86789, 86587, 86801]
           content:
             application/json:
               schema:
@@ -789,9 +778,6 @@ paths:
         keeps; grant does not police those either. Nor does it take away a permission that lets the user give itself
         access, such as ALTER on a role or on the database on SQL Server. Catalog metadata stays readable, such as a
         table's size and live row count on Postgres.
-
-        MySQL and MariaDB workspaces have no input schemas (the workspace reads the bound database), so every `add`
-        and `remove` there is a 400.
       x-status: master
       x-pr: [88664]
       x-source: EE/core.clj, change-workspace-schemas!
@@ -1079,15 +1065,12 @@ components:
           type: array
           items: { type: string }
           description: |
-            Every schema with an active synced table at create. Empty on schemaless engines (MySQL). The parent
-            refuses (400) to create on a database that has schemas but has not synced any (#86612).
-
-            On MySQL the workspace user gets read access to the database that the parent's connection is bound to,
-            also when the list is empty (#86797).
+            Every schema with an active synced table at create. The parent refuses (400) to create on a database
+            that has not synced any (#86612).
         output_namespace:
           type: string
           description: |
-            The output namespace: a schema (a database on MySQL) named `mb__isolation_<slug>_<id>`. `<slug>` derives
+            The output namespace: a schema named `mb__isolation_<slug>_<id>`. `<slug>` derives
             from the parent's site UUID, `<id>` is this WorkspaceDatabase row's id. Empty until provisioned.
 
             Unique per site UUID only: two parents with one site UUID (a staging parent restored from production's

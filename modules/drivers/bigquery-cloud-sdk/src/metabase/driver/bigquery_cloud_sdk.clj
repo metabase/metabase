@@ -1223,21 +1223,6 @@
                               :workspace                        false}]
   (defmethod driver/database-supports? [:bigquery-cloud-sdk feature] [_driver _feature _db] supported?))
 
-(defmethod driver/qualified-name-components :bigquery-cloud-sdk
-  [_driver]
-  ;; BigQuery emits three-part identifiers in compiled SQL: `project.dataset.table`.
-  ;; Project is connection-level identity but it appears in the AST as `Table.catalog`,
-  ;; so we model it as `:db`. Dataset sits at SQLGlot's `Table.db` position, our `:schema`.
-  [:db :schema])
-
-(defmethod driver.sql/table-qualification-style :bigquery-cloud-sdk
-  [_driver]
-  :table-qualification-style/db-schema-table)
-
-(defmethod driver.sql/db-slot-value :bigquery-cloud-sdk
-  [_driver database]
-  (:project-id (:details database)))
-
 ;; BigQuery's `GROUPING()` is single-arg only and has no `GROUPING_ID()`. Synthesise the bitmask by
 ;; summing `GROUPING(col) * 2^n` terms.
 (defmethod sql.pivot/pivot-grouping-hsql :bigquery-cloud-sdk

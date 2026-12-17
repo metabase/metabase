@@ -1,10 +1,10 @@
 (ns metabase-enterprise.workspaces.models.table-remapping
   "Toucan 2 model for the `table_remapping` table.
 
-   `from_db` / `from_schema` / `to_db` / `to_schema` use `\"\"` as a storage
-   sentinel for an absent AST level — Postgres/MySQL/H2 treat NULL as
-   not-equal-to-NULL in unique indexes, so the constraint
-   `(database_id, from_db, from_schema, from_table_name)` needs non-null
+   `from_schema` / `to_schema` use `\"\"` as a storage sentinel for a table
+   without a schema — Postgres/MySQL/H2 treat NULL as not-equal-to-NULL in
+   unique indexes, so the constraint
+   `(database_id, from_schema, from_table_name)` needs non-null
    values. The model coerces nil (and, on writes, missing keys) to `\"\"` so
    app code can pass nil or omit the column. Reads return rows verbatim
    (`\"\"` shows up); callers wanting nil semantics translate locally.
@@ -34,14 +34,14 @@
 
 (def ^:private sentinel-columns
   "Columns that use `\"\"` as the empty-slot sentinel in storage."
-  #{:from_db :from_schema :to_db :to_schema})
+  #{:from_schema :to_schema})
 
 (defn- coerce-sentinels
   "Replace nil with `\"\"` on every sentinel column present in `m`. When `fill?`,
    also fill in missing sentinel columns with `\"\"` (used on writes — the unique
    constraint requires non-null values; absent ≠ valid). On selects we leave
    absent columns alone so broad lookups like `:database_id 7` don't gain
-   spurious `from_db = \"\"` predicates."
+   spurious `from_schema = \"\"` predicates."
   [fill? m]
   (reduce (fn [acc k]
             (cond
@@ -113,24 +113,6 @@
     (u/prog1 (ws.db/upsert-table-remapping! database-id from-spec to-spec)
       (invalidate! [database-id]))))
 
-(mu/defn set-source-database!
-  "Set the source database of the TableRemappings of the Database with `database-id` that were stored without one to
-  `source-database`. One that repeats a TableRemapping stored with it is deleted. A MySQL app DB ignores case in the
-  unique index of the sources, so there one that repeats it in another case is too."
-  [database-id     :- ms/PositiveInt
-   source-database :- :string]
-  (t2/with-transaction [_conn]
-    (let [fold    (if (= :mysql (app-db/db-type)) u/lower-case-en identity)
-          source  (fn [{:keys [from_db from_schema from_table_name]}]
-                    (mapv fold [from_db from_schema from_table_name]))
-          {nameless true named false} (group-by #(= "" (:from_db %)) (ws.db/table-remappings-of-database database-id))
-          named?  (into #{} (map source) named)
-          repeats (filter #(named? (source (assoc % :from_db source-database))) nameless)]
-      (when (seq nameless)
-        (ws.db/delete-table-remappings-by-id! (mapv :id repeats))
-        (ws.db/set-source-database-of-table-remappings! database-id source-database)
-        (invalidate! [database-id])))))
-
 (mu/defn delete-table-remapping!
   "Delete the TableRemapping of the Database with `database-id` whose source is `from-spec`, returning the number of
   rows deleted."
@@ -156,13 +138,12 @@
       (when (pos? <>) (invalidate! database-ids)))))
 
 (mu/defn delete-table-remappings-into!
-  "Delete the TableRemappings of the Database with `database-id` whose target is in the `(to-db, to-schema)`
-  namespace, returning the number of rows deleted."
+  "Delete the TableRemappings of the Database with `database-id` whose target is in the schema
+  `to-schema`, returning the number of rows deleted."
   [database-id :- ms/PositiveInt
-   to-db       :- :string
    to-schema   :- :string]
   (t2/with-transaction [_conn]
-    (u/prog1 (ws.db/delete-table-remappings-into! database-id to-db to-schema)
+    (u/prog1 (ws.db/delete-table-remappings-into! database-id to-schema)
       (when (pos? <>) (invalidate! [database-id])))))
 
 (mu/defn delete-all-table-remappings!

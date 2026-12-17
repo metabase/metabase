@@ -80,17 +80,16 @@
 
 (defn- table-remapper
   "Build a function that remaps table metadata according to `remappings`.
-   The returned fn merges `:db`, `:schema`, and `:name` overrides onto any table whose
+   The returned fn merges `:schema` and `:name` overrides onto any table whose
    `(:schema, :name)` matches a `from` spec."
   [remappings]
   (let [schema-table-index (into {}
                                  (map (fn [[from-spec to-spec]]
-                                        (let [{from-schema :schema from-name :table}       from-spec
-                                              {to-db :db to-schema :schema to-name :table} to-spec]
+                                        (let [{from-schema :schema from-name :table} from-spec
+                                              {to-schema :schema to-name :table}     to-spec]
                                           [[(ws.table-remapping/denormalize-level from-schema)
                                             (ws.table-remapping/denormalize-level from-name)]
-                                           {:db     (ws.table-remapping/denormalize-level to-db)
-                                            :schema (ws.table-remapping/denormalize-level to-schema)
+                                           {:schema (ws.table-remapping/denormalize-level to-schema)
                                             :name   to-name}])))
                                  remappings)]
     (fn [table-metadata]
@@ -115,19 +114,12 @@
 ;;; needs the same primitives outside this QP middleware path.
 
 (defn- install-remapped-metadata-provider!
-  "Override `:db`, `:schema`, and `:name` on table metadata in the CachedMetadataProvider
+  "Override `:schema` and `:name` on table metadata in the CachedMetadataProvider
    for each remapping. Downstream HoneySQL compilation will read the overridden values.
-
-   Match key is `(:schema, :name)` — sync doesn't populate `:db` on `:metadata/table`,
-   so the canonical from-side never carries it. The `to-spec`'s `:db` IS written when
-   populated; the `[:sql :metadata/table]` ->honeysql handler reads it and emits a
-   `db.schema.table` (or `db.table`) qualifier. That makes cross-DB workspaces
-   (currently MySQL — iso namespace lives in `:db`) routable through Phase 1 without
-   needing Phase 2's SQLGlot rewriter to insert a missing qualifier.
 
    `denormalize-level` collapses storage's `\"\"` sentinel to `nil` on both sides of
    the schema comparison, so a remapping row with `from_schema = \"\"` matches a
-   schema-less driver's `:metadata/table.:schema = nil` (and a Postgres remapping
+   table without a schema, `:metadata/table.:schema = nil` (and a Postgres remapping
    row with `from_schema = \"public\"` matches the literal value)."
   [mp remappings]
   (let [remapping-mp (lib.metadata/transforming-metadata-provider

@@ -27,10 +27,8 @@
   [:map
    [:id              ms/PositiveInt]
    [:database_id     ::lib.schema.id/database]
-   [:from_db         [:maybe :string]]
    [:from_schema     [:maybe :string]]
    [:from_table_name ms/NonBlankString]
-   [:to_db           [:maybe :string]]
    [:to_schema       [:maybe :string]]
    [:to_table_name   ms/NonBlankString]
    [:created_at      :any]])
@@ -39,8 +37,8 @@
 
 (defn- present-remapping [row]
   (select-keys row [:id :database_id
-                    :from_db :from_schema :from_table_name
-                    :to_db :to_schema :to_table_name
+                    :from_schema :from_table_name
+                    :to_schema :to_table_name
                     :created_at]))
 
 ;;; ---------------------------------------------- Endpoints ---------------------------------------------------

@@ -4,20 +4,13 @@
    `all-mappings-for-db`, `clear-mappings-for-db!`, and `add-transform-target-mapping!`."
   (:require
    [clojure.java.jdbc :as jdbc]
-   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase-enterprise.workspaces.core :as ws]
-   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
    [metabase-enterprise.workspaces.test-util :as workspaces.tu]
-   [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
-   [metabase.driver.connection.workspaces :as driver.conn.w]
-   [metabase.driver.mysql :as mysql]
-   [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
    [metabase.query-processor.error-type :as qp.error-type]
@@ -27,10 +20,7 @@
    [metabase.sync.sync-metadata.fields :as sync-fields]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
-   [metabase.test.data.interface :as tx]
-   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
-   [metabase.util.encryption-test :as encryption-test]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -45,8 +35,8 @@
                  (driver.u/lib-database db-id)))))
 
 (defn- with-provisioned-workspace-db!
-  "Make `db-id` write to `output-schema`, so `db-workspace-namespace` returns
-   `{:schema output-schema}` for it, run `f`, undo it on the way out.
+  "Make `db-id` write to `output-schema`, so `db-workspace-schema` returns
+   it, run `f`, undo it on the way out.
    Enables `:workspaces` for the duration."
   [db-id output-schema f]
   (mt/with-premium-features #{:workspaces}
@@ -66,7 +56,7 @@
       (mt/id)
       {:schema "PUBLIC" :table "ORDERS"}
       {:schema "ws_schema" :table "orders_copy"})
-     (is (= {:db nil :schema "ws_schema" :name "orders_copy"}
+     (is (= {:schema "ws_schema" :name "orders_copy"}
             (ws.table-remapping/remap-table (mt/id) {:schema "PUBLIC" :name "ORDERS"}))))))
 
 (deftest all-mappings-for-db-test
@@ -77,8 +67,8 @@
       (mt/id) {:schema "PUBLIC" :table "ORDERS"}   {:schema "ws_schema" :table "orders_copy"})
      (ws.table-remapping/add-mapping!
       (mt/id) {:schema "PUBLIC" :table "PRODUCTS"} {:schema "ws_schema" :table "products_copy"})
-     (is (= {{:db "" :schema "PUBLIC" :table "ORDERS"}   {:db "" :schema "ws_schema" :table "orders_copy"}
-             {:db "" :schema "PUBLIC" :table "PRODUCTS"} {:db "" :schema "ws_schema" :table "products_copy"}}
+     (is (= {{:schema "PUBLIC" :table "ORDERS"}   {:schema "ws_schema" :table "orders_copy"}
+             {:schema "PUBLIC" :table "PRODUCTS"} {:schema "ws_schema" :table "products_copy"}}
             (ws.table-remapping/all-mappings-for-db (mt/id)))))))
 
 (deftest remove-mapping!-test
@@ -111,7 +101,7 @@
        (is (some? (ws.table-remapping/add-mapping!
                    (mt/id) {:schema "PUBLIC" :table "ORDERS"} {:schema "ws_schema" :table "orders_copy"}))
            "second identical insert resolves cleanly without throwing")
-       (is (= {{:db "" :schema "PUBLIC" :table "ORDERS"} {:db "" :schema "ws_schema" :table "orders_copy"}}
+       (is (= {{:schema "PUBLIC" :table "ORDERS"} {:schema "ws_schema" :table "orders_copy"}}
               (ws.table-remapping/all-mappings-for-db (mt/id)))
            "only one row persists")))))
 
@@ -127,7 +117,7 @@
          (fn []
            (ws.table-remapping/add-transform-target-mapping!
             (mt/id) {:schema "PUBLIC" :name "ORDERS" :type :table})
-           (is (= {:db nil :schema "ws_fresh" :name "PUBLIC__ORDERS"}
+           (is (= {:schema "ws_fresh" :name "PUBLIC__ORDERS"}
                   (ws.table-remapping/remap-table (mt/id) {:schema "PUBLIC" :name "ORDERS"}))
                "to-side is rewritten to <from-schema>__<from-name> so cross-schema collisions are avoided")))))))
 
@@ -142,43 +132,8 @@
            (let [target {:schema "PUBLIC" :name "ORDERS" :type :table}]
              (ws.table-remapping/add-transform-target-mapping! (mt/id) target)
              (ws.table-remapping/add-transform-target-mapping! (mt/id) target)
-             (is (= {{:db "" :schema "PUBLIC" :table "ORDERS"} {:db "" :schema "ws_idem" :table "PUBLIC__ORDERS"}}
+             (is (= {{:schema "PUBLIC" :table "ORDERS"} {:schema "ws_idem" :table "PUBLIC__ORDERS"}}
                     (ws.table-remapping/all-mappings-for-db (mt/id)))))))))))
-
-(deftest add-transform-target-mapping!-flows-both-slots-from-namespace-test
-  (testing "On a 3-slot engine, the to-side :db is the database's own catalog and :schema the workspace schema"
-    ;; Requires the :sqlserver driver class on the test classpath - same skip pattern as the
-    ;; per-driver spec-for-table tests above. Run with:
-    ;;   ./bin/test-agent --drivers=sqlserver,h2 :only '[...this test...]'
-    (when (workspaces.tu/driver-loadable? :sqlserver)
-      ;; Synthesize the canonical Database row's :engine after :model/Database is created
-      ;; so spec-for-table dispatches as SQL Server, populating :db on the from-side.
-      (clean-db-fixture!
-       (mt/id)
-       (fn []
-         (mt/with-dynamic-fn-redefs [ws.db/database (let [orig (dynamic-redefs/original-fn #'ws.db/database)]
-                                                      (fn [database-id]
-                                                        (let [row (orig database-id)]
-                                                          (if (and row (= (:id row) (mt/id)))
-                                                            (assoc row
-                                                                   :engine :sqlserver
-                                                                   :details {:db "AnalyticsDB"})
-                                                            row))))]
-           (with-provisioned-workspace-db!
-             (mt/id) "ws_alice"
-             (fn []
-               (let [to-spec (ws.table-remapping/add-transform-target-mapping!
-                              (mt/id) {:schema "dbo" :name "orders" :type :table})]
-                 (testing "to-side spec carries the catalog from Database.details and the workspace schema"
-                   (is (= "AnalyticsDB" (:db to-spec)))
-                   (is (= "ws_alice" (:schema to-spec)))
-                   (is (= "dbo__orders" (:name to-spec))
-                       "table is renamed via remapped-table-name to avoid cross-schema collisions"))
-                 (testing "TableRemapping row stores both slots, source-side too"
-                   (is (= {{:db "AnalyticsDB" :schema "dbo"      :table "orders"}
-                           {:db "AnalyticsDB" :schema "ws_alice" :table "dbo__orders"}}
-                          (ws.table-remapping/all-mappings-for-db (mt/id)))
-                       "from_db and to_db are both AnalyticsDB (Database.details on :sqlserver)")))))))))))
 
 (deftest workspace-remap-schema+name-redirects-sync-fetch-test
   (testing "sync's fetch-metadata hook returns [to-schema to-table-name] when a TableRemapping exists"
@@ -191,7 +146,7 @@
          (ws.table-remapping/add-mapping! db-id
                                           {:schema "PUBLIC"     :table "ORDERS"}
                                           {:schema "mb_iso_ws"  :table "orders_copy"})
-         (is (= {:db nil :schema "mb_iso_ws" :name "orders_copy"}
+         (is (= {:schema "mb_iso_ws" :name "orders_copy"}
                 (ws.table-remapping/workspace-remap-schema+name db-id {:schema "PUBLIC" :name "ORDERS"}))
              "with a remapping, the hook returns the isolated warehouse location so sync asks the driver there"))))))
 
@@ -215,7 +170,7 @@
                                           {:schema "PUBLIC"    :table "ORDERS"}
                                           {:schema "mb_iso_ws" :table "orders_copy"})
          (testing "with remapping row"
-           (is (= {:db nil :schema "mb_iso_ws" :name "orders_copy"}
+           (is (= {:schema "mb_iso_ws" :name "orders_copy"}
                   ((fetch-metadata/table-remapper (driver.u/lib-database db-id)) {:schema "PUBLIC" :name "ORDERS"})))
            (check)))))))
 
@@ -247,102 +202,24 @@
       (is (= (sync-fields-statement-count! 4)
              (sync-fields-statement-count! 16))))))
 
-(deftest fk-metadata-mysql-swaps-connection-to-iso-db-test
-  (testing "fk-metadata on a MySQL workspace with a :db swap must run describe-fks under the iso DB.
-            Bug GHY-3599: fk-metadata didn't wrap its describe-fks call in with-swapped-connection-details,
-            so the JDBC connection talked to the canonical bound DB instead of the iso DB, missing every FK
-            that lives in the iso DB."
-    (mt/with-model-cleanup [:model/Database]
-      (let [db-id          (:id (t2/insert-returning-instance!
-                                 :model/Database
-                                 {:engine  :mysql
-                                  :name    "mysql-fk-fixture"
-                                  :details {:db "appdata"}}))
-            ;; Capture both the swap-state and what schema-names the driver call received.
-            describe-calls (atom [])]
-        (try
-          (ws.table-remapping/clear-mappings-for-db! db-id)
-          (ws.table-remapping/add-mapping! db-id
-                                           {:db "appdata" :schema nil :table "orders"}
-                                           {:db "appdata_ws" :schema nil :table "orders_copy"})
-          (with-redefs [driver/database-supports?      (constantly true)
-                        driver/describe-fks            (fn [_driver _db & {:keys [schema-names]}]
-                                                         (swap! describe-calls conj
-                                                                {:swap-active?  (driver.conn.w/has-connection-swap? db-id)
-                                                                 :schema-names  schema-names})
-                                                         [])]
-            (let [db (driver.u/lib-database db-id)]
-              ;; Sync FK probe runs with the canonical input-schema patterns. On MySQL `:schema` is
-              ;; never populated, so the iso DB swap is the only way the probe reaches `appdata_ws`.
-              (doall (fetch-metadata/fk-metadata db :schema-names ["appdata"]))))
-          (is (seq @describe-calls)
-              "describe-fks should be called at least once during fk-metadata")
-          (is (every? :swap-active? @describe-calls)
-              (str "MySQL fk-metadata must wrap describe-fks in with-swapped-connection-details "
-                   "so JDBC connections target the iso DB. Captured calls: "
-                   (pr-str @describe-calls)))
-          (finally
-            (ws.table-remapping/clear-mappings-for-db! db-id)))))))
-
-(defn- sync-mysql-copy-field-names!
-  "The names of the Fields of the Table `orders` in the MySQL database `source-db` after a sync that reads its
-  workspace copy `__orders` in `copy-db`. `db-key` is the key of the Database details that names `source-db`."
-  [db-key source-db copy-db]
-  (let [details (-> (tx/dbdef->connection-details :mysql :db {:database-name source-db})
-                    (set/rename-keys {:db db-key}))]
-    (mt/with-temp [:model/Database database {:engine :mysql :details details}
-                   :model/Table    table    {:db_id (:id database) :schema nil :name "orders"}]
-      (try
-        (ws.table-remapping/add-mapping! (:id database)
-                                         (ws.table-remapping/spec-for-table database table)
-                                         {:db copy-db :schema nil :table "__orders"})
-        (sync-metadata/sync-table-metadata! table)
-        (t2/select-fn-set :name :model/Field :table_id (:id table) :active true)
-        (finally
-          (sql-jdbc.conn/invalidate-pool-for-db! (:id database))
-          (ws.table-remapping/clear-mappings-for-db! (:id database)))))))
-
-(deftest ^:synchronized sync-mysql-copy-with-json-column-test
-  (mt/test-driver :mysql
-    ;; MySQL syncs only the keys of a JSON column from the connected database, and MariaDB has no JSON type.
-    (when-not (mysql/mariadb? (mt/db))
-      (let [source-db "mb_ws_sync_source"
-            copy-db   "mb_ws_sync_copy"]
-        (tx/with-temp-database! :mysql source-db
-          (tx/with-temp-database! :mysql copy-db
-            (doseq [[db-name table-name json] [[source-db "orders" "{\"source_key\": 1}"]
-                                               [copy-db "__orders" "{\"copy_key\": 1}"]]
-                    :let [spec (sql-jdbc.conn/connection-details->spec
-                                :mysql (tx/dbdef->connection-details :mysql :db {:database-name db-name}))]]
-              (jdbc/execute! spec [(format "CREATE TABLE `%s` (id INT PRIMARY KEY, payload JSON)" table-name)])
-              (jdbc/execute! spec [(format "INSERT INTO `%s` VALUES (1, '%s')" table-name json)]))
-            (doseq [db-key [:db :dbname]]
-              (testing (format "Sync reads the workspace copy when %s names the database in the details" db-key)
-                (is (= #{"id" "payload" "payload → copy_key"}
-                       (sync-mysql-copy-field-names! db-key source-db copy-db)))))))))))
-
-(deftest workspace-remap-schema+name-mysql-fills-db-slot-test
-  (testing "MySQL: hook receives `{:schema nil :name X}` from sync but must still match a remap row
-            whose canonical from-spec carries `:db <bound-db>`. The hook enriches the from-spec from
-            the database row's `:details :db` before matching, so the lookup succeeds."
-    ;; Insert raw via t2 so `mt/with-temp`'s post-create sync hook does not try
-    ;; to connect to MySQL on the test host.
-    (mt/with-model-cleanup [:model/Database]
-      (let [db-id (:id (t2/insert-returning-instance!
-                        :model/Database
-                        {:engine  :mysql
-                         :name    "mysql-fixture"
-                         :details {:db "appdata"}}))]
-        (try
-          (ws.table-remapping/clear-mappings-for-db! db-id)
-          (ws.table-remapping/add-mapping! db-id
-                                           {:db "appdata" :schema nil :table "orders"}
-                                           {:db "appdata_ws" :schema nil :table "orders_copy"})
-          (testing "from-spec without :db (the sync caller's shape) still resolves"
-            (is (= {:db "appdata_ws" :schema nil :name "orders_copy"}
-                   (ws.table-remapping/workspace-remap-schema+name db-id {:schema nil :name "orders"}))))
-          (finally
-            (ws.table-remapping/clear-mappings-for-db! db-id)))))))
+(deftest fk-metadata-reads-the-workspace-schema-test
+  (testing "fk-metadata probes the workspace schema too, once, and names the canonical tables in the rows"
+    (let [db-id (mt/id)
+          calls (atom [])]
+      (clean-db-fixture!
+       db-id
+       (fn []
+         (ws.table-remapping/add-mapping! db-id
+                                          {:schema "PUBLIC"    :table "ORDERS"}
+                                          {:schema "mb_iso_ws" :table "orders_copy"})
+         (with-redefs [driver/describe-fks
+                       (fn [_driver _db & {:keys [schema-names]}]
+                         (swap! calls conj (set schema-names))
+                         [{:fk-table-schema "mb_iso_ws" :fk-table-name "orders_copy" :fk-column-name "USER_ID"
+                           :pk-table-schema "PUBLIC"    :pk-table-name "PEOPLE"      :pk-column-name "ID"}])]
+           (is (=? [{:fk-table-schema "PUBLIC" :fk-table-name "ORDERS" :pk-table-schema "PUBLIC" :pk-table-name "PEOPLE"}]
+                   (into [] (fetch-metadata/fk-metadata (driver.u/lib-database db-id) :schema-names ["PUBLIC"])))))
+         (is (= [#{"PUBLIC" "mb_iso_ws"}] @calls)))))))
 
 (deftest table-fields-metadata-honors-workspace-remapping-test
   (testing "sync/fetch-metadata/table-fields-metadata asks the driver about the remapped warehouse table"
@@ -383,7 +260,7 @@
                  (is false (str "unexpected path " (:path call))))))))))))
 
 (deftest add-transform-target-mapping!-requires-workspaced-db-test
-  (testing "throws with a clear error when db is not workspaced (db-workspace-namespace returns nil)"
+  (testing "throws with a clear error when db is not workspaced (db-workspace-schema returns nil)"
     (clean-db-fixture!
      (mt/id)
      (fn []
@@ -406,20 +283,20 @@
 
 (deftest ^:parallel remapped-table-name-short-passthrough-test
   (testing "inputs under the driver's limit pass through as schema__table"
-    (is (= {:db "" :schema "public" :table "public__orders"}
+    (is (= {:schema "public" :table "public__orders"}
            (ws.table-remapping/remapped-table-name
-            :postgres {:db "" :schema "public" :table "orders"})))))
+            :postgres {:schema "public" :table "orders"})))))
 
 (deftest ^:parallel remapped-table-name-determinism-test
   (testing "same input -> same output"
-    (let [in {:db "" :schema "schema_a" :table "orders"}]
+    (let [in {:schema "schema_a" :table "orders"}]
       (is (= (ws.table-remapping/remapped-table-name :postgres in)
              (ws.table-remapping/remapped-table-name :postgres in))))))
 
 (deftest ^:parallel remapped-table-name-distinct-schemas-test
   (testing "two source tables with same :table under different :schema produce distinct :table slots"
-    (let [a (ws.table-remapping/remapped-table-name :postgres {:db "" :schema "schemaA" :table "orders"})
-          b (ws.table-remapping/remapped-table-name :postgres {:db "" :schema "schemaB" :table "orders"})]
+    (let [a (ws.table-remapping/remapped-table-name :postgres {:schema "schemaA" :table "orders"})
+          b (ws.table-remapping/remapped-table-name :postgres {:schema "schemaB" :table "orders"})]
       (is (= "schemaA__orders" (:table a)))
       (is (= "schemaB__orders" (:table b)))
       (is (not= (:table a) (:table b))))))
@@ -428,7 +305,7 @@
   (testing "Postgres (63) hashes long names; H2 (256) leaves them readable"
     (let [long-schema (apply str (repeat 40 "a"))
           long-table  (apply str (repeat 40 "b"))
-          in          {:db "" :schema long-schema :table long-table}
+          in          {:schema long-schema :table long-table}
           pg          (ws.table-remapping/remapped-table-name :postgres in)
           h2          (ws.table-remapping/remapped-table-name :h2 in)]
       (is (<= (count (:table pg)) 63))
@@ -440,8 +317,8 @@
 (deftest ^:parallel remapped-table-name-collision-resistance-under-truncation-test
   (testing "different long inputs that share a prefix produce distinct outputs after truncation"
     (let [base (apply str (repeat 60 "x"))
-          a    (ws.table-remapping/remapped-table-name :postgres {:db "" :schema (str base "_a") :table "tbl"})
-          b    (ws.table-remapping/remapped-table-name :postgres {:db "" :schema (str base "_b") :table "tbl"})]
+          a    (ws.table-remapping/remapped-table-name :postgres {:schema (str base "_a") :table "tbl"})
+          b    (ws.table-remapping/remapped-table-name :postgres {:schema (str base "_b") :table "tbl"})]
       (is (<= (count (:table a)) 63))
       (is (<= (count (:table b)) 63))
       (is (not= (:table a) (:table b))
@@ -464,11 +341,11 @@
     (testing "verbatim cases (raw <= max-len)"
       (doseq [[case-name {:keys [table-spec expected-output]}]
               {"raw is 18 chars, under limit"
-               {:table-spec      {:db "" :schema "schemaA" :table "table_fits"}
+               {:table-spec      {:schema "schemaA" :table "table_fits"}
                 :expected-output "schemaA__table_fits"}
 
                "raw is 20 chars, exactly at limit"
-               {:table-spec      {:db "" :schema "schemaA" :table "table_fits!"}
+               {:table-spec      {:schema "schemaA" :table "table_fits!"}
                 :expected-output "schemaA__table_fits!"}}]
         (testing case-name
           (let [out (:table (ws.table-remapping/remapped-table-name-with-limit table-spec 20))]
@@ -479,15 +356,15 @@
       ;; All three raws share the prefix "schemaA__ta" -- the hash discriminates them.
       (doseq [[case-name {:keys [table-spec expected-output]}]
               {"raw is 21 chars: 1 over the limit"
-               {:table-spec      {:db "" :schema "schemaA" :table "table_no_fit"}
+               {:table-spec      {:schema "schemaA" :table "table_no_fit"}
                 :expected-output "schemaA__ta_lnvvf3pc"}
 
                "raw is 27 chars: shares the first 11 chars with the 21-char case above"
-               {:table-spec      {:db "" :schema "schemaA" :table "table_alpha_long"}
+               {:table-spec      {:schema "schemaA" :table "table_alpha_long"}
                 :expected-output "schemaA__ta_s6fpa2r3"}
 
                "raw is 28 chars: also shares the first 11 chars"
-               {:table-spec      {:db "" :schema "schemaA" :table "table_beta_longer"}
+               {:table-spec      {:schema "schemaA" :table "table_beta_longer"}
                 :expected-output "schemaA__ta_rmulb7o0"}}]
         (testing case-name
           (let [out (:table (ws.table-remapping/remapped-table-name-with-limit table-spec 20))]
@@ -505,7 +382,7 @@
     ;; Japanese chars (9 bytes) plus the 9-byte ASCII suffix = 18 bytes total, which is
     ;; at-or-under the limit without ever splitting a 3-byte codepoint into 1.5.
     (let [out (:table (ws.table-remapping/remapped-table-name-with-limit
-                       {:db "" :schema "ああああああ" :table "orders"}
+                       {:schema "ああああああ" :table "orders"}
                        20))]
       (is (= "あああ_pgiv8lx2" out))
       (is (= 12 (count out)) "12 java chars: 3 Japanese + underscore + 8 ASCII hash chars")
@@ -519,16 +396,16 @@
     ;; head-len = 63 - 9 = 54, head = first 54 chars of raw.
     (let [out (:table (ws.table-remapping/remapped-table-name
                        :postgres
-                       {:db "" :schema "marketing_analytics_warehouse_production"
+                       {:schema "marketing_analytics_warehouse_production"
                         :table "monthly_customer_lifetime_value_summary"}))]
       (is (= "marketing_analytics_warehouse_production__monthly_cust_x5niligw" out))
       (is (= 63 (count out)) "output is exactly the Postgres identifier limit"))))
 
-(deftest ^:parallel remapped-table-name-mysql-empty-schema-test
-  (testing "MySQL has no schema dimension (qualified-name-components is []) -- empty :schema produces __table without throwing"
+(deftest ^:parallel remapped-table-name-empty-schema-test
+  (testing "a table without a schema gets the empty prefix"
     (is (= "__orders"
            (:table (ws.table-remapping/remapped-table-name
-                    :mysql {:db "" :schema "" :table "orders"}))))))
+                    :postgres {:schema "" :table "orders"}))))))
 
 ;;; ------------------------------------------------- cross-schema collision ------------------------------------------------
 
@@ -548,10 +425,10 @@
                (is (= "schemaA__ORDERS" (:name a-spec)))
                (is (= "schemaB__ORDERS" (:name b-spec))))
              (testing "both rows are present and resolve to distinct warehouse names"
-               (is (= {:db nil :schema "ws_collide" :name "schemaA__ORDERS"}
+               (is (= {:schema "ws_collide" :name "schemaA__ORDERS"}
                       (ws.table-remapping/remap-table (mt/id) {:schema "schemaA" :name "ORDERS"}))
                    "schemaA.ORDERS resolves to a unique warehouse identifier")
-               (is (= {:db nil :schema "ws_collide" :name "schemaB__ORDERS"}
+               (is (= {:schema "ws_collide" :name "schemaB__ORDERS"}
                       (ws.table-remapping/remap-table (mt/id) {:schema "schemaB" :name "ORDERS"}))
                    "schemaB.ORDERS resolves to a different warehouse identifier")))))))))
 
@@ -575,7 +452,7 @@
          (ws.table-remapping/add-mapping! (mt/id)
                                           {:schema "PUBLIC"   :table "ORDERS"}
                                           {:schema to-schema  :table to-table})
-         (is (= {:db nil :schema to-schema :name to-table}
+         (is (= {:schema to-schema :name to-table}
                 (ws.table-remapping/remap-table (mt/id) {:schema "PUBLIC" :name "ORDERS"}))
              "remap-table operates on strings only — no :model/Table lookup on the to-side"))))))
 
@@ -591,7 +468,7 @@
          (ws.table-remapping/add-mapping! (mt/id)
                                           {:schema "PUBLIC"   :table "ORDERS"}
                                           {:schema to-schema  :table to-table})
-         (is (= {:db nil :schema to-schema :name to-table}
+         (is (= {:schema to-schema :name to-table}
                 (ws.table-remapping/workspace-remap-schema+name (mt/id) {:schema "PUBLIC" :name "ORDERS"}))
              "sync hook returns the remap pair regardless of to-side sync state"))))))
 
@@ -604,136 +481,11 @@
        (ws.table-remapping/add-mapping! (mt/id) {:schema "PUBLIC" :table "PEOPLE"}   {:schema "ws_unsynced" :table "people_copy"})
        (ws.table-remapping/add-mapping! (mt/id) {:schema "PUBLIC" :table "PRODUCTS"} {:schema "ws_unsynced" :table "products_copy"})
        (let [mappings (ws.table-remapping/all-mappings-for-db (mt/id))]
-         (is (= {{:db "" :schema "PUBLIC" :table "ORDERS"}   {:db "" :schema "ws_unsynced" :table "orders_copy"}
-                 {:db "" :schema "PUBLIC" :table "PEOPLE"}   {:db "" :schema "ws_unsynced" :table "people_copy"}
-                 {:db "" :schema "PUBLIC" :table "PRODUCTS"} {:db "" :schema "ws_unsynced" :table "products_copy"}}
+         (is (= {{:schema "PUBLIC" :table "ORDERS"}   {:schema "ws_unsynced" :table "orders_copy"}
+                 {:schema "PUBLIC" :table "PEOPLE"}   {:schema "ws_unsynced" :table "people_copy"}
+                 {:schema "PUBLIC" :table "PRODUCTS"} {:schema "ws_unsynced" :table "products_copy"}}
                 mappings)
              "all-mappings-for-db is purely (db, schema, name) string-based — no :model/Table required"))))))
-
-;; ----------------------------- spec-for-table -----------------------------
-;;
-;; Per-driver hierarchy resolution. Verifies the {db, schema, table} shape we'd
-;; persist in `:model/TableRemapping` rows for a given (database, table) pair.
-
-(deftest ^:parallel spec-for-table-h2-test
-  (testing "H2 (default test driver) populates :schema only"
-    (let [database  {:engine :h2 :name "test-data (h2)"}
-          table-row {:name "ORDERS" :schema "PUBLIC"}
-          spec      (ws.table-remapping/spec-for-table database table-row)]
-      (is (= "" (:db spec)) "db slot is the empty-string sentinel for non-catalog drivers")
-      (is (= "PUBLIC" (:schema spec)))
-      (is (= "ORDERS" (:table spec))))))
-
-(deftest ^:parallel spec-for-table-mysql-engine-test
-  (testing "MySQL populates neither :db nor :schema (bare table)"
-    (let [database {:engine :mysql :name "test-data"}
-          table    {:name "orders" :schema nil}
-          {:keys [db schema]} (ws.table-remapping/spec-for-table database table)]
-      (is (= "" db))
-      (is (= "" schema)))))
-
-;; The clickhouse / bigquery `spec-for-table` tests below exercise the per-driver branches
-;; of `engine-namespace-positions`. They require the driver to be loaded —
-;; not for warehouse interaction, but because `(driver/qualified-name-components engine)`
-;; triggers driver lazy-load via `dispatch-on-initialized-driver`. Skipped when the driver
-;; isn't on the test classpath.
-
-(deftest spec-for-table-clickhouse-engine-test
-  (when (workspaces.tu/driver-loadable? :clickhouse)
-    (testing "ClickHouse fills :schema from the Table row's :schema column (CH sync stores its database name there)"
-      (let [database (assoc (t2/select-one :model/Database :id (mt/id)) :engine :clickhouse)
-            table    (t2/select-one :model/Table :id (mt/id :orders))
-            {:keys [db schema]} (ws.table-remapping/spec-for-table database table)]
-        (is (= "" db) "no catalog level on ClickHouse")
-        (is (= (:schema table) schema)
-            "schema-position reads off Table.:schema (= CH warehouse database name as recorded by sync)")))))
-
-(deftest spec-for-table-bigquery-engine-test
-  (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
-    (testing "BigQuery fills :db from connection details :project-id"
-      (let [database {:engine :bigquery-cloud-sdk
-                      :name "ignored"
-                      :details {:project-id "my-proj"}}
-            table    {:name "orders" :schema "ds"}
-            {:keys [db schema table]} (ws.table-remapping/spec-for-table database table)]
-        (is (= "my-proj" db))
-        (is (= "ds" schema))
-        (is (= "orders" table))))))
-
-(deftest spec-for-table-bigquery-no-project-id-test
-  (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
-    (testing "BigQuery without explicit :project-id leaves :db empty (does not leak credentials blob)"
-      (let [database {:engine :bigquery-cloud-sdk
-                      :name "ignored"
-                      :details {:service-account-json "{\"private_key\": \"secret\"}"}}
-            table    {:name "orders" :schema "ds"}
-            {:keys [db]} (ws.table-remapping/spec-for-table database table)]
-        (is (= "" db) "service-account-json must NOT be used as a project id")))))
-
-;; ----------------------------- Per-driver addressing truth table -----------------------------
-;;
-;; Mirrors the per-driver table in
-;;   ai-reports/2026-05-01-canonical-table-addressing-scheme.md
-;; Update both together. This is the executable spec for the addressing contract:
-;;
-;;   1. `qualified-name-components` returns the documented value per driver.
-;;   2. `spec-for-table` populates exactly the slots `qualified-name-components`
-;;      lists, with empty-string sentinels everywhere else.
-;;
-;; Pure: no warehouse connection. Each row needs the driver class on the test
-;; classpath — `workspaces.tu/driver-loadable?` skip pattern is reused.
-
-(def ^:private addressing-truth-table
-  "Per-driver addressing contract. Each row:
-     [driver           expected-components   db-name-or-details          table-row                                expected-spec]
-
-   `db-name-or-details` is the canonical Database row data the test uses. For
-   drivers where the rewriter only cares about `:name` (Postgres/Redshift/H2/
-   MySQL/ClickHouse) we pass a `:name`. For BigQuery we pass `:details
-   {:project-id ...}` — that's the only detail key `spec-for-table` reads, and
-   making it visible here documents the load-bearing contract."
-  ;; driver               components       database-fields                                  table-row                          expected-spec
-  [[:postgres             [:schema]        {:name "analytics"}                              {:schema "public"  :name "orders"} {:db ""              :schema "public"   :table "orders"}]
-   [:redshift             [:schema]        {:name "analytics"}                              {:schema "public"  :name "orders"} {:db ""              :schema "public"   :table "orders"}]
-   [:h2                   [:schema]        {:name "mem:test"}                               {:schema "PUBLIC"  :name "ORDERS"} {:db ""              :schema "PUBLIC"   :table "ORDERS"}]
-   [:mysql                [:db]            {:name "ignored" :details {:db "analytics"}}     {:schema nil      :name "orders"} {:db "analytics"     :schema ""         :table "orders"}]
-   [:mysql                [:db]            {:name "ignored" :details {:dbname "analytics"}} {:schema nil      :name "orders"} {:db "analytics"     :schema ""         :table "orders"}]
-   [:clickhouse           [:schema]        {:name "ignored"}                                {:schema "analytics" :name "events"} {:db ""              :schema "analytics" :table "events"}]
-   [:sqlserver            [:db :schema]    {:name "ignored" :details {:db "AnalyticsDB"}}   {:schema "dbo"    :name "orders"} {:db "AnalyticsDB"   :schema "dbo"      :table "orders"}]
-   [:bigquery-cloud-sdk   [:db :schema]    {:name "ignored" :details {:project-id "metabase-prod"}} {:schema "core"   :name "orders"} {:db "metabase-prod" :schema "core"     :table "orders"}]])
-
-(deftest ^:parallel addressing-truth-table-qualified-name-components-test
-  (testing "qualified-name-components returns the documented AST positions per driver"
-    (doseq [[driver expected-components & _] addressing-truth-table]
-      (when (workspaces.tu/driver-loadable? driver)
-        (testing (str driver)
-          (is (= expected-components
-                 (driver/qualified-name-components driver))
-              "Update the canonical-table-addressing scheme doc and this row together if this changes."))))))
-
-(deftest ^:parallel addressing-truth-table-spec-for-table-test
-  (testing "spec-for-table produces the documented {:db, :schema, :table} shape per driver"
-    (doseq [[driver _components db-fields table-row expected-spec] addressing-truth-table]
-      (when (workspaces.tu/driver-loadable? driver)
-        (testing (str driver)
-          (let [database (assoc db-fields :engine driver)]
-            (is (= expected-spec
-                   (ws.table-remapping/spec-for-table database table-row)))))))))
-
-(deftest ^:parallel addressing-truth-table-slot-population-invariant-test
-  (testing "Invariant: slot is non-empty iff qualified-name-components includes it"
-    (doseq [[driver components db-fields table-row _expected-spec] addressing-truth-table]
-      (when (workspaces.tu/driver-loadable? driver)
-        (testing (str driver)
-          (let [database  (assoc db-fields :engine driver)
-                spec      (ws.table-remapping/spec-for-table database table-row)
-                comp-set  (set components)]
-            (is (= (contains? comp-set :db) (not= "" (:db spec)))
-                (str ":db slot population must match qualified-name-components — got "
-                     (pr-str spec)))
-            (is (= (contains? comp-set :schema) (not= "" (:schema spec)))
-                (str ":schema slot population must match qualified-name-components — got "
-                     (pr-str spec)))))))))
 
 ;; ----------------------------- Cache invalidation hooks -----------------------------
 ;;
@@ -1063,106 +815,43 @@
            (is (true? active)
                "canonical Table row with an active remap stays active across syncs")))))))
 
-;;; -------------------------- engine-namespace-positions: unknown-engine handling --------------------------
+;;; ----------------------------------- Tables without a schema -----------------------------------
 ;;;
-;;; Third-party drivers participate via `metabase.driver.sql/table-qualification-style`
-;;; (+ `db-slot-value` for the `:db-table` and `:db-schema-table` shapes).
-;;; The default for drivers that don't override is `:schema-table`, so unknown
-;;; engines silently get `{:db nil :schema (:schema table)}` -- the most common
-;;; SQL identifier shape, and a safe degrade.
+;;; A remap row stores the absent schema of a table as `""`, while sync tuples and FK rows carry `:schema nil` for it.
+;;; The filter, inject and rewrite functions must treat the two as one.
 
-(driver/register! ::ws-test-unknown-driver, :abstract? true)
+(deftest filter-workspace-side-tables-without-schema-test
+  (clean-db-fixture!
+   (mt/id)
+   (fn []
+     (ws.table-remapping/add-mapping! (mt/id) {:schema nil :table "orders"} {:schema nil :table "__orders"})
+     (is (= #{{:schema nil :name "orders"} {:schema nil :name "users"}}
+            (ws.table-remapping/filter-workspace-side-tables #{{:schema nil :name "orders"}
+                                                               {:schema nil :name "__orders"}
+                                                               {:schema nil :name "users"}}
+                                                             (mt/id)))))))
 
-(deftest engine-namespace-positions-unknown-driver-defaults-to-schema-table-test
-  (testing "Unknown engine gets the default :schema-table shape -- no throw, no surprise"
-    (is (= {:db nil :schema "public"}
-           (ws/engine-namespace-positions {:engine ::ws-test-unknown-driver :name "x"}
-                                          {:schema "public" :name "orders"})))))
+(deftest inject-workspace-canonical-tuples-without-schema-test
+  (clean-db-fixture!
+   (mt/id)
+   (fn []
+     (ws.table-remapping/add-mapping! (mt/id) {:schema nil :table "my_output"} {:schema nil :table "__my_output"})
+     (let [injected (ws.table-remapping/inject-workspace-canonical-tuples #{{:schema nil :name "unrelated"}} (mt/id))]
+       (is (contains? injected {:schema nil :name "my_output"}))
+       (is (contains? injected {:schema nil :name "unrelated"}))))))
 
-;;; -------------------------- GHY-3553: MySQL-shape sentinel-leak regressions --------------------------
-;;;
-;;; MySQL stores `:schema` as `""` (the no-level sentinel) at the storage layer but
-;;; sync tuples / FK-result rows / describe-database tuples carry `:schema nil`. Pre-fix,
-;;; the three workspace-aware filter/inject/rewrite fns built comparison keys from raw
-;;; storage values, so the comparison never matched on schema-less drivers. Result:
-;;;
-;;;   - `filter-workspace-side-tables` leaked iso-DB tuples through to sync.
-;;;   - `inject-workspace-canonical-tuples` failed to inject, so canonical rows were retired.
-;;;   - `rewrite-fk-result-canonical` silently no-op'd; iso-DB FK rows leaked.
-;;;
-;;; The fix (commit db39a79608a) routes both sides of every comparison through
-;;; `denormalize-level`. These tests lock that fix in by simulating the MySQL shape:
-;;; `add-mapping!` with `:schema nil`, then call the fn with sync tuples carrying
-;;; `:schema nil`.
-
-(deftest filter-workspace-side-tables-mysql-shape-test
-  (testing "MySQL: storage `\"\"` schema sentinel matches sync `:schema nil` tuple"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       ;; MySQL-style mapping: no schema layer; only :db and :table.
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:db "test_data"     :schema nil :table "orders"}
-        {:db "ws_iso_alice"  :schema nil :table "orders"})
-       ;; Sync surfaces both the canonical and iso-DB tuples with :schema nil.
-       (let [tuples   #{{:schema nil :name "orders"}
-                        {:schema nil :name "users"}}
-             filtered (ws.table-remapping/filter-workspace-side-tables tuples (mt/id))]
-         ;; Pre-fix: filtered == tuples (the iso row leaks). Post-fix: orders drops out.
-         ;; NOTE: `filter-workspace-side-tables` keys only on `(schema, name)` so it can't
-         ;; distinguish canonical-DB orders from iso-DB orders on MySQL. The filter is run
-         ;; per-DB at a higher layer; the regression here is that without denormalization
-         ;; the row never drops at all (`"" != nil`). See namespace docstring.
-         (is (= #{{:schema nil :name "users"}} filtered)
-             "iso-DB orders tuple is dropped despite storage `\"\"` vs sync `nil`"))))))
-
-(deftest inject-workspace-canonical-tuples-mysql-shape-test
-  (testing "MySQL: synthetic canonical tuple carries `:schema nil` to match sync diff key shape"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:db "test_data"    :schema nil :table "my_output"}
-        {:db "ws_iso_alice" :schema nil :table "my_output"})
-       ;; Sync diff input: describe-database surfaced only the unrelated table after
-       ;; filter-workspace-side-tables ran. The canonical `:schema nil` tuple is absent.
-       (let [tuples   #{{:schema nil :name "unrelated"}}
-             injected (ws.table-remapping/inject-workspace-canonical-tuples tuples (mt/id))]
-         (is (contains? injected {:schema nil :name "my_output"})
-             "synthetic canonical tuple uses `:schema nil`, not `\"\"`; sync diff keys won't retire it")
-         (is (contains? injected {:schema nil :name "unrelated"})
-             "non-remapped tuple passes through"))))))
-
-(deftest rewrite-fk-result-canonical-mysql-shape-test
-  (testing "MySQL: FK rows with `:fk-table-schema nil` translate via storage `\"\"` sentinel"
-    (clean-db-fixture!
-     (mt/id)
-     (fn []
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:db "test_data"    :schema nil :table "orders"}
-        {:db "ws_iso_alice" :schema nil :table "orders"})
-       (ws.table-remapping/add-mapping!
-        (mt/id)
-        {:db "test_data"    :schema nil :table "users"}
-        {:db "ws_iso_alice" :schema nil :table "users"})
-       ;; JDBC FK enumeration in the iso DB returns rows whose schema is nil (MySQL
-       ;; has no schema layer). Pre-fix, the storage `""` schema sentinel built a
-       ;; lookup key `["" "orders"]` that never matched the row's `[nil "orders"]`.
-       (let [row   {:fk-table-schema nil :fk-table-name "orders" :fk-column-name "user_id"
-                    :pk-table-schema nil :pk-table-name "users"  :pk-column-name "id"}
-             [out] (ws.table-remapping/rewrite-fk-result-canonical [row] (mt/id))]
-         ;; Output schemas are denormalized too: storage `""` -> output `nil`.
-         (is (nil? (:fk-table-schema out))
-             "fk-side schema rewrites to canonical (denormalized nil)")
-         (is (= "orders" (:fk-table-name out))
-             "fk-side name rewrites to canonical")
-         (is (nil? (:pk-table-schema out))
-             "pk-side schema rewrites to canonical (denormalized nil)")
-         (is (= "users" (:pk-table-name out))
-             "pk-side name rewrites to canonical"))))))
+(deftest rewrite-fk-result-canonical-without-schema-test
+  (clean-db-fixture!
+   (mt/id)
+   (fn []
+     (doseq [table ["orders" "users"]]
+       (ws.table-remapping/add-mapping! (mt/id) {:schema nil :table table} {:schema nil :table (str "__" table)}))
+     (is (= [{:fk-table-schema nil :fk-table-name "orders" :fk-column-name "user_id"
+              :pk-table-schema nil :pk-table-name "users"  :pk-column-name "id"}]
+            (into [] (ws.table-remapping/rewrite-fk-result-canonical
+                      [{:fk-table-schema nil :fk-table-name "__orders" :fk-column-name "user_id"
+                        :pk-table-schema nil :pk-table-name "__users"  :pk-column-name "id"}]
+                      (mt/id))))))))
 
 ;;; ------------------------------------- Names without a schema in native SQL -------------------------------------
 
@@ -1186,8 +875,8 @@
     (testing engine
       (mt/with-temp [:model/Database {db-id :id} {:engine engine :details details :default_schema default}]
         (ws.table-remapping/add-mapping! db-id
-                                         {:db (:db details) :schema default :table "orders"}
-                                         {:db (:db details) :schema "ws" :table "copy_of_orders"})
+                                         {:schema default :table "orders"}
+                                         {:schema "ws" :table "copy_of_orders"})
         (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id "SELECT orders.id FROM orders")))
         (is (= [["ws" "copy_of_orders"]] (tables-read engine db-id (str "SELECT id FROM " default ".orders"))))
         (is (= [["sales" "orders"]] (tables-read engine db-id "SELECT orders.id FROM sales.orders")))
@@ -1226,8 +915,8 @@
   "`sql` on `database`, in which the tables `copies`, `[schema table]` pairs, are copied to `ws.<schema>__<table>`."
   [{:keys [engine] :as database} copies sql]
   (let [remappings (into {} (for [[schema table] copies]
-                              [{:db "" :schema schema :table table}
-                               {:db "" :schema "ws" :table (str schema "__" table)}]))]
+                              [{:schema schema :table table}
+                               {:schema "ws" :table (str schema "__" table)}]))]
     (ws.table-remapping/rewrite-sql engine sql (ws.table-remapping/table-replacements engine database remappings))))
 
 (deftest names-of-copied-tables-that-differ-only-in-case-are-refused-test
@@ -1269,7 +958,7 @@
                      (str/replace (rewritten database [[default "Orders"]] (str "SELECT * FROM " table))
                                   " ws." " \"ws\".")))))))))
   (testing "where case does not always decide, a name in another case is still the copied table"
-    (doseq [engine [:mysql :redshift :sqlserver]
+    (doseq [engine [:redshift :sqlserver]
             :when  (workspaces.tu/driver-loadable? engine)]
       (testing engine
         (mt/with-temp [:model/Database database {:engine engine :default_schema "dbo"}]
@@ -1321,8 +1010,8 @@
                                  :clickhouse "SELECT * FROM orders"
                                  (ws.table-remapping/table-replacements
                                   :clickhouse database
-                                  {{:db "" :schema "appdata" :table "Orders"} {:db "" :schema "ws" :table "a"}
-                                   {:db "" :schema "sales" :table "orders"}   {:db "" :schema "ws" :table "b"}})))))))))
+                                  {{:schema "appdata" :table "Orders"} {:schema "ws" :table "a"}
+                                   {:schema "sales" :table "orders"}   {:schema "ws" :table "b"}})))))))))
 
 (deftest column-qualifiers-follow-the-copy-however-the-query-names-the-table-test
   (doseq [[engine default] [[:h2 "PUBLIC"] [:postgres "public"]]]
@@ -1338,84 +1027,3 @@
           (testing "with and without the schema in one statement"
             (is (= (format "SELECT %1$s.v FROM \"ws\".%1$s UNION ALL SELECT %1$s.v FROM \"ws\".%1$s" copy)
                    (rewritten (format "SELECT kpi.v FROM %s.kpi UNION ALL SELECT kpi.v FROM kpi" default))))))))))
-
-(deftest mysql-copy-replaces-only-the-table-of-its-own-database-test
-  (doseq [details-key [:db :dbname]]
-    (testing (str "with the name of the database in the details as " details-key)
-      (mt/with-temp [:model/Database {db-id :id} {:engine :mysql :details {details-key "appdata"}}]
-        (with-provisioned-workspace-db!
-          db-id "appdata_ws"
-          (fn []
-            (ws.table-remapping/add-transform-target-mapping! db-id {:schema nil :name "orders" :type :table})
-            (is (= [["appdata_ws" "__orders"]] (tables-read :mysql db-id "SELECT id FROM orders")))
-            (is (= [["appdata_ws" "__orders"]] (tables-read :mysql db-id "SELECT id FROM appdata.orders")))
-            (is (= [["elsewhere" "orders"]] (tables-read :mysql db-id "SELECT id FROM elsewhere.orders")))))))))
-
-(deftest name-remapping-source-databases-test
-  (testing "a remapping stored without the name of its MySQL database gets it"
-    (mt/with-temp [:model/Database {db-id :id}       {:engine :mysql :details {:dbname "appdata"}}
-                   :model/Database {pg-id :id}       {:engine :postgres :details {:dbname "appdata"}}
-                   :model/Database {nameless-id :id} {:engine :mysql :details {}}]
-      (let [from     {:schema "" :table "orders"}
-            to       {:db "appdata_ws" :schema "" :table "__orders"}
-            mappings (fn [db-id]
-                       (update-keys (ws.table-remapping/all-mappings-for-db db-id) (juxt :db :schema :table)))]
-        (doseq [id [db-id pg-id nameless-id]]
-          (ws.table-remapping/add-mapping! id from to))
-        (dotimes [_ 2]
-          (ws/name-remapping-source-databases!)
-          (is (= {["appdata" "" "orders"] to} (mappings db-id))))
-        (testing "other remappings stay as they are"
-          (is (= {["" "" "orders"] to} (mappings pg-id)))
-          (is (= {["" "" "orders"] to} (mappings nameless-id))))
-        (testing "so that another run of its transform finds it"
-          (with-provisioned-workspace-db!
-            db-id "appdata_ws"
-            (fn []
-              (is (= {:db "appdata_ws" :schema nil :name "__orders"}
-                     (ws.table-remapping/add-transform-target-mapping!
-                      db-id {:schema nil :name "orders" :type :table})))
-              (is (= 1 (count (mappings db-id))))))))))
-  (testing "a remapping stored twice, without and with the name, is left once"
-    (mt/with-temp [:model/Database {db-id :id} {:engine :mysql :details {:dbname "appdata"}}]
-      (ws.table-remapping/add-mapping! db-id {:table "orders"} {:db "old_ws" :table "__orders"})
-      (ws.table-remapping/add-mapping! db-id {:db "appdata" :table "orders"} {:db "appdata_ws" :table "__orders"})
-      (ws/name-remapping-source-databases!)
-      (is (= {{:db "appdata" :schema "" :table "orders"} {:db "appdata_ws" :schema "" :table "__orders"}}
-             (ws.table-remapping/all-mappings-for-db db-id)))))
-  (testing "two names that differ only in case are one to the unique index of a MySQL app DB, and two to the others"
-    (mt/with-temp [:model/Database {db-id :id} {:engine :mysql :details {:dbname "appdata"}}]
-      (ws.table-remapping/add-mapping! db-id {:table "orders"} {:db "old_ws" :table "__orders"})
-      (ws.table-remapping/add-mapping! db-id {:db "AppData" :table "people"} {:db "appdata_ws" :table "__people_1"})
-      (ws.table-remapping/add-mapping! db-id {:table "people"} {:db "old_ws" :table "__people"})
-      (ws.table-remapping/add-mapping! db-id {:db "appdata" :table "Orders"} {:db "appdata_ws" :table "__Orders"})
-      (ws/name-remapping-source-databases!)
-      (is (= (if (= :mysql (mdb/db-type))
-               #{["appdata" "Orders"] ["AppData" "people"]}
-               #{["appdata" "Orders"] ["appdata" "orders"] ["AppData" "people"] ["appdata" "people"]})
-             (into #{} (map (juxt :db :table)) (keys (ws.table-remapping/all-mappings-for-db db-id))))))))
-
-(deftest name-remapping-source-databases-failure-test
-  (testing "a Database whose remappings cannot be named, such as one whose driver is gone, does not stop the startup"
-    (mt/with-temp [:model/Database {gone-id :id} {:engine :mysql :details {:dbname "gone"}}
-                   :model/Database {db-id :id}   {:engine :mysql :details {:dbname "appdata"}}]
-      (doseq [id [gone-id db-id]]
-        (ws.table-remapping/add-mapping! id {:table "orders"} {:db "appdata_ws" :table "__orders"}))
-      (t2/update! (t2/table-name :model/Database) :toucan/pk gone-id {:engine "no-such-driver"})
-      (mt/with-log-messages-for-level [messages [metabase-enterprise.workspaces.core :warn]]
-        (ws/name-remapping-source-databases!)
-        (is (=? [{:level :warn :message #(str/includes? % (str "Database " gone-id))}] (messages))))
-      (is (= ["appdata"] (map :db (keys (ws.table-remapping/all-mappings-for-db db-id)))))
-      (is (= [""] (map :db (keys (ws.table-remapping/all-mappings-for-db gone-id)))))))
-  (testing "nor does a Database whose details cannot be read"
-    ;; Without a key, Metabase reads details as they are stored.
-    (encryption-test/with-secret-key "Orw0AAyzkO/kPTLJRxiyKoBHXa/d6ZcO+p+gpZO/wSQ="
-      (mt/with-temp [:model/Database {broken-id :id} {:engine :mysql :details {:dbname "broken"}}
-                     :model/Database {db-id :id}     {:engine :mysql :details {:dbname "appdata"}}]
-        (doseq [id [broken-id db-id]]
-          (ws.table-remapping/add-mapping! id {:table "orders"} {:db "appdata_ws" :table "__orders"}))
-        (t2/update! (t2/table-name :model/Database) :toucan/pk broken-id {:details "not the stored form"})
-        (mt/with-log-messages-for-level [messages [metabase-enterprise.workspaces.core :warn]]
-          (ws/name-remapping-source-databases!)
-          (is (=? [{:level :warn :message #(str/includes? % (str "Database " broken-id))}] (messages))))
-        (is (= ["appdata"] (map :db (keys (ws.table-remapping/all-mappings-for-db db-id)))))))))
