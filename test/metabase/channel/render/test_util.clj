@@ -1,4 +1,4 @@
-(ns metabase.pulse.render.test-util
+(ns metabase.channel.render.test-util
   "The goal of this namespace is to provide some utility functions that let us write static-viz tests
   with assertions about rendered content.
 
