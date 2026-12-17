@@ -269,22 +269,15 @@ describe("scenarios > visualizations > pivot tables", { tags: "@slow" }, () => {
     H.moveDnDKitElementByAlias("@leftHeaderColHandle", {
       horizontal: -100,
       vertical: 0,
-      effect: "resize",
     });
-    cy.findByTestId("pivot-table")
-      .findByText("ModifiedTITLE")
-      .should(($headerTextEl) => {
-        expect(getCellWidth($headerTextEl)).equal(80); // min width is 80
-      });
 
     H.moveDnDKitElementByAlias("@totalHeaderColHandle", {
       horizontal: 100,
       vertical: 0,
-      effect: "resize",
     });
     cy.findByTestId("pivot-table").within(() => {
       cy.findByText("ModifiedTITLE").should(($headerTextEl) => {
-        expect(getCellWidth($headerTextEl)).equal(80);
+        expect(getCellWidth($headerTextEl)).equal(80); // min width is 80
       });
       cy.findByText("Row totals").should(($headerTextEl) => {
         expect(getCellWidth($headerTextEl)).equal(220);

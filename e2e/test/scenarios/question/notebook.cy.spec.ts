@@ -358,7 +358,6 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
           horizontal,
           vertical,
           useMouseEvents: true,
-          effect: "none",
         });
       });
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
