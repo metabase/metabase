@@ -108,14 +108,16 @@
   Wider than [[native-query?]], which it covers: it also counts an expression or template tag named `native`."
   [query-map]
   ;; For a check that only decides whether to withhold a query, where a false positive hides a query and a false
-  ;; negative shows SQL. Every entry is walked, including those whose key is neither keyword nor string.
+  ;; negative shows SQL. Keys are walked as well as values, as `tree-seq` does in [[native-query?]]'s fallback.
   (letfn [(walk [node]
             (cond
               (map? node)  (or (native-marker? node)
                                (some (fn [[k v]]
                                        (let [t (key-token k)]
-                                         (walk (cond-> v
-                                                 (and (string? v) (or (seq-edges t) (map-edges t))) try-decode-json))))
+                                         (or (walk k)
+                                             (walk (cond-> v
+                                                     (and (string? v) (or (seq-edges t) (map-edges t)))
+                                                     try-decode-json)))))
                                      node))
               (coll? node) (some walk node)
               :else        false))]

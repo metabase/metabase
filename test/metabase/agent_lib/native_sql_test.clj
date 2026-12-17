@@ -103,7 +103,9 @@
   (testing "so does a marker off the nesting edges, which `native-query?` ignores, also inside an encoded edge"
     (are [query-map] (true? (native-sql/native-anywhere? query-map))
       {:stages [{:lib/type :mbql.stage/mbql, :extra {:native "select 1"}}]}
-      {:database 0, :type :query, :query (json/encode {:extra {:native "select 1"}})}))
+      {:database 0, :type :query, :query (json/encode {:extra {:native "select 1"}})}
+      ;; a map key on a malformed edge, which `native-query?` also catches
+      {:stages {{:native "select 1"} 0}}))
   (testing "and so does a caller-named map called `native`: it is wider than `native-query?` on purpose"
     (doseq [query-map caller-named-native-queries]
       (is (true? (native-sql/native-anywhere? query-map)) (pr-str query-map))))
