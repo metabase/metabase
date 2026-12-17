@@ -1,5 +1,6 @@
 import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-guest-embed-filtered-parameters";
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
+import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
@@ -26,7 +27,7 @@ interface RunQuestionQueryParams {
   /** Called just before the query request starts. Not called when the question runs no query. */
   onQueryStart?: () => void;
   /** Called with the result when the query request resolves, unless it was cancelled. It does not wait for the custom visualizations. */
-  onQueryEnd?: (result: Dataset) => void;
+  onQueryEnd?: (result: Dataset | { error: unknown }) => void;
 }
 
 export async function runQuestionQuerySdk(
@@ -153,6 +154,30 @@ export async function runQuestionQuerySdk(
   }
 
   return { question, queryResults };
+}
+
+/**
+ * Runs the query like `runQuestionQuerySdk`, for the SDK question components.
+ * A failed query does not reject: the question keeps its card and the error
+ * becomes its result, as in the query builder, so the component shows it.
+ * A cancelled query still rejects.
+ *
+ * The imperative `queryQuestion` keeps `runQuestionQuerySdk`, which rejects on
+ * every failure.
+ */
+export async function runQuestionQueryForComponent(
+  params: RunQuestionQueryParams,
+): Promise<SdkQuestionState> {
+  try {
+    return await runQuestionQuerySdk(params);
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
+    }
+
+    params.onQueryEnd?.({ error });
+    return { question: params.question, queryResults: [{ error }] };
+  }
 }
 
 export function shouldRunCardQuery({
