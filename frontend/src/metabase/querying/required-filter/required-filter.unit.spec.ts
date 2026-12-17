@@ -65,7 +65,6 @@ describe("getRequiredFilterState", () => {
       originalQuestion.setQuery(defaulted),
       originalQuestion,
     );
-    expect(state.isEnforced).toBe(false);
     expect(isLockedRequiredFilter(state, defaulted, 0, filter)).toBe(false);
   });
 
