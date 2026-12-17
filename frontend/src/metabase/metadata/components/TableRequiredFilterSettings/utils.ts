@@ -16,7 +16,7 @@ export type RequiredFieldOffReason = "inactive" | "sensitive" | "retired";
 
 export type RequiredFieldState =
   | { type: "none" }
-  // the stored field is not in the table and its fetch has not answered
+  // the stored field is not in the table and has not been fetched
   | { type: "unresolved" }
   | { type: "on"; field: Field }
   | { type: "off"; field: Field; reason: RequiredFieldOffReason };
@@ -65,7 +65,7 @@ export function getSelectableFields(table: Table): Field[] {
 }
 
 /** Whether the field can take a default value: a date or a datetime. */
-export function hasDefaultValue(field: Field): boolean {
+export function canHaveDefaultValue(field: Field): boolean {
   return isa(field.effective_type, TYPE.HasDate);
 }
 

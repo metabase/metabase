@@ -140,7 +140,7 @@ describe("TableRequiredFilterSettings", () => {
       ]);
     });
 
-    it("sets a date field and keeps the stored default", async () => {
+    it("sets a date field without sending a default", async () => {
       setup({
         table: {
           required_filter_field_id: CREATED_AT.id,
@@ -337,14 +337,14 @@ describe("TableRequiredFilterSettings", () => {
         await screen.findByRole("option", { name: "Big orders" }),
       );
 
-      await expectPutBody({ default_segment_id: 22 });
+      await expectPutBody({ default_segment_id: SEGMENTS[1].id });
       expect(await getToast("Default segment updated")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Undo" }));
       await expectPutBody({ default_segment_id: null });
     });
 
     it("clears the segment", async () => {
-      setup({ table: { default_segment_id: 21 } });
+      setup({ table: { default_segment_id: SEGMENTS[0].id } });
 
       await userEvent.click(getSegmentSelect());
       await userEvent.click(

@@ -21,11 +21,11 @@ import type {
 import { useRequiredFilterUpdateHandlers } from "./use-required-filter-update-handlers";
 import {
   type RequiredFieldState,
+  canHaveDefaultValue,
   getPickerValue,
   getRequiredFieldState,
   getSelectableFields,
   getStoredDefault,
-  hasDefaultValue,
 } from "./utils";
 
 const NONE = "none";
@@ -39,7 +39,7 @@ type RowClassNames = { input?: string; label?: string };
 interface Props {
   table: Table;
   disabled?: boolean;
-  /** Passed to each row, as the other metadata inputs take them. */
+  /** Applied to each row. */
   className?: string;
   classNames?: RowClassNames;
   onUpdate?: () => void;
@@ -71,7 +71,7 @@ export function TableRequiredFilterSettings({
   const rowProps = { className, classNames, disabled };
   const hasDefaultValueRow =
     (fieldState.type === "on" || fieldState.type === "off") &&
-    hasDefaultValue(fieldState.field);
+    canHaveDefaultValue(fieldState.field);
 
   return (
     <>

@@ -11,7 +11,7 @@ import type {
   UpdateTableRequest,
 } from "metabase-types/api";
 
-import { hasDefaultValue } from "./utils";
+import { canHaveDefaultValue } from "./utils";
 
 type TableChanges = Omit<UpdateTableRequest, "id">;
 
@@ -59,7 +59,7 @@ export function useRequiredFilterUpdateHandlers({
   // undo cannot move it back.
   const handleFieldChange = (field: Field | null) => {
     const changes: TableChanges =
-      field == null || hasDefaultValue(field)
+      field == null || canHaveDefaultValue(field)
         ? { required_filter_field_id: field?.id ?? null }
         : { required_filter_field_id: field.id, required_filter_default: null };
     return update(changes, t`Required field updated`);
