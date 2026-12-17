@@ -49,7 +49,9 @@ export const DataStep = ({
     table: Lib.TableMetadata | Lib.CardMetadata,
     metadataProvider: Lib.MetadataProvider,
   ) => {
-    const newQuery = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+    const { query: newQuery } = Lib.applyNewQueryDefaults(
+      Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+    );
     const newAggregations = Lib.aggregations(newQuery, stageIndex);
     if (isMetric && newAggregations.length === 0) {
       await updateQuery(Lib.aggregateByCount(newQuery, stageIndex));
