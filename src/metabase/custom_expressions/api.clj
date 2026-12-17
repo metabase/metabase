@@ -23,19 +23,6 @@
 (def ^:private expression-modes
   ["aggregation" "expression" "filter"])
 
-(def ^:private error-reason-labels
-  "The `:reason` labels for the custom expression generation errors metric."
-  #{"database-access"
-    "invalid-input"
-    "llm-error"
-    "managed-limit"
-    "metabot-disabled"
-    "no-llm"
-    "no-match"
-    "permission-denied"
-    "unexpected"
-    "usage-limit"})
-
 (def ^:private max-prompt-chars
   "Limit the length of a request's natural-language prompt, in characters."
   500)
@@ -266,6 +253,10 @@
    :metabot/timeout                      "llm-error"
    :metabot/structured-output-incomplete "llm-error"
    :metabot/structured-output-invalid    "llm-error"})
+
+(def ^:private error-reason-labels
+  "The `:reason` labels for the custom expression generation errors metric."
+  (into #{"database-access" "invalid-input" "no-match" "unexpected"} (vals error-type->reason)))
 
 (defn- error-reason
   "Return the errors metric `:reason` for the exception `e`."
