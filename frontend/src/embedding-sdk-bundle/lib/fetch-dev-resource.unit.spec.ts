@@ -8,29 +8,8 @@ import { Api } from "metabase/api";
 import { fetchDevAction, fetchDevQuery } from "./fetch-dev-resource";
 
 const ENTITY_ID = "teamListQuestion00001";
-const RESOURCE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ENTITY_ID}.yaml`;
+const RESOURCE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ENTITY_ID}`;
 const INSTANCE_QUERY = { database: 2, stages: [{ "source-table": 15 }] };
-
-const QUESTION_YAML = `
-entity_id: ${ENTITY_ID}
-dataset_query:
-  database: Warehouse
-  lib/type: mbql/query
-  stages:
-  - lib/type: mbql.stage/mbql
-    source-table: [Warehouse, public, teams]
-`;
-
-const ACTION_YAML = `
-entity_id: ${ENTITY_ID}
-type: implicit
-implicit:
-- kind: row/create
-  table_id: [Warehouse, public, teams]
-visualization_settings:
-  fields:
-    name: {id: name, hidden: true}
-`;
 
 const REFERENCED_QUERY = {
   "lib/type": "mbql/query",
@@ -41,6 +20,20 @@ const REFERENCED_QUERY = {
       "source-table": ["Warehouse", "public", "teams"],
     },
   ],
+};
+
+const QUESTION_FILE = {
+  entity_id: ENTITY_ID,
+  dataset_query: REFERENCED_QUERY,
+};
+
+const ACTION_FILE = {
+  entity_id: ENTITY_ID,
+  type: "implicit",
+  implicit: [
+    { kind: "row/create", table_id: ["Warehouse", "public", "teams"] },
+  ],
+  visualization_settings: { fields: { name: { id: "name", hidden: true } } },
 };
 
 const INSTANCE = "path:/api/dataset/instance";
@@ -67,7 +60,7 @@ describe("fetch-dev-resource", () => {
   });
 
   it("returns a question's query with the ids of the instance", async () => {
-    fetchMock.get(RESOURCE, { body: QUESTION_YAML });
+    fetchMock.get(RESOURCE, { body: QUESTION_FILE });
 
     await expect(fetchDevQuery(setup(), ENTITY_ID)).resolves.toEqual(
       INSTANCE_QUERY,
@@ -76,7 +69,7 @@ describe("fetch-dev-resource", () => {
   });
 
   it("returns an action's kind and form settings, and the id of its table", async () => {
-    fetchMock.get(RESOURCE, { body: ACTION_YAML });
+    fetchMock.get(RESOURCE, { body: ACTION_FILE });
 
     await expect(fetchDevAction(setup(), ENTITY_ID)).resolves.toEqual({
       kind: "row/create",
@@ -89,7 +82,7 @@ describe("fetch-dev-resource", () => {
   });
 
   it("throws when the file is not a question", async () => {
-    fetchMock.get(RESOURCE, { body: ACTION_YAML });
+    fetchMock.get(RESOURCE, { body: ACTION_FILE });
 
     await expect(fetchDevQuery(setup(), ENTITY_ID)).rejects.toThrow(
       `The file of ${ENTITY_ID} is not a question.`,
@@ -97,18 +90,21 @@ describe("fetch-dev-resource", () => {
   });
 
   it.each([
-    { name: "a question", body: QUESTION_YAML },
+    { name: "a question", body: QUESTION_FILE },
     {
       name: "an unknown kind of action",
-      body: "implicit: [{kind: row/upsert, table_id: [a, b, c]}]",
+      body: { implicit: [{ kind: "row/upsert", table_id: ["a", "b", "c"] }] },
     },
     {
       name: "an action with no table",
-      body: "implicit: [{kind: row/create}]",
+      body: { implicit: [{ kind: "row/create" }] },
     },
     {
       name: "an action with form settings that are not an object",
-      body: "implicit: [{kind: row/create, table_id: [a, b, c]}]\nvisualization_settings: x",
+      body: {
+        implicit: [{ kind: "row/create", table_id: ["a", "b", "c"] }],
+        visualization_settings: "x",
+      },
     },
   ])("throws when the file is $name", async ({ body }) => {
     fetchMock.get(RESOURCE, { body });

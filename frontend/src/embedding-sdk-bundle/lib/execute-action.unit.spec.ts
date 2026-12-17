@@ -48,10 +48,15 @@ describe("executeAction", () => {
       kind: "row/update" as const,
       table: { id: 3 },
     };
-    const ACTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ACTION_ENTITY_ID}.yaml`;
-    const mockActionFile = (settings = "") => {
+    const ACTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ACTION_ENTITY_ID}`;
+    const mockActionFile = (settings = {}) => {
       fetchMock.get(ACTION_FILE, {
-        body: `implicit: [{kind: row/update, table_id: [Warehouse, public, teams]}]\n${settings}`,
+        body: {
+          implicit: [
+            { kind: "row/update", table_id: ["Warehouse", "public", "teams"] },
+          ],
+          ...settings,
+        },
       });
       fetchMock.post("path:/api/dataset/instance", {
         query: { database: 2, stages: [{ "source-table": 7 }] },
@@ -130,9 +135,7 @@ describe("executeAction", () => {
           status: { id: "status", defaultValue: "active" },
         },
       };
-      mockActionFile(
-        `visualization_settings: ${JSON.stringify(visualizationSettings)}`,
-      );
+      mockActionFile({ visualization_settings: visualizationSettings });
       fetchMock.post("path:/api/action/execute", {
         status: 200,
         body: { "rows-updated": [1] },
