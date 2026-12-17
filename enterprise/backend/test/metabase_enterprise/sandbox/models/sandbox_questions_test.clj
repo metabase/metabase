@@ -99,7 +99,7 @@
        (is (exists? :model/Sandbox sandbox))))))
 
 (deftest no-delete-of-a-card-dashboard-or-document-removes-a-sandbox-test
-  (testing "a Sandbox whose card is an ordinary question"
+  (testing "a Sandbox whose card is an ordinary question, as before the upgrade converts it"
     (doseq [[label card-props delete!]
             [["deleting the card" {} (fn [_card-id {:keys [card]}] (card/delete-cards! [card]))]
              ["deleting its dashboard" {:dashboard true} (fn [_ {:keys [dashboard]}] (dashboard/delete-dashboards! [dashboard]))]

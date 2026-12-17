@@ -4852,6 +4852,7 @@
            api-scope
            app-db
            audit-app
+           collections
            dependencies
            driver
            events
@@ -4866,6 +4867,7 @@
            queries
            query-processor
            request
+           startup
            users
            users.schema
            users.tenants

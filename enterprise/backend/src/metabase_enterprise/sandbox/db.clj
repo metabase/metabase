@@ -222,9 +222,32 @@
       {:select [[(u/qualified-key (t2/table-name :model/Sandbox) :id) :entity_id] [id-text :name] [id-text :location]]
        :from   [(t2/table-name :model/Sandbox)]})))
 
-(mu/defn default-worktree-cards-exist? :- :boolean
-  "Whether every one of `card-ids` names a Card of the default worktree."
+(mu/defn default-worktree-card-database-ids :- [:map-of ::lib.schema.id/card ::lib.schema.id/database]
+  "The Database id of each Card of the default worktree with an id among `card-ids`, by Card id."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (let [card-ids (distinct card-ids)]
-    (= (count card-ids)
-       (t2/count :model/Card :id [:in card-ids] :worktree_id mdb/default-worktree-id))))
+  (mdb/select-batched-map #(t2/select-pk->fn :database_id :model/Card
+                                             :id [:in %]
+                                             :worktree_id mdb/default-worktree-id)
+                          (distinct card-ids)))
+
+(mu/defn unconverted-card-sandboxes :- [:sequential ::sandbox.schema/sandbox]
+  "The Sandboxes, in id order, that read a Card outside the Collection with `sandbox-questions-collection-id`, the
+  Collection of sandbox questions, and have no upgrade failure."
+  [sandbox-questions-collection-id :- ::lib.schema.id/collection]
+  (let [sandboxes (t2/table-name :model/Sandbox)]
+    (t2/select :model/Sandbox
+               {:where    [:and
+                           [:not= (u/qualified-key sandboxes :card_id) nil]
+                           [:= (u/qualified-key sandboxes :upgrade_failure) nil]
+                           [:not [:exists ^:allow-subquery
+                                  {:select [[[:inline 1]]]
+                                   :from   [[(t2/table-name :model/Card) :c]]
+                                   :where  [:and
+                                            [:= :c.id (u/qualified-key sandboxes :card_id)]
+                                            [:= :c.collection_id sandbox-questions-collection-id]]}]]]
+                :order-by [[:id :asc]]})))
+
+(mu/defn card-name :- [:maybe [:map [:id ::lib.schema.id/card] [:name :string]]]
+  "The `:id` and `:name` of the Card with `card-id`, or nil when there is none."
+  [card-id :- ::lib.schema.id/card]
+  (t2/select-one [:model/Card :id :name] :id card-id))

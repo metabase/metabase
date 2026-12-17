@@ -19,8 +19,22 @@
   (testing "filter-fields-by-card returns fields unchanged when card has no dataset_query"
     (let [fields [{:id 1 :name "A"}]]
       (is (= fields (col-filter/filter-fields-by-card
-                     {:id 1 :dataset_query nil :result_metadata []}
+                     {:id 1 :dataset_query nil :result_metadata [{:id 2 :name "B"}]}
                      fields))))))
+
+(deftest sandbox-source-card-test
+  (let [card        {:id 7 :result_metadata [{:id 1 :name "A"}]}
+        cards-by-id {7 card}]
+    (testing "a sandbox without a card shows every column"
+      (is (nil? (col-filter/sandbox-source-card {:card_id nil} cards-by-id))))
+    (testing "a sandbox with a card shows the card's columns"
+      (is (= card (col-filter/sandbox-source-card {:card_id 7} cards-by-id))))
+    (testing "a sandbox that failed its upgrade shows no column, whatever its card_id"
+      (doseq [card-id [nil 7]]
+        (is (= () (col-filter/filter-fields-by-card
+                   (col-filter/sandbox-source-card {:card_id card-id :upgrade_failure {:reason :missing-snippet}}
+                                                   cards-by-id)
+                   [{:id 1 :name "A"}])))))))
 
 (deftest empty-result-metadata-fails-closed-test
   (testing "filter-fields-by-card returns NO fields when sandbox card has empty result_metadata.
