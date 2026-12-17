@@ -6,9 +6,16 @@
    [metabase.funnysql.util :as funnysql.util]
    [metabase.glossary.schema :as glossary.schema]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
+
+(mu/defn synced-glossary-clause :- [:fn vector?]
+  "The clause over the Glossary table selecting the entries remote sync syncs: all with the Library, none without it."
+  [_alias :- :keyword
+   opts   :- ::remote-sync.schema/synced-filter-opts]
+  [:= 1 (if (:library-synced? opts) 1 0)])
 
 (mu/defn glossary-entries
   "The Glossary entries whose term or definition contains `search` case-insensitively, or every

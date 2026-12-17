@@ -33,7 +33,8 @@
   (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
 
 (mu/defn synced-actions-clause :- [:fn vector?]
-  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs."
+  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs: those in synced
+  collections, and with the Library those in the root that belong to no model."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   [:and
@@ -41,9 +42,10 @@
      [:= (u/qualified-key alias :archived) false])
    [:or
     (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)
-    [:and
-     [:= (u/qualified-key alias :collection_id) nil]
-     [:= (u/qualified-key alias :model_id) nil]]]])
+    (when (:library-synced? opts)
+      [:and
+       [:= (u/qualified-key alias :collection_id) nil]
+       [:= (u/qualified-key alias :model_id) nil]])]])
 
 (mu/defn database-for-action
   "The Database the Action with `action-id` runs against: its query's, or its model's or table's for an implicit action,
