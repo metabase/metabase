@@ -109,7 +109,7 @@ export const pivotCohorts = (
       continue;
     }
     const cohort = row[indexes.cohort];
-    const key = String(cohort);
+    const key = JSON.stringify(cohort);
     const entry = cellsByCohort.get(key) ?? { cohort, cells: new Map() };
     entry.cells.set(offset, {
       offset,

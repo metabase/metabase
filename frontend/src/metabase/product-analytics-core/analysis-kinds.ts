@@ -40,3 +40,10 @@ export const canDatabaseRunAnalysisKind = (
     features.includes(feature),
   );
 };
+
+export const canDatabaseRunAnyAnalysisKind = (
+  database: Pick<Database, "features">,
+): boolean =>
+  PRODUCT_ANALYTICS_KINDS.some((kind) =>
+    canDatabaseRunAnalysisKind(database, kind),
+  );

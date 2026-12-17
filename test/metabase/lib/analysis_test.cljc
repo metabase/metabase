@@ -17,9 +17,12 @@
 
 #?(:cljs (comment metabase.test-runner.assert-exprs.approximately-equal/keep-me))
 
+(def ^:private habit-metadata-provider
+  "A database with the features a Habit analysis needs."
+  (meta/updated-metadata-provider update :features conj :window-functions))
+
 (defn- orders-query []
-  (lib/query meta/metadata-provider (lib.metadata/table meta/metadata-provider
-                                                        (meta/id :orders))))
+  (lib/query habit-metadata-provider (lib.metadata/table habit-metadata-provider (meta/id :orders))))
 
 (defn- make-analysis []
   (let [base (orders-query)
@@ -32,7 +35,7 @@
      :granularity :day}))
 
 (deftest ^:parallel basic-habit-test
-  (let [mp meta/metadata-provider
+  (let [mp habit-metadata-provider
         table (lib.metadata/table mp (meta/id :orders))
         query (lib/query mp table)
         columns (zipmap (map :display-name (lib/returned-columns query))
@@ -427,9 +430,22 @@
                 analysis (assoc (make-cohorts-analysis)
                                 :base-query (lib/query mp (lib.metadata/table mp (meta/id :orders))))]]
     (testing (str "a database with only " features " refuses cohorts")
-      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"doesn't support cohorts"
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"doesn't support this kind of analysis"
                             (analysis/->mbql analysis)))
       (is (=? {:status-code 400}
+              (try (analysis/->mbql analysis) nil
+                   (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))
+
+(deftest ^:parallel habit-unsupported-database-test
+  (doseq [features (let [needed #{:nested-queries :expressions :window-functions}]
+                     (cons #{} (map #(disj needed %) needed)))
+          :let [mp       (meta/updated-metadata-provider assoc :features features)
+                analysis (assoc (make-analysis)
+                                :base-query (lib/query mp (lib.metadata/table mp (meta/id :orders))))]]
+    (testing (str "a database with only " features " refuses habit")
+      (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"doesn't support this kind of analysis"
+                            (analysis/->mbql analysis)))
+      (is (=? {:status-code 400, :missing-features seq}
               (try (analysis/->mbql analysis) nil
                    (catch #?(:clj Exception :cljs js/Error) e (ex-data e))))))))
 
@@ -437,8 +453,9 @@
   (testing "Cohorts needs the features its plan is built on"
     (is (= #{:stage-ctes :row-generators :window-functions :expressions/datetime :now}
            (set (analysis/required-features :cohorts)))))
-  (testing "Habit runs on every database"
-    (is (empty? (analysis/required-features :habit)))))
+  (testing "Habit needs its stages, its events and the windows of its percent and breakout"
+    (is (= #{:nested-queries :expressions :window-functions}
+           (set (analysis/required-features :habit))))))
 
 (deftest ^:parallel cohorts-events-test
   (let [base      (cohorts-orders-query)
@@ -553,8 +570,8 @@
                              [:= {} [:field {} "cohort"] "2026-01-05T00:00:00Z"]
                              [:= {} [:field {} "offset"] 2]]}
               (last (:stages query))))
-      (testing "with the offset, what the planner knows about them at it, and their row in the people table"
-        (is (= ["offset" "cohort" "events" "USER_ID"
+      (testing "with the person first, then what the planner knows about them, then their row in the people table"
+        (is (= ["USER_ID" "cohort" "offset" "events"
                 "ADDRESS" "EMAIL" "PASSWORD" "NAME" "CITY" "LONGITUDE" "STATE"
                 "SOURCE" "BIRTH_DATE" "ZIP" "LATITUDE" "CREATED_AT"]
                (map :name (lib/returned-columns query))))))

@@ -16,6 +16,7 @@ import {
   setupDeleteCardEndpoint,
   setupEntityRevisionsEndpoint,
   setupMostRecentlyViewedDashboard,
+  setupNativeDatasetEndpoint,
   setupNotFoundCardEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupRevertRevisionEndpoint,
@@ -80,6 +81,7 @@ registerVisualizations();
 const EVENT_TABLE = createMockTable({
   id: 1,
   db_id: 1,
+  db: createMockDatabase({ id: 1 }),
   schema: "public",
   name: "events",
   display_name: "Events",
@@ -254,6 +256,8 @@ const setup = ({
   }
   setupCardQueryEndpoints(card, cardRun);
   setupAdhocQueryEndpoint(adhocRun);
+  // A drill offers its query as SQL when the table's database is known.
+  setupNativeDatasetEndpoint({ query: "SELECT 1", params: null });
   // The save modal's collection picker.
   setupCollectionByIdEndpoint({ collections: [COLLECTION] });
   setupCollectionsEndpoints({

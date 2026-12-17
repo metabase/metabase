@@ -11,6 +11,7 @@ import {
   PeopleTablePrompt,
   REQUIRED_ROLE_KEYS,
   canDatabaseRunAnalysisKind,
+  canDatabaseRunAnyAnalysisKind,
   getAnalysisKinds,
   getColumnRoleLabel,
   getColumnRoleValue,
@@ -91,24 +92,25 @@ export function EventSettings({ table }: EventSettingsProps) {
     }
   };
 
-  const disabled = readOnly || !isEvent;
+  const isSupported =
+    table.db === undefined || canDatabaseRunAnyAnalysisKind(table.db);
+  const disabled = readOnly || !isEvent || !isSupported;
 
   return (
     <Stack gap="lg" data-testid="table-event-settings">
-      {!isEvent && (
-        <NotEventTableNotice
+      {isSupported ? (
+        <SetUpNotice
+          table={table}
           readOnly={readOnly}
+          isEvent={isEvent}
+          isSetUp={isSetUp}
           onSetEventEntityType={handleSetEventEntityType}
         />
-      )}
-      {isEvent && !isSetUp && (
+      ) : (
         <Text c="text-secondary">
-          {readOnly
-            ? t`This table needs an event time and a person column before product analysis can use it.`
-            : t`Pick the required columns to make this table available in product analysis.`}
+          {t`This table's database doesn't support product analysis.`}
         </Text>
       )}
-      {isEvent && isSetUp && <ReadyNotice table={table} />}
       <ColumnRoleSection
         title={t`Required`}
         table={table}
@@ -126,6 +128,41 @@ export function EventSettings({ table }: EventSettingsProps) {
         onChange={handleColumnRoleChange}
       />
     </Stack>
+  );
+}
+
+type SetUpNoticeProps = {
+  table: Table;
+  readOnly: boolean;
+  isEvent: boolean;
+  isSetUp: boolean;
+  onSetEventEntityType: () => void;
+};
+
+function SetUpNotice({
+  table,
+  readOnly,
+  isEvent,
+  isSetUp,
+  onSetEventEntityType,
+}: SetUpNoticeProps) {
+  if (!isEvent) {
+    return (
+      <NotEventTableNotice
+        readOnly={readOnly}
+        onSetEventEntityType={onSetEventEntityType}
+      />
+    );
+  }
+  if (isSetUp) {
+    return <ReadyNotice table={table} />;
+  }
+  return (
+    <Text c="text-secondary">
+      {readOnly
+        ? t`This table needs an event time and a person column before product analysis can use it.`
+        : t`Pick the required columns to make this table available in product analysis.`}
+    </Text>
   );
 }
 

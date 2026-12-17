@@ -5,8 +5,6 @@ import { Icon, Menu, Tooltip } from "metabase/ui";
 
 import type { AnalysisKindInfo } from "./analysis-kinds";
 
-const TOOLTIP_EVENTS = { hover: true, focus: true, touch: true };
-
 type AnalysisKindMenuItemProps = {
   kindInfo: AnalysisKindInfo;
   to: string;
@@ -24,11 +22,7 @@ export const AnalysisKindMenuItem = ({
 }: AnalysisKindMenuItemProps) => {
   if (unavailableReason !== undefined) {
     return (
-      <Tooltip
-        label={unavailableReason}
-        position="left"
-        events={TOOLTIP_EVENTS}
-      >
+      <Tooltip label={unavailableReason} position="left">
         {/* Not `disabled`, which would stop the events the tooltip opens on. */}
         <Menu.Item
           ref={itemRef}

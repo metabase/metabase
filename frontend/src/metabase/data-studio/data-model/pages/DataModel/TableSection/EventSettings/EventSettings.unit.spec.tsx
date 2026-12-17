@@ -81,7 +81,7 @@ function setup({
   eventSettings = null,
   entityType = TABLE.entity_type,
   canWrite = true,
-  databaseFeatures = [],
+  databaseFeatures = Lib.productAnalyticsRequiredFeatures("habit"),
 }: SetupOpts = {}) {
   const table = {
     ...TABLE,
@@ -353,6 +353,34 @@ describe("EventSettings", () => {
       "href",
       `/product-analysis/new?kind=cohorts&table=${TABLE.id}`,
     );
+  });
+
+  it("says so and takes no changes when the table's database can't run any analysis", () => {
+    setup({ eventSettings: SET_UP_SETTINGS, databaseFeatures: [] });
+
+    expect(
+      screen.getByText(
+        "This table's database doesn't support product analysis.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /New analysis/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Event time" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Person" })).toBeDisabled();
+  });
+
+  it("doesn't offer to make a table an event table when its database can't run any analysis", () => {
+    setup({ entityType: "entity/GenericTable", databaseFeatures: [] });
+
+    expect(
+      screen.getByText(
+        "This table's database doesn't support product analysis.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Only tables with an Event entity type/),
+    ).not.toBeInTheDocument();
   });
 
   it("doesn't offer a new analysis until the table is set up", () => {
