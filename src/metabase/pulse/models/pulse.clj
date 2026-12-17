@@ -460,16 +460,18 @@
 
 (def ^:private RetrievePulsesOpts
   [:map {:closed true}
-   [:archived?    {:optional true} [:maybe :boolean]]
-   [:dashboard-id {:optional true} [:maybe ms/PositiveInt]]
-   [:user-id      {:optional true} [:maybe ms/PositiveInt]]])
+   [:archived?       {:optional true} [:maybe :boolean]]
+   [:dashboard-id    {:optional true} [:maybe ms/PositiveInt]]
+   [:user-id         {:optional true} [:maybe ms/PositiveInt]]
+   ;; the pulse API does not ask for it: a recipient can see a subscription of a dashboard that they cannot read
+   [:dashboard-name? {:optional true} [:maybe :boolean]]])
 
 (mu/defn retrieve-pulses :- [:sequential (ms/InstanceOf :model/Pulse)]
   "Fetch all `Pulses`. When `user-id` is included, only fetches `Pulses` for which the provided user is the creator
-  or a recipient."
-  [{:keys [archived? dashboard-id user-id]
+  or a recipient. With `dashboard-name?`, each Pulse also has the `:dashboard_name` of its Dashboard."
+  [{:keys [archived? dashboard-id user-id dashboard-name?]
     :or   {archived? false}} :- RetrievePulsesOpts]
-  (->> (pulse.db/pulses archived? dashboard-id user-id)
+  (->> (pulse.db/pulses archived? dashboard-id user-id (boolean dashboard-name?))
        (mapv #(dissoc % :lower-name))
        hydrate-notifications
        (map notification->pulse)))
