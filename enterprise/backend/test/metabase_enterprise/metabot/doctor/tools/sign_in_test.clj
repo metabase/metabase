@@ -7,7 +7,8 @@
    [metabase.auth-identity.core :as auth-identity]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.permissions.core :as perms]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
 
@@ -403,14 +404,15 @@
 
 (deftest sign-in-status-ldap-group-mappings-test
   (testing "the LDAP group mappings, whose keys are distinguished names and not keywords"
-    (mt/with-temporary-setting-values [ldap-host           "ldap.example.com"
-                                       ldap-user-base      "ou=people,dc=example,dc=org"
-                                       ldap-group-mappings {"cn=Admins,ou=groups,dc=example,dc=org"
-                                                            [(:id (perms/admin-group))]}]
-      (let [out (status-out)]
-        (is (str/includes? out "- LDAP: off, set up. `settings` with query \"ldap\" reads its settings"))
-        (is (str/includes? out (str "LDAP group mappings: \"cn=Admins,ou=groups,dc=example,dc=org\" -> \""
-                                    (:name (perms/admin-group)) "\"")))))))
+    (mt/with-temporary-setting-values [ldap-host      "ldap.example.com"
+                                       ldap-user-base "ou=people,dc=example,dc=org"]
+      ;; The setter ignores nil, so `with-temporary-setting-values` cannot restore a mapping that was not set.
+      (mt/with-temporary-raw-setting-values [ldap-group-mappings (json/encode {"cn=Admins,ou=groups,dc=example,dc=org"
+                                                                               [(:id (perms/admin-group))]})]
+        (let [out (status-out)]
+          (is (str/includes? out "- LDAP: off, set up. `settings` with query \"ldap\" reads its settings"))
+          (is (str/includes? out (str "LDAP group mappings: \"cn=Admins,ou=groups,dc=example,dc=org\" -> \""
+                                      (:name (perms/admin-group)) "\""))))))))
 
 (deftest sign-in-status-oidc-test
   (testing "an OIDC provider with group sync shows its fields that are not secret, and its group mappings"
@@ -435,6 +437,21 @@
           (testing "it never shows the client ID or the client secret"
             (is (not (str/includes? out "client-id-heron-123")))
             (is (not (str/includes? out "client-secret-heron-456")))))))))
+
+(deftest sign-in-status-oidc-issuer-credentials-test
+  (testing "the issuer URI of an OIDC provider does not show a password or a token"
+    (mt/with-premium-features #{:sso-oidc}
+      (mt/with-temporary-raw-setting-values [oidc-providers
+                                             (json/encode [{:key           "okta-heron"
+                                                            :login-prompt  "Sign in with Okta"
+                                                            :enabled       true
+                                                            :issuer-uri    "https://me:pw-heron@okta.example.com/a?t=tok-heron"
+                                                            :client-id     "id"
+                                                            :client-secret "secret"}])]
+        (let [out (status-out)]
+          (is (str/includes? out "issuer URI \"https://okta.example.com/a?[not shown]\""))
+          (is (not (str/includes? out "pw-heron")))
+          (is (not (str/includes? out "tok-heron"))))))))
 
 (deftest sign-in-status-saml-certificate-test
   (let [certificate (slurp "test_resources/sso/auth0-public-idp.cert")]

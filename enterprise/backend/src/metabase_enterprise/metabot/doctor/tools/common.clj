@@ -85,6 +85,24 @@
   [entity-name :- [:maybe :string]]
   (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
 
+(mu/defn without-url-credentials :- :string
+  "`text` with the parts of each URL in it that can hold a secret not shown: the user name and the password, and what
+  follows the first `?`, `#` or `;`. When a URL has an `@` after one of these, only its scheme shows. An `@` in the
+  path also removes the host."
+  [text :- :string]
+  (str/replace text
+               #"(?i)\b([a-z][a-z0-9+.-]*://)([^\s\"]*)"
+               (fn [[_ scheme address]]
+                 (str scheme
+                      ;; A password can hold an `@`, a `/`, a `?` or a `#` that is not escaped, and a query string can
+                      ;; hold an `@`. So with an `@` after a `?`, the text before the `?` can be the host or a part of
+                      ;; the password, and the text after the `@` can be the host or a part of a token.
+                      (if (re-find #"(?s)[?#;].*@" address)
+                        "[not shown]"
+                        (-> address
+                            (str/replace #"(?s)^.*@" "")
+                            (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
+
 (mu/defn format-time :- :string
   "`time` to the second, with its offset, or `not yet` when it is nil."
   [time :- [:maybe [:or (ms/InstanceOfClass OffsetDateTime) (ms/InstanceOfClass ZonedDateTime)]]]

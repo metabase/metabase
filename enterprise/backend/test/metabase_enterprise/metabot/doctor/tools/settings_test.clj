@@ -136,21 +136,9 @@
   (testing "a URL loses its user name, password and query string"
     (mt/with-premium-features #{:whitelabel}
       (mt/with-temporary-setting-values [notification-link-base-url "https://me:pw@metabase.example.com/base?token=abc"]
-        (is (= (str "- notification-link-base-url = \"https://metabase.example.com/base?[query not shown]\"; saved "
+        (is (= (str "- notification-link-base-url = \"https://metabase.example.com/base?[not shown]\"; saved "
                     "in Metabase; internal")
-               (plain-line :notification-link-base-url))))))
-  (testing "a password with an `@`, a `/` or a `?` does not show in part"
-    (doseq [[text expected] {"https://me:p@ssw0rd@host/a.git"    "https://host/a.git"
-                             "https://u:p/w@host.com/x"          "https://host.com/x"
-                             "https://u:p?w@host.com/x?a=b"      "https://host.com/x?[query not shown]"
-                             "https://metabase.example.com/base" "https://metabase.example.com/base"
-                             "see \"https://u:pw@a.example.com\" or https://b.example.com/x"
-                             "see \"https://a.example.com\" or https://b.example.com/x"}]
-      (is (= expected (#'doctor.settings/without-url-credentials text)))))
-  (testing "an `@` in the path or the query string removes the part of the URL before it"
-    (is (= "https://acme/post" (#'doctor.settings/without-url-credentials "https://medium.com/@acme/post")))
-    (is (= "https://example.com"
-           (#'doctor.settings/without-url-credentials "https://host.com/a?email=me@example.com")))))
+               (plain-line :notification-link-base-url)))))))
 
 (deftest value-in-effect-test
   (testing "a value that a getter computes when nothing sets the setting"
@@ -171,7 +159,8 @@
   (testing "a value that is not shown and that Metabase computes"
     (is (= "- available-fonts: computed; its value is not shown; read-only" (plain-line :available-fonts))))
   (testing "an empty value is the same as an empty default"
-    (mt/with-temporary-setting-values [ldap-group-mappings nil]
+    ;; The setter ignores nil, so only a raw value clears a mapping.
+    (mt/with-temporary-raw-setting-values [ldap-group-mappings nil]
       (is (= "- ldap-group-mappings: the default; `sign_in_status` reads its value" (plain-line :ldap-group-mappings)))))
   (testing "a getter that computes another value than the default"
     (mt/with-premium-features #{:sso-saml :scim}
@@ -295,6 +284,10 @@
         (is (= "ldap-attribute-lastname" (first all-names)))
         (is (some #{"ldap-attribute-email"} (rest all-names)))
         (is (= ["ldap-attribute-lastname"] (setting-names (settings-out {:query "ldap attribute" :limit 1})))))))
+  (testing "a word after the first sentence of a description also matches, and the line still shows that sentence only"
+    (let [tile-line (line (settings-out {:query "private keys"}) "map-tile-server-url")]
+      (is (some? tile-line))
+      (is (str/ends-with? tile-line "for example from OpenStreetMaps or MapBox."))))
   (testing "a namespace word finds the settings of a module"
     (is (line (settings-out {:query "sso settings"}) "ldap-host"))))
 

@@ -415,7 +415,7 @@
   (concat
    [(str "- " (doctor.common/quoted-name provider-key) ": " (on-off enabled)
          ", button " (doctor.common/quoted-name login-prompt)
-         ", issuer URI " (doctor.common/quoted-name issuer-uri)
+         ", issuer URI " (doctor.common/quoted-name (some-> issuer-uri doctor.common/without-url-credentials))
          ", client ID set: " (doctor.common/yes-no (boolean (seq client-id)))
          ", client secret set: " (doctor.common/yes-no (boolean (seq client-secret))))
     (str "  - Group sync: " (on-off (:enabled group-sync))
