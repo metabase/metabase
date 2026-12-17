@@ -1,9 +1,9 @@
-(ns metabase.agent-lib.native-sql-test
+(ns metabase.metabot.toolkit.native-sql-test
   "Native-SQL detection is the boundary that keeps opaque payloads (MCP query handles and continuation tokens,
   Metabot's stored queries) from smuggling SQL past MBQL-only paths, so it is exercised exhaustively here."
   (:require
    [clojure.test :refer [are deftest is testing]]
-   [metabase.agent-lib.native-sql :as native-sql]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)

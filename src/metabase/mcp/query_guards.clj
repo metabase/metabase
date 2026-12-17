@@ -6,7 +6,7 @@
    three `!` guards run together at every such entry point.
 
    Consumers: the v2 MCP tools and their handle and continuation-token paths run these guards
-   directly. Native detection is [[metabase.agent-lib.native-sql/native-query?]], which raw-scans the
+   directly. Native detection is [[metabase.metabot.toolkit.native-sql/native-query?]], which raw-scans the
    payload instead of normalizing it, so a payload too malformed to normalize fails closed.
 
    [[check-mcp-ui-native-query!]] is the odd one out: it guards the ordinary QP endpoints, which the
@@ -16,10 +16,10 @@
    `:mcp-ui-credential` the session middleware attaches and the scopes claim the v2 session rework
    put on it."
   (:require
-   [metabase.agent-lib.native-sql :as native-sql]
    [metabase.api.common :as api]
    [metabase.mcp.settings :as mcp.settings]
-   [metabase.metabot.scope :as metabot.scope]))
+   [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.toolkit.native-sql :as native-sql]))
 
 (set! *warn-on-reflection* true)
 

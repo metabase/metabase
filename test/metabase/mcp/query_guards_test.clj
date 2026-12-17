@@ -1,7 +1,7 @@
 (ns metabase.mcp.query-guards-test
   "Tests for the MBQL-path guards (GHY-4136). The rejection and shape-validation guards are the security
    boundary that keeps opaque base64 payloads (query handles, continuation tokens) from smuggling native SQL
-   past the MBQL-only scopes. The detection they share is tested in [[metabase.agent-lib.native-sql-test]].
+   past the MBQL-only scopes. The detection they share is tested in [[metabase.metabot.toolkit.native-sql-test]].
    `check-token-query-permissions!`'s allow/deny cases need permission fixtures and are the
    DB-backed deftests toward the end of this namespace; its no-op branches (which document that
    only a stage-0 numeric source-table is checked) are covered by the pure tests."
