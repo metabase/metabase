@@ -63,8 +63,9 @@
     (throw (ex-info message error))))
 
 (defn- check-slack-configured!
-  "Throws when no Slack app token is set. An `ex-info` and not an `AssertionError`, so that the notification send records
-  the failure of its Slack handler and goes on with its other handlers."
+  "Throws when no Slack app token is set. An `ex-info` and not an `AssertionError`, so that the send of an alert records
+  the failure of its Slack handler and goes on with its other handlers. The render of a dashboard subscription catches
+  it for each card, so that send records a success."
   []
   (when-not (channel.settings/slack-configured?)
     (throw (ex-info "Slack is not connected: no Slack app token is set" {:error-type :slack/not-configured}))))
