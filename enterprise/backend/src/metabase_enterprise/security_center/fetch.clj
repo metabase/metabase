@@ -8,7 +8,6 @@
    [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.models.security-advisory :as security-advisory]
-   [metabase-enterprise.security-center.settings :as settings]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
    [metabase.security-center.schema :as security-center.schema]
@@ -129,14 +128,12 @@
 (mu/defn ^:private fetch-advisories-from-store :- [:maybe [:sequential [:map]]]
   "GET advisories from the MetaStore. Returns a seq of advisory maps, or nil when there is no token.
    Throws when the MetaStore responds with a non-2xx status.
-   Sends the latest `updated_at` as a `since` cursor so only changed advisories are returned, unless the last complete
-   sync ran on another matching-engine version: then it fetches every advisory."
+   Sends the latest `updated_at` as a `since` cursor so only changed advisories are returned."
   []
   (when-let [token (premium-features/premium-embedding-token)]
     (let [site-uuid    (premium-features/site-uuid-for-premium-features-token-checks)
           url          (advisories-url token hm-url)
-          since        (when (= matching/engine-version (settings/security-center-fetched-engine-version))
-                         (latest-updated-at))
+          since        (latest-updated-at)
           query-params (cond-> {:site-uuid  site-uuid
                                 :mb-version (:tag config/mb-version-info)}
                          since (assoc :since (str since)))

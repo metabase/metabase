@@ -61,8 +61,8 @@
 (defn sync-and-evaluate!
   "Fetch advisories, re-evaluate all, and send repeat notifications. Records the outcome of the run in
    `security-center-last-sync-attempted-at` and `security-center-last-sync-error`, moves
-   `security-center-last-synced-at` and `security-center-fetched-engine-version` only when the fetch succeeds, and
-   records the running version in `security-center-last-evaluated-version` when the version has a tag."
+   `security-center-last-synced-at` only when the fetch succeeds, and records the running version in
+   `security-center-last-evaluated-version` when the version has a tag."
   []
   (when (premium-features/security-center-enabled?)
     (log/info "Syncing security advisories")
@@ -85,8 +85,7 @@
       (setting/set-many!
        (cond-> {:security-center-last-sync-attempted-at attempted-at
                 :security-center-last-sync-error        sync-error}
-         (nil? sync-error) (assoc :security-center-last-synced-at         attempted-at
-                                  :security-center-fetched-engine-version matching/engine-version)
+         (nil? sync-error) (assoc :security-center-last-synced-at attempted-at)
          tag               (assoc :security-center-last-evaluated-version tag))))
     (metrics/refresh-metrics!)))
 
@@ -118,10 +117,6 @@
         (cond
           ;; first run of the feature: sync right away to seed advisories
           (not (settings/security-center-last-synced-at))
-          (task/trigger-now! (jobs/key job-key))
-
-          ;; stored matching queries were chosen for another engine: fetch them all again, which also re-evaluates
-          (not= matching/engine-version (settings/security-center-fetched-engine-version))
           (task/trigger-now! (jobs/key job-key))
 
           ;; statuses were computed for another version: re-evaluate on this node, which runs the new version. A build
