@@ -1223,6 +1223,10 @@
                               :workspace                        false}]
   (defmethod driver/database-supports? [:bigquery-cloud-sdk feature] [_driver _feature _db] supported?))
 
+(defmethod driver.sql/db-slot-value :bigquery-cloud-sdk
+  [_driver database]
+  (:project-id (:details database)))
+
 ;; BigQuery's `GROUPING()` is single-arg only and has no `GROUPING_ID()`. Synthesise the bitmask by
 ;; summing `GROUPING(col) * 2^n` terms.
 (defmethod sql.pivot/pivot-grouping-hsql :bigquery-cloud-sdk
