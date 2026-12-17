@@ -13,26 +13,17 @@ export const isResourceFile = (resourcesPath: string, file: string) =>
   file.startsWith(resourcesPath + path.sep) &&
   path.extname(file) === RESOURCE_FILE_EXTENSION;
 
-const hasEntityId = (file: string, contents: string, entityId: string) => {
-  if (!contents.includes(entityId)) {
-    return false;
-  }
+const hasEntityId = (entity: unknown, entityId: string) =>
+  typeof entity === "object" &&
+  entity !== null &&
+  "entity_id" in entity &&
+  entity.entity_id === entityId;
 
-  const entity = parseYamlFile(file, contents);
-
-  return (
-    typeof entity === "object" &&
-    entity !== null &&
-    "entity_id" in entity &&
-    entity.entity_id === entityId
-  );
-};
-
-/** The text of the YAML file under `resourcesPath` that has `entityId`. */
+/** The content of the YAML file under `resourcesPath` that has `entityId`. */
 export const readRepositoryResource = (
   resourcesPath: string,
   entityId: string,
-): string | undefined => {
+): unknown => {
   if (!fs.existsSync(resourcesPath)) {
     return undefined;
   }
@@ -45,8 +36,12 @@ export const readRepositoryResource = (
   for (const file of files) {
     const contents = fs.readFileSync(file, "utf8");
 
-    if (hasEntityId(file, contents, entityId)) {
-      return contents;
+    if (contents.includes(entityId)) {
+      const entity = parseYamlFile(file, contents);
+
+      if (hasEntityId(entity, entityId)) {
+        return entity;
+      }
     }
   }
 
