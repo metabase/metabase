@@ -88,16 +88,13 @@ Render only one `MetabaseTestProvider` at a time. If a test fails with `An SDK b
 
 All props are optional.
 
-| Prop                                                                     | What it sets                                                                                                                                                                                                          | Default                                                                                                             |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| An SDK component's name, like `StaticQuestion` or `InteractiveDashboard` | The component to render in place of the SDK component. The replacement gets the same props, so it can also call callbacks, like `onCreate`.                                                                           | Renders nothing, except that `StaticQuestion`, `InteractiveQuestion`, and `DateRangePopover` render their children. |
-| `user`                                                                   | The person that `useCurrentUser` returns.                                                                                                                                                                             | `null`                                                                                                              |
-| `loginStatus`                                                            | The status that `useMetabaseAuthStatus` returns, like `{ status: "loading" }`.                                                                                                                                        | `{ status: "success" }`                                                                                             |
-| `applicationName`                                                        | The name that `useApplicationName` returns.                                                                                                                                                                           | `"Metabase"`                                                                                                        |
-| `availableFonts`                                                         | The fonts that `useAvailableFonts` returns.                                                                                                                                                                           | `[]`                                                                                                                |
-| `dataAppQueries`, `dataAppActions`                                       | Results for the questions and actions in a [data app](../../data-apps/build.md#test-the-app), which you create with `mockDataAppQuery` and `mockDataAppAction`. Your agent writes these mocks when it builds the app. | `[]`                                                                                                                |
-
-You can replace these components: `CollectionBrowser`, `CreateDashboardModal`, `CreateQuestion`, `DateRangeCalendar`, `DateRangePopover`, `EditableDashboard`, `InteractiveDashboard`, `InteractiveQuestion`, `MetabotQuestion`, `StaticDashboard`, and `StaticQuestion`.
+| Prop                                                                     | What it sets                                                                                                                                | Default                                                                                                             |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| An SDK component's name, like `StaticQuestion` or `InteractiveDashboard` | The component to render in place of the SDK component. The replacement gets the same props, so it can also call callbacks, like `onCreate`. | Renders nothing, except that `StaticQuestion`, `InteractiveQuestion`, and `DateRangePopover` render their children. |
+| `user`                                                                   | The person that `useCurrentUser` returns.                                                                                                   | `null`                                                                                                              |
+| `loginStatus`                                                            | The status that `useMetabaseAuthStatus` returns, like `{ status: "loading" }`.                                                              | `{ status: "success" }`                                                                                             |
+| `applicationName`                                                        | The name that `useApplicationName` returns.                                                                                                 | `"Metabase"`                                                                                                        |
+| `availableFonts`                                                         | The fonts that `useAvailableFonts` returns.                                                                                                 | `[]`                                                                                                                |
 
 ## Create mock data
 
@@ -113,8 +110,6 @@ These functions return an object with made-up values. Pass an object to override
 
 The mock doesn't load your questions or dashboards, check permissions, or sign anyone in. To check those, test your app against a Metabase.
 
-In a [data app](../../data-apps/build.md#test-the-app), the mock gives `StaticQuestion` a card with an empty query. So a unit test can check the chart type and the visualization settings that your component passes, but not which question the chart shows. To check the question, use an end-to-end test.
-
 `MetabaseTestProvider` also can't mock what these hooks return:
 
 - `useMetabot` returns `null`.
@@ -124,4 +119,3 @@ In a [data app](../../data-apps/build.md#test-the-app), the mock gives `StaticQu
 
 - [Modular embedding SDK](./introduction.md)
 - [Customize loading, error, and empty states](./loading-and-errors.md)
-- [Test a data app](../../data-apps/build.md#test-the-app)

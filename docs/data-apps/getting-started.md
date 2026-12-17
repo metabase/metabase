@@ -206,7 +206,7 @@ People in those groups can now open the app at `/apps/<slug>`. The app runs with
    ```
 
 2. Start your agent in the directory and ask it for the changes you want.
-3. Check the change in the preview, and ask your agent whether the [app's tests](./build.md#test-the-app) pass.
+3. Check the change in the preview.
 4. When the change is ready, ask your agent:
 
    ```text
