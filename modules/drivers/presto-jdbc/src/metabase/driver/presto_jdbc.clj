@@ -30,10 +30,11 @@
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [trs]]
    [metabase.util.log :as log]
-   [metabase.util.performance :refer [select-keys]])
+   [metabase.util.performance :as perf :refer [select-keys]])
   (:import
    (com.facebook.presto.jdbc PrestoConnection)
    (com.mchange.v2.c3p0 C3P0ProxyConnection)
+   (java.io IOException)
    (java.sql
     Connection
     PreparedStatement
@@ -41,6 +42,7 @@
     ResultSetMetaData
     SQLException
     SQLTimeoutException
+    SQLTransientConnectionException
     Types)
    (java.time
     LocalDateTime
@@ -663,6 +665,16 @@
                        []
                        (comp (map :schema) (remove excluded-schemas))))
 
+(defn- transport-error?
+  [^Throwable e]
+  ;; JDBC's isValid is local. Its client also wraps HTTP failures in SQLExceptions without an IOException.
+  (perf/some (fn [error]
+               (or (instance? IOException error)
+                   (and (instance? SQLException error)
+                        (instance? RuntimeException (ex-cause error))
+                        (contains? #{"Error executing query" "Error fetching results"} (ex-message error)))))
+             (u/full-exception-chain e)))
+
 (defn- have-select-privilege?
   "Whether to keep `table-name` in `schema`. Drops it only when Presto says the table can't be read."
   [driver ^Connection conn schema table-name]
@@ -674,6 +686,9 @@
           (.next rs)))
       true
       (catch Exception e
+        ;; Stop sync, so that a hung or lost connection does not cost a timeout for each table.
+        (when (transport-error? e)
+          (throw (SQLTransientConnectionException. ^String (ex-message e) "08006" e)))
         ;; SYNTAX_ERROR (also a view whose source table was dropped) or PERMISSION_DENIED.
         (if (contains? #{1 4} (when (instance? SQLException e) (.getErrorCode ^SQLException e)))
           (do (log/infof "Leaving out %s.%s: SELECT probe failed: %s" schema table-name (ex-message e))

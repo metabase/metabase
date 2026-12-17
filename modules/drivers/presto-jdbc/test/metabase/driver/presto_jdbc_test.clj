@@ -27,7 +27,7 @@
    (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
    (java.io File)
    (java.net InetSocketAddress)
-   (java.sql DriverManager SQLException)
+   (java.sql DriverManager SQLException SQLTransientConnectionException)
    (java.util Properties)))
 
 (set! *warn-on-reflection* true)
@@ -341,13 +341,15 @@
           (is (= #{}
                  (describe-database-with-probe-response! (presto-error code error-name "USER_ERROR")))))))
     (testing "Any other probe error keeps the table"
-      (doseq [[scenario response] [["gateway failure" 502]
-                                   ["internal error" (presto-error 65536 "GENERIC_INTERNAL_ERROR" "INTERNAL_ERROR")]
+      (doseq [[scenario response] [["internal error" (presto-error 65536 "GENERIC_INTERNAL_ERROR" "INTERNAL_ERROR")]
                                    ["full queue" (presto-error 131074 "QUERY_QUEUE_FULL" "INSUFFICIENT_RESOURCES")]
                                    ["time limit" (presto-error 131075 "EXCEEDED_TIME_LIMIT" "INSUFFICIENT_RESOURCES")]]]
         (testing scenario
           (is (= #{{:name "probed", :schema "default"}}
-                 (describe-database-with-probe-response! response))))))))
+                 (describe-database-with-probe-response! response))))))
+    (testing "A transport error stops describe-database"
+      (is (thrown? SQLTransientConnectionException
+                   (describe-database-with-probe-response! 502))))))
 
 (deftest ^:parallel test-database-connection-test
   (mt/test-driver :presto-jdbc
