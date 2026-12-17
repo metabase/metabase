@@ -822,7 +822,7 @@
              #(sync.field-values/update-field-values-for-table! table)
              "the rescan of one table"
              #(sync.field-values/rescan-field-values-for-table! table)
-             "the scan of a group of tables, which each scan of field values goes through"
+             "the scan of a group of tables, which the scans of one table and of a database go through"
              #(#'sync.field-values/update-field-values-for-tables! (driver.u/lib-database (mt/id)) [table]
                                                                   {:rescan? false})}]
       (testing (str description " runs with the database in the log context")

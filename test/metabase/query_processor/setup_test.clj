@@ -152,7 +152,7 @@
 (deftest query-error-log-names-database-test
   (testing "the error that a failed userland query logs names its database"
     (mt/test-driver :h2
-      (let [marker (str "MARKER_" (abs (hash (random-uuid))))]
+      (let [marker (mt/random-name)]
         (is (= :failed (:status (qp/process-query
                                  (qp/userland-query
                                   (lib/native-query (mt/metadata-provider) (str "SELECT " marker)))))))

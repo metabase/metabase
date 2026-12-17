@@ -90,7 +90,7 @@
 (defn- entry-chars
   "The characters of `entry` that count against [[max-log-chars]]."
   ^long [{:keys [msg exception context]}]
-  (reduce + (count msg) (concat (map count exception) (map #(+ (count (key %)) (count (val %))) context))))
+  (reduce + (count msg) (map count (concat exception (keys context) (vals context)))))
 
 (defn- buffer-with
   "The log buffer with `entry` added as the newest event. It removes the oldest events while the buffer holds more than

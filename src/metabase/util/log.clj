@@ -88,22 +88,6 @@
                   [(subs k (count context-key-prefix)) v])))
         context))
 
-(defn bound-context-fn
-  "A function that calls `f` with the log context that this thread has now, as `bound-fn*` does for dynamic bindings.
-  Use it for work that runs on another thread: a thread does not inherit the log context. After `f`, the function
-  puts back the log context that its thread had before."
-  [f]
-  (let [context (ThreadContext/getImmutableContext)]
-    (fn [& args]
-      (let [original-context (ThreadContext/getImmutableContext)]
-        (try
-          (ThreadContext/clearMap)
-          (ThreadContext/putAll context)
-          (apply f args)
-          (finally
-            (ThreadContext/clearMap)
-            (ThreadContext/putAll original-context)))))))
-
 (defn with-thread-context-fn
   "Not for public consumption. See macro docstring for details."
   [context-map f]
@@ -118,6 +102,19 @@
       (finally
         (ThreadContext/clearMap)
         (ThreadContext/putAll original-context)))))
+
+(defn bound-context-fn
+  "A function that calls `f` with the log context that this thread has now, as `bound-fn*` does for dynamic bindings.
+  Use it for work that runs on another thread: a thread does not inherit the log context. After `f`, the function
+  puts back the log context that its thread had before."
+  [f]
+  (let [context (ThreadContext/getImmutableContext)]
+    (fn [& args]
+      (with-thread-context-fn {}
+        (fn []
+          (ThreadContext/clearMap)
+          (ThreadContext/putAll context)
+          (apply f args))))))
 
 (defmacro with-thread-context
   "Executes body with the given context map and message prefix in ThreadContext.

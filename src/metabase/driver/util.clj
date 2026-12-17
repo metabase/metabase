@@ -446,9 +446,7 @@
                                  [:id   {:optional true} [:maybe pos-int?]]
                                  [:name {:optional true} [:maybe :string]]]]
    thunk             :- fn?]
-  (log/with-thread-context (cond-> {}
-                             id   (assoc :db-id id)
-                             name (assoc :db-name name))
+  (log/with-thread-context (u/remove-nils {:db-id id, :db-name name})
     (thunk)))
 
 (defmacro with-database-log-context
