@@ -787,9 +787,9 @@ describe("data app routes in Data Studio", () => {
         await screen.findByRole("tab", { name: "Overview", selected: true }),
       ).toBeVisible();
       expect(router?.location.pathname).toBe(testUrl);
-      expect(
-        screen.getByRole("heading", { name: "Has an owner" }),
-      ).toBeVisible();
+      expect(screen.getByTestId("card-test-overview")).toHaveTextContent(
+        "Has an owner",
+      );
       expect(screen.getByRole("button", { name: /Run now/ })).toBeDisabled();
       await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
       expect(
