@@ -1,0 +1,18 @@
+.items {
+  overflow-y: auto;
+}
+
+.groupIcon {
+  color: var(--mb-color-icon-brand);
+}
+
+.hint {
+  color: var(--mb-color-text-secondary);
+}
+
+.option:hover .groupIcon,
+.option:hover .hint,
+.option[data-combobox-selected="true"] .groupIcon,
+.option[data-combobox-selected="true"] .hint {
+  color: inherit;
+}

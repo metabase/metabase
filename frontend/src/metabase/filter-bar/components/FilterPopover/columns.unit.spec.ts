@@ -3,7 +3,7 @@ import type { IconName } from "metabase-types/api";
 import type { DraftPick } from "../../editor";
 import type { ColumnGroup, ColumnItem } from "../../types";
 
-import type { SuggestionGroup } from "./SuggestionList/utils";
+import type { SuggestionGroup } from "./SuggestionList/types";
 import { getColumnSuggestions } from "./columns";
 
 const ICON: IconName = "string";

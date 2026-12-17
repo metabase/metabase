@@ -2,7 +2,7 @@ import type { DraftPick } from "../../editor";
 import type { FilterOperator, FilterOperatorGroup } from "../../types";
 
 import { findExact, isMatch } from "./SuggestionList/search";
-import type { SuggestionGroup } from "./SuggestionList/utils";
+import type { SuggestionGroup } from "./SuggestionList/types";
 
 const hasSymbolKey = (operator: FilterOperator) =>
   /^[^a-z]+$/i.test(operator.operator);

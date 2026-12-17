@@ -8,7 +8,7 @@ import type {
   SuggestionItem,
   SuggestionLabel,
   SuggestionRow,
-} from "./SuggestionList/utils";
+} from "./SuggestionList/types";
 
 const getItemLabel = <F>(item: ColumnItem<F>) =>
   item.type === "column" ? (item.label ?? item.column.label) : item.label;
