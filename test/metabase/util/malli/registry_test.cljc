@@ -1,7 +1,9 @@
 (ns metabase.util.malli.registry-test
   (:require
    #?@(:clj
-       ([metabase.util.i18n :as i18n]))
+       ([malli.registry]
+        [malli.transform :as mtx]
+        [metabase.util.i18n :as i18n]))
    [clojure.test :refer [are deftest is testing]]
    [malli.core :as mc]
    [malli.error :as me]
@@ -158,3 +160,65 @@
                      (mc/form (mr/resolve-schema schema)))
       ::location
       [:ref ::location])))
+
+#?(:clj
+   (deftest ^:parallel composite-registry-caching-test
+     (testing "reuses identical merged map and preserves identity across nested identical composites"
+       (let [base (malli.registry/simple-registry (into {} (map (fn [i] [(keyword (str "k" i)) :int])) (range 50)))
+             ext  {::ext :string}
+             r1   (malli.registry/composite-registry ext base)
+             r2   (malli.registry/composite-registry ext r1)
+             m1   (malli.registry/-schemas r1)
+             m2   (malli.registry/-schemas r2)]
+         (is (identical? m1 (malli.registry/-schemas r1)))
+         (is (= m1 m2))
+         (is (identical? m1 m2))))
+     (testing "invalidates cache when a mutable component registry changes"
+       (let [a    (atom {::mutable :int})
+             opts {:registry (malli.registry/composite-registry (mc/default-schemas)
+                                                                (malli.registry/mutable-registry a))}
+             old  (mc/schema [:ref ::mutable] opts)]
+         (is (mr/validate old 1))
+         (is (= :int (get (malli.registry/-schemas (:registry opts)) ::mutable)))
+         (reset! a {::mutable :boolean})
+         (is (= :boolean (get (malli.registry/-schemas (:registry opts)) ::mutable)))
+         (let [fresh (mc/schema [:ref ::mutable] opts)]
+           (is (mr/validate fresh true))
+           (is (not (mr/validate fresh 1)))
+           (is (mr/validate old 1)))))
+     (testing "handles var-registry nil schemas"
+       (let [r (malli.registry/composite-registry (malli.registry/var-registry)
+                                                  (malli.registry/simple-registry {::x :int}))]
+         (is (= {::x :int} (malli.registry/-schemas r)))
+         (is (identical? (malli.registry/-schemas r) (malli.registry/-schemas r)))))
+     (testing "does not cache mutable java.util.Map results"
+       (let [jm  (doto (java.util.HashMap.) (.put ::dyn :int))
+             reg (reify malli.registry/Registry
+                   (-schema [_ k] (.get jm k))
+                   (-schemas [_] jm))
+             r   (malli.registry/composite-registry reg (malli.registry/simple-registry {::base :string}))]
+         (is (= :int (get (malli.registry/-schemas r) ::dyn)))
+         (.put jm ::dyn :boolean)
+         (is (= :boolean (get (malli.registry/-schemas r) ::dyn)))))))
+
+#?(:clj
+   (deftest ^:parallel ref-schema-shadowing-and-deep-recursion-test
+     (testing "preserves local registry shadowing for validate, decode, parse, and explain"
+       (let [k  ::item
+             sc (mc/schema [:schema {:registry {k [:tuple :int [:schema {:registry {k :boolean}} [:ref k]]]}}
+                            [:ref k]])]
+         (is (mr/validate sc [1 true]))
+         (is (not (mr/validate sc [1 2])))
+         (is (= [1 true] (mc/decode sc ["1" "true"] (mtx/string-transformer))))
+         (is (= [1 true] (mc/parse sc [1 true])))
+         (is (= ::mc/invalid (mc/parse sc [1 2])))
+         (is (seq (:errors (mr/explain sc [1 2]))))))
+     (testing "handles deep (>8) recursive ref chains"
+       (let [ns-name (namespace ::r0)
+             reg     (into {::r10 [:or :int [:tuple :keyword [:ref ::r0]]]}
+                           (for [i (range 10)]
+                             [(keyword ns-name (str "r" i))
+                              [:or :int [:tuple :keyword [:ref (keyword ns-name (str "r" (inc i)))]]]]))
+             sc      (mc/schema [:schema {:registry reg} [:ref ::r0]])]
+         (is (mr/validate sc [:a [:b [:c [:d [:e [:f [:g [:h [:i [:j [:k 1]]]]]]]]]]]))
+         (is (not (mr/validate sc [:a [:b [:c [:d [:e [:f [:g [:h [:i [:j [:k "bad"]]]]]]]]]]])))))))
