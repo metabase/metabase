@@ -328,6 +328,24 @@ describe("draft", () => {
       });
     });
 
+    it.each(["Backspace", "Delete"])(
+      "empties the input of an edited part on %s after select all",
+      (key) => {
+        const { editor, read } = setupPillDraft(LIST, ["a", "b"]);
+        press(editor, "ArrowLeft");
+        press(editor, "ArrowLeft");
+        type(editor, "xy");
+        editor.commands.selectAll();
+        press(editor, key);
+        expect(read()).toMatchObject({
+          step: "column",
+          edited: COLUMN_PART,
+          text: "",
+          values: ["a", "b"],
+        });
+      },
+    );
+
     it("leaves the draft when a pill is selected", () => {
       const { editor } = createWithDraft([A, AND, B], 2, "x");
       editor.commands.setNodeSelection(0);

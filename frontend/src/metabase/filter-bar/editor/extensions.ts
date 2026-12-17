@@ -13,6 +13,7 @@ import { type NodeViews, createNodesDefinitions } from "./nodes/nodes";
 import { createBlankClick } from "./plugins/blank-click";
 import { createCaret } from "./plugins/caret";
 import { createEditorContext } from "./plugins/context";
+import { createDeleteSelection } from "./plugins/delete-selection";
 import { createErrorHighlight } from "./plugins/error-highlight";
 import { createHiddenThen } from "./plugins/hidden-then";
 import { createFilterBarKeys } from "./plugins/keys";
@@ -41,6 +42,7 @@ export const createEditorExtensions = <F>({
     createEditorContext(context),
     ...createNodesDefinitions({ inputClassName, nodeViews }),
     UndoRedo,
+    createDeleteSelection(),
     createFilterBarKeys(),
     createParens(),
     createErrorHighlight(),
