@@ -55,13 +55,16 @@
   export-dependencies
   export-escapes
   export-mbql-dependencies
+  export-parameter-mappings-dependencies
   export-parameters-dependencies
   export-visualization-settings-dependencies
   import-dependencies
   import-escapes
   import-mbql-dependencies
+  import-parameter-mappings-dependencies
   import-parameters-dependencies
-  import-visualization-settings-dependencies]
+  import-visualization-settings-dependencies
+  walk-dependencies]
  [serialization.entity
   entity-ref
   check-entity
@@ -86,22 +89,14 @@
   local-rows
   with-import-transaction]
  [serialization.lint
-  lint-all
-  lint-report]
- [serialization.normalize
-  normalize-all]
+  lint-all]
  [serialization.error
   error-type
-  extract-error
-  extract-error?
-  load-error
   load-error?
+  missing-entity-error?
   read-error
   read-error?
-  schema-error
-  schema-error?
-  target-not-found-error
-  target-not-found-error?]
+  schema-error?]
  [serialization.writes
   delete!
   insert!
@@ -144,9 +139,13 @@
   recording-card-entity-ids
   serialized-query-source-table
   walk-export
+  walk-export-clause
+  walk-export-query-refs
+  walk-export-template-tags
   walk-import
-  walk-export-refs
-  walk-import-refs]
+  walk-import-clause
+  walk-import-query-refs
+  walk-import-template-tags]
  [resolve
   collecting?
   export-in-bulk
@@ -165,6 +164,8 @@
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
+ [serialization.normalize
+  normalize-all]
  [serialization.parameters
   export-parameter-mappings
   export-parameters

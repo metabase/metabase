@@ -7,6 +7,7 @@
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.test :as met]
+   [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.config.core :as config]
    [metabase.events.test-util :as events.tu]
@@ -478,19 +479,15 @@
           (is (seq @submitted)))))))
 
 (deftest storing-card-leaves-dependencies-current-test
-  (testing "storing a re-derived card leaves its dependencies current, whatever its stored schema"
-    (doseq [card-schema [nil 20]]
-      (testing (str "card_schema " (or card-schema "current"))
-        (with-dependencies-feature
-          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :orders)}]
-            (run-jobs!)
-            (t2/update! (t2/table-name :model/Card) :id card-id
-                        (cond-> {:result_metadata (json/encode [])}
-                          card-schema (assoc :card_schema card-schema)))
-            (reprocess! card-id)
-            (rederive!)
-            (is (some? (column card-id "TOTAL")))
-            (is (not (deps.test/dependency-pending? :card card-id)))))))))
+  (testing "storing a re-derived card leaves its dependencies current"
+    (with-dependencies-feature
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :orders)}]
+        (run-jobs!)
+        (t2/update! (t2/table-name :model/Card) :id card-id {:result_metadata (json/encode [])})
+        (reprocess! card-id)
+        (rederive!)
+        (is (some? (column card-id "TOTAL")))
+        (is (not (deps.test/dependency-pending? :card card-id)))))))
 
 (deftest sandboxed-creator-test
   (testing "a card is re-derived as no user, so its creator's sandbox doesn't decide its columns, and the columns its
@@ -771,7 +768,7 @@
                                                         (rename-column (infer query card) "NAME" "Changed")))
                                                     rederive!)
               status            #(t2/select-one :model/ResultMetadataStatus :entity_type :card :entity_id failing-id)]
-          (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
+          (mt/with-dynamic-fn-redefs [mdb/app-db-reachable? (constantly false)]
             (is (thrown-with-msg? Exception #"connection lost" (rederive-failing!))))
           (is (=? {:fail_count 0 :terminal false} (status)))
           (is (pending? failing-id))

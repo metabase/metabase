@@ -10,11 +10,11 @@
     (is (= "Card_1" (resolve/resolved-value found :model/Card 1)))
     (testing "resolved nil is nil"
       (is (nil? (resolve/resolved-value found :model/Card 2))))
-    (testing "missing input throws a target-not-found error naming its model and input"
+    (testing "missing input throws a missing-entity error naming its model and input"
       (let [e (try (resolve/resolved-value found :model/Table 9)
                    nil
                    (catch clojure.lang.ExceptionInfo e e))]
-        (is (serialization.error/target-not-found-error? e))
+        (is (serialization.error/missing-entity-error? e))
         (is (=? {:model :model/Table :id 9} (ex-data e)))))))
 
 (deftest ^:parallel walk-in-bulk-test

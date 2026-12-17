@@ -1098,6 +1098,10 @@
     (testing (pr-str opts)
       (is (= {:status-code 400 :disallowed-key "testSetting" :message "Potentially dangerous keys in additional options"}
              (validation-error ::denylist-driver {:additional-options opts})))))
+  (doseq [flags [";testSetting=x" "?TEST_SETTING=x" "#hiveconf:test.setting=x"]]
+    (testing (pr-str flags)
+      (is (= {:status-code 400 :disallowed-key "testSetting" :message "Potentially dangerous keys in JDBC flags"}
+             (validation-error ::denylist-driver {:jdbc-flags flags})))))
   (doseq [k [:TEST_SETTING :test-setting "test%53etting" :teſtSetting]]
     (testing (pr-str k)
       (is (=? {:status-code 400 :message "Potentially dangerous keys in connection details"}
@@ -1106,7 +1110,8 @@
     (is (=? {:status-code 400 :detail :db}
             (validation-error ::denylist-driver {:db "a?testSetting=x"}))))
   (is (nil? (validation-error ::denylist-driver {:host "db.example.com" :port 5432 :db "d" :user "u" :password "p&q;r"
-                                                 :additional-options "harmless=1&other=2"}))))
+                                                 :additional-options "harmless=1&other=2"
+                                                 :jdbc-flags ";transportMode=binary"}))))
 
 (deftest ^:parallel validate-connection-parameters!-url-building-details-test
   (doseq [k   [:host :port :db :dbname :catalog :account]

@@ -174,6 +174,14 @@
   ;; Storing `f` in the transient itself is a hack to reduce lambda generation.
   (SmallTransientImpl. (object-array n) 0 f))
 
+(defn counted-transient
+  "Create a new empty transient when the total number of elements in the resulting vector is guaranteed to be `n`.
+  Dispatches to `small-transient` if n <= 32."
+  [n]
+  (if (<= n 32)
+    (small-transient n identity)
+    (transient [])))
+
 (defn- apply-and-small-conj!
   ([^SmallTransientImpl st a]
    #?(:clj (.conj st ((.-f st) a))
@@ -247,9 +255,7 @@
     #?(:clj
        (let [n (count coll)
              it1 (.iterator ^Iterable coll)]
-         (loop [i 0, res (if (<= n 32)
-                           (small-transient n identity)
-                           (transient []))]
+         (loop [i 0, res (counted-transient n)]
            (if (.hasNext it1)
              ;; Use .invokePrim directly to prevent index from autoboxing.
              (recur (inc i) (conj! res (.invokePrim ^clojure.lang.IFn$LOO f i (.next it1))))
@@ -257,11 +263,7 @@
        :cljs
        (let [n (count coll)]
          (persistent!
-          (reduce-kv #(conj! %1 (f %2 %3))
-                     (if (<= n 32)
-                       (small-transient n identity)
-                       (transient []))
-                     coll))))))
+          (reduce-kv #(conj! %1 (f %2 %3)) (counted-transient n) coll))))))
 
 (defn remove-by-index
   "Remove an item with the given `index` from vector `v`, returning a vector."
@@ -271,9 +273,7 @@
      (reduce #(if (= %2 index)
                 %1
                 (conj! %1 (nth v %2)))
-             (if (<= n 32)
-               (small-transient (dec n) identity)
-               (transient []))
+             (counted-transient (dec n))
              (range (count v))))))
 
 (defn run!
@@ -298,6 +298,11 @@
   Uses our custom `reduce` which in turn uses iterators."
   [f coll]
   (unreduced (reduce #(when-let [match (f %2)] (reduced match)) nil coll)))
+
+(defn find-if
+  "Like `clojure.core/some`, but returns the element itself, not the result of (pred x). Can return nil and false."
+  [f coll]
+  (unreduced (reduce #(when (f %2) (reduced %2)) nil coll)))
 
 (defn every?
   "Drop-in replacement for `clojure.core/every?`.
@@ -358,10 +363,7 @@
     (throw (ex-info "Position should be in the range [0; N] of vector." {})))
   (let [v (vec v)
         n (count v)]
-    (loop [i 0, acc #?(:clj (if (<= n 32)
-                              (small-transient (inc n) identity)
-                              (transient []))
-                       :cljs (transient []))]
+    (loop [i 0, acc (counted-transient (inc n))]
       (if (< i pos)
         (recur (inc i) (conj! acc (nth v i)))
         (loop [i pos, acc (conj! acc el)]
@@ -557,6 +559,15 @@
                       (assoc+ v idx el'))))
                 coll coll))))
 
+(defn kv-reduce
+  "Like `reduce-kv`, but reduces a record over its entries, since a record may implement its own reduce."
+  [f init m]
+  ;; Records may implement their own reduce (e.g. toucan2's IdentityQuery reduces over its rows), so walk their
+  ;; entries through `seq` instead of `reduce-kv`.
+  (if (record? m)
+    (reduce (fn [acc e] (f acc (key e) (val e))) init (seq m))
+    (reduce-kv f init m)))
+
 (defn- walk*
   [inner inner-val outer form]
   (cond
@@ -564,32 +575,10 @@
     (not (coll? form))
     (outer form)
 
-    ;; Records may implement their own reduce (e.g. toucan2's IdentityQuery reduces over its rows), so walk their
-    ;; entries through `seq` instead of `reduce-kv`.
-    (record? form)
-    ;; `new-keys` holds the keys written so far, and is only created once a key changes.
-    (let [new-keys (volatile! nil)]
-      (-> (reduce (fn [r e]
-                    (let [k  (key e)
-                          v  (val e)
-                          k' (inner k)
-                          v' (if inner-val (inner-val k v) (inner v))]
-                      (if (identical? k' k)
-                        (if (identical? v' v)
-                          r
-                          (assoc r k v'))
-                        (do (vswap! new-keys #(conj! (or % (transient #{})) k'))
-                            (if (contains? @new-keys k)
-                              (assoc r k' v')
-                              (-> r (dissoc k) (assoc k' v')))))))
-                  form (seq form))
-          (add-original-meta form)
-          outer))
-
     (map? form)
     ;; `new-keys` holds the keys written so far, and is only created once a key changes.
     (let [new-keys (volatile! nil)]
-      (-> (reduce-kv (fn [m k v]
+      (-> (kv-reduce (fn [m k v]
                        (let [k' (inner k)
                              v' (if inner-val (inner-val k v) (inner v))]
                          (if (identical? k' k)

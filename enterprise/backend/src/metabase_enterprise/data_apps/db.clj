@@ -8,7 +8,6 @@
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :as premium-features]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -226,10 +225,11 @@
   (mdb/select-batched #(t2/select [:model/Field :id :table_id] :id [:in %]) field-ids))
 
 (mu/defn cards-dimensions
-  "The query-relevant columns (`:dimensions` and `:dimension_mappings` among them) of the Cards with `card-ids`."
+  "The query-relevant columns of the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (if (seq card-ids)
-    (mdb/select-batched #(t2/select (queries.card-schema/selection) :id [:in %]) card-ids)
+    (mdb/select-batched #(t2/select [:model/Card :id :entity_id :type :dataset_query :result_metadata] :id [:in %])
+                        card-ids)
     []))
 
 (mu/defn table-names

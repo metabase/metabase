@@ -1,6 +1,7 @@
 ---
 title: MCP server tools
 summary: The tools Metabase's MCP server exposes to AI clients, the permission each one needs, and the arguments each one takes.
+generated: true
 ---
 
 # MCP server tools

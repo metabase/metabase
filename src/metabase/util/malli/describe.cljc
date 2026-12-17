@@ -45,14 +45,6 @@
   [_name schema children options]
   (accept-ref schema children options))
 
-(defmethod med/accept :require-only
-  [_name schema _children {describe-schema ::med/describe, :as options}]
-  (describe-schema (mc/deref schema) options))
-
-(defmethod med/accept :partial
-  [_name schema _children {describe-schema ::med/describe, :as options}]
-  (describe-schema (mc/deref schema) options))
-
 (defn describe
   "Given a schema, returns a string explaining the required shape in English"
   ([?schema]

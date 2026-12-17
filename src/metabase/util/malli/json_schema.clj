@@ -27,14 +27,6 @@
   [:map {:closed true}
    [:definitions-path {:optional true} :string]])
 
-(defmethod mjs/accept :require-only
-  [_name schema _children {transform-schema ::mjs/transform, :as options}]
-  (transform-schema (mc/deref schema) options))
-
-(defmethod mjs/accept :partial
-  [_name schema _children {transform-schema ::mjs/transform, :as options}]
-  (transform-schema (mc/deref schema) options))
-
 (def annotation-keys
   "The keys of a JSON Schema node that describe it without constraining what it accepts."
   ;; `:example` is the OpenAPI spelling, which Malli emits for `:json-schema/example`
@@ -549,8 +541,13 @@
              (mjs/select properties)))
      #(merge {::form (mc/form schema)} %))))
 
-(defn- walk [schema options]
-  (mc/walk schema walker options))
+(defn- walk
+  "Walk `schema` with [[walker]], without the children of one that spells its JSON Schema itself."
+  [schema options]
+  (let [schema (mc/schema schema options)]
+    (if (:json-schema (mc/properties schema))
+      (walker schema [] nil options)
+      (mc/walk schema walker options))))
 
 (mu/defn transform :- ::json-schema
   "Generate the JSON Schema of a Malli schema, with the definitions it refers to under `:definitions`."

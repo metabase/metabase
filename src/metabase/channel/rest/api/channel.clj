@@ -3,6 +3,7 @@
 
   Currently only used for http channels."
   (:require
+   [malli.core :as mc]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.channel.core :as channel]
@@ -47,6 +48,17 @@
    ::channel.schema/channel.type
    (deferred-tru "Must be a namespaced channel. E.g: channel/http")))
 
+(defn- channel-body
+  "The closed map of `entries` plus the `:details` of the `:type` of the body, or of any type when it has none."
+  [entries]
+  (let [body (fn [details-schema]
+               (conj (into [:map {:closed true}] entries)
+                     [:details {:optional true} [:maybe details-schema]]))]
+    (-> [:multi {:dispatch (comp keyword :type)}]
+        (into (for [[channel-type details-schema] channel.schema/channel-type->details-schema]
+                [channel-type (body details-schema)]))
+        (conj [::mc/default (body ::channel.schema/channel.details)]))))
+
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
@@ -55,13 +67,11 @@
   "Create a channel"
   [_route-params
    _query-params
-   {channel-name :name, :as body} :- [:merge
-                                      [:map {:closed true}
-                                       [:name        ms/NonBlankString]
+   {channel-name :name, :as body} :- (channel-body
+                                      [[:name        ms/NonBlankString]
                                        [:description {:optional true} [:maybe ms/NonBlankString]]
                                        [:type        ChannelType]
-                                       [:active      {:optional true} [:maybe {:default true} :boolean]]]
-                                      ::channel.schema/channel.details-by-type]]
+                                       [:active      {:optional true} [:maybe {:default true} :boolean]]])]
   (api/create-check :model/Channel body)
   (when (channel.db/channel-name-exists? channel-name)
     (throw (ex-info "Channel with that name already exists" {:status-code 409
@@ -87,13 +97,11 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
-   body :- [:merge
-            [:map {:closed true}
-             [:name        {:optional true} [:maybe ms/NonBlankString]]
+   body :- (channel-body
+            [[:name        {:optional true} [:maybe ms/NonBlankString]]
              [:description {:optional true} [:maybe ms/NonBlankString]]
              [:type        {:optional true} [:maybe ChannelType]]
-             [:active      {:optional true} [:maybe :boolean]]]
-            ::channel.schema/channel.changed-details-by-type]]
+             [:active      {:optional true} [:maybe :boolean]]])]
   (api/write-check (channel.db/channel id))
   (models.channel/update-channels! [(assoc body :id id)])
   (channel.db/channel id))
@@ -135,9 +143,8 @@
   "Test a channel connection"
   [_route-params
    _query-params
-   {:keys [type details]} :- [:merge
-                              [:map {:closed true}
-                               [:type ChannelType]]
-                              ::channel.schema/channel.details-by-type]]
+   {:keys [type details]} :- (channel-body
+                              [[:type ChannelType]])]
   (api/create-check :model/Channel {:type type, :details details})
+  (models.channel/check-type-and-details {:type type, :details details})
   (test-channel-connection! type details))

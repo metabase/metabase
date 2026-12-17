@@ -46,10 +46,17 @@
     (sync.field-values/sync-fields-grouped-by-table! fields)))
 
 (mu/defn update-field-values!
-  "Update the advanced FieldValues for the Tables in the Database with `database-id` (as needed)."
+  "Update the full FieldValues of the Fields that need it in the Database with `database-id`, and delete its expired
+  advanced FieldValues."
   [database-id :- ::lib.schema.id/database]
   (mdb/with-default-worktree-scope
     (sync.field-values/update-field-values! database-id)))
+
+(mu/defn rescan-field-values!
+  "Like [[update-field-values!]], for a rescan that a user asked for, with `{:rescan? true}` as its scan options."
+  [database-id :- ::lib.schema.id/database]
+  (mdb/with-default-worktree-scope
+    (sync.field-values/rescan-field-values! database-id)))
 
 (mu/defn update-field-values-for-on-demand-dbs!
   "Update the FieldValues for any Fields with `field-ids` if the Field should have FieldValues and it belongs to a
@@ -63,6 +70,13 @@
   [table :- ::warehouse-schema.schema/table]
   (mdb/with-default-worktree-scope
     (sync.field-values/update-field-values-for-table! table)))
+
+(mu/defn rescan-field-values-for-table!
+  "Like [[update-field-values-for-table!]], for a rescan that a user asked for, with
+  `{:rescan? true}` as its scan options."
+  [table :- ::warehouse-schema.schema/table]
+  (mdb/with-default-worktree-scope
+    (sync.field-values/rescan-field-values-for-table! table)))
 
 (mu/defn refingerprint-field!
   "Refingerprint a field, usually after its type changes."

@@ -62,16 +62,15 @@
 
 (mr/def ::Channel
   "Channel schema."
-  [:merge
-   [:map {:closed true}
-    [:name                         string?]
-    [:type                         :keyword]
-    [:active      {:optional true} :boolean]
-    [:description {:optional true} [:maybe string?]]
-    [:id          {:optional true} ms/PositiveInt]
-    [:created_at  {:optional true} RowTimestamp]
-    [:updated_at  {:optional true} RowTimestamp]]
-   ::channel.schema/channel.details-by-type])
+  [:map {:closed true}
+   [:name                         string?]
+   [:type                         :keyword]
+   [:details     {:optional true} [:maybe ::channel.schema/channel.details]]
+   [:active      {:optional true} :boolean]
+   [:description {:optional true} [:maybe string?]]
+   [:id          {:optional true} ms/PositiveInt]
+   [:created_at  {:optional true} RowTimestamp]
+   [:updated_at  {:optional true} RowTimestamp]])
 
 (def ^:private channel-template-entries
   "Entries every channel template has, whatever its `:channel_type`."
@@ -106,9 +105,8 @@
 
 ;;; ------------------------------------------------------- Hooks --------------------------------------------------------
 
-(defn- check-type-and-details
-  "Throws a 400 unless the `:type` and `:details` of `channel`, one of which an update changes alone against the stored
-  other, still fit together as [[channel.schema/channel-type->details-schema]] says."
+(defn check-type-and-details
+  "Throws a 400 unless the `:details` of `channel` match the schema of its `:type`."
   [{:keys [type details]}]
   (let [channel-type (some-> type keyword)
         schema       (channel.schema/channel-type->details-schema channel-type)
@@ -119,7 +117,7 @@
 (t2/define-before-update :model/Channel
   [channel]
   (let [changes (t2/changes channel)]
-    (when (not= (contains? changes :type) (contains? changes :details))
+    (when (or (contains? changes :type) (contains? changes :details))
       (check-type-and-details channel))
     (cond-> channel
       (false? (:active changes)) (assoc :name (channel.db/deactivated-name-clause (when (contains? changes :name) (:name channel)))))))
@@ -226,10 +224,10 @@
   (mdb/check-default-worktree (tru "Webhooks can only be changed in the default worktree.")))
 
 (mu/defn create-channels! :- [:sequential ::channel.schema/channel]
-  "Insert the Channel `rows` in one transaction, publishing their create event, and return the inserted channels in
-  order. Throws a 400 outside the default remote sync worktree."
+  "Insert the Channel `rows` in one transaction, publish their create event, and return them in order."
   [rows :- [:sequential ::channel.schema/channel.create]]
   (check-default-worktree)
+  (run! check-type-and-details rows)
   (mdb/create-batched! :model/Channel rows {:after-create publish-channel-creates}))
 
 (defmulti delete-for-channels!
@@ -337,6 +335,7 @@
   {:schema        ::channel.schema/external-channel
    :identity      [:name]
    :copy          [:name :description :type :details :active]
+   :defaults      {:active true}
    :storage-paths storage-paths
    :insert!       create-channels!
    :update!       #(do (update-channels! %) %)
