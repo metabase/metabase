@@ -20,6 +20,8 @@ import {
   within,
 } from "__support__/ui";
 import * as Analytics from "metabase/analytics";
+import { Api } from "metabase/api";
+import { listTag } from "metabase/api/tags";
 import { SelectionProvider } from "metabase/data-studio/data-model/pages/DataModel/contexts/SelectionContext";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
@@ -302,7 +304,7 @@ function setup({
   const setOnUpdateCallback = jest.fn();
   const params = {};
 
-  renderWithProviders(
+  const { store } = renderWithProviders(
     <Route
       path="*"
       element={
@@ -318,7 +320,7 @@ function setup({
     />,
     { withRouter: true, storeInitialState: state },
   );
-  return { onChange };
+  return { onChange, store };
 }
 
 describe("TablePicker", () => {
@@ -703,6 +705,46 @@ describe("TablePicker", () => {
       expect(within(row).getByTestId("rollup-published")).toHaveTextContent(
         "1 of 2",
       );
+    });
+
+    it("blanks the summaries that need the table list when its refetch fails, keeping those of loaded schemas", async () => {
+      const { store } = setup({ tokenFeatures: { library: true } });
+      await waitLoading();
+      await clickItem(DATABASE_WITH_MULTIPLE_SCHEMAS);
+      await waitLoading();
+      await clickItem(PUBLIC_SCHEMA);
+      await waitLoading();
+      expect(item(BAR_TABLE)).toBeInTheDocument();
+
+      const publishedSummary = (
+        input: Parameters<typeof item>[0],
+      ): HTMLElement => {
+        const row = item(input);
+        if (!row) {
+          throw new Error("No row for the item");
+        }
+        return within(row).getByTestId("rollup-published");
+      };
+      // The database and its collapsed schema take their summaries from the
+      // table list, the expanded schema from its own table
+      await waitFor(() => {
+        expect(publishedSummary(PRIVATE_SCHEMA)).toHaveTextContent("0 of 1");
+      });
+      expect(
+        publishedSummary(DATABASE_WITH_MULTIPLE_SCHEMAS),
+      ).toHaveTextContent("0 of 2");
+      expect(publishedSummary(PUBLIC_SCHEMA)).toHaveTextContent("0 of 1");
+
+      fetchMock.modifyRoute("table-list", { response: 500 });
+      store.dispatch(Api.util.invalidateTags([listTag("table")]));
+
+      await waitFor(() => {
+        expect(publishedSummary(PRIVATE_SCHEMA)).toBeEmptyDOMElement();
+      });
+      expect(
+        publishedSummary(DATABASE_WITH_MULTIPLE_SCHEMAS),
+      ).toBeEmptyDOMElement();
+      expect(publishedSummary(PUBLIC_SCHEMA)).toHaveTextContent("0 of 1");
     });
 
     it("shows placeholders in empty owner, row count, and published cells", async () => {

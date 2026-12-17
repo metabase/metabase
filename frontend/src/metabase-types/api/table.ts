@@ -116,6 +116,14 @@ export type TableListQuery = {
   "published-only"?: boolean | null;
 };
 
+/** The query params of `GET /api/table` that a request for table summaries sends. */
+export type ListTableSummariesRequest = {
+  "include-editable-data-model"?: boolean;
+};
+
+/** What `GET /api/table` returns, before its rows are cut down to `TableSummary`. */
+export type ListTableSummariesResponse = Table[];
+
 /** The fields of a `GET /api/table` row that summaries of many tables read. */
 export type TableSummary = Pick<
   Table,

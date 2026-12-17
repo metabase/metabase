@@ -10,6 +10,8 @@ import type {
   GetTableDataRequest,
   GetTableQueryMetadataRequest,
   GetTableRequest,
+  ListTableSummariesRequest,
+  ListTableSummariesResponse,
   RescanTablesValuesRequest,
   SyncTablesSchemaRequest,
   Table,
@@ -47,13 +49,17 @@ export const tableApi = Api.injectEndpoints({
     // The same request as `listTables`, kept to the fields that summaries read.
     // It isn't hydrated into the metadata store, so an instance-wide list
     // doesn't fill `state.entities` with every table of the instance.
-    listTableSummaries: builder.query<TableSummary[], TableListQuery | void>({
+    listTableSummaries: builder.query<
+      TableSummary[],
+      ListTableSummariesRequest | void
+    >({
       query: (params) => ({
         method: "GET",
         url: "/api/table",
         params,
       }),
-      transformResponse: (tables: Table[]) => tables.map(toTableSummary),
+      transformResponse: (tables: ListTableSummariesResponse) =>
+        tables.map(toTableSummary),
       providesTags: (tables = []) => [
         listTag("table"),
         ...tables.map((table) => idTag("table", table.id)),

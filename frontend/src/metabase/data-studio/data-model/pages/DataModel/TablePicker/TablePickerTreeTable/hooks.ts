@@ -2,7 +2,7 @@ import { useMemo } from "react";
 
 import { skipToken, useListTableSummariesQuery } from "metabase/api";
 import { PLUGIN_FEATURE_LEVEL_PERMISSIONS } from "metabase/plugins";
-import type { TableListQuery, UserId } from "metabase-types/api";
+import type { ListTableSummariesRequest, UserId } from "metabase-types/api";
 
 import type { NodeKey, RootNode } from "../types";
 
@@ -19,7 +19,7 @@ const UNAVAILABLE: TableListState = { status: "unavailable" };
 
 // The tables the tree itself loads: hidden ones included, and on Enterprise
 // only those whose data model the user can edit
-function getTableListQuery(): TableListQuery {
+function getTableListQuery(): ListTableSummariesRequest {
   const { include_editable_data_model } =
     PLUGIN_FEATURE_LEVEL_PERMISSIONS.dataModelQueryProps;
   return include_editable_data_model
@@ -43,13 +43,18 @@ export function useTableRollups(
   );
 
   const list = useMemo((): TableListState => {
-    if (tables) {
-      return {
-        status: "loaded",
-        tablesByNodeKey: groupTablesByNodeKey(tables),
-      };
+    // A failed refetch keeps the tables of the last successful one, which no
+    // longer describe the instance, so the error wins over them
+    if (isError) {
+      return UNAVAILABLE;
     }
-    return isError ? UNAVAILABLE : LOADING;
+    if (!tables) {
+      return LOADING;
+    }
+    return {
+      status: "loaded",
+      tablesByNodeKey: groupTablesByNodeKey(tables),
+    };
   }, [tables, isError]);
 
   return useMemo(
