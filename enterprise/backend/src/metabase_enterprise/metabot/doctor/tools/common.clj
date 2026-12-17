@@ -121,7 +121,9 @@
   too, from [[min-cut-length]] characters on. Matches that overlap are replaced as one, so no part of a value stays."
   [values :- [:maybe [:sequential [:maybe :string]]]]
   (let [values   (into [] (comp (keep u/trimmed-string) (distinct)) values)
-        patterns (mapv #(Pattern/compile (Pattern/quote %) Pattern/CASE_INSENSITIVE) values)]
+        ;; CASE_INSENSITIVE alone ignores the case of ASCII letters only
+        flags    (bit-or Pattern/CASE_INSENSITIVE Pattern/UNICODE_CASE)
+        patterns (mapv #(Pattern/compile (Pattern/quote %) flags) values)]
     (fn [text]
       ;; all matches are found in the original text, before a replacement changes it
       (let [spans (merge-spans (concat (mapcat #(match-spans % text) patterns)

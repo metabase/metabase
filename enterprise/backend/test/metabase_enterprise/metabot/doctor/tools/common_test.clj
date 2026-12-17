@@ -68,6 +68,12 @@
   (testing "two values next to each other are replaced one by one"
     (is (= "login [redacted][redacted]" (redact "login bobS3CRET" ["bob" "s3cret"])))))
 
+(deftest ^:parallel redactor-non-ascii-case-test
+  (testing "a match ignores the case of letters outside ASCII too"
+    (is (= "login [redacted] refused" (redact "login JÖRG refused" ["jörg"])))
+    (is (= "login [redacted] refused" (redact "login JÖRG-secret refused" ["jörg" "rg-secret"])))
+    (is (= "login [redacted]..." (redact "login JÖRG-SEC..." ["jörg-secret"])))))
+
 (deftest ^:parallel redactor-value-across-the-cut-test
   (testing "a whole value that the start of another value at the cut overlaps is replaced whole"
     (let [url "https://prod:pw@hooks.example.com/SECRET/prod"]

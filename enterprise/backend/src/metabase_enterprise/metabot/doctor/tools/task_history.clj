@@ -30,7 +30,8 @@
 
 (def ^:private notification-tasks
   "The task names that the send of an alert or a dashboard subscription writes. The send of a system email, such as an
-  invitation, writes them too, but with no run: [[notification-run-types]] leaves it out."
+  invitation, writes them too, but with no run: [[notification-run-types]] leaves it out. The email about a refused
+  Slack token is not left out: Slack refuses the token during a send, and the email gets the run of that send."
   ["notification-send" "channel-send"])
 
 (def ^:private notification-run-types
@@ -207,9 +208,13 @@
   (declaration [_]
     {:name        "notification_task_history"
      :description (str "Read the task history rows of the sends of alerts and dashboard subscriptions. The "
-                       "sends of system emails, such as invitations, are only in task_history. "
+                       "sends of system emails, such as invitations, are only in task_history, but for one: when Slack "
+                       "refuses the app token, the run of that send also has the rows of the email that tells the "
+                       "admins, with the notification_type notification/system-event. Their success is not a success "
+                       "of the alert or subscription. "
                        rows-description
-                       " Each send has one notification-send row; when messages failed, its "
+                       " A send of an alert has one notification-send row, and a send of a subscription has one for "
+                       "each of its channels; when messages failed, its "
                        "task_details.ex-data.failed-handlers lists them. Each message that Metabase tried to deliver "
                        "has a channel-send row in the same run, so a failed handler with no channel-send row failed "
                        "before the send. A success means the channel accepted the message, not that it arrived: with "
