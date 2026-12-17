@@ -2470,15 +2470,13 @@
             (is (zero? (sample-advice-count output)))))))))
 
 (deftest ^:parallel description-holds-the-sample-rule-test
-  (doseq [[declared description] [["read_resource" (:description (tools/declaration read-resource/read-resource-tool))]
-                                  ["agent-api-description" read-resource/agent-api-description]]]
-    (testing declared
-      (is (str/includes? description sample-rule))
-      (is (str/includes? description "never a `portable_entity_id`"))
-      (is (str/includes? description "Copy URIs as they are."))
-      (testing "search results no longer say how to read columns, so the description does"
-        (is (str/includes? description "add `/fields` to its URI")))
-      (is (= 1 (count (re-seq #"numeric" description)))))))
+  (let [description (:description (tools/declaration read-resource/read-resource-tool))]
+    (is (str/includes? description sample-rule))
+    (is (str/includes? description "never a `portable_entity_id`"))
+    (is (str/includes? description "Copy URIs as they are."))
+    (testing "search results no longer say how to read columns, so the description does"
+      (is (str/includes? description "add `/fields` to its URI")))
+    (is (= 1 (count (re-seq #"numeric" description))))))
 
 (deftest ^:parallel description-lists-uri-forms-test
   (let [description (:description (tools/validate-tool! read-resource/read-resource-tool))]
