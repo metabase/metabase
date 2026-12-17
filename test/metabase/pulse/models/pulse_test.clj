@@ -13,9 +13,7 @@
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.pulse.task.send-pulses :as task.send-pulses]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
-   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
    [metabase.users.models.user :as user]
@@ -398,28 +396,22 @@
                  (is (not (archived?))))))))))))
 
 (deftest archive-pulse-will-disable-pulse-channels-test
-  (pulse-channel-test/with-send-pulse-setup!
-    (mt/with-temp [:model/Pulse {pulse-id :id} {}]
-      (mt/with-model-cleanup [:model/PulseChannel]
-        (let [pc-id (:id (first (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                               :channel_type :email
-                                                                               :enabled      true}
-                                                                              pulse-channel-test/daily-at-6pm)])))]
-          (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
-                 (pulse-channel-test/send-pulse-triggers pulse-id)))
-          (testing "archived pulse will disable pulse channels and remove triggers"
-            (models.pulse/update-pulses! [{:id pulse-id :archived true}])
-            (is (false? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
-            (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id))))
-          (testing "re-enabled pulse will re-enable pulse channels and add triggers"
-            (models.pulse/update-pulses! [{:id pulse-id :archived false}])
-            (is (true? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id)))
-            (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pulse-channel-test/daily-at-6pm [pc-id])}
-                   (pulse-channel-test/send-pulse-triggers pulse-id))))
-          (testing "delete pulse will remove pulse channels and triggers"
-            (models.pulse/delete-pulses! [pulse-id])
-            (is (false? (t2/exists? :model/PulseChannel :id pc-id)))
-            (is (empty? (pulse-channel-test/send-pulse-triggers pulse-id)))))))))
+  (mt/with-temp [:model/Pulse {pulse-id :id} {}]
+    (mt/with-model-cleanup [:model/PulseChannel]
+      (let [pc-id (:id (first (pulse-channel/create-pulse-channels! [{:pulse_id      pulse-id
+                                                                      :channel_type  :email
+                                                                      :enabled       true
+                                                                      :schedule_type :daily
+                                                                      :schedule_hour 18}])))]
+        (testing "archived pulse will disable pulse channels"
+          (models.pulse/update-pulses! [{:id pulse-id :archived true}])
+          (is (false? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id))))
+        (testing "re-enabled pulse will re-enable pulse channels"
+          (models.pulse/update-pulses! [{:id pulse-id :archived false}])
+          (is (true? (t2/select-one-fn :enabled :model/PulseChannel :id pc-id))))
+        (testing "delete pulse will remove pulse channels"
+          (models.pulse/delete-pulses! [pulse-id])
+          (is (false? (t2/exists? :model/PulseChannel :id pc-id))))))))
 
 (defn- status-code
   "The `:status-code` of the exception `thunk` throws, or nil when it throws none."
@@ -733,19 +725,17 @@
         (range n)))
 
 (defn- do-with-pulse-rows!
-  "Call `f` with a function of `n` Pulse rows, two Card ids and two Collection ids, in a scheduler and with the rows it
-  creates cleaned up."
+  "Call `f` with a function of `n` Pulse rows, two Card ids and two Collection ids, with the rows it creates cleaned
+  up."
   [f]
-  (mt/with-temp-scheduler!
-    (task/init! ::task.send-pulses/SendPulses)
-    (mt/with-temp [:model/Card       {card-1 :id}       {}
-                   :model/Card       {card-2 :id}       {}
-                   :model/Collection {collection-1 :id} {}
-                   :model/Collection {collection-2 :id} {}]
-      (mt/with-model-cleanup [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]
-        (let [card-ids       [card-1 card-2]
-              collection-ids [collection-1 collection-2]]
-          (f (fn [n] (pulse-rows n card-ids collection-ids)) card-ids collection-ids))))))
+  (mt/with-temp [:model/Card       {card-1 :id}       {}
+                 :model/Card       {card-2 :id}       {}
+                 :model/Collection {collection-1 :id} {}
+                 :model/Collection {collection-2 :id} {}]
+    (mt/with-model-cleanup [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]
+      (let [card-ids       [card-1 card-2]
+            collection-ids [collection-1 collection-2]]
+        (f (fn [n] (pulse-rows n card-ids collection-ids)) card-ids collection-ids)))))
 
 (deftest archived-directly-through-plain-update-test
   (mt/with-temp [:model/Collection {collection-1 :id} {}
@@ -870,60 +860,58 @@
            (is (= (counted 2) (counted 6)))))))))
 
 (deftest dashboard-subscription-write-statement-counts-do-not-grow-with-rows-test
-  (mt/with-temp-scheduler!
-    (task/init! ::task.send-pulses/SendPulses)
-    (mt/with-temp [:model/Card            {card-id :id}        {}
-                   :model/Collection      {collection-1 :id}   {}
-                   :model/Collection      {collection-2 :id}   {}
-                   :model/Dashboard       {dashboard-1 :id}    {:collection_id collection-1}
-                   :model/Dashboard       {dashboard-2 :id}    {:collection_id collection-2}
-                   :model/Dashboard       {dashboard-3 :id}    {:collection_id collection-1}
-                   :model/Dashboard       {dashboard-4 :id}    {:collection_id collection-2}
-                   :model/Dashboard       {dashboard-5 :id}    {:collection_id collection-1}
-                   :model/Dashboard       {dashboard-6 :id}    {:collection_id collection-2}
-                   :model/DashboardCard   {dashcard-1 :id}     {:dashboard_id dashboard-1 :card_id card-id}
-                   :model/DashboardCard   {dashcard-2 :id}     {:dashboard_id dashboard-2 :card_id card-id}
-                   :model/DashboardCard   {dashcard-3 :id}     {:dashboard_id dashboard-3 :card_id card-id}
-                   :model/DashboardCard   {dashcard-4 :id}     {:dashboard_id dashboard-4 :card_id card-id}
-                   :model/DashboardCard   {dashcard-5 :id}     {:dashboard_id dashboard-5 :card_id card-id}
-                   :model/DashboardCard   {dashcard-6 :id}     {:dashboard_id dashboard-6 :card_id card-id}]
-      (mt/with-model-cleanup [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]
-        (let [dashboards [dashboard-1 dashboard-2 dashboard-3 dashboard-4 dashboard-5 dashboard-6]
-              dashcards  [dashcard-1 dashcard-2 dashcard-3 dashcard-4 dashcard-5 dashcard-6]
-              create!    (fn [n]
-                           (mapv :id (models.pulse/create-pulses!
-                                      (mapv (fn [dashboard-id i]
-                                              {:name         (mt/random-name)
-                                               :creator_id   (mt/user->id :rasta)
-                                               :dashboard_id dashboard-id
-                                               :cards        (if (even? i) [{:id card-id :include_csv false :include_xls false :dashboard_card_id (nth dashcards i)}] [])
-                                               :channels     []})
-                                            (take n dashboards) (range)))))]
-          (testing "appending PulseCards to the Pulses of Dashboards, some with PulseCards already"
-            (let [counted (fn [n]
-                            (let [ids (create! n)]
-                              (events.tu/statement-count!
-                               #(models.pulse/append-pulse-cards!
-                                 (mapv (fn [id dashcard-id] {:card_id card-id :pulse_id id :dashboard_card_id dashcard-id})
-                                       ids (reverse (take n dashcards)))))))]
-              (counted 2)
-              (is (= (counted 2) (counted 6)))))
-          (testing "deleting the PulseCards of DashboardCards"
-            (let [counted (fn [n]
-                            (create! n)
-                            (events.tu/statement-count! #(models.pulse/delete-pulse-cards-for-dashcards! (vec (take n dashcards)))))]
-              (counted 2)
-              (is (= (counted 2) (counted 6)))))
-          (testing "naming the Pulses of Dashboards and moving them with their Dashboards"
-            (let [counted (fn [n]
-                            (create! n)
+  (mt/with-temp [:model/Card            {card-id :id}        {}
+                 :model/Collection      {collection-1 :id}   {}
+                 :model/Collection      {collection-2 :id}   {}
+                 :model/Dashboard       {dashboard-1 :id}    {:collection_id collection-1}
+                 :model/Dashboard       {dashboard-2 :id}    {:collection_id collection-2}
+                 :model/Dashboard       {dashboard-3 :id}    {:collection_id collection-1}
+                 :model/Dashboard       {dashboard-4 :id}    {:collection_id collection-2}
+                 :model/Dashboard       {dashboard-5 :id}    {:collection_id collection-1}
+                 :model/Dashboard       {dashboard-6 :id}    {:collection_id collection-2}
+                 :model/DashboardCard   {dashcard-1 :id}     {:dashboard_id dashboard-1 :card_id card-id}
+                 :model/DashboardCard   {dashcard-2 :id}     {:dashboard_id dashboard-2 :card_id card-id}
+                 :model/DashboardCard   {dashcard-3 :id}     {:dashboard_id dashboard-3 :card_id card-id}
+                 :model/DashboardCard   {dashcard-4 :id}     {:dashboard_id dashboard-4 :card_id card-id}
+                 :model/DashboardCard   {dashcard-5 :id}     {:dashboard_id dashboard-5 :card_id card-id}
+                 :model/DashboardCard   {dashcard-6 :id}     {:dashboard_id dashboard-6 :card_id card-id}]
+    (mt/with-model-cleanup [:model/Pulse :model/PulseCard :model/PulseChannel :model/PulseChannelRecipient]
+      (let [dashboards [dashboard-1 dashboard-2 dashboard-3 dashboard-4 dashboard-5 dashboard-6]
+            dashcards  [dashcard-1 dashcard-2 dashcard-3 dashcard-4 dashcard-5 dashcard-6]
+            create!    (fn [n]
+                         (mapv :id (models.pulse/create-pulses!
+                                    (mapv (fn [dashboard-id i]
+                                            {:name         (mt/random-name)
+                                             :creator_id   (mt/user->id :rasta)
+                                             :dashboard_id dashboard-id
+                                             :cards        (if (even? i) [{:id card-id :include_csv false :include_xls false :dashboard_card_id (nth dashcards i)}] [])
+                                             :channels     []})
+                                          (take n dashboards) (range)))))]
+        (testing "appending PulseCards to the Pulses of Dashboards, some with PulseCards already"
+          (let [counted (fn [n]
+                          (let [ids (create! n)]
                             (events.tu/statement-count!
-                             #(models.pulse/update-pulses-for-dashboards!
-                               (into {} (map-indexed (fn [i dashboard-id]
-                                                       [dashboard-id {:name "Renamed" :collection_id (if (even? i) collection-1 collection-2)}]))
-                                     (take n dashboards)))))]
-              (counted 2)
-              (is (= (counted 2) (counted 6))))))))))
+                             #(models.pulse/append-pulse-cards!
+                               (mapv (fn [id dashcard-id] {:card_id card-id :pulse_id id :dashboard_card_id dashcard-id})
+                                     ids (reverse (take n dashcards)))))))]
+            (counted 2)
+            (is (= (counted 2) (counted 6)))))
+        (testing "deleting the PulseCards of DashboardCards"
+          (let [counted (fn [n]
+                          (create! n)
+                          (events.tu/statement-count! #(models.pulse/delete-pulse-cards-for-dashcards! (vec (take n dashcards)))))]
+            (counted 2)
+            (is (= (counted 2) (counted 6)))))
+        (testing "naming the Pulses of Dashboards and moving them with their Dashboards"
+          (let [counted (fn [n]
+                          (create! n)
+                          (events.tu/statement-count!
+                           #(models.pulse/update-pulses-for-dashboards!
+                             (into {} (map-indexed (fn [i dashboard-id]
+                                                     [dashboard-id {:name "Renamed" :collection_id (if (even? i) collection-1 collection-2)}]))
+                                   (take n dashboards)))))]
+            (counted 2)
+            (is (= (counted 2) (counted 6)))))))))
 
 (deftest create-pulses-reports-first-invalid-row-test
   (do-with-pulse-rows!

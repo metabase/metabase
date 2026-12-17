@@ -7,27 +7,19 @@
    [medley.core :as m]
    [metabase.api.response :as api.response]
    [metabase.auth-identity.core :as auth-identity]
-   [metabase.channel.core :as channel]
    [metabase.channel.rest.api.channel-test :as api.channel-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.collections.models.collection :as collection]
-   [metabase.driver :as driver]
    [metabase.events.test-util :as events.tu]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
-   [metabase.notification.send :as notification.send]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.pulse.api :as pulse.api]
    [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.models.pulse-test :as pulse-test]
-   [metabase.pulse.test-util :as pulse.test-util]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
-   [metabase.test.data.interface :as tx]
    [metabase.test.http-client :as client]
    [metabase.test.mock.util :refer [pulse-channel-defaults]]
    [metabase.util :as u]
@@ -725,15 +717,7 @@
                                                 (assoc-in pulse [:channels 0 :recipients] failed-recipients)))))
                  (testing "success if recipients matches allowed domains"
                    (mt/user-http-request :crowberto :put 200 (format "pulse/%d" pulse-id)
-                                         (assoc-in pulse [:channels 0 :recipients] success-recipients)))))
-             (testing "on test send"
-               (testing "fail if recipients does not match allowed domains"
-                 (is (= "The following email addresses are not allowed: ngoc@metabase.com, ngoc@metaba.be"
-                        (mt/user-http-request :crowberto :post 403 "pulse/test"
-                                              (assoc-in pulse [:channels 0 :recipients] failed-recipients)))))
-               (testing "success if recipients matches allowed domains"
-                 (mt/user-http-request :crowberto :post 200 "pulse/test"
-                                       (assoc-in pulse [:channels 0 :recipients] success-recipients)))))))))))
+                                         (assoc-in pulse [:channels 0 :recipients] success-recipients))))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                               PUT /api/pulse/:id                                               |
@@ -1361,272 +1345,6 @@
         (mt/user-http-request user :get 404 (str "pulse/" (u/the-id alert)))
         (mt/user-http-request user :put 404 (str "pulse/" (u/the-id alert)) {:name "renamed"})))))
 
-(deftest send-test-pulse-delivery-failure-test
-  (testing "POST /api/pulse/test answers 502 when the channel does not deliver (GDGT-3144)"
-    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Daily Sad Toucans"}
-                   :model/Card      card              {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)]
-        (with-redefs [channel/send! (fn [& _] (throw (ex-info "SMTP is down" {})))]
-          (let [response (mt/user-http-request :crowberto :post 502 "pulse/test"
-                                               {:name         (mt/random-name)
-                                                :dashboard_id dashboard-id
-                                                :cards        [{:id                (:id card)
-                                                                :include_csv       false
-                                                                :include_xls       false
-                                                                :dashboard_card_id nil}]
-                                                :channels     [{:enabled       true
-                                                                :channel_type  "email"
-                                                                :schedule_type "daily"
-                                                                :schedule_hour 12
-                                                                :schedule_day  nil
-                                                                :recipients    [(mt/fetch-user :rasta)]}]})]
-            (is (=? {:message         "Failed to deliver to channel/email"
-                     :error-code      "notification/delivery-failed"
-                     :failed-handlers [{:channel_type "channel/email"}]} response))
-            (is (not-any? :message (:failed-handlers response)))))))))
-
-(deftest send-test-pulse-test
-  ;; see [[metabase-enterprise.advanced-config.api.pulse-test/test-pulse-endpoint-should-respect-email-domain-allow-list-test]]
-  ;; for additional EE-specific tests
-  (testing "POST /api/pulse/test"
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-fake-inbox
-        (mt/dataset sad-toucan-incidents
-          (mt/with-temp [:model/Collection collection {}
-                         :model/Dashboard {dashboard-id :id} {:name       "Daily Sad Toucans"
-                                                              :collection_id (:id collection)
-                                                              :parameters [{:name    "X"
-                                                                            :slug    "x"
-                                                                            :id      "__X__"
-                                                                            :type    "category"
-                                                                            :default 3}]}
-                         :model/Card       card  {:dataset_query (mt/mbql-query incidents {:aggregation [[:count]]})}]
-            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-            (api.card-test/with-cards-in-readable-collection! [card]
-              (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                       (is (= {:ok true}
-                                              (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                                    {:name          (mt/random-name)
-                                                                     :dashboard_id  dashboard-id
-                                                                     :cards         [{:id                (:id card)
-                                                                                      :include_csv       false
-                                                                                      :include_xls       false
-                                                                                      :dashboard_card_id nil}]
-                                                                     :channels      [{:enabled       true
-                                                                                      :channel_type  "email"
-                                                                                      :schedule_type "daily"
-                                                                                      :schedule_hour 12
-                                                                                      :schedule_day  nil
-                                                                                      :recipients    [(mt/fetch-user :rasta)]}]
-                                                                     :skip_if_empty false}))))]
-                (is (= {:message [{"Daily Sad Toucans" true}
-                                  pulse.test-util/png-attachment]
-                        :message-type :attachments,
-                        :recipients #{"rasta@metabase.com"}
-                        :subject "Daily Sad Toucans"
-                        :recipient-type nil}
-                       (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Daily Sad Toucans")))))))))))
-
-(deftest send-test-pulse-custom-subject-test
-  (testing "POST /api/pulse/test sends the email with the channel's custom subject (#63305)"
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-fake-inbox
-        (mt/with-temp [:model/Collection collection {}
-                       :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans"
-                                                             :collection_id (:id collection)}
-                       :model/Card       card {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-          (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-          (api.card-test/with-cards-in-readable-collection! [card]
-            (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                     (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                           {:name         (mt/random-name)
-                                                            :dashboard_id dashboard-id
-                                                            :cards        [{:id                (:id card)
-                                                                            :include_csv       false
-                                                                            :include_xls       false
-                                                                            :dashboard_card_id nil}]
-                                                            :channels     [(assoc daily-email-channel
-                                                                                  :details    {:subject "Sad Toucans, Account A"}
-                                                                                  :recipients [(mt/fetch-user :rasta)])]}))]
-              (is (= "Sad Toucans, Account A"
-                     (-> channel-messages :channel/email first :subject))))))))))
-
-(deftest send-test-pulse-to-non-user-test
-  (testing "a test email omits the unsubscribe link even when the request names another user's subscription"
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-fake-inbox
-        (mt/dataset sad-toucan-incidents
-          (mt/with-temp [:model/Collection collection {}
-                         :model/Dashboard {dashboard-id :id} {:name       "Unsaved Subscription Test"
-                                                              :collection_id (:id collection)
-                                                              :parameters [{:name    "X"
-                                                                            :slug    "x"
-                                                                            :id      "__X__"
-                                                                            :type    "category"
-                                                                            :default 3}]}
-                         :model/Card       card  {:dataset_query (mt/mbql-query incidents {:aggregation [[:count]]})}
-                         :model/Pulse      {pulse-id :id} {:creator_id (mt/user->id :crowberto)
-                                                           :dashboard_id dashboard-id}]
-            (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-            (api.card-test/with-cards-in-readable-collection! [card]
-              (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                       (is (= {:ok true}
-                                              (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                                    {:id            pulse-id
-                                                                     :name          (mt/random-name)
-                                                                     :dashboard_id  dashboard-id
-                                                                     :cards         [{:id                (:id card)
-                                                                                      :include_csv       false
-                                                                                      :include_xls       false
-                                                                                      :dashboard_card_id nil}]
-                                                                     :channels      [{:enabled       true
-                                                                                      :channel_type  "email"
-                                                                                      :schedule_type "daily"
-                                                                                      :schedule_hour 12
-                                                                                      :schedule_day  nil
-                                                                                      :recipients    [{:email "nonuser@metabase.com"}]}]
-                                                                     :skip_if_empty false}))))]
-                (is (= {:message [{"Unsaved Subscription Test" true, "Unsubscribe" false}
-                                  pulse.test-util/png-attachment]
-                        :message-type :attachments,
-                        :recipients #{"nonuser@metabase.com"}
-                        :subject "Unsaved Subscription Test"
-                        :recipient-type nil}
-                       (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Unsaved Subscription Test" #"Unsubscribe")))))))))))
-
-(deftest send-test-pulse-requires-dashboard-read-access-test
-  (mt/with-non-admin-groups-no-root-collection-perms
-    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Confidential dashboard"}
-                   :model/Card       card             {:dataset_query (lib/query (mt/metadata-provider)
-                                                                                 (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))}]
-      (api.card-test/with-cards-in-readable-collection! [card]
-        (is (empty?
-             (pulse.test-util/with-captured-channel-send-messages!
-               (mt/user-http-request :rasta :post 403 "pulse/test"
-                                     {:name         "Preview"
-                                      :dashboard_id dashboard-id
-                                      :cards        [{:id                (:id card)
-                                                      :include_csv       false
-                                                      :include_xls       false
-                                                      :dashboard_card_id nil}]
-                                      :channels     [daily-email-channel]}))))))))
-
-(deftest send-test-pulse-requires-dashboard-test
-  (testing "POST /api/pulse/test answers 400 without a dashboard_id, since only dashboard subscriptions are sent"
-    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
-      (is (empty?
-           (pulse.test-util/with-captured-channel-send-messages!
-             (mt/user-http-request :crowberto :post 400 "pulse/test"
-                                   {:name     "Preview"
-                                    :cards    [{:id                card-id
-                                                :include_csv       false
-                                                :include_xls       false
-                                                :dashboard_card_id nil}]
-                                    :channels [daily-email-channel]})))))))
-
-(deftest send-test-pulse-validate-emails-test
-  (testing (str "POST /api/pulse/test should call " `pulse-channel/validate-email-domains)
-    (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query venues)}
-                   :model/Dashboard {dashboard-id :id} {}]
-      (mt/with-dynamic-fn-redefs [pulse-channel/validate-email-domains (fn [& _]
-                                                                         (throw (ex-info "Nope!" {:status-code 403})))]
-        ;; make sure we validate raw emails whether they're part of `:details` or part of `:recipients` -- we
-        ;; technically allow either right now
-        (doseq [channel [{:details {:emails ["test@metabase.com"]}}
-                         {:recipients [{:email "test@metabase.com"}]
-                          :details    {}}]
-                :let    [pulse-name   (mt/random-name)
-                         request-body {:name          pulse-name
-                                       :dashboard_id  dashboard-id
-                                       :cards         [{:id                (u/the-id card)
-                                                        :include_csv       false
-                                                        :include_xls       false
-                                                        :dashboard_card_id nil}]
-                                       :channels      [(assoc channel
-                                                              :enabled       true
-                                                              :channel_type  "email"
-                                                              :schedule_type "daily"
-                                                              :schedule_hour 12
-                                                              :schedule_day  nil)]
-                                       :skip_if_empty false}]]
-          (testing (format "\nchannel =\n%s" (u/pprint-to-str channel))
-            (mt/with-fake-inbox
-              (is (= "Nope!"
-                     (mt/user-http-request :rasta :post 403 "pulse/test" request-body)))
-              (is (not (contains? (set (keys (mt/regex-email-bodies (re-pattern pulse-name))))
-                                  "test@metabase.com"))))))))))
-
-(deftest send-test-pulse-native-query-default-parameters-test
-  (testing "POST /api/pulse/test should work with a native query with default parameters"
-    (mt/with-temp [:model/Card {card-id :id} {:dataset_query {:database (mt/id)
-                                                              :type     :native
-                                                              :native   {:query         "SELECT {{x}}"
-                                                                         :template-tags {"x" {:id           "abc"
-                                                                                              :name         "x"
-                                                                                              :display-name "X"
-                                                                                              :type         :number
-                                                                                              :required     true}}}}}
-                   :model/Dashboard {dashboard-id :id} {:name       "Daily Sad Toucans"
-                                                        :parameters [{:name    "X"
-                                                                      :slug    "x"
-                                                                      :id      "__X__"
-                                                                      :type    "category"
-                                                                      :default 3}]}
-                   :model/DashboardCard _ {:card_id            card-id
-                                           :dashboard_id       dashboard-id
-                                           :parameter_mappings [{:parameter_id "__X__"
-                                                                 :card_id      card-id
-                                                                 :target       [:variable [:template-tag "x"]]}]}]
-      (mt/with-fake-inbox
-        (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                 (is (= {:ok true}
-                                        (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                              {:name          (mt/random-name)
-                                                               :dashboard_id  dashboard-id
-                                                               :cards         [{:id                card-id
-                                                                                :include_csv       false
-                                                                                :include_xls       false
-                                                                                :dashboard_card_id nil}]
-                                                               :channels      [{:enabled       true
-                                                                                :channel_type  "email"
-                                                                                :schedule_type "daily"
-                                                                                :schedule_hour 12
-                                                                                :schedule_day  nil
-                                                                                :recipients    [(mt/fetch-user :rasta)]}]
-                                                               :skip_if_empty false}))))]
-          (is (= {:message [{"Daily Sad Toucans" true}
-                            pulse.test-util/png-attachment]
-                  :message-type :attachments,
-                  :recipients #{"rasta@metabase.com"}
-                  :subject "Daily Sad Toucans"
-                  :recipient-type nil}
-                 (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Daily Sad Toucans"))))))))
-
-(deftest ^:mb/driver-tests array-query-can-be-emailed-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :test/arrays)
-    (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/native-query {:query (tx/native-array-query driver/*driver*)})}
-                   :model/Dashboard {dashboard-id :id} {:name "Venues by Category"}
-                   :model/DashboardCard _ {:card_id      card-id
-                                           :dashboard_id dashboard-id}]
-      (mt/with-fake-inbox
-        (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                 (is (= {:ok true}
-                                        (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                              {:name          (mt/random-name)
-                                                               :dashboard_id  dashboard-id
-                                                               :cards         [{:id                card-id
-                                                                                :include_csv       false
-                                                                                :include_xls       false}]
-                                                               :channels      [{:channel_type  "email"
-                                                                                :recipients    [(mt/fetch-user :rasta)]}]}))))]
-          (is (= {:message [{"Venues by Category" true}
-                            pulse.test-util/png-attachment]
-                  :message-type :attachments,
-                  :recipients #{"rasta@metabase.com"}
-                  :subject "Venues by Category"
-                  :recipient-type nil}
-                 (mt/summarize-multipart-single-email (-> channel-messages :channel/email first) #"Venues by Category"))))))))
-
 (deftest ^:parallel pulse-card-query-results-test
   (testing "viz-settings saved in the DB for a Card should be loaded"
     (is (some? (get-in (qp/process-query
@@ -1691,56 +1409,6 @@
                                                                  :details       {:channels "#work" :channel_id "C001"}}]})]
             (is (= {:channels "#work" :channel_id "C001"}
                    (-> response :channels first :details)))))))))
-
-;; Subscription parameter overrides are an EE feature: the OSS `the-parameters` fallback ignores the
-;; request's parameters and uses the dashboard defaults, so this can only pass with EE on the classpath.
-;; The EE app-db jobs run this same file with EE available and cover the override behavior.
-(deftest send-test-pulse-native-query-non-default-parameters-test
-  (mt/when-ee-evailable
-   (testing "POST /api/pulse/test uses the request's explicit parameter override, not the dashboard's persisted default (#18669)"
-     (mt/with-premium-features #{:dashboard-subscription-filters}
-       (let [mp    (mt/metadata-provider)
-             query (lib/native-query mp "SELECT {{p}} AS val, 1 AS n")
-             p-tag (m/find-first #(= (:name %) "p") (lib/template-tags query))
-             query (lib/with-template-tags query {"p" (assoc p-tag :required true)})]
-         (mt/with-temp [:model/Card {card-id :id} {:dataset_query query
-                                                   :display "table"}
-                        :model/Dashboard {dashboard-id :id} {:name       "Overridable Pulse"
-                                                             :parameters [{:name    "P"
-                                                                           :slug    "p"
-                                                                           :id      "__P__"
-                                                                           :type    "category"
-                                                                           :default "default-val"}]}
-                        :model/DashboardCard _ {:card_id            card-id
-                                                :dashboard_id       dashboard-id
-                                                :parameter_mappings [{:parameter_id "__P__"
-                                                                      :card_id      card-id
-                                                                      :target       [:variable [:template-tag "p"]]}]}]
-           (mt/with-fake-inbox
-             (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                      (is (= {:ok true}
-                                             (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                                   {:name          (mt/random-name)
-                                                                    :dashboard_id  dashboard-id
-                                                                    :parameters    [{:id "__P__" :value "override-val"}]
-                                                                    :cards         [{:id                card-id
-                                                                                     :include_csv       false
-                                                                                     :include_xls       false
-                                                                                     :dashboard_card_id nil}]
-                                                                    :channels      [{:enabled       true
-                                                                                     :channel_type  "email"
-                                                                                     :schedule_type "daily"
-                                                                                     :schedule_hour 12
-                                                                                     :schedule_day  nil
-                                                                                     :recipients    [(mt/fetch-user :rasta)]}]
-                                                                    :skip_if_empty false}))))
-                   content (-> channel-messages :channel/email first :message first :content)]
-               (is (=? {:channel/email [{:message [{:content string?}
-                                                   {:content java.net.URL}]}]}
-                       channel-messages)
-                   "Pro tip: if channel-messages is empty check and make sure you've built static viz with `bun run build-static-viz`")
-               (is (str/includes? content "override-val"))
-               (is (not (str/includes? content "default-val")))))))))))
 
 (deftest archive-pulse-after-dashboard-collection-move-test
   (testing "PUT /api/pulse/:id {archived: true} succeeds even after the pulse's dashboard moved to another collection (#17658)"
@@ -1934,26 +1602,3 @@
                      (pulse.api/update-pulse-with-perm-checks! pulse-id (select-keys read-back [:channels]))
                      (is (= #{same-id other-id internal-id} (recipient-ids))
                          "hidden recipients must survive; if they are gone the read filter silently deleted them"))))))))))))
-
-(deftest send-test-pulse-unfinished-schedule-test
-  (testing "POST /api/pulse/test sends for a channel whose schedule is not filled in yet (#17657)"
-    (mt/with-non-admin-groups-no-root-collection-perms
-      (mt/with-temp [:model/Collection collection {}
-                     :model/Dashboard  {dashboard-id :id} {:name "Daily Sad Toucans" :collection_id (:id collection)}
-                     :model/Card       card {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-        (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
-        (api.card-test/with-cards-in-readable-collection! [card]
-          (let [channel-messages (pulse.test-util/with-captured-channel-send-messages!
-                                   (mt/user-http-request :rasta :post 200 "pulse/test"
-                                                         {:name         "Test pulse"
-                                                          :dashboard_id dashboard-id
-                                                          :cards        [{:id                (:id card)
-                                                                          :include_csv       false
-                                                                          :include_xls       false
-                                                                          :dashboard_card_id nil}]
-                                                          :channels     [(assoc daily-email-channel
-                                                                                :schedule_type "weekly"
-                                                                                :schedule_hour nil
-                                                                                :schedule_day  "mon"
-                                                                                :recipients    [(mt/fetch-user :rasta)])]}))]
-            (is (= 1 (count (:channel/email channel-messages))))))))))

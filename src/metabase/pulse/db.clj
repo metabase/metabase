@@ -452,31 +452,10 @@
   [user-ids :- [:set ::lib.schema.id/user]]
   (app-db/select-batched-map #(t2/select-pk->fn :tenant_id :model/User :id [:in %]) user-ids))
 
-(mu/defn users-names-and-emails-by-id
-  "The first name, last name, and email of the Users with `user-ids`, by User id."
-  [user-ids :- [:sequential ::lib.schema.id/user]]
-  (app-db/select-batched-map #(t2/select-pk->fn (fn [user] (dissoc user :id)) [:model/User :id :first_name :last_name :email] :id [:in %])
-                             user-ids))
-
 (mu/defn pulses-with-ids
   "The Pulses whose ids are in `pulse-ids`, archived or not."
   [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
   (app-db/select-batched #(t2/select :model/Pulse :id [:in %]) pulse-ids))
-
-(mu/defn dashboard-parameters
-  "The id and parameters of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one [:model/Dashboard :id :parameters] :id dashboard-id))
-
-(mu/defn dashboard-name-description-creator
-  "The name, description, and creator id of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select-one [:model/Dashboard :name :description :creator_id] :id dashboard-id))
-
-(mu/defn unarchived-pulses-for-dashboard
-  "The unarchived Pulses of the Dashboard with `dashboard-id`, in id order."
-  [dashboard-id :- ::lib.schema.id/dashboard]
-  (t2/select :model/Pulse :dashboard_id dashboard-id :archived false {:order-by [[:id :asc]]}))
 
 (mu/defn collection-pulse-items :- [:maybe :map]
   "The query of the Pulses, but the alerts and the dashboard subscriptions, in `collection` that the collection items
@@ -504,24 +483,6 @@
   "The IDs of the PulseChannels of the Channels with `channel-ids`."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec :model/PulseChannel :channel_id [:in %]) channel-ids))
-
-(mu/defn dashboard-subscription-count-for-channel :- ms/IntGreaterThanOrEqualToZero
-  "The number of dashboard subscriptions with an enabled PulseChannel that sends to the Channel with `channel-id`:
-  unarchived Pulses without an alert condition whose Dashboard is not archived."
-  [channel-id :- ms/PositiveInt]
-  (t2/count :model/Pulse {:from      [[(t2/table-name :model/Pulse) :p]]
-                          :left-join [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
-                          ;; the migration to notifications left the Pulses of legacy alerts unarchived
-                          :where     [:and
-                                      [:= :p.alert_condition nil]
-                                      [:= :p.archived false]
-                                      [:or [:= :p.dashboard_id nil] [:= :d.archived false]]
-                                      ;; not a join, which counts a Pulse once per PulseChannel on the Channel
-                                      [:in :p.id ^:allow-subquery {:select [:pulse_id]
-                                                                   :from   [(t2/table-name :model/PulseChannel)]
-                                                                   :where  [:and
-                                                                            [:= :channel_id channel-id]
-                                                                            [:= :enabled true]]}]]}))
 
 (mu/defn positioned-pulses-in-collections :- [:sequential [:map {:closed true}
                                                            [:id                  ms/PositiveInt]

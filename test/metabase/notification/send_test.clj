@@ -1247,26 +1247,6 @@
           (t2/update! :model/User :id user-id {:is_active true})
           (is (contains? (sent-email-recipients (send-stored! (:id n))) email)))))))
 
-(deftest send-pulse-built-dashboard-notification-is-not-hydrated-test
-  (testing "a notification built in memory by the pulse send is sent as it is, although its :id is a pulse id"
-    (notification.tu/with-notification-testing-setup!
-      (notification.tu/with-dashboard-notification
-        ;; the stored notification stands for the one a pulse id collides with
-        [stored {:handlers [(email-handler ["stored@example.com"])]}]
-        (let [transient {:id           (:id stored)
-                         :payload_type :notification/dashboard
-                         :creator_id   (mt/user->id :crowberto)
-                         :payload      (-> (:payload stored)
-                                           (select-keys [:dashboard_id :dashboard_subscription_dashcards]))
-                         :handlers     [(assoc (email-handler ["transient@example.com"]) :details {})]}]
-          (testing "the guard leaves it alone"
-            (is (identical? transient (#'notification.send/hydrate-notification transient))))
-          (testing "only the recipients it carries are emailed"
-            (is (= #{"transient@example.com"}
-                   (sent-email-recipients
-                    (notification.tu/with-captured-channel-send!
-                      (notification/send-notification! transient :notification/sync? true)))))))))))
-
 (deftest send-notification-skips-inactive-handlers-test
   (notification.tu/with-notification-testing-setup!
     (doseq [[payload-type with-notification] [[:dashboard (fn [props f] (notification.tu/do-with-dashboard-notification props f))]
@@ -1317,13 +1297,12 @@
           (is (nil? (latest-task-history-entry "notification-send" (:id n))))
           (is (not (t2/exists? :model/TaskRun :notification_id (:id n)))))))))
 
-(deftest send-orphaned-dashboard-notification-leaves-pulse-built-notifications-alone-test
-  (testing "a pulse-built dashboard notification has no :payload_id, so the guard does not apply to it"
+(deftest send-orphaned-dashboard-notification-leaves-unsaved-notifications-alone-test
+  (testing "an unsaved dashboard notification has no :payload_id, so the guard does not apply to it"
     (notification.tu/with-notification-testing-setup!
       (notification.tu/with-dashboard-notification
         [stored {}]
-        (let [transient {:id           (:id stored)
-                         :payload_type :notification/dashboard
+        (let [transient {:payload_type :notification/dashboard
                          :creator_id   (mt/user->id :crowberto)
                          :payload      (select-keys (:payload stored) [:dashboard_id :dashboard_subscription_dashcards])
                          :handlers     [(assoc (email-handler ["transient@example.com"]) :details {})]}]

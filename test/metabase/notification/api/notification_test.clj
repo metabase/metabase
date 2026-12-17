@@ -1961,7 +1961,8 @@
           (is (=? expected
                   (notification.tu/with-captured-channel-send!
                     (mt/user-http-request :crowberto :post 200 (format "notification/%d/send" (:id notification))))))))
-      ;; an unsaved notification is not hydrated at send time, so a user recipient has no email yet: raw emails only
+      ;; an unsaved notification is hydrated at send time like a stored one, so user recipients work too (see
+      ;; send-unsaved-dashboard-notification-emails-user-recipients-test); this case sends to a raw email
       (testing "POST /api/notification/send sends an unsaved dashboard notification"
         (do-with-dashboard!
          nil

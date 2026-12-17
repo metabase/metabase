@@ -6,7 +6,6 @@
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.test-util]
-   [metabase.pulse.send :as pulse.send]
    [metabase.test :as mt]
    [metabase.users.models.user :as user]
    [metabase.util :as u]))
@@ -31,7 +30,6 @@
                                                                          [:avg $price]]
                                                            :breakout    [$category
                                                                          !year.created_at]})}
-                       :model/Dashboard {dashboard-id :id} {}
                        :model/Pulse pulse {:creator_id (u/the-id user)}]
           (let [pulse-default {:name     "A Pulse"
                                :cards    [{:id          (:id card)
@@ -55,11 +53,7 @@
                                  (mt/user-http-request user :get status "pulse/form_input")))
                 get-channel-form (fn [status]
                                    (testing "get channel form input"
-                                     (mt/user-http-request user :get status "channel/form-input")))
-                test-pulse   (fn [status]
-                               (testing "test send pulse"
-                                 (mt/user-http-request user :post status "pulse/test"
-                                                       (assoc pulse-default :dashboard_id dashboard-id))))]
+                                     (mt/user-http-request user :get status "channel/form-input")))]
             (testing "user's group has no subscription permissions"
               (perms/revoke-application-permissions! group :subscription)
               (testing "should succeed if `advanced-permissions` is disabled"
@@ -67,15 +61,13 @@
                   (create-pulse 200)
                   (update-pulse 200)
                   (get-form 200)
-                  (get-channel-form 200)
-                  (test-pulse 200)))
+                  (get-channel-form 200)))
               (testing "should fail if `advanced-permissions` is enabled"
                 (mt/with-premium-features #{:advanced-permissions}
                   (create-pulse 403)
                   (update-pulse 403)
                   (get-form 403)
-                  (get-channel-form 403)
-                  (test-pulse 403))))
+                  (get-channel-form 403))))
             (testing "User's group with subscription permission"
               (perms/grant-application-permissions! group :subscription)
               (mt/with-premium-features #{:advanced-permissions}
@@ -83,8 +75,7 @@
                   (create-pulse 200)
                   (update-pulse 200)
                   (get-form 200)
-                  (get-channel-form 200)
-                  (test-pulse 200))))))))))
+                  (get-channel-form 200))))))))))
 
 (deftest pulse-raw-email-recipient-diff-test
   (testing "PUT /api/pulse/:id — adding a raw-email recipient requires subscription permissions, also when the
@@ -138,33 +129,21 @@
                   (perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted)
                   (perms/set-table-permission! group-id (mt/id :products) :perms/create-queries :query-builder)
                   (perms/set-table-permission! group-id (mt/id :products) :perms/download-results :one-million-rows)
-                  (mt/with-temp [:model/Dashboard    {dash-id :id}              {:name "drift-test-dashboard"}
-                                 :model/Card         {card-id :id}              {:creator_id    (mt/user->id :crowberto)
-                                                                                 :dataset_query (mt/mbql-query products {:limit 5})}
-                                 :model/DashboardCard {dashcard-id :id}         {:dashboard_id dash-id
-                                                                                 :card_id      card-id
-                                                                                 :row          0
-                                                                                 :col          0}
-                                 :model/Pulse        {pulse-id :id, :as pulse}  {:creator_id   sub-creator-id
-                                                                                 :name         "drift-test-pulse"
-                                                                                 :dashboard_id dash-id}
-                                 :model/PulseCard    _                          {:pulse_id          pulse-id
-                                                                                 :card_id           card-id
-                                                                                 :dashboard_card_id dashcard-id
-                                                                                 :position          0
-                                                                                 :include_csv       true}
-                                 :model/PulseChannel {pc-id :id}                {:pulse_id     pulse-id
-                                                                                 :channel_type "email"
-                                                                                 :details      {}}
-                                 :model/PulseChannelRecipient _                 {:user_id          sub-creator-id
-                                                                                 :pulse_channel_id pc-id}]
+                  (notification.tu/with-dashboard-notification
+                    [notification {:dashboard     {:name "drift-test-dashboard"}
+                                   :dashcards     [{:card        {:creator_id    (mt/user->id :crowberto)
+                                                                  :dataset_query (mt/mbql-query products {:limit 5})}
+                                                    :dashcard    {:row 0 :col 0}
+                                                    :include_csv true}]
+                                   :notification  {:creator_id sub-creator-id}
+                                   :subscriptions [notification.tu/default-cron-subscription]
+                                   :handlers      [(notification.tu/email-handler [sub-creator-id])]}]
                     (letfn [(csv-attachments-of [captured]
                               (->> (get captured :channel/email)
                                    (mapcat :message)
                                    (filter #(= "text/csv" (:content-type %)))))]
                       (testing "subscription creator with full download perms → CSV attachment included"
-                        (let [captured (notification.tu/with-captured-channel-send!
-                                         (pulse.send/send-pulse! pulse))]
+                        (let [captured (notification.tu/send-dashboard-notification! notification)]
                           (is (seq (csv-attachments-of captured))
                               "expected at least one CSV attachment when subscription creator has full perms")))
                       (testing "after subscription creator's perms drift to :no → CSV attachment is dropped"
@@ -172,8 +151,7 @@
                         ;; is implicitly in All Users and download-perms-level takes the max across groups.
                         (perms/set-table-permission! group-id (mt/id :products) :perms/download-results :no)
                         (perms/set-table-permission! (perms/all-users-group) (mt/id :products) :perms/download-results :no)
-                        (let [captured (notification.tu/with-captured-channel-send!
-                                         (pulse.send/send-pulse! pulse))]
+                        (let [captured (notification.tu/send-dashboard-notification! notification)]
                           (is (empty? (csv-attachments-of captured))
                               "expected CSV attachment to be dropped after subscription creator's perms drift to :no"))))))))))))))
 

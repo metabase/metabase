@@ -1,0 +1,18 @@
+## The v62 backfill copied pulse ids into task_run.notification_id of subscription runs. Clear them, keeping runs of
+## dashboard notifications, which SendNotification opens with a notification-trigger task_history row. The old ids are
+## not restored on rollback.
+
+databaseChangeLog:
+  - changeSet:
+      id: h4vxe8
+      author: bronsa
+      comment: Clear pulse ids backfilled into task_run.notification_id of subscription runs
+      changes:
+        - sql:
+            sql: >-
+              UPDATE task_run SET notification_id = NULL
+              WHERE run_type = 'subscription'
+                AND notification_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM task_history th
+                                WHERE th.run_id = task_run.id AND th.task = 'notification-trigger')
+      rollback: # the cleared ids were pulse ids, not notification ids, so there is nothing to restore

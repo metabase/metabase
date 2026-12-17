@@ -51,10 +51,14 @@
          (models.notification/delete-notifications! (mapv :id created#))))))
 
 (defn- handle!
-  "Handle the broken dashboard notifications of `dashboard-id` as `user-key`, sending at once."
-  [user-key dashboard-id]
-  (mt/with-current-user (mt/user->id user-key)
-    (notification.broken-subscriptions/handle-broken-dashboard-notifications! dashboard-id original-params (fn [f] (f)))))
+  "Handle the broken dashboard notifications of `dashboard-id` as `user-key`, sending at once rather than on a
+  background thread."
+  ([user-key dashboard-id]
+   (handle! user-key dashboard-id original-params))
+  ([user-key dashboard-id params]
+   (mt/with-current-user (mt/user->id user-key)
+     (mt/with-dynamic-fn-redefs [notification.broken-subscriptions/send-in-background! (fn [f] (f))]
+       (notification.broken-subscriptions/handle-broken-dashboard-notifications! dashboard-id params)))))
 
 (defn- active? [notification-id]
   (t2/select-one-fn :active :model/Notification :id notification-id))
@@ -106,6 +110,56 @@
                                                        {:notification-type :email :recipient "outside@example.com"}]}]
                                     @sent))))))))))))))))
 
+(deftest removed-and-already-missing-filters-test
+  (testing "a filter the update removed is named as the dashboard named it, one missing from before is
+            already-broken, and inactive handlers and deactivated users are not counted"
+    (mt/with-fake-inbox
+      (mt/with-temp [:model/User      {former-id :id}    {:is_active false}
+                     :model/Dashboard {dashboard-id :id} {:parameters [kept]}]
+        (let [stale (assoc gone :id "stale" :name "Stale")]
+          (with-notifications [[removed]
+                               (create-notifications!
+                                1 dashboard-id [(assoc gone :name "Old name")]
+                                {:handlers [(email-handler (user-recipient :crowberto)
+                                                           {:type :notification-recipient/user :user_id former-id}
+                                                           {:type    :notification-recipient/raw-value
+                                                            :details {:value "outside@example.com"}})
+                                            {:channel_type :channel/slack
+                                             :active       false
+                                             :recipients   [{:type    :notification-recipient/raw-value
+                                                             :details {:value "#off"}}]}]})]
+            (with-notifications [[already]
+                                 (create-notifications!
+                                  1 dashboard-id [stale]
+                                  {:handlers [{:channel_type :channel/slack
+                                               :recipients   [{:type    :notification-recipient/raw-value
+                                                               :details {:value "#sales"}}]}]})]
+              (with-notifications [[mixed] (create-notifications! 1 dashboard-id [stale gone] {})]
+                (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! (fn [_])]
+                  (is (= [{:id              (:id removed)
+                           :creator-name    "Rasta Toucan"
+                           :parameters      [{:id "gone" :name "Gone Before"}]
+                           :channels        [:email]
+                           :recipient-count 2
+                           :already-broken? false
+                           :readable?       true}
+                          {:id              (:id already)
+                           :creator-name    "Rasta Toucan"
+                           :parameters      [{:id "stale" :name "Stale"}]
+                           :channels        [:slack]
+                           :recipient-count 1
+                           :already-broken? true
+                           :readable?       true}
+                          {:id              (:id mixed)
+                           :creator-name    "Rasta Toucan"
+                           :parameters      [{:id "gone" :name "Gone Before"}]
+                           :channels        []
+                           :recipient-count 0
+                           :already-broken? false
+                           :readable?       true}]
+                         (handle! :crowberto dashboard-id)))
+                  (is (not-any? active? (map :id [removed already mixed]))))))))))))
+
 (deftest missing-parameter-id-counts-as-broken-test
   (mt/with-fake-inbox
     (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
@@ -120,8 +174,7 @@
 (deftest no-original-params-checks-nothing-test
   (mt/with-temp [:model/Dashboard {dashboard-id :id} {}]
     (with-notifications [[notification] (create-notifications! 1 dashboard-id [gone] {})]
-      (is (nil? (mt/with-current-user (mt/user->id :crowberto)
-                  (notification.broken-subscriptions/handle-broken-dashboard-notifications! dashboard-id {} (fn [f] (f))))))
+      (is (nil? (handle! :crowberto dashboard-id {})))
       (is (true? (active? (:id notification)))))))
 
 (deftest group-and-slack-recipients-test
@@ -187,7 +240,9 @@
         [notification {:notification-dashboard {:parameters [gone]}}]
         (let [sent         (atom 0)
               dashboard-id (-> notification :payload :dashboard_id)]
-          (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification! (fn [_] (swap! sent inc))]
+          ;; the send is scheduled after the commit, outside `handle!`, so it must run at once there too
+          (mt/with-dynamic-fn-redefs [messages/send-broken-subscription-notification!       (fn [_] (swap! sent inc))
+                                      notification.broken-subscriptions/send-in-background! (fn [f] (f))]
             (testing "rolled back: still active, nobody notified"
               (is (thrown-with-msg? Exception #"later step failed"
                                     (t2/with-transaction [_conn]

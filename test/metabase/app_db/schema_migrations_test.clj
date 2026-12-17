@@ -3384,7 +3384,7 @@
   ;; app-db anyway. Skip the whole test there.
   (when (#{:postgres :mysql} (mdb/db-type))
     (testing "v62 backfills task_run.notification_id from the notification-send task_history child"
-      (impl/test-migrations ["v62.2026-06-06T00:00:00"] [migrate!]
+      (impl/test-migrations ["v62.2026-06-06T00:00:00" "v62.2026-06-06T00:00:03"] [migrate!]
         (let [recent    (t/offset-date-time)
               old       (t/minus (t/offset-date-time) (t/days 100))
               new-run!  (fn [started run-type status]
@@ -6763,3 +6763,34 @@
           (liquibase/with-liquibase [liquibase conn]
             (rollback/rollback-to-deployment! conn liquibase boundary)))
         (is (= {:dimensions "[1]", :dimension_mappings "[2]"} (stored)))))))
+
+(deftest clear-pulse-task-run-notification-ids-test
+  (testing "h4vxe8 clears the backfilled pulse ids of subscription runs, keeping notification runs and alert runs"
+    (impl/test-migrations ["h4vxe8"] [migrate!]
+      (let [run!     (fn [run-type notification-id]
+                       (t2/insert-returning-pk! :task_run {:run_type        run-type
+                                                           :entity_type     (if (= run-type "alert") "card" "dashboard")
+                                                           :entity_id       1
+                                                           :status          "success"
+                                                           :started_at      (t/offset-date-time)
+                                                           :notification_id notification-id}))
+            history! (fn [run-id task]
+                       (t2/insert! :task_history {:task       task
+                                                  :status     "success"
+                                                  :started_at (t/offset-date-time)
+                                                  :run_id     run-id}))
+            backfill (run! "subscription" 101)
+            notif    (run! "subscription" 102)
+            alert    (run! "alert" 103)
+            nid      #(t2/select-one-fn :notification_id :task_run :id %)]
+        (history! backfill "notification-send")
+        (history! notif "notification-trigger")
+        (history! notif "notification-send")
+        (history! alert "notification-send")
+        (migrate!)
+        (testing "a backfilled subscription run is cleared"
+          (is (nil? (nid backfill))))
+        (testing "a dashboard notification run, opened by notification-trigger, is kept"
+          (is (= 102 (nid notif))))
+        (testing "an alert run is untouched"
+          (is (= 103 (nid alert))))))))

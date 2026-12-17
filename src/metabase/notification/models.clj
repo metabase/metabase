@@ -632,7 +632,7 @@
   [{:keys [with-id?]}]
   (into [:map {:closed true}]
         (cond->> notification-card-entries
-          ;; nil on an unsaved notification, e.g. the one POST /api/pulse/test builds to send a test alert
+          ;; nil on an unsaved notification, e.g. one sent by POST /api/notification/send
           with-id? (into [[:id {:optional true} [:maybe ms/PositiveInt]]]))))
 
 (mr/def ::NotificationCard
@@ -1057,6 +1057,11 @@
   (let [{:keys [notification-ids stopping-ids]} (channel-removal [channel-id])]
     {:notifications                           (count notification-ids)
      :notifications_with_no_other_destination (count stopping-ids)}))
+
+(mu/defn dashboard-subscription-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of active dashboard subscriptions of an unarchived Dashboard that send to the Channel with `channel-id`."
+  [channel-id :- ms/PositiveInt]
+  (notification.db/dashboard-notification-count-for-channel channel-id))
 
 ;;; ---------------------------------------------- Writes ----------------------------------------------
 

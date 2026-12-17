@@ -14,7 +14,6 @@
    [metabase.models.interface :as mi]
    [metabase.notification.models :as models.notification]
    [metabase.permissions.core :as perms]
-   [metabase.pulse.core :as pulse]
    [metabase.util.api-error :as api-error]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -143,7 +142,7 @@
   (api/read-check (channel.db/channel id))
   (models.channel/check-default-worktree)
   (assoc (models.notification/channel-usage id)
-         :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
+         :dashboard_subscriptions (models.notification/dashboard-subscription-count-for-channel id)))
 
 (defn- test-channel-connection!
   "Test if a channel can be connected, throw an exception if it fails."
