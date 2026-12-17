@@ -8,9 +8,25 @@ summary: Breaking changes to the Metabase API, listed by release.
 ## Metabase 0.67.0
 
 - `POST /api/notification/unsubscribe` takes either `notification-handler-id` or `pulse-id`, exactly one, together with `email` and `hash`. With `pulse-id` it accepts the `hash` of an old dashboard subscription email link, and removes the address from the email handlers of every dashboard notification migrated from that pulse. It returns `404 Not Found` when no notification was migrated from the pulse. The `undo_token` it returns restores only the handlers that lost the address.
-- New endpoint `GET /api/channel/form-input` returns the same body as `GET /api/pulse/form_input`: the channel types (email, Slack, HTTP), whether each is configured, and the Slack channels and users to post to. It needs the `subscription` application permission and omits Slack for sandboxed, impersonated and tenant users. `GET /api/pulse/form_input` still works, and the pulse API will go in a later release.
+- New endpoint `GET /api/channel/form-input` returns the same body as `GET /api/pulse/form_input`: the channel types (email, Slack, HTTP), whether each is configured, and the Slack channels and users to post to. It needs the `subscription` application permission and omits Slack for sandboxed, impersonated and tenant users.
 - `GET /api/alert`, `GET /api/alert/:id` and `DELETE /api/alert/:id/subscription` have been removed. Use `GET /api/notification` (filter with `creator_or_recipient_id`, `payload_type=notification/card` and `include_inactive`), `GET /api/notification/:id` and `POST /api/notification/:id/unsubscribe`.
-- `POST /api/pulse/test` has been removed. Use `POST /api/notification/send`.
+- The pulse API, `/api/pulse`, has been removed. Dashboard subscriptions are dashboard notifications, with
+  `payload_type` `notification/dashboard`. A subscription migrated from a pulse has a new id; match it by
+  `payload.dashboard_id`. Use these endpoints instead:
+  - `GET /api/notification`, with `payload_type=notification/dashboard` and optionally `dashboard_id`,
+    `creator_or_recipient_id` and `include_inactive`, for `GET /api/pulse`
+  - `POST /api/notification` for `POST /api/pulse`
+  - `GET /api/notification/:id` for `GET /api/pulse/:id`
+  - `PUT /api/notification/:id` for `PUT /api/pulse/:id`; archive with `active` `false`
+  - `POST /api/notification/:id/unsubscribe` for `DELETE /api/pulse/:id/subscription`
+  - `POST /api/notification/send` for `POST /api/pulse/test`
+  - `GET /api/channel/form-input` for `GET /api/pulse/form_input`
+  - `POST /api/notification/unsubscribe`, with `pulse-id`, for `POST /api/pulse/unsubscribe`
+  - `POST /api/notification/unsubscribe/undo` for `POST /api/pulse/unsubscribe/undo`
+- `POST /api/eid-translation/translate` no longer accepts the models `pulse`, `pulse-card` and `pulse-channel`, and
+  returns `400 Bad Request` for them.
+- `GET /api/collection/:id/items` and `GET /api/collection/root/items` no longer accept `pulse` in `models`, and
+  return `400 Bad Request` for it. Their results no longer include pulses.
 - Notification handlers in the request bodies and responses of `/api/notification` have an optional `details` object,
   or `null`, of options that depend on the handler's channel. Other keys are ignored, and an update replaces it whole.
 - `POST /api/notification`, `PUT /api/notification/:id`, `POST /api/notification/send` and `GET /api/notification`
