@@ -72,6 +72,51 @@ function createOrdersQuery({ withExpressions = false } = {}) {
   });
 }
 
+function createOrdersQueryWithDependentColumn() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: [
+          {
+            name: "Tax plus one",
+            value: {
+              type: "operator",
+              operator: "+",
+              args: [
+                { type: "column", name: "TAX" },
+                { type: "literal", value: 1 },
+              ],
+            },
+          },
+          {
+            name: "Doubled",
+            value: {
+              type: "operator",
+              operator: "*",
+              args: [
+                { type: "column", name: "SUBTOTAL" },
+                { type: "literal", value: 2 },
+              ],
+            },
+          },
+          {
+            name: "Dependent",
+            value: {
+              type: "operator",
+              operator: "+",
+              args: [
+                { type: "column", name: "Doubled" },
+                { type: "literal", value: 1 },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+}
+
 /** Builds an equal query as a new object, as the notebook does when its layout changes. */
 function rebuild(query: Lib.Query) {
   return Lib.fromJsQuery(SAMPLE_PROVIDER, Lib.toJsQuery(query));
@@ -474,6 +519,40 @@ describe("Notebook > custom column editor", () => {
     );
 
     await waitFor(() => expect(getExpressionNames()).toEqual([]));
+    expect(queryEditor()).not.toBeInTheDocument();
+  });
+
+  it("should ask before removing a column that the changed edited column uses, and remove both once after Discard", async () => {
+    const { onUpdateQuestion, getExpressionNames } = setup({
+      query: createOrdersQueryWithDependentColumn(),
+    });
+
+    const input = await openColumn("Dependent");
+    await typeFormula(input, "[Doubled] + 1 + 2");
+    await userEvent.click(getRemoveIcon("Tax plus one"));
+
+    await waitFor(() =>
+      expect(getExpressionNames()).toEqual(["Doubled", "Dependent"]),
+    );
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(input).toHaveValue("[Doubled] + 1 + 2");
+
+    await userEvent.click(getRemoveIcon("Doubled"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
+    expect(getExpressionNames()).toEqual(["Doubled", "Dependent"]);
+    expect(input).toHaveValue("[Doubled] + 1 + 2");
+
+    await userEvent.click(getRemoveIcon("Doubled"));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(getExpressionNames()).toEqual([]));
+    expect(onUpdateQuestion).toHaveBeenCalledTimes(2);
     expect(queryEditor()).not.toBeInTheDocument();
   });
 

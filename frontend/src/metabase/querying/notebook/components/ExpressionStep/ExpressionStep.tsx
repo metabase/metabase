@@ -70,15 +70,24 @@ export const ExpressionStep = ({
     updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
-  const handleRemove = (clause: Lib.ExpressionClause) =>
+  // Lib merges an empty first stage into the next one, which moves the clauses of this step
+  const hasEditedClause = (nextQuery: Lib.Query) =>
+    Lib.stageCount(nextQuery) === Lib.stageCount(query) &&
+    Lib.expressions(nextQuery, stageIndex).some(stepEditor.isEdited);
+
+  const handleRemove = (clause: Lib.ExpressionClause) => {
+    const nextQuery = Lib.removeClause(query, stageIndex, clause);
+    const removesEditedClause =
+      editor?.target.type === "edit" && !hasEditedClause(nextQuery);
     stepEditor.removeClause(
       clause,
       () => {
-        updateQuery(Lib.removeClause(query, stageIndex, clause));
+        updateQuery(nextQuery);
         (addButtonRef.current ?? draftPillRef.current)?.focus();
       },
-      { closesEditor: expressions.length === 1 },
+      { closesEditor: expressions.length === 1 || removesEditedClause },
     );
+  };
 
   const getRename = (
     clause: Lib.ExpressionClause,

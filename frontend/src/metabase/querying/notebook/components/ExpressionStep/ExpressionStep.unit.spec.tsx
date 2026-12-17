@@ -26,12 +26,14 @@ import { ExpressionStep } from "./ExpressionStep";
 
 type SetupOpts = {
   query?: Lib.Query;
+  stageIndex?: number;
   isLastOpened?: boolean;
   readOnly?: boolean;
 };
 
 function setup({
   query = Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  stageIndex = 0,
   isLastOpened = false,
   readOnly = false,
 }: SetupOpts = {}) {
@@ -44,6 +46,7 @@ function setup({
     const step = createMockNotebookStep({
       type: "expression",
       query: currentQuery,
+      stageIndex,
     });
 
     const handleUpdateQuery = async (nextQuery: Lib.Query) => {
@@ -126,23 +129,36 @@ function createOrdersQueryWithExpression(name: string) {
   return createOrdersQueryWithExpressions([name]);
 }
 
+function createOnePlusOneExpressions(names: string[]) {
+  return names.map((name) => ({
+    name,
+    value: {
+      type: "operator" as const,
+      operator: "+" as const,
+      args: [
+        { type: "literal" as const, value: 1 },
+        { type: "literal" as const, value: 1 },
+      ],
+    },
+  }));
+}
+
 function createOrdersQueryWithExpressions(names: string[]) {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [
       {
         source: { type: "table", id: ORDERS_ID },
-        expressions: names.map((name) => ({
-          name,
-          value: {
-            type: "operator",
-            operator: "+",
-            args: [
-              { type: "literal", value: 1 },
-              { type: "literal", value: 1 },
-            ],
-          },
-        })),
+        expressions: createOnePlusOneExpressions(names),
       },
+    ],
+  });
+}
+
+function createOrdersQueryWithExpressionsAfterEmptyStage(names: string[]) {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      { source: { type: "table", id: ORDERS_ID } },
+      { expressions: createOnePlusOneExpressions(names) },
     ],
   });
 }
@@ -277,6 +293,27 @@ describe("Notebook Editor > Expression Step", () => {
     );
 
     expect(Lib.expressions(getRecentQuery(), 0)).toHaveLength(0);
+  });
+
+  it("should ask before a removal that merges the empty first stage into the step of a changed column", async () => {
+    const { onQueryChange } = setup({
+      query: createOrdersQueryWithExpressionsAfterEmptyStage([
+        "first",
+        "second",
+      ]),
+      stageIndex: 1,
+    });
+
+    await userEvent.click(screen.getByText("second"));
+    const editor = await screen.findByTestId("custom-expression-query-editor");
+    await userEvent.type(editor, " + 2");
+    await userEvent.click(screen.getByRole("button", { name: "Remove first" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+
+    expect(onQueryChange).not.toHaveBeenCalled();
+    expect(editor).toHaveValue("1 + 1 + 2");
   });
 
   it("should handle expressions named as existing columns (metabase#39508)", async () => {
