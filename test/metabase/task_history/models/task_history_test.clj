@@ -343,10 +343,9 @@
           (is (= [failed-id send-id old-id] (ids {:entity-type :card :entity-id card-id})))
           (is (= [failed-id send-id old-id] (ids {:notification-id 42 :run-types #{:alert}})))
           (is (= [gone-id] (ids {:notification-id 42 :run-types #{:subscription}}))))
-        (testing "a notification id with no alert or subscription run type is refused, as it can name both"
-          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42})))
-          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42 :run-types #{:sync}})))
-          (is (thrown? clojure.lang.ExceptionInfo (ids {:notification-id 42 :run-types #{:alert :subscription}}))))
+        (testing "a notification id needs no run type"
+          (is (= [gone-id failed-id send-id old-id] (ids {:notification-id 42})))
+          (is (= [] (ids {:notification-id 42 :run-types #{:sync}}))))
         (testing "with no filter it reads the rows of every task"
           (is (= #{send-id failed-id no-run-id gone-id other-id old-id} (set (ids {})))))
         (testing "it reads at most `limit` rows, and counts all matches"
