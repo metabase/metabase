@@ -46,6 +46,7 @@
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.revisions.models.revision :as revision]
    [metabase.revisions.test-util :as revisions.tu]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.test :as mt]
    [metabase.test.data.users :as test.users]
    [metabase.test.http-client :as client]
@@ -2237,14 +2238,17 @@
                (mt/user-http-request :rasta :put 400 (format "card/%d" (:id card)) {:type :model})))))))
 
 (deftest ^:parallel turn-card-to-model-change-display-test
-  (mt/with-temp [:model/Card card {:display :line}]
-    (is (=? {:display "table"}
-            (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                  {:type :model}))))
-  (mt/with-temp [:model/Card card {:display :line}]
-    (is (=? {:display "table"}
-            (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
-                                  {:type "model"})))))
+  ;; Without an index worker the update writes the search index inside its transaction, which can deadlock with the
+  ;; index writes of concurrent tests on MySQL and MariaDB.
+  (binding [search.ingestion/*disable-updates* true]
+    (mt/with-temp [:model/Card card {:display :line}]
+      (is (=? {:display "table"}
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                    {:type :model}))))
+    (mt/with-temp [:model/Card card {:display :line}]
+      (is (=? {:display "table"}
+              (mt/user-http-request :crowberto :put 200 (str "card/" (:id card))
+                                    {:type "model"}))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        Updating the positions of stuff                                         |

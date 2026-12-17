@@ -7,7 +7,6 @@
    [metabase.util.files :as u.files]
    [metabase.util.json :as json])
   (:import
-   (java.net URI URL)
    (java.nio.file FileSystem Path)
    (java.util.regex Pattern)))
 
@@ -79,18 +78,11 @@
                 (mapv #(str (.getFileName ^Path %)) (u.files/files-seq family-path))]))
         (u.files/files-seq dir-path)))
 
-(defn- jar-holding
-  "Filesystem path of the jar a `jar:file:/...app.jar!/...` resource lives in, or nil for a real file."
-  ^String [^URL url]
-  (let [path (.getFile url)]
-    (when-let [separator (str/index-of path "!/")]
-      (u.files/code-location->path (URI. (subs path 0 separator))))))
-
 (defn- read-emitted-filenames
   "Filenames under `resource-dir`, as a map of family directory to the names of the files in it."
   [resource-dir]
   (when-let [url (io/resource resource-dir)]
-    (if-let [jar (jar-holding url)]
+    (if-let [jar (u.files/jar-holding url)]
       ;; Open the jar through a Path rather than the jar: URL. The URL route goes through NIO's
       ;; URI-keyed cache, which hands every caller one shared filesystem, so closing it here would
       ;; close it under anything else reading the same jar. [[u.files/nio-fs]] gives this its own.

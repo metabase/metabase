@@ -8,6 +8,15 @@
 (mr/def ::two-or-more-strings
   [:repeat {:min 2} :string])
 
+(mr/def ::declared-with-ref
+  [:and {:json-schema {:type "array"}} [:ref ::two-or-more-strings] [:fn vector?]])
+
+(deftest ^:parallel declared-json-schema-test
+  (testing "a schema that spells its JSON Schema itself adds no definitions of its children"
+    (is (= {:$ref        "#/definitions/metabase.util.malli.json-schema-test.declared-with-ref"
+            :definitions {"metabase.util.malli.json-schema-test.declared-with-ref" {:type "array"}}}
+           (mu.json-schema/transform [:ref ::declared-with-ref])))))
+
 (deftest ^:parallel sequence-schema-test
   (testing "fixed items become required prefix items"
     (is (= {:type "array" :prefixItems [{:type "integer"} {:type "string"}] :items false :minItems 2 :maxItems 2}
@@ -316,14 +325,3 @@
            (rewrite {:type        "string"
                      :description "Outer."
                      :oneOf       [{:type "integer", :description "An id."} {:type "null"}]})))))
-
-(deftest ^:parallel derived-map-schemas-test
-  (let [properties [:map {:closed true} [:a [:int {:default 1}]] [:b :string]]]
-    (testing "`:require-only` keeps the defaults"
-      (is (=? {:properties {"a" {:type "integer", :default 1}, "b" {:type "string"}}, :required ["a"]}
-              (mu.json-schema/transform [:require-only properties [:a]]))))
-    (testing "`:partial` drops them, and lets the other keys be nil"
-      (is (=? {:properties {"a" {:type "integer"}
-                            "b" {:anyOf [{:type "string"} {:type "null"}]}}
-               :required   ["a"]}
-              (mu.json-schema/transform [:partial properties [:a]]))))))

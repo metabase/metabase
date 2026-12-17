@@ -53,8 +53,10 @@ export function DataTestOverview<K extends DataTestType>({
     <>
       <DataTestRunSection
         lastRun={test.last_run}
+        databaseRefusal={test.database_refusal}
         description={definition.getRunDescription()}
         runsUrl={getTestRunsUrl(test)}
+        testType={testType}
         runButton={
           <DataTestRunButton
             testType={testType}
