@@ -170,6 +170,7 @@ export const runQuestionQuery = ({
       signal: cancelQueryController.signal,
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
+      editedQuestionId: originalQuestion?.id(),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => dispatch(queryErrored(startTime, error)));

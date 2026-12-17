@@ -106,6 +106,7 @@ export async function runQuestionQuerySdk(
         ignoreCache,
         isDirty: isQueryDirty,
         token,
+        editedQuestionId: originalQuestion?.id(),
         ...(isGuestEmbed && {
           queryParamsOverride: {
             parameters: JSON.stringify(filteredParameters),

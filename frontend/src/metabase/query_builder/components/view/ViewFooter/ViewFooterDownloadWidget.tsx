@@ -5,6 +5,7 @@ import { useSelector } from "metabase/redux";
 
 import {
   getFirstQueryResult,
+  getOriginalQuestion,
   getQuestion,
   getVisualizationSettings,
 } from "../../../store/selectors";
@@ -14,6 +15,7 @@ export const ViewFooterDownloadWidget = () => {
   const question = useSelector(getQuestion);
   const result = useSelector(getFirstQueryResult);
   const visualizationSettings = useSelector(getVisualizationSettings);
+  const originalQuestion = useSelector(getOriginalQuestion);
 
   return (
     question &&
@@ -26,6 +28,7 @@ export const ViewFooterDownloadWidget = () => {
         visualizationSettings={visualizationSettings}
         dashcardId={question.card().dashcardId}
         dashboardId={question.card().dashboardId}
+        editedQuestionId={originalQuestion?.id()}
       />
     )
   );

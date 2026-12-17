@@ -1,0 +1,63 @@
+import fetchMock from "fetch-mock";
+
+import { screen } from "__support__/ui";
+import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
+import { registerVisualizations } from "metabase/visualizations/register";
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import { createMockUnsavedCard } from "metabase-types/api/mocks";
+import { ORDERS_ID, SAMPLE_DB_ID } from "metabase-types/api/mocks/presets";
+
+import { TEST_STRUCTURED_CARD, setup } from "./test-utils";
+
+registerVisualizations();
+
+const getDatasetCalls = () =>
+  fetchMock.callHistory.calls("path:/api/dataset", { method: "POST" });
+
+describe("QueryBuilder > required filter", () => {
+  it("opens a Table that needs a value with no run, and says why", async () => {
+    await setup({
+      card: null,
+      database: createRequiredFilterDatabase({ required_filter_default: null }),
+      initialRoute: `/question#?db=${SAMPLE_DB_ID}&table=${ORDERS_ID}`,
+    });
+
+    expect(
+      await screen.findByText(
+        "Add a filter on Created At to run this question",
+      ),
+    ).toBeInTheDocument();
+    expect(getDatasetCalls()).toHaveLength(0);
+  });
+
+  it("sends the saved question id as question-id when an edit of it runs", async () => {
+    const editedCard = createMockUnsavedCard({
+      original_card_id: TEST_STRUCTURED_CARD.id,
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [{ source: { type: "table", id: ORDERS_ID }, limit: 2 }],
+        }),
+      ),
+    });
+    await setup({
+      card: editedCard,
+      additionalCards: [TEST_STRUCTURED_CARD],
+    });
+
+    const [call] = getDatasetCalls();
+    expect(new URL(call.url).searchParams.get("question-id")).toBe(
+      String(TEST_STRUCTURED_CARD.id),
+    );
+  });
+
+  it("sends no question-id when a new question runs", async () => {
+    await setup({
+      card: null,
+      initialRoute: `/question#?db=${SAMPLE_DB_ID}&table=${ORDERS_ID}`,
+    });
+
+    const [call] = getDatasetCalls();
+    expect(new URL(call.url).search).toBe("");
+  });
+});

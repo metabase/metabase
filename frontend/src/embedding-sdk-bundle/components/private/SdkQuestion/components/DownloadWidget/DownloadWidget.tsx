@@ -26,7 +26,8 @@ const DownloadWidgetInner = ({
   ...rest
 }: DownloadWidgetProps &
   Pick<UseDownloadDataParams, "question" | "result">) => {
-  const { withDownloads, parameterValues } = useSdkQuestionContext();
+  const { withDownloads, parameterValues, originalQuestion } =
+    useSdkQuestionContext();
   const { token } = useEmbeddingEntityContext();
 
   const visualizationSettings = useMemo(
@@ -51,6 +52,7 @@ const DownloadWidgetInner = ({
     token,
     params,
     visualizationSettings,
+    editedQuestionId: originalQuestion?.id(),
   });
 
   return (
