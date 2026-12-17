@@ -46169,7 +46169,7 @@
           "required" : true,
           "schema" : {
             "type" : "string",
-            "pattern" : "\\d{4}-\\d{2}"
+            "pattern" : "\\A\\d{4}-\\d{2}\\z"
           },
           "description" : "Must be a string like 2020-04 or 2222-11."
         } ],
