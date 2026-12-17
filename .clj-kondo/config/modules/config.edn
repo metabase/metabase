@@ -528,7 +528,7 @@
 
   bug-reporting
   {:team "UX West"
-   :api  #{metabase.bug-reporting.api metabase.bug-reporting.init metabase.bug-reporting.settings}
+   :api  #{metabase.bug-reporting.api metabase.bug-reporting.core metabase.bug-reporting.init metabase.bug-reporting.settings}
    :uses #{analytics
            api
            app-db
@@ -4688,9 +4688,11 @@
   enterprise/metabot.doctor
   {:team "Metabot"
    :api  #{metabase-enterprise.metabot.doctor.init}
-   :uses #{api
+   :uses #{analytics
+           api
            api-scope
            app-db
+           bug-reporting
            channel
            driver
            global-system
