@@ -27,6 +27,7 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.models.interface :as mi]
+   [metabase.notification.dashboard-test-util :as dashboard.tu]
    [metabase.notification.models :as models.notification]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.chain-filter-test :as chain-filter-test]
@@ -38,7 +39,6 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.public-sharing.test-util :as public-sharing.test-util]
    [metabase.pulse.broken-subscriptions :as pulse.broken-subscriptions]
-   [metabase.pulse.dashboard-subscription-test :as dashboard-subscription-test]
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.streaming.test-util :as streaming.test-util]
@@ -592,12 +592,12 @@
                                            (get-in dashcard [:visualization_settings :link]))))))]
         (mt/with-temp
           [:model/Dashboard dashboard {:name "Test Dashboard"}]
-          (dashboard-subscription-test/with-link-card-fixture-for-dashboard dashboard [{:keys [collection-id
-                                                                                               database-id
-                                                                                               table-id
-                                                                                               dashboard-id
-                                                                                               card-id
-                                                                                               model-id]}]
+          (dashboard.tu/with-link-card-fixture-for-dashboard dashboard [{:keys [collection-id
+                                                                                database-id
+                                                                                table-id
+                                                                                dashboard-id
+                                                                                card-id
+                                                                                model-id]}]
             (is (= [{:id collection-id :model "collection" :name "Linked collection name"  :description "Linked collection desc"  :display nil
                      :db_id nil   :collection_id     nil}
                     {:id database-id   :model "database"  :name "Linked database name"  :description "Linked database desc"  :display nil
