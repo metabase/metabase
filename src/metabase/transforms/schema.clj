@@ -163,7 +163,7 @@
    :created_at            ms/TemporalInstant
    :updated_at            ms/TemporalInstant
    :source_type           [:or :keyword :string]
-   :creator_id            ::lib.schema.id/user
+   :creator_id            ::models.schema/creator-id
    :source_database_id    ::lib.schema.id/database
    :collection_id         ::lib.schema.id/collection
    :owner_user_id         ::lib.schema.id/user
