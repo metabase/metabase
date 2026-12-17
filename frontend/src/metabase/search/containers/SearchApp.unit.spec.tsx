@@ -547,6 +547,33 @@ describe("SearchApp", () => {
     );
   });
   describe("type filter", () => {
+    it("reuses the page request when no type is selected", async () => {
+      await setup({ searchText: "orders" });
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(1);
+      expectLastSearchRequestParam("include_model_counts", ["true"]);
+    });
+
+    it("removes only the type and paging from the search filters", async () => {
+      await setup({
+        searchText: "e",
+        searchFilters: { type: ["card"], created_at: "past30days" },
+      });
+      expectLastSearchRequestParam("include_model_counts", []);
+      await userEvent.click(screen.getByTestId("type-search-filter"));
+      expect(
+        await screen.findByTestId("type-filter-checkbox-group"),
+      ).toBeVisible();
+      expect(getSearchRequestUrls()).toHaveLength(2);
+      expectLastSearchRequestParam("context", ["type-filter"]);
+      expectLastSearchRequestParam("created_at", ["past30days"]);
+      expectLastSearchRequestParam("models", []);
+      expectLastSearchRequestParam("limit", []);
+    });
+
     it("should send the type filter from the URL as `models` and remove it with `X`", async () => {
       const { router } = await setup({
         searchText: "e",

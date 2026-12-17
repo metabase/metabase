@@ -166,22 +166,15 @@ describe("scenarios > search > snowplow", () => {
         name: "type",
         urlParam: "type=card",
         eventKey: "content_type",
-        onValue: [
-          "dashboard",
-          "card",
-          "dataset",
-          "collection",
-          "database",
-          "table",
-        ],
+        // The filter lists only the types the search has results for.
+        onValue: ["card", "table"],
         hydratedValue: ["card"],
         offValue: null,
         apply: () => {
           cy.findByTestId("type-search-filter").click();
           H.popover().within(() => {
-            cy.findAllByTestId("type-filter-checkbox").each(($el) => {
-              cy.wrap($el).click();
-            });
+            cy.findByLabelText("Question").click();
+            cy.findByLabelText("Table").click();
             cy.findByText("Apply").click();
           });
         },
