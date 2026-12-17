@@ -52,17 +52,19 @@
           reduced-support (disj all-engines :search.engine/semantic)
           indexed         #{:appdb :in-place}
           everything      #{:semantic :appdb :in-place}]
-      (doseq [[supported       configured additional   default   active     drift]
-              [[all-engines     :semantic nil            :semantic everything 0.0]
-               [reduced-support :semantic nil            :appdb    indexed    1.0]
-               [reduced-support nil       nil            :appdb    indexed    0.0]
-               [all-engines     nil       nil            :semantic everything 0.0]
-               [all-engines     :retired  nil            :semantic everything 1.0]
-               [all-engines     :fulltext nil            :appdb    indexed    0.0]
-               [all-engines     ""        nil            :semantic everything 0.0]
+      (doseq [[supported        configured                 additional   default   active     drift]
+              [[all-engines     :semantic                  nil          :semantic everything 0.0]
+               [reduced-support :semantic                  nil          :appdb    indexed    1.0]
+               [reduced-support nil                        nil          :appdb    indexed    0.0]
+               [all-engines     nil                        nil          :semantic everything 0.0]
+               [all-engines     :retired                   nil          :semantic everything 1.0]
+               [all-engines     :fulltext                  nil          :appdb    indexed    0.0]
+               [all-engines     ""                         nil          :semantic everything 0.0]
+               [all-engines     " "                        nil          :semantic everything 0.0]
+               [all-engines     (keyword "search.engine/") nil          :semantic everything 1.0]
                ;; An additional engine this instance cannot run never counts as active.
-               [reduced-support nil       ["semantic"]   :appdb    indexed    0.0]
-               [all-engines     :appdb    ["semantic"]   :appdb    everything 0.0]]]
+               [reduced-support nil                        ["semantic"] :appdb    indexed    0.0]
+               [all-engines     :appdb                     ["semantic"] :appdb    everything 0.0]]]
         (testing (pr-str [supported configured additional])
           (with-engines {:supported supported, :configured configured, :additional additional}
             (refresh-gauges!)
