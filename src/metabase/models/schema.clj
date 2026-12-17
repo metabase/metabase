@@ -30,11 +30,14 @@
   ::lib.schema.id/user)
 
 (defn- importing-user-email
-  "The email of the User the current request acts for, or else of the internal User."
+  "The email of the person the current request acts for, or else of the internal User. A request made with an API key
+  acts for no person: the key's User has an email no other instance knows."
   []
-  (or (:email @api/*current-user*) config/internal-mb-user-email))
+  (let [user @api/*current-user*]
+    (or (when-not (= :api-key (:type user)) (:email user))
+        config/internal-mb-user-email)))
 
 (mr/def ::external-creator-id
-  "The email of the User who created a serialized entity, by default the User who imports it, or the internal User
-  when no User does."
+  "The email of the User who created a serialized entity, by default the person who imports it, or the internal User
+  when no person does."
   [:schema {:default/fn importing-user-email} ::lib.schema.id/external-user])

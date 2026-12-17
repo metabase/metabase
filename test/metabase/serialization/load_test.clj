@@ -282,6 +282,14 @@
         (testing "and by the internal user when no user imports it"
           (is (= [] (load-all [(without \i)])))
           (is (= config/internal-mb-user-id (creator-of \i))))
+        (testing "or when an API key imports it, whose user is no person"
+          (mt/with-temp [:model/User {api-key-user-id :id} {:type       :api-key
+                                                            :email      "api-key-user-creator@api-key.invalid"
+                                                            :first_name "Creator key"
+                                                            :last_name  ""}]
+            (mt/with-current-user api-key-user-id
+              (is (= [] (load-all [(without \a)]))))
+            (is (= config/internal-mb-user-id (creator-of \a)))))
         (testing "while an entity that names its creator keeps it"
           (mt/with-current-user (mt/user->id :rasta)
             (is (= [] (load-all [(-> exported (assoc :entity_id (eid \k)) (assoc :creator_id "crowberto@metabase.com"))]))))
