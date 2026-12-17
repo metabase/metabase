@@ -1,3 +1,4 @@
+import { handleQueryFulfilled } from "metabase/api/utils/lifecycle";
 import type {
   CreateTestFixtureRequest,
   TestFixture,
@@ -60,6 +61,16 @@ export const testFixtureApi = EnterpriseApi.injectEndpoints({
           listTag("test-fixture"),
           idTag("test-fixture", id),
         ]),
+      onQueryStarted: (_props, { dispatch, queryFulfilled }) =>
+        handleQueryFulfilled(queryFulfilled, (fixture) =>
+          dispatch(
+            testFixtureApi.util.upsertQueryData(
+              "getTestFixture",
+              fixture.id,
+              fixture,
+            ),
+          ),
+        ),
     }),
     deleteTestFixture: builder.mutation<void, TestFixtureId>({
       query: (id) => ({

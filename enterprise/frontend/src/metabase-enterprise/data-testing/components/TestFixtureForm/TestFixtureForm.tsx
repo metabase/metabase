@@ -66,7 +66,7 @@ export function TestFixtureForm({
           <PaneHeaderActions
             errorMessage={errorMessage}
             isValid={errorMessage === undefined}
-            isDirty
+            isDirty={isDirty}
             isSaving={isSaving}
             alwaysVisible
             onSave={handleSave}

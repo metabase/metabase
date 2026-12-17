@@ -236,7 +236,7 @@ function EditableCell({ label, value, onCommit }: EditableCellProps) {
       px={12}
       ta="start"
       fz="inherit"
-      aria-label={t`${label}, ${displayValue}`}
+      aria-label={`${label}, ${displayValue}`}
       autoFocus={returnFocus}
       onFocus={(event) => {
         if (

@@ -436,6 +436,58 @@ describe("TestFixturePage", () => {
     );
   });
 
+  it("shows the saved fixture as soon as the editor closes", async () => {
+    const savedFixture = createMockTestFixture({
+      ...FIXTURE,
+      rows: [
+        { id: 1, total: 12.5 },
+        { id: 2, total: 25 },
+      ],
+    });
+    const refetch = defer<void>();
+    let getCount = 0;
+    fetchMock.get(`path:/api/ee/test-fixture/${FIXTURE.id}`, async () => {
+      getCount += 1;
+      if (getCount === 1) {
+        return FIXTURE;
+      }
+      await refetch.promise;
+      return savedFixture;
+    });
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: FIXTURE.name,
+        columns: FIXTURE.columns,
+        rows: savedFixture.rows,
+      },
+      savedFixture,
+    );
+    setup();
+
+    const input = await startEditingTotal();
+    await userEvent.clear(input);
+    await userEvent.type(input, "12.5{enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByRole("button", { name: /Edit/ }),
+    ).toBeInTheDocument();
+    const grid = screen.getByRole("grid");
+    expect(within(grid).getByText("12.5")).toBeInTheDocument();
+    expect(within(grid).queryByText("10.5")).not.toBeInTheDocument();
+
+    refetch.resolve();
+  });
+
+  it("cannot save before anything was edited", async () => {
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("saves a renamed fixture with its name trimmed", async () => {
     setupUpdateTestFixtureEndpoint(
       {
@@ -535,7 +587,7 @@ describe("TestFixturePage", () => {
     setupUpdateTestFixtureEndpoint(
       {
         id: fixture.id,
-        name: fixture.name,
+        name: "Renamed",
         columns: fixture.columns,
         rows: fixture.rows,
       },
@@ -552,6 +604,11 @@ describe("TestFixturePage", () => {
     const code = screen.getByRole("textbox", { name: "Row 1, code" });
     expect(code).toHaveFocus();
     expect(code).toHaveValue("5");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    const nameInput = screen.getByDisplayValue(fixture.name);
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Renamed");
     await userEvent.tab();
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -792,9 +849,14 @@ describe("TestFixturePage", () => {
       within(dialog).getByRole("button", { name: "Delete" }),
     );
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
-    );
+    expect(
+      await within(dialog).findByText(
+        'Test fixture "Two orders" is used by these tests: "Keeps paid orders".',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Delete" }),
+    ).toBeDisabled();
     expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({

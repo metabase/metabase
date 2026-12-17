@@ -269,16 +269,10 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
       <ConfirmModal
         opened={isDeleting}
         title={t`Delete ${fixture.name}?`}
-        message={
-          deleteError === undefined ? (
-            t`This will permanently delete the fixture and its rows.`
-          ) : (
-            <Text role="alert" c="feedback-negative">
-              {deleteError}
-            </Text>
-          )
-        }
+        message={t`This will permanently delete the fixture and its rows.`}
+        errorMessage={deleteError}
         confirmButtonText={t`Delete`}
+        confirmButtonProps={{ disabled: deleteError !== undefined }}
         onConfirm={handleDelete}
         onClose={handleCloseDeleteModal}
       />
