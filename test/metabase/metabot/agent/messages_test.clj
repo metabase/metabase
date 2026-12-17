@@ -572,3 +572,84 @@
                  (memory/add-step [{:type :text :text " "}
                                    {:type :tool-input :id "c1" :function "search" :arguments {}}])
                  (memory/add-step [{:type :text :text "Done"}])))))))
+
+;;; ──────────────────────────────────────────────────────────────────
+;;; Sections that the history already describes
+;;; ──────────────────────────────────────────────────────────────────
+
+(defn- orders-section
+  "The `<table>` section of ORDERS, as the viewing context renders it for the current user."
+  []
+  (re-find #"(?s)(?m)^<table id=.*?\n</table>$"
+           (user-context/format-viewing-context {:user_is_viewing [{:type "table" :id (mt/id :orders)}]})))
+
+(defn- later-turn-memory
+  "Memory of a later turn: the replayed `history` texts as user messages with answers, then this turn's message."
+  [history]
+  (memory/initialize (conj (into [] (mapcat (fn [text] [{:role :user :content text}
+                                                        {:role :assistant :content "An answer."}]))
+                                 history)
+                           {:role :user :content "And now?"})
+                     {}))
+
+(defn- orders-item
+  "An ad-hoc item `id` that views `query-body` (legacy MBQL) on ORDERS, with ORDERS in `:used_tables` in the shape that
+  the endpoint adds. The endpoint takes no `table` item."
+  [id query-body]
+  {:type        "adhoc"
+   :id          id
+   :query       {:database (mt/id) :type "query" :query (assoc query-body :source-table (mt/id :orders))}
+   :used_tables [{:id (mt/id :orders) :type :table :name "ORDERS" :database_schema "PUBLIC" :description nil}]})
+
+(defn- orders-block
+  "The `<context>` block of a turn that views ORDERS, after `history`."
+  [history full?]
+  (:block (messages/render-context-block {:current_user_time "2026-10-20T10:05:00Z"
+                                          :user_is_viewing   [(orders-item "query-1" {})]}
+                                         (later-turn-memory history)
+                                         full?)))
+
+(defn- same-orders-line
+  "The line that replaces the ORDERS section when the latest earlier description is the same."
+  []
+  (format "Table \"ORDERS\" (ID %d): the same description as the latest one earlier in this conversation."
+          (mt/id :orders)))
+
+(deftest full-block-ignores-the-history-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "a full block describes ORDERS in full, also when the history holds the same description"
+      (let [block (orders-block [(str "<context>\n" (orders-section) "\n</context>\nHi")] true)]
+        (is (str/includes? block (orders-section)))
+        (is (not (str/includes? block (same-orders-line))))))))
+
+(deftest later-turn-block-shortens-a-described-table-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "a later turn's block points to the description of ORDERS that the history holds"
+      (let [block (orders-block [(str "<context>\n" (orders-section) "\n</context>\nHi")] false)]
+        (is (str/includes? block (same-orders-line)))
+        (is (not (str/includes? block "<table id=")))))))
+
+(deftest later-turn-block-keeps-a-table-whose-latest-description-differs-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "the history holds the description of ORDERS, then a changed one: this turn describes ORDERS in full"
+      (let [v1    (orders-section)
+            v2    (str/replace v1 "### Description" "### Description\nA changed description.")
+            block (orders-block [v1 v2] false)]
+        (is (not= v1 v2))
+        (is (str/includes? block v1))
+        (is (not (str/includes? block "earlier in this conversation")))))))
+
+(deftest later-turn-block-points-to-an-earlier-item-of-the-same-block-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (testing "two queries on ORDERS: the second item points to the first one's description of ORDERS"
+      (let [total [:field (mt/id :orders :total) nil]
+            block (:block (messages/render-context-block
+                           {:current_user_time "2026-10-20T10:05:00Z"
+                            :user_is_viewing   [(orders-item "query-1" {:aggregation [["count"]]})
+                                                (orders-item "query-2" {:aggregation [["sum" total]]})]}
+                           (later-turn-memory [])
+                           false))]
+        (is (= 1 (count (re-seq #"(?m)^<table id=" block))))
+        (is (str/includes? block (orders-section)))
+        (is (str/includes? block (format "Table \"ORDERS\" (ID %d): described above in this message."
+                                         (mt/id :orders))))))))

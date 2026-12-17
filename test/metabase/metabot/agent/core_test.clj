@@ -12,6 +12,7 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.channel.settings :as channel.settings]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.test-metadata :as meta]
    [metabase.llm.test-util :as llm.tu]
@@ -2954,3 +2955,170 @@
                                                                               :chart-type :bar}}}])
                  memory/turn-state
                  :client-ids))))))
+
+;;; Metabot's own chart
+
+(defn- orders-count-query
+  "The count of ORDERS, as MBQL 5 with no metadata provider, as a stored state holds it."
+  []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+        (lib/aggregate (lib/count))
+        (dissoc :lib/metadata))))
+
+(defn- built-history
+  "The replayed messages of a turn whose call `call-id` of the tool `tool-name` returned `content`, then the user
+  message of this turn."
+  [& calls]
+  (-> [{:role :user :content "Show the count of orders."}]
+      (into (mapcat (fn [[call-id tool-name content]]
+                      [{:role :assistant :tool_calls [{:id call-id :name tool-name :arguments "{}"}]}
+                       {:role :tool :tool_call_id call-id :content content}]))
+            calls)
+      (conj {:role :assistant :content "Here is the chart."}
+            {:role :user :content "Make it a bar chart."})))
+
+(defn- built-result
+  "The text of a `construct_notebook_query` result that built the query `query-id`."
+  [query-id]
+  (format "<chart id=\"chart-1\">\n<query type=\"notebook\" id=\"%s\" database_id=\"%d\">\n```json\n{}\n```\n</query>\n</chart>"
+          query-id (mt/id)))
+
+(defn- later-turn-block
+  "The `<context>` block of a later turn that replays `messages`, starts from `state`, and views `query` (default: the
+  count of ORDERS) as the item `item-1`, with `chart-configs` on screen (default: a line chart)."
+  [messages state & {:keys [query chart-configs]
+                     :or   {chart-configs [{:display_type "line"}]}}]
+  (mt/with-current-user (mt/user->id :crowberto)
+    (-> (#'agent/init-agent {:profile-id            :internal
+                             :messages              messages
+                             :state                 state
+                             :full-context-replayed? true
+                             :context               {:user_is_viewing [{:id            "item-1"
+                                                                        :type          "adhoc"
+                                                                        :query         (or query (orders-count-query))
+                                                                        :chart_configs chart-configs}]}})
+        :memory-atom
+        deref
+        memory/context-block)))
+
+(defn- built-state
+  "A state that holds the count of ORDERS under each of `query-ids`, and the chart `chart-1` of the first one."
+  [& query-ids]
+  {:queries (zipmap query-ids (repeat (orders-count-query)))
+   :charts  {"chart-1" {:chart_id               "chart-1"
+                        :query_id               (first query-ids)
+                        :queries                [(orders-count-query)]
+                        :visualization_settings {:chart_type "line"}}}})
+
+(def ^:private built-line
+  "The line that names the chart `chart-1` with the query `query-1`."
+  (str "This is chart chart-1 (line), which you built in this conversation."
+       " The query is the same as query query-1."))
+
+(deftest built-query-from-a-non-replayed-row-sends-the-query-test
+  (testing "precondition: with the replayed result that built it, the block names the built chart"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])
+                                  (built-state "query-1"))]
+      (is (str/includes? block built-line))
+      (is (not (re-find #"(?m)^Query:" block)))))
+  (testing "a query that the state holds but no replayed result built goes out in full"
+    (let [block (later-turn-block (built-history) (built-state "query-1"))]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block))))
+  (testing "a result of another tool that names the query does not count"
+    (let [block (later-turn-block (built-history ["c1" "run_query" (built-result "query-1")])
+                                  (built-state "query-1"))]
+      (is (not (str/includes? block "which you built"))))))
+
+(deftest sql-edit-under-the-built-id-sends-the-query-test
+  (testing "a later SQL tool result that names the built query goes out in full"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                                                 ["c2" "edit_sql_query" "<query type=\"sql\" id=\"query-1\">SELECT 1</query>"])
+                                  (built-state "query-1"))]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block))))
+  (testing "a run_query result that names the built query keeps the line"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                                                 ["c2" "run_query" "<query_results query_id=\"query-1\"></query_results>"])
+                                  (built-state "query-1"))]
+      (is (str/includes? block built-line)))))
+
+(deftest built-query-with-two-equal-candidates-test
+  (testing "when two stored queries equal the viewed one, the one that a replayed result built is named"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-2")])
+                                  (built-state "query-1" "query-2"))]
+      (is (str/includes? block "This query is the same as query query-2, which you built in this conversation."))
+      (is (not (str/includes? block "chart-1"))))))
+
+(deftest built-query-comes-from-the-state-before-this-turn-test
+  (testing "the viewed item has the ID of a built query, but that query is different: the query goes out in full"
+    ;; Seeding stores this turn's viewed query under the item's ID, so a gate that read the state of memory would find
+    ;; the viewed query under `item-1`.
+    (let [mp    (mt/metadata-provider)
+          other (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                    (lib/aggregate (lib/count))
+                    (dissoc :lib/metadata))
+          block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "item-1")])
+                                  {:queries {"item-1" other}})]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block)))))
+
+(defn- edit-result
+  "The text of an `edit_chart` result that made the chart `chart-id` of the query `query-id`."
+  [chart-id query-id]
+  (format "<chart id=\"%s\">\n<query type=\"notebook\" id=\"%s\"></query>\n</chart>" chart-id query-id))
+
+(defn- two-chart-state
+  "A state that holds the count of ORDERS as `query-1`, with its line chart `chart-1` and its bar chart `chart-2`."
+  []
+  (let [chart (fn [chart-id chart-type]
+                {:chart_id               chart-id
+                 :query_id               "query-1"
+                 :queries                [(orders-count-query)]
+                 :visualization_settings {:chart_type chart-type}})]
+    {:queries {"query-1" (orders-count-query)}
+     :charts  {"chart-1" (chart "chart-1" "line")
+               "chart-2" (chart "chart-2" "bar")}}))
+
+(deftest built-query-names-the-chart-of-the-type-on-screen-test
+  ;; Turn 1 built the line chart `chart-1`. Turn 2 made the bar chart `chart-2` of the same query, so the history
+  ;; names `chart-2` last.
+  (let [history (built-history ["c1" "construct_notebook_query" (built-result "query-1")]
+                               ["c2" "edit_chart" (edit-result "chart-2" "query-1")])]
+    (testing "the user views the line chart again: the line names the line chart, not the one named last"
+      (let [block (later-turn-block history (two-chart-state))]
+        (is (str/includes? block built-line))
+        (is (not (str/includes? block "chart-2")))))
+    (testing "the user views the bar chart: the line names the bar chart"
+      (let [block (later-turn-block history (two-chart-state) :chart-configs [{:display_type "bar"}])]
+        (is (str/includes? block (str "This is chart chart-2 (bar), which you built in this conversation."
+                                      " The query is the same as query query-1.")))))
+    (testing "the user views a type that no stored chart has: the line names no chart"
+      (let [block (later-turn-block history (two-chart-state) :chart-configs [{:display_type "area"}])]
+        (is (str/includes? block "This query is the same as query query-1, which you built in this conversation."))
+        (is (not (str/includes? block "This is chart")))
+        (is (not (re-find #"(?m)^Query:" block)))))
+    (testing "with no chart on screen, the line names the chart that the history names last, with no type"
+      (let [block (later-turn-block history (two-chart-state) :chart-configs [])]
+        (is (str/includes? block (str "This is chart chart-2, which you built in this conversation."
+                                      " The query is the same as query query-1.")))))))
+
+(deftest built-query-names-no-chart-of-another-type-test
+  (testing "the user switched the only built chart from line to bar in the UI: the line names no chart"
+    (let [block (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])
+                                  (built-state "query-1")
+                                  :chart-configs [{:display_type "bar"}])]
+      (is (str/includes? block "This query is the same as query query-1, which you built in this conversation."))
+      (is (not (str/includes? block "chart-1"))))))
+
+(deftest built-query-that-does-not-normalize-is-not-the-viewed-one-test
+  (testing "a stored query and a different viewed query that both fail to normalize are not the same query"
+    (let [no-database (fn [table-id]
+                        {:lib/type :mbql/query
+                         :stages   [{:lib/type :mbql.stage/mbql :source-table table-id}]})
+          block       (later-turn-block (built-history ["c1" "construct_notebook_query" (built-result "query-1")])
+                                        {:queries {"query-1" (no-database (mt/id :venues))}}
+                                        :query (no-database (mt/id :orders)))]
+      (is (not (str/includes? block "which you built")))
+      (is (re-find #"(?m)^Query:" block)))))

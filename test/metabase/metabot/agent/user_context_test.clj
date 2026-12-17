@@ -1460,3 +1460,151 @@
     (let [plan {:name "Why was revenue down?" :groups [] :timelines []}
           enriched (user-context/enrich-context-for-template {:research_plan plan})]
       (is (not (contains? enriched :research_plan))))))
+
+;;; Metabot's own chart
+
+(defn- built-chart-item
+  "An ad-hoc item `item-1` that views `query`, stamped as the query `query-1` that Metabot built with the chart
+  `chart-1`, with `more` merged in."
+  [query & {:as more}]
+  (merge {:id            "item-1"
+          :type          "adhoc"
+          :query         query
+          :chart_configs [{:display_type "line"}]
+          :built_query   {:query-id "query-1" :chart-id "chart-1"}}
+         more))
+
+(defn- built-viewing-context
+  "The viewing context of `item`."
+  [item]
+  (user-context/format-viewing-context {:user_is_viewing [item]}))
+
+(defn- query-text?
+  "Whether `out` holds the text of a query."
+  [out]
+  (boolean (re-find #"(?m)^Query:" out)))
+
+(deftest built-query-line-says-the-chart-type-on-screen-test
+  (mt/with-test-user :crowberto
+    (testing "the line names the chart type on screen, not the type that Metabot built"
+      (let [out (built-viewing-context (built-chart-item (table-query (mt/id :venues))
+                                                         :chart_configs [{:display_type "bar"}]))]
+        (is (str/includes? out (str "This is chart chart-1 (bar), which you built in this conversation."
+                                    " The query is the same as query query-1.")))
+        (is (not (query-text? out)))
+        (testing "and the IDs of this turn's item stay"
+          (is (str/includes? out "Query ID: item-1\n"))
+          (is (str/includes? out "Chart Config IDs (for analyze_chart tool): item-1\n")))))
+    (testing "without a chart, the line names the query only"
+      (let [out (built-viewing-context (built-chart-item (table-query (mt/id :venues))
+                                                         :built_query {:query-id "query-1"}))]
+        (is (str/includes? out "This query is the same as query query-1, which you built in this conversation."))
+        (is (not (query-text? out)))))))
+
+(deftest built-query-line-without-chart-configs-has-no-type-test
+  (mt/with-test-user :crowberto
+    (let [out (built-viewing-context (built-chart-item (table-query (mt/id :venues)) :chart_configs []))]
+      (is (str/includes? out (str "\nThis is chart chart-1, which you built in this conversation."
+                                  " The query is the same as query query-1.\n")))
+      (is (not (str/includes? out "()")))
+      (is (not (str/includes? out "Chart Config IDs")))
+      (is (not (query-text? out))))))
+
+(deftest built-query-line-keeps-source-and-metric-lines-test
+  (let [mp (mt/metadata-provider)]
+    (mt/with-temp [:model/Card {model-id :id}  {:name          "Venues model"
+                                                :type          :model
+                                                :database_id   (mt/id)
+                                                :table_id      (mt/id :venues)
+                                                :dataset_query (table-query (mt/id :venues))}
+                   :model/Card {metric-id :id} {:name          "Model count"
+                                                :type          :metric
+                                                :database_id   (mt/id)
+                                                :table_id      (mt/id :venues)
+                                                :dataset_query (-> (lib/query mp (lib.metadata/card mp model-id))
+                                                                   (lib/aggregate (lib/count)))}]
+      (mt/with-test-user :crowberto
+        (let [query (let [mp (mt/metadata-provider)]
+                      (lib/query mp (lib.metadata/card mp metric-id)))
+              out   (built-viewing-context (built-chart-item query))]
+          (is (str/includes? out "This is chart chart-1 (line), which you built in this conversation."))
+          (is (not (query-text? out)))
+          (is (str/includes? out (str "Source model \"Venues model\": metabase://model/" model-id)))
+          (is (str/includes? out (metric-line metric-id "Model count"))))))))
+
+(deftest built-query-line-still-runs-the-permission-check-test
+  (let [item   (built-chart-item {:database (mt/id) :type "query" :query {:source-table (mt/id :venues)}})
+        checks (atom [])
+        check  (mt/original-fn #'shared.content-store/query-for-export)]
+    (mt/with-dynamic-fn-redefs [shared.content-store/query-for-export (fn [query audited?]
+                                                                        (swap! checks conj audited?)
+                                                                        (check query audited?))]
+      (testing "the stamped query goes through one audited permission check"
+        (mt/with-test-user :crowberto
+          (let [out (built-viewing-context item)]
+            (is (= [true] @checks))
+            (is (str/includes? out "which you built in this conversation")))))
+      (testing "a user who cannot query the database gets no line and no query text"
+        (reset! checks [])
+        (mt/with-no-data-perms-for-all-users!
+          (mt/with-test-user :rasta
+            (let [out (built-viewing-context item)]
+              (is (= [true] @checks))
+              (is (str/includes? out "notebook editor"))
+              (is (not (str/includes? out "which you built")))
+              (is (not (str/includes? out "query-1")))
+              (is (not (query-text? out)))
+              (is (not (str/includes? out "source-table"))))))))))
+
+;;; Query equality of the case-1 gate
+
+(deftest comparable-query-of-a-query-that-does-not-normalize-is-nil-test
+  (testing "a query that does not normalize has no comparable form, so it equals no other query"
+    (doseq [query [{:lib/type :mbql/query :stages [{:lib/type :mbql.stage/mbql :source-table 1}]}
+                   {:lib/type :mbql/query :stages [{:lib/type :mbql.stage/mbql :source-table 2}]}
+                   {}
+                   nil]]
+      (testing (pr-str query)
+        (is (nil? (user-context/comparable-query query)))))))
+
+(defn- orders-with-a-join-a-custom-column-and-a-filter
+  "The sum of a custom column over ORDERS joined to PRODUCTS, with a filter, by month, as MBQL 5 with no metadata
+  provider. `factor` is the custom column's factor, and `minimum` the filter's value."
+  [factor minimum]
+  (let [mp    (mt/metadata-provider)
+        field #(lib.metadata/field mp (mt/id %1 %2))
+        query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                  (lib/join (lib/join-clause (lib.metadata/table mp (mt/id :products))
+                                             [(lib/= (field :orders :product_id) (field :products :id))]))
+                  (lib/expression "Total x2" (lib/* (field :orders :total) factor))
+                  (lib/filter (lib/> (field :orders :total) minimum)))]
+    (-> query
+        (lib/aggregate (lib/sum (lib/expression-ref query "Total x2")))
+        (lib/breakout (lib/with-temporal-bucket (field :orders :created_at) :month))
+        (dissoc :lib/metadata))))
+
+(defn- as-stored
+  "`query` as the conversation state holds it: JSON, with no type keys in the clause options."
+  [query]
+  (walk/postwalk #(cond-> % (map? %) (dissoc :base-type :effective-type))
+                 (json/decode+kw (json/encode query))))
+
+(defn- as-sent-back
+  "`query` as the browser sends it back: JSON, with a new `:lib/uuid` in each clause."
+  [query]
+  (let [new-uuid #(cond-> % (and (map? %) (:lib/uuid %)) (assoc :lib/uuid (str (random-uuid))))]
+    (json/decode+kw (json/encode (walk/postwalk new-uuid query)))))
+
+(deftest comparable-query-of-a-join-a-custom-column-and-a-filter-test
+  (let [query  (orders-with-a-join-a-custom-column-and-a-filter 2 100)
+        stored (user-context/comparable-query (as-stored query))
+        sent   #(user-context/comparable-query (as-sent-back %))]
+    (testing "the stored query and the browser's copy of it are the same query"
+      (is (some? stored))
+      (is (= stored (sent query))))
+    (testing "a changed custom column is another query"
+      (is (not= stored (sent (orders-with-a-join-a-custom-column-and-a-filter 3 100)))))
+    (testing "a changed filter is another query"
+      (is (not= stored (sent (orders-with-a-join-a-custom-column-and-a-filter 2 200)))))
+    (testing "a query without the join is another query"
+      (is (not= stored (sent (update-in query [:stages 0] dissoc :joins)))))))

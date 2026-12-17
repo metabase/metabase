@@ -5,6 +5,7 @@
   recent views, user time formatting, and SQL dialect extraction from context."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -318,7 +319,7 @@
   "The most columns that the ad-hoc query's column list shows."
   100)
 
-(def ^:private columns-header
+(def columns-header
   "The text before the column list. It tells the LLM how to refer to each column."
   (str "Columns the query can use (name, display name, type, and the portable FK of a table column). "
        "Refer to an `[expression]` column, a custom column of this stage, as `[\"expression\", {}, name]`. "
@@ -540,6 +541,34 @@
          :columns     (when lib-query
                         (permitted-column-list lib-query))}))))
 
+(def ^:private query-noise-keys
+  "The keys that two equal queries can differ in: the browser and the server each add their own."
+  [:lib/uuid :base-type :effective-type :ident])
+
+(defn comparable-query
+  "`query` normalized to MBQL 5, without its metadata provider and without the keys in [[query-noise-keys]], or nil
+  when it cannot be normalized. Two queries are the same query when their comparable forms are equal."
+  [query]
+  (try
+    ;; Strict, so that a failure throws here and logs no error. An empty query normalizes to `{}` without a throw.
+    (some->> (some-> (lib-be/normalize-query nil query {:strict? true}) not-empty (dissoc :lib/metadata))
+             (walk/postwalk #(if (map? %) (apply dissoc % query-noise-keys) %)))
+    (catch Exception e
+      (log/debug e "Cannot compare a query")
+      nil)))
+
+(defn- built-query-line
+  "The line that names the query and the chart that Metabot built, for an ad-hoc `item` that views that query, or nil.
+  The item says so with a `:built_query` map of `:query-id` and `:chart-id` (see
+  [[metabase.metabot.agent.messages/render-context-block]]). The chart type is the one on screen now."
+  [{:keys [built_query chart_configs]}]
+  (when-let [{:keys [query-id chart-id]} built_query]
+    (let [chart-type (some-> chart_configs first :display_type name not-empty)]
+      (if chart-id
+        (str "This is chart " chart-id (when chart-type (str " (" chart-type ")"))
+             ", which you built in this conversation. The query is the same as query " query-id ".")
+        (str "This query is the same as query " query-id ", which you built in this conversation.")))))
+
 ;; Format adhoc query (notebook editor) viewing context.
 (defmethod format-entity "adhoc"
   [item]
@@ -551,7 +580,9 @@
                 (te/field "Database ID" (get-in item [:query :database]))
                 source-card
                 metrics
-                (te/field "Query" text)
+                ;; Only a query that the permission check cleared for this user gets the line.
+                (or (when text (built-query-line item))
+                    (te/field "Query" text))
                 (when columns
                   (te/lines columns-header columns ""))
                 (when-let [config-ids (format-chart-config-ids item)]
