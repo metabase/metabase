@@ -15,6 +15,8 @@
    (java.lang.reflect InvocationHandler InvocationTargetException Method Proxy)
    (java.sql Connection SQLException)))
 
+(set! *warn-on-reflection* true)
+
 (use-fixtures :once #'semantic.tu/once-fixture)
 
 ;; NOTE: isolation tests are absent, in prod there is only one index-metadata
