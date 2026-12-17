@@ -28,6 +28,7 @@ describe("QueryBuilder > required filter", () => {
         "Add a filter on Created At to run this question",
       ),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/To run your code/)).not.toBeInTheDocument();
     expect(getDatasetCalls()).toHaveLength(0);
   });
 
