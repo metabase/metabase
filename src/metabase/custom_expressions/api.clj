@@ -324,6 +324,8 @@
   (check-database-access! database_id)
   (let [{:keys [expression name]} (metabot/call-llm! feature-id
                                                      {:audience   audience
+                                                      ;; a fresh id makes the usage-limit check skip its cache
+                                                      :request-id (str (random-uuid))
                                                       :prompt     (llm-prompt request)
                                                       :response   {:schema     answer-schema
                                                                    :max-tokens max-formula-tokens}
