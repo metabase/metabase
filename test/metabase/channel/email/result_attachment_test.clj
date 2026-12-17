@@ -128,3 +128,8 @@
     (let [file-name (:file-name (#'email.result-attachment/create-result-attachment-map
                                  :csv "Type vente é" (java.io.File. "attachment.csv")))]
       (is (str/starts-with? file-name "Type vente é_")))))
+
+(deftest attachment-filenames-stay-readable-test
+  (testing "Filenames remain human-readable (#41669)"
+    (let [{:keys [file-name]} (#'email.result-attachment/create-result-attachment-map :csv "テストSQL質問" (java.io.File. "attachment.csv"))]
+      (is (= "テストSQL質問" (first (str/split file-name #"_")))))))

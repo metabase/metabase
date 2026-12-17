@@ -4,14 +4,19 @@
    [clojure.test :refer :all]
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.render.js.svg :as js.svg]
+   [metabase.channel.shared :as channel.shared]
    [metabase.dynamic-goals.core :as dynamic-goals]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.dashboard-test-util :refer [with-link-card-fixture-for-dashboard]]
    [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.payload.temp-storage :as temp-storage]
    [metabase.permissions.core :as perms]
+   [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.test :as qp]
+   [metabase.system.core :as system]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -396,3 +401,349 @@
     (is (= (statements-of-execute-dashboard! 2 0) (statements-of-execute-dashboard! 6 0))))
   (testing "reads of execute-dashboard do not grow with the number of series of a dashcard"
     (is (= (statements-of-execute-dashboard! 2 2) (statements-of-execute-dashboard! 2 6)))))
+
+;;; ------------------------- copied from metabase.pulse.dashboard-subscription-test (GDGT-3723) -------------------------
+
+(defn execute-dashboard
+  [& args]
+  (let [dashboard-result (apply notification.payload.execute/execute-dashboard args)]
+    (map channel.shared/maybe-realize-data-rows dashboard-result)))
+
+(deftest ^:parallel execute-dashboard-test
+  (testing "it runs for each non-virtual card"
+    (mt/with-temp [:model/Card          {card-id-1 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card          {card-id-2 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-1}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2}]
+      (let [result (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)]
+        (is (malli= [:sequential
+                     {:min 2, :max 2}
+                     [:map
+                      [:card     :map]
+                      [:dashcard :map]
+                      [:result   :map]
+                      [:type     [:= :card]]]]
+                    result))))))
+
+(deftest ^:parallel execute-dashboard-test-2
+  (testing "hides empty card when card.hide_empty is true and there are no results."
+    (mt/with-temp [:model/Card          {card-id-1 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card          {card-id-2 :id} {:dataset_query (assoc-in (mt/mbql-query venues) [:query :limit] 0)}
+                   :model/Card          {card-id-3 :id} {:dataset_query (assoc-in (mt/mbql-query venues) [:query :limit] 0)}
+                   :model/Card          {card-id-4 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-1}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2 :visualization_settings {:card.hide_empty true}}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-3}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-4}]
+      (let [result (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)]
+        (is (= 3 (count result)))))))
+
+(deftest ^:parallel execute-dashboard-test-3
+  (testing "dashboard cards are ordered correctly -- by rows, and then by columns (#17419)"
+    (mt/with-temp [:model/Card          {card-id-1 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card          {card-id-2 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Card          {card-id-3 :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-1 :row 1 :col 0}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-2 :row 0 :col 1}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id :card_id card-id-3 :row 0 :col 0}]
+      (let [result (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)]
+        (is (= [card-id-3 card-id-2 card-id-1]
+               (map #(-> % :card :id) result)))))))
+
+(deftest ^:parallel execute-dashboard-test-4
+  (testing "virtual (text) cards are returned as a viz settings map"
+    (mt/with-temp [:model/Card          _ {:dataset_query (mt/mbql-query venues)}
+                   :model/Card          _ {:dataset_query (mt/mbql-query venues)}
+                   :model/Dashboard     {dashboard-id :id, :as dashboard} {:name "Birdfeed Usage"}
+                   :model/DashboardCard _ {:dashboard_id dashboard-id
+                                           :visualization_settings {:virtual_card {}, :text "test"}}]
+      (is (= [{:virtual_card {} :text "test" :type :text}]
+             (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil))))))
+
+(deftest use-default-values-test
+  (testing "Dashboard Subscriptions SHOULD use default values for Dashboard parameters when running (#20516)"
+    (mt/dataset test-data
+      (mt/with-temp [:model/Dashboard {dashboard-id :id, :as dashboard} {:name       "20516 Dashboard"
+                                                                         :parameters [{:name    "Category"
+                                                                                       :slug    "category"
+                                                                                       :id      "_MBQL_CATEGORY_"
+                                                                                       :type    "category"
+                                                                                       :default ["Doohickey"]}
+                                                                                      {:name    "SQL Category"
+                                                                                       :slug    "sql_category"
+                                                                                       :id      "_SQL_CATEGORY_"
+                                                                                       :type    "category"
+                                                                                       :default ["Gizmo"]}]}]
+        (testing "MBQL query"
+          (mt/with-temp [:model/Card {mbql-card-id :id} {:name          "Orders"
+                                                         :dataset_query (mt/mbql-query products
+                                                                          {:fields   [$id $title $category]
+                                                                           :order-by [[:asc $id]]
+                                                                           :limit    2})}
+                         :model/DashboardCard _ {:parameter_mappings [{:parameter_id "_MBQL_CATEGORY_"
+                                                                       :card_id      mbql-card-id
+                                                                       :target       [:dimension [:field (mt/id :products :category) nil]]}]
+                                                 :card_id            mbql-card-id
+                                                 :dashboard_id       dashboard-id}]
+            (let [[mbql-results] (map :result (execute-dashboard (:id dashboard) (mt/user->id :rasta) (:parameters dashboard)))]
+              (is (= [[2 "Small Marble Shoes"        "Doohickey"]
+                      [3 "Synergistic Granite Chair" "Doohickey"]]
+                     (mt/rows mbql-results))))))
+        (testing "SQL Query"
+          (mt/with-temp [:model/Card {sql-card-id :id} {:name          "Products (SQL)"
+                                                        :dataset_query (mt/native-query
+                                                                        {:query
+                                                                         (str "SELECT id, title, category\n"
+                                                                              "FROM products\n"
+                                                                              "WHERE {{category}}\n"
+                                                                              "ORDER BY id ASC\n"
+                                                                              "LIMIT 2")
+
+                                                                         :template-tags
+                                                                         {"category"
+                                                                          {:id           "_SQL_CATEGORY_TEMPLATE_TAG_"
+                                                                           :name         "category"
+                                                                           :display-name "Category"
+                                                                           :type         :dimension
+                                                                           :field-id     (mt/id :products :category)
+                                                                           :widget-type  :category}}})}
+                         :model/DashboardCard _ {:parameter_mappings [{:parameter_id "_SQL_CATEGORY_"
+                                                                       :card_id      sql-card-id
+                                                                       :target       [:dimension [:template-tag "category"]]}]
+                                                 :card_id            sql-card-id
+                                                 :dashboard_id       dashboard-id}]
+            (let [[results] (map :result (execute-dashboard (:id dashboard) (mt/user->id :rasta) (:parameters dashboard)))]
+              (is (= [[1  "Rustic Paper Wallet"   "Gizmo"]
+                      [10 "Mediocre Wooden Table" "Gizmo"]]
+                     (mt/rows results))))))))))
+
+(deftest substitute-parameters-in-virtual-cards
+  (testing "Parameters in virtual (text) cards should have parameter values substituted appropriately"
+    (mt/with-temp [:model/Dashboard {dashboard-id :id :as dashboard} {:name "Params in Text Card Test"
+                                                                      :parameters [{:name    "Category"
+                                                                                    :slug    "category"
+                                                                                    :id      "TEST_ID"
+                                                                                    :type    "category"
+                                                                                    :default ["Doohickey" "Gizmo"]}]}
+                   :model/DashboardCard _ {:parameter_mappings [{:parameter_id "TEST_ID"
+                                                                 :target       [:text-tag "foo"]}]
+                                           :dashboard_id       dashboard-id
+                                           :visualization_settings {:text "{{foo}}"}}]
+      (is (= [{:text "Doohickey and Gizmo" :type :text}]
+             (execute-dashboard (:id dashboard) (mt/user->id :rasta) (:parameters dashboard)))))))
+
+(deftest no-native-perms-test
+  (testing "A native query on a dashboard executes succesfully even if the subscription creator does not have native
+           query permissions (#28947)"
+    (mt/with-full-data-perms-for-all-users!
+      (mt/with-temp [:model/Dashboard {dashboard-id :id, :as dashboard} {:name "Dashboard"}
+                     :model/Card      {card-id :id} {:name          "Products (SQL)"
+                                                     :dataset_query (mt/native-query
+                                                                     {:query "SELECT * FROM venues LIMIT 1"})}
+                     :model/DashboardCard _ {:dashboard_id dashboard-id
+                                             :card_id      card-id}]
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
+        (is (= [[1 "Red Medicine" 4 10.0646 -165.374 3]]
+               (-> (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)
+                   first :result :data :rows)))))))
+
+(deftest actions-are-skipped-test
+  (testing "Actions should be filtered out"
+    (mt/with-temp
+      [:model/Dashboard     {dashboard-id :id
+                             :as dashboard}   {:name "Dashboard"}
+       :model/DashboardCard _                 {:dashboard_id           dashboard-id
+                                               :visualization_settings {:text "Markdown"}
+                                               :row                    1}
+       :model/DashboardCard _                 {:dashboard_id           dashboard-id
+                                               :visualization_settings {:virtual_card {:display "link"}
+                                                                        :link         {:url "https://metabase.com"}}
+                                               :row                    2}
+       :model/DashboardCard _                 {:dashboard_id           dashboard-id
+                                               :visualization_settings {:virtual_card {:display "action"}}
+                                               :row                    3}]
+      (is (=? [{:text "Markdown"}
+               {:text "### [https://metabase.com](https://metabase.com)"}]
+              (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)))))
+  (testing "Link cards are returned and info should be newly fetched"
+    (mt/with-temp [:model/Dashboard dashboard {:name "Test Dashboard"}]
+      (with-link-card-fixture-for-dashboard dashboard [{:keys [collection-owner-id
+                                                               collection-id
+                                                               database-id
+                                                               table-id
+                                                               card-id
+                                                               model-id
+                                                               dashboard-id]}]
+        (mt/with-temporary-setting-values [site-url "https://testmb.com"]
+          (let [site-url (system/site-url)]
+            (testing "should returns all link cards and name are newly fetched"
+              (doseq [[model id] [[:model/Card card-id]
+                                  [:model/Table table-id]
+                                  [:model/Database database-id]
+                                  [:model/Dashboard dashboard-id]
+                                  [:model/Collection collection-id]
+                                  [:model/Card model-id]]]
+                (t2/update! model :id id {:name (format "New %s name" (name model))}))
+              (is (=? [{:text (format "### [New Collection name](%s/collection/%d)\nLinked collection desc" site-url collection-id)}
+                       {:text (format "### [New Database name](%s/browse/%d)\nLinked database desc" site-url database-id)}
+                       {:text (format "### [Linked table dname](%s/question?db=%d&table=%d)\nLinked table desc" site-url database-id table-id)}
+                       {:text (format "### [New Dashboard name](%s/dashboard/%d)\nLinked Dashboard desc" site-url dashboard-id)}
+                       {:text (format "### [New Card name](%s/question/%d)\nLinked card desc" site-url card-id)}
+                       {:text (format "### [New Card name](%s/question/%d)\nLinked model desc" site-url model-id)}
+                       {:text "### [https://metabase.com](https://metabase.com)"}]
+                      (execute-dashboard (:id dashboard) collection-owner-id nil))))
+            (testing "it should filter out models that current users does not have permission to read"
+              (is (=? [{:text (format "### [New Database name](%s/browse/%d)\nLinked database desc" site-url database-id)}
+                       {:text (format "### [Linked table dname](%s/question?db=%d&table=%d)\nLinked table desc" site-url database-id table-id)}
+                       {:text "### [https://metabase.com](https://metabase.com)"}]
+                      (execute-dashboard (:id dashboard) (mt/user->id :lucky) nil))))))))))
+
+(deftest iframe-cards-are-skipped-test
+  (testing "iframe cards should be filtered out"
+    (mt/with-temp
+      [:model/Dashboard     {dashboard-id :id
+                             :as dashboard}   {:name "Dashboard"}
+       :model/DashboardCard _                 {:dashboard_id           dashboard-id
+                                               :visualization_settings {:text "Markdown"}
+                                               :row                    1}
+       :model/DashboardCard _                 {:dashboard_id           dashboard-id
+                                               :visualization_settings {:virtual_card {:display "link"}
+                                                                        :link         {:url "https://metabase.com"}}
+                                               :row                    2}
+       :model/DashboardCard _                 {:dashboard_id           dashboard-id
+                                               :visualization_settings {:virtual_card {:display "iframe"}}
+                                               :row                    3}]
+      (is (=? [{:text "Markdown"}
+               {:text "### [https://metabase.com](https://metabase.com)"}]
+              (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)))))
+  (testing "Link cards are returned and info should be newly fetched"
+    (mt/with-temp [:model/Dashboard dashboard {:name "Test Dashboard"}]
+      (with-link-card-fixture-for-dashboard dashboard [{:keys [collection-owner-id
+                                                               collection-id
+                                                               database-id
+                                                               table-id
+                                                               card-id
+                                                               model-id
+                                                               dashboard-id]}]
+        (mt/with-temporary-setting-values [site-url "https://testmb.com"]
+          (let [site-url (system/site-url)]
+            (testing "should returns all link cards and name are newly fetched"
+              (doseq [[model id] [[:model/Card card-id]
+                                  [:model/Table table-id]
+                                  [:model/Database database-id]
+                                  [:model/Dashboard dashboard-id]
+                                  [:model/Collection collection-id]
+                                  [:model/Card model-id]]]
+                (t2/update! model :id id {:name (format "New %s name" (name model))}))
+              (is (=? [{:text (format "### [New Collection name](%s/collection/%d)\nLinked collection desc" site-url collection-id)}
+                       {:text (format "### [New Database name](%s/browse/%d)\nLinked database desc" site-url database-id)}
+                       {:text (format "### [Linked table dname](%s/question?db=%d&table=%d)\nLinked table desc" site-url database-id table-id)}
+                       {:text (format "### [New Dashboard name](%s/dashboard/%d)\nLinked Dashboard desc" site-url dashboard-id)}
+                       {:text (format "### [New Card name](%s/question/%d)\nLinked card desc" site-url card-id)}
+                       {:text (format "### [New Card name](%s/question/%d)\nLinked model desc" site-url model-id)}
+                       {:text "### [https://metabase.com](https://metabase.com)"}]
+                      (execute-dashboard (:id dashboard) collection-owner-id nil))))
+            (testing "it should filter out models that current users does not have permission to read"
+              (is (=? [{:text (format "### [New Database name](%s/browse/%d)\nLinked database desc" site-url database-id)}
+                       {:text (format "### [Linked table dname](%s/question?db=%d&table=%d)\nLinked table desc" site-url database-id table-id)}
+                       {:text "### [https://metabase.com](https://metabase.com)"}]
+                      (execute-dashboard (:id dashboard) (mt/user->id :lucky) nil))))))))))
+
+(deftest document-link-card-test
+  (mt/with-temp [:model/Collection    {coll-id :id}      {}
+                 :model/Document      {doc-id :id}       {:name          "Linked document"
+                                                          :document      {:type "doc" :content []}
+                                                          :content_type  "application/json+vnd.prose-mirror"
+                                                          :collection_id coll-id}
+                 :model/Dashboard     {dashboard-id :id} {}
+                 :model/DashboardCard _                  {:dashboard_id           dashboard-id
+                                                          :visualization_settings {:virtual_card {:display "link"}
+                                                                                   :link         {:entity {:id    doc-id
+                                                                                                           :model "document"}}}}]
+    (mt/with-temporary-setting-values [site-url "https://testmb.com"]
+      (is (=? [{:text (format "### [Linked document](https://testmb.com/document/%d)" doc-id)}]
+              (execute-dashboard dashboard-id (mt/user->id :crowberto) nil))))))
+
+(deftest execute-dashboard-with-tabs-test
+  (mt/with-temp
+    [:model/Dashboard           {dashboard-id :id
+                                 :as dashboard}   {:name "Dashboard"}
+     :model/DashboardTab {tab-id-2 :id}    {:name         "The second tab"
+                                            :position     1
+                                            :dashboard_id dashboard-id}
+     :model/DashboardTab {tab-id-1 :id}    {:name         "The first tab"
+                                            :position     0
+                                            :dashboard_id dashboard-id}
+     :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       tab-id-1
+                                                   :row                    2
+                                                   :visualization_settings {:text "Card 2 tab-1"}}
+     :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       tab-id-1
+                                                   :row                    1
+                                                   :visualization_settings {:text "Card 1 tab-1"}}
+     :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       tab-id-2
+                                                   :row                    2
+                                                   :visualization_settings {:text "Card 2 tab-2"}}
+     :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                   :dashboard_tab_id       tab-id-2
+                                                   :row                    1
+                                                   :visualization_settings {:text "Card 1 tab-2"}}]
+    (testing "tabs are correctly rendered"
+      (is (= [{:text "The first tab", :type :tab-title}
+              {:text "Card 1 tab-1", :type :text}
+              {:text "Card 2 tab-1", :type :text}
+              {:text "The second tab", :type :tab-title}
+              {:text "Card 1 tab-2", :type :text}
+              {:text "Card 2 tab-2", :type :text}]
+             (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil))))))
+
+(deftest execute-dashboard-with-empty-tabs-test
+  (testing "Dashboard with one tab."
+    (mt/with-temp
+      [:model/Dashboard           {dashboard-id :id
+                                   :as          dashboard}   {:name "Dashboard"}
+       :model/DashboardTab {}                {:name         "The second tab"
+                                              :position     1
+                                              :dashboard_id dashboard-id}
+       :model/DashboardTab {tab-id-1 :id}    {:name         "The first tab"
+                                              :position     0
+                                              :dashboard_id dashboard-id}
+       :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                     :dashboard_tab_id       tab-id-1
+                                                     :row                    2
+                                                     :visualization_settings {:text "Card 2 tab-1"}}
+       :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                     :dashboard_tab_id       tab-id-1
+                                                     :row                    1
+                                                     :visualization_settings {:text "Card 1 tab-1"}}]
+      (testing "Tab title is omitted (#45123)"
+        (is (= [{:text "Card 1 tab-1", :type :text}
+                {:text "Card 2 tab-1", :type :text}]
+               (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil))))))
+  (testing "Dashboard with multiple tabs"
+    (mt/with-temp
+      [:model/Dashboard           {dashboard-id :id
+                                   :as          dashboard}   {:name "Dashboard"}
+       :model/DashboardTab {}                {:name         "The second tab"
+                                              :position     1
+                                              :dashboard_id dashboard-id}
+       :model/DashboardTab {tab-id-1 :id}    {:name         "The first tab"
+                                              :position     0
+                                              :dashboard_id dashboard-id}
+       :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                     :dashboard_tab_id       tab-id-1
+                                                     :row                    2
+                                                     :visualization_settings {:text "Card 2 tab-1"}}
+       :model/DashboardCard       _                 {:dashboard_id           dashboard-id
+                                                     :dashboard_tab_id       tab-id-1
+                                                     :row                    1
+                                                     :visualization_settings {:text "Card 1 tab-1"}}]
+      (testing "Tab title is omitted when only 1 tab contains cards."
+        (is (= [{:text "Card 1 tab-1", :type :text}
+                {:text "Card 2 tab-1", :type :text}]
+               (execute-dashboard (:id dashboard) (mt/user->id :rasta) nil)))))))

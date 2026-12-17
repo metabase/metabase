@@ -1043,3 +1043,38 @@
                                      :rows [["text" 120 100]]}}}]
       (is (true? (goal-met? notification-card card-part))
           "Should return true when first numeric column (120) >= Target (100)"))))
+
+(deftest ^:parallel goal-met-test
+  (let [alert-above-pulse {:send_condition "goal_above"}
+        alert-below-pulse {:send_condition "goal_below"}
+        progress-result   (fn [val] {:card   {:display                :progress
+                                              :visualization_settings {:progress.goal    5}}
+                                     :result {:data {:rows [[val]]}}})
+        timeseries-result (fn [val] {:card   {:display                :bar
+                                              :visualization_settings {:graph.goal_value 5}}
+                                     :result {:data {:cols [{:source :breakout}
+                                                            {:name           "avg"
+                                                             :source         :aggregation
+                                                             :base_type      :type/Integer
+                                                             :effective-type :type/Integer
+                                                             :semantic_type  :type/Quantity}]
+                                                     :rows [["2021-01-01T00:00:00Z" val]]}}})
+        goal-met?           (requiring-resolve 'metabase.notification.payload.impl.card/goal-met?)]
+    (testing "Progress bar"
+      (testing "alert above"
+        (testing "value below goal"  (is (false? (goal-met? alert-above-pulse (progress-result 4)))))
+        (testing "value equals goal" (is (true? (goal-met? alert-above-pulse (progress-result 5)))))
+        (testing "value above goal"  (is (true? (goal-met? alert-above-pulse (progress-result 6))))))
+      (testing "alert below"
+        (testing "value below goal"  (is (true? (goal-met? alert-below-pulse (progress-result 4)))))
+        (testing "value equals goal (#10899)" (is (false? (goal-met? alert-below-pulse (progress-result 5)))))
+        (testing "value above goal"  (is (false? (goal-met? alert-below-pulse (progress-result 6)))))))
+    (testing "Timeseries"
+      (testing "alert above"
+        (testing "value below goal"  (is (false? (goal-met? alert-above-pulse (timeseries-result 4)))))
+        (testing "value equals goal" (is (true? (goal-met? alert-above-pulse (timeseries-result 5)))))
+        (testing "value above goal"  (is (true? (goal-met? alert-above-pulse (timeseries-result 6))))))
+      (testing "alert below"
+        (testing "value below goal"  (is (true? (goal-met? alert-below-pulse (timeseries-result 4)))))
+        (testing "value equals goal" (is (false? (goal-met? alert-below-pulse (timeseries-result 5)))))
+        (testing "value above goal"  (is (false? (goal-met? alert-below-pulse (timeseries-result 6)))))))))
