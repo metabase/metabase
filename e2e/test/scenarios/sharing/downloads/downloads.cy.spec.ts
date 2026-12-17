@@ -655,7 +655,11 @@ describe("issue 19889", () => {
     });
 
     cy.log("Reorder columns a and b");
-    H.tableHeaderColumn("column a").should("be.visible").as("dragElement");
+    // The text element remounts when the drag starts, but the header cell does not
+    H.tableHeaderColumn("column a")
+      .should("be.visible")
+      .closest("[data-testid='header-cell']")
+      .as("dragElement");
     H.moveDnDKitElementByAlias("@dragElement", { horizontal: 100 });
     cy.findAllByTestId("header-cell").should(($cells) => {
       const names = $cells.toArray().map((cell) => cell.textContent);
