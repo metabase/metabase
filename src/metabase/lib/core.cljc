@@ -1694,6 +1694,7 @@
   replace-join]
  [metabase.lib.required-filter
   apply-new-query-defaults
+  pre-existing-for-table?
   pre-existing-question?
   required-filter-clause?
   required-filter-violation
