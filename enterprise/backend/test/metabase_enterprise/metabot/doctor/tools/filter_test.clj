@@ -7,6 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.metabot.tools.error :as tools.error]
+   [metabase.sync.field-values :as sync.field-values]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -56,6 +57,19 @@
                                 "Stored values: 4, the list was cut at its limit. Updated "))
           (is (line-with out "Only the first values are in the list"))
           (is (not (re-find #"\[1 2 3 4\]|1, 2, 3, 4" out))))))))
+
+(deftest field-no-stored-values-test
+  (testing "a column with a list and no stored values: what stores them, as a scheduled scan skips the column"
+    (mt/with-temp-copy-of-db
+      (let [field-id (mt/id :venues :price)]
+        (t2/update! :model/Field :id field-id {:has_field_values "list" :visibility_type "normal"})
+        (t2/delete! :model/FieldValues :field_id field-id)
+        (sync.field-values/update-field-values-for-table! (t2/select-one :model/Table :id (mt/id :venues)))
+        (is (not (t2/exists? :model/FieldValues :field_id field-id)))
+        (is (= (str "Stored values: none yet. Metabase stores them when a filter first asks for the list, or when an "
+                    "admin clicks \"Re-scan field\" for this column. Scheduled scans, and re-scans of the table or the "
+                    "database, skip a column that has no stored values.")
+               (line-with (run-tool {:field_id field-id}) "Stored values:")))))))
 
 (deftest field-stale-stored-values-test
   (testing "a list stored before Filtering changed to Plain input box is not offered, and the tool says so"
@@ -139,7 +153,7 @@
         (is (line-with out (str "Not connected (1): \"Checkins\" (card id " checkins-id ", dashcard " checkins-dc ")")))
         (is (line-with out "The connected cards use different columns"))))
     (testing "a filter whose values come from a question notes the permission of its collection"
-      (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"}) "Check them with permission_status")))))
+      (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"}) "cannot view the collection of the source question")))))
 
 (deftest errors-test
   (testing "no target, or two"
@@ -284,4 +298,34 @@
       (let [out (run-tool {:dashboard_id dashboard-id :filter "Name"})]
         (is (= "Values: none, the widget is an Input box, which does not use its values source card"
                (line-with out "Values:")))
-        (is (not (line-with out "Check them with permission_status")))))))
+        (is (not (line-with out "cannot view the collection of the source question")))))))
+
+(deftest picker-widget-test
+  (mt/with-temp [:model/Card {sql-id :id} {:name "SQL venues" :dataset_query (sql-venues-query)}
+                 :model/Card {checkins-id :id} {:name "Checkins" :dataset_query (table-query :checkins)}
+                 :model/Dashboard {dashboard-id :id}
+                 {:name       "Pickers"
+                  :parameters [{:id "d" :slug "day" :name "Day" :type :date/single}
+                               {:id "r" :slug "range" :name "Range" :type :date/range}
+                               {:id "u" :slug "unit" :name "Unit" :type :temporal-unit}
+                               {:id "b" :slug "flag" :name "Flag" :type :boolean/=}]}
+                 :model/DashboardCard _
+                 {:dashboard_id dashboard-id :card_id sql-id
+                  :parameter_mappings [{:parameter_id "d" :card_id sql-id
+                                        :target [:variable [:template-tag "name"]]}]}
+                 :model/DashboardCard _
+                 {:dashboard_id dashboard-id :card_id checkins-id
+                  :parameter_mappings [{:parameter_id "r" :card_id checkins-id
+                                        :target [:dimension [:field (mt/id :checkins :date) nil]]}]}]
+    (let [out (run-tool {:dashboard_id dashboard-id})]
+      (testing "a date filter has a date picker, connected to a basic SQL variable or to a column"
+        (is (line-with out "- \"Day\" (id d, date/single): values none, the widget is a date picker, default none"))
+        (is (line-with out "- \"Range\" (id r, date/range): values none, the widget is a date picker, default none")))
+      (testing "the other types with their own picker"
+        (is (line-with out "- \"Unit\" (id u, temporal-unit): values none, the widget is a time grouping picker, default none"))
+        (is (line-with out "- \"Flag\" (id b, boolean/=): values none, the widget is a true or false picker, default none"))))
+    (testing "one filter with a picker has no note about a dropdown list"
+      (let [out (run-tool {:dashboard_id dashboard-id :filter "r"})]
+        (is (= "Values: none, the widget is a date picker" (line-with out "Values:")))
+        (is (line-with out "- Column PUBLIC.CHECKINS.DATE"))
+        (is (not (line-with out "dropdown list")))))))
