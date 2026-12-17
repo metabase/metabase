@@ -6330,6 +6330,7 @@
         (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "required-filter-branch"})]
           (t2/insert! :metabase_table_user_settings {:table_id                 table-id
                                                      :worktree_id              worktree-id
+                                                     :required_filter_set      true
                                                      :required_filter_field_id shipped-at
                                                      :required_filter_default  wt-value
                                                      :required_filter_set_at   [:now]
@@ -6362,10 +6363,16 @@
                                                        :created_at [:now]
                                                        :updated_at [:now]})
             (is (= 1 (t2/count :metabase_table_user_settings :table_id table-id
-                               :worktree_id mdb/default-worktree-id :required_filter_set_at nil))))
-          (testing "a worktree whose settings set no required filter Field reads the whole rule of the Table"
+                               :worktree_id mdb/default-worktree-id :required_filter_set_at nil
+                               :required_filter_set false))))
+          (testing "a worktree whose settings clear the required filter reads no rule"
             (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
-                        {:required_filter_field_id nil :required_filter_set_at nil})
+                        {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil})
+            (is (= {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                   (view-row worktree-id))))
+          (testing "a worktree whose settings do not set the required filter reads the whole rule of the Table"
+            (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
+                        {:required_filter_set false})
             (is (=? {:required_filter_field_id created-at :required_filter_default main-value
                      :required_filter_set_at some?}
                     (view-row worktree-id))))
@@ -6375,7 +6382,7 @@
                                         :table_id table-id :worktree_id worktree-id))))
           (testing "deleting the Field clears the required filter Field of the Table and of the settings"
             (t2/update! :metabase_table_user_settings {:table_id table-id :worktree_id worktree-id}
-                        {:required_filter_field_id created-at})
+                        {:required_filter_set true :required_filter_field_id created-at})
             (t2/delete! :metabase_field :id created-at)
             (is (nil? (t2/select-one-fn :required_filter_field_id :metabase_table :id table-id)))
             (is (nil? (t2/select-one-fn :required_filter_field_id :metabase_table_user_settings
