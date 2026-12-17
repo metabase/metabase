@@ -1,5 +1,5 @@
 entity_id: embeddingtheme_000002
-name: Embedding theme without settings database
+name: Embedding theme empty settings
 settings: {}
 serdes/meta:
 - model: EmbeddingTheme

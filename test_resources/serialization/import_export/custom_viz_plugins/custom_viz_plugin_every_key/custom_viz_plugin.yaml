@@ -1,6 +1,6 @@
 files:
 - dist/index.js
 - metabase-plugin.json
-identifier: plugin-1
+identifier: custom-viz-plugin-every-key
 serdes/meta:
 - model: CustomVizPlugin

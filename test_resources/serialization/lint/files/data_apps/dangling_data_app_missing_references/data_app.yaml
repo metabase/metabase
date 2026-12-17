@@ -5,7 +5,7 @@ description: text
 entity_id: dangling_000000000013
 name: Data app every key
 path: text
-slug: data-app-1
+slug: data-app-every-key
 version: 1
 serdes/meta:
 - model: DataApp

@@ -10,6 +10,6 @@ expectations:
   rows: []
   type: equals
 inputs: []
-name: Action test other values 3
+name: Action test with equals expectations
 serdes/meta:
 - model: ActionTest

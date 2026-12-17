@@ -6,6 +6,6 @@ expectations:
   sql: text
   type: empty
 inputs: []
-name: Card test other values 3
+name: Card test with empty expectations
 serdes/meta:
 - model: CardTest

@@ -59,8 +59,8 @@
             (mapcat (fn [[k v]]
                       (let [path (conj prefix (name k))]
                         (cond
-                          (or (str/ends-with? (name k) "_id") (#{:name :slug :query :creator_id :serdes/meta} k)) nil
-                          (and (map? v) (< (count path) 2))                                                       (pairs path v)
+                          (or (str/ends-with? (name k) "_id") (#{:name :slug :identifier :query :creator_id :serdes/meta} k)) nil
+                          (and (map? v) (seq v) (< (count path) 2))                                               (pairs path v)
                           (coll? v)                                                                               [[path (if (seq v) :some :empty)]]
                           :else                                                                                   [[path v]])))
                     x))]
@@ -81,9 +81,26 @@
             (true? value)                                                             k
             :else                                                                     (str "with_" k)))))
 
+(defn- item-names
+  "The names that tell the types of the items in the lists of `entity`."
+  [entity]
+  (for [[k items]      entity
+        :when          (sequential? items)
+        {item-type :type} items
+        :when          (string? item-type)]
+    (str "with_" (trait-name [["type"] item-type]) "_" (name k))))
+
+(defn- other-key-names
+  "The names that tell the keys of the entities `before` that `entity` lacks, or else has another value for."
+  [before entity]
+  (concat (for [k (distinct (mapcat keys before)) :when (not (contains? entity k))]
+            (str "without_" (name k)))
+          (for [[k v] entity :when (not-any? #(= v (get % k)) before)]
+            (str "other_" (name k)))))
+
 (defn- case-names
-  "A name for each of `entities`: the first of its [[traits]], or of the keys it lacks, that none before it has. The
-  first one has every key, and no other name when it has no type."
+  "A name for each of `entities`: the first of its [[traits]], or of the keys it lacks, that none before it has, or else
+  one of its [[item-names]] or [[other-key-names]]. The first one has every key, and no other name when it has no type."
   [entities]
   (let [ks (distinct (mapcat #(map first (traits %)) entities))]
     (first
@@ -93,7 +110,9 @@
                      unused (remove (set names) (map trait-name (remove seen all)))]
                  [(conj names (or (when-not (or (seq names) (contains? entity :type)) "every_key")
                                   (first unused)
-                                  (str "other_values_" (inc (count names))))) (into seen all)]))
+                                  (first (remove (set names) (item-names entity)))
+                                  (first (remove (set names) (other-key-names (take (count names) entities) entity)))))
+                  (into seen all)]))
              [[] #{}]
              entities))))
 
@@ -267,18 +286,23 @@
 (defmethod identified :model/OsiAiContext [_ _ _ {:keys [entity_type] :as entity}]
   (assoc entity :entity_local_id (if (= entity_type "table") rules/table (entity-id entity_type 0))))
 
-(defmethod identified :model/Glossary [_ _ n entity]
-  (assoc entity :entity_id (entity-id "glossary" n), :term (str "Term " n)))
+(defmethod identified :model/Glossary [model cases n entity]
+  (assoc entity :entity_id (entity-id "glossary" n), :term (entity-name cases model n)))
 
-(defmethod identified :model/CustomVizPlugin [_ _ n entity]
-  (assoc entity :identifier (str "plugin-" n)))
+(defn- entity-slug
+  "The [[entity-name]] of the case `n` of `model` of `cases` in the form of an identifier."
+  [cases model n]
+  (str/replace (u/lower-case-en (entity-name cases model n)) " " "-"))
 
-(defmethod identified :model/PythonLibrary [_ _ n entity]
-  (assoc entity :entity_id (entity-id "pythonlibrary" n), :path (str "library_" n ".py")))
+(defmethod identified :model/CustomVizPlugin [model cases n entity]
+  (assoc entity :identifier (entity-slug cases model n)))
+
+(defmethod identified :model/PythonLibrary [_ cases n entity]
+  (assoc entity :entity_id (entity-id "pythonlibrary" n), :path (str (case-name cases :model/PythonLibrary n) ".py")))
 
 (defmethod identified :model/DataApp [model cases n entity]
   (assoc entity
-         :entity_id (entity-id "dataapp" n), :name (entity-name cases model n), :slug (str "data-app-" n)
+         :entity_id (entity-id "dataapp" n), :name (entity-name cases model n), :slug (entity-slug cases model n)
          :collection (entity-id "dataapps" (dec n))))
 
 (defmethod identified :model/NativeQuerySnippet [model cases n entity]
@@ -391,7 +415,7 @@
     (assoc entity
            :files            ["dist/index.js" "metabase-plugin.json"]
            :serdes/resources {"dist/index.js"        "export default {};\n"
-                              "metabase-plugin.json" "{\"name\": \"plugin-1\"}\n"})))
+                              "metabase-plugin.json" (str "{\"name\": \"" (:identifier entity) "\"}\n")})))
 
 (defmethod stored :model/DataApp [_ _ _ entity]
   (assoc entity :path "dist/index.js", :serdes/resources {"dist/index.js" "export default {};\n"}))

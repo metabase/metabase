@@ -1,7 +1,7 @@
 creator_id: user@example.com
 entity_id: transform_00000000006
 indexes: []
-name: Transform other values 6
+name: Transform without description
 source:
   body: text
   source-tables: []

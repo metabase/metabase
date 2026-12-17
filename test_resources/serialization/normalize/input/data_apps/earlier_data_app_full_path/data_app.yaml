@@ -5,7 +5,7 @@ description: text
 entity_id: earlier_0000000000010
 name: Data app every key
 path: text
-slug: data-app-1
+slug: data-app-every-key
 version: 1
 serdes/meta:
 - id: earlier_0000000000010

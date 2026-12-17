@@ -21,30 +21,47 @@
     :model/CustomVizPlugin (format "custom_viz_plugins/%s_%s/custom_viz_plugin.yaml" folder file-name)
     (format "collections/%s/%s.yaml" folder file-name)))
 
-(defn- file-names
-  "`<entity>_<case>` for each of `entities`, with a number for the later ones with the same."
-  [entities]
-  (first
-   (reduce (fn [[file-names counts] [model case-name]]
-             (let [file-name (str (u/->snake_case_en (name model)) "_" case-name)
-                   n         (inc (counts file-name 0))]
-               [(conj file-names (cond-> file-name (< 1 n) (str "_" n)))
-                (assoc counts file-name n)]))
-           [[] {}]
-           entities)))
+(defn- slug [x]
+  (str/replace (u/->snake_case_en (str x)) #"[^a-z0-9]+" "_"))
+
+(defn- place-names
+  "The names that tell where the `places` of an entity of `model` are: what most of them are in, then each of them. A
+  place in an MBQL clause, like `starts-with/1`, has the name of the clause."
+  [model places]
+  (let [parents (remove #{(name model) "item"} (map first places))]
+    (->> (concat (map key (sort-by (comp - val) (frequencies parents)))
+                 (map peek places)
+                 (map #(str/join "_" %) places))
+         (map #(slug (str/replace % #"/\d+" "")))
+         (filter #(re-matches #"[a-z].*" %)))))
+
+(defn- name-cases
+  "`[model case-name entity]` for each `[model case-name entity places]` of `cases`, where the names of a model that are
+  the same tell the `places` that the case is about."
+  [cases]
+  (let [counts (frequencies (map (partial take 2) cases))]
+    (first
+     (reduce (fn [[named used] [model case-name entity places]]
+               (let [unique (if (= 1 (counts [model case-name]))
+                              case-name
+                              (or (first (remove #(used [model %])
+                                                 (map #(str case-name "_in_" %) (place-names model places))))
+                                  (throw (ex-info "No name for the case" {:model model :case case-name :places places}))))]
+                 [(conj named [model unique entity]) (conj used [model unique])]))
+             [[] #{}]
+             cases))))
 
 (defn- entity-files
   "The text of the file of each of `entities`, the model, the name of the case and the entity, and of its resources, by
   path."
   [folder entities]
   (into {}
-        (mapcat (fn [file-name [model _ entity]]
-                  (let [path (file-path folder model file-name)
+        (mapcat (fn [[model case-name entity]]
+                  (let [path (file-path folder model (str (slug (name model)) "_" case-name))
                         dir  (subs path 0 (inc (str/last-index-of path "/")))]
                     (into {path (serialization/yaml-content (dissoc entity :serdes/resources))}
-                          (update-keys (:serdes/resources entity) (partial str dir)))))
-                (file-names entities)
-                entities)))
+                          (update-keys (:serdes/resources entity) (partial str dir))))))
+        entities))
 
 (defn- parsed-by-model
   "The entities of `entities`, pairs of a model and an entity, by model, as their files read."
@@ -76,13 +93,14 @@
 (defn import-files
   "The files of the entities of `cases` that an import takes as they are."
   [cases]
-  (entity-files "generated" (for [[model entity] (entities/entities cases :importable? true)] [model "case" entity])))
+  (entity-files "generated" (map-indexed (fn [n [model entity]] [model (str "case_" n) entity])
+                                         (entities/entities cases :importable? true))))
 
 (defn- cycle-of
   "Two entities of `model` with the keys of `entity` that refer to each other, as `refer` adds a reference."
   [model entity refer]
-  (for [[own other] [[1 2] [2 1]]]
-    [model (str "cycle_" own)
+  (for [[case-name own other] [["first_of_cycle" 1 2] ["second_of_cycle" 2 1]]]
+    [model case-name
      (-> (merge {:serdes/meta [{:model (name model)}]
                  :entity_id   (entity-id (str "cycle" (u/lower-case-en (subs (name model) 0 4))) own)
                  :name        (str "Cycle " own)}
@@ -132,7 +150,7 @@
   [changes]
   (let [kinds {:type "wrong", :missing "missing", :unknown "unknown_key_in"}]
     (if-let [[{[[parent k] kind] :id}] (when-not (next changes) changes)]
-      (str/replace (str (kinds kind) "_" (u/->snake_case_en (if (= k "item") (str parent "_" k) k))) #"[^a-z0-9]+" "_")
+      (slug (str (kinds kind) "_" (if (= k "item") (str parent "_" k) k)))
       (if-let [[kind] (when (apply = (map (comp peek :id) changes)) (map (comp peek :id) changes))]
         ({:type "wrong_values", :missing "missing_keys", :unknown "unknown_keys"} kind)
         "bad_properties"))))
@@ -143,16 +161,22 @@
   [cases]
   (let [entities  (parsed-by-model (concat (entities/entities cases) (entities/legacy-entities cases)))
         malformed (map-indexed (fn [n {:keys [model entity changes]}]
-                                 [model (mistake-name changes) (identified model "malformed" n (map :path changes) entity)])
+                                 [model
+                                  (mistake-name changes)
+                                  (identified model "malformed" n (map :path changes) entity)
+                                  (map (comp first :id) changes)])
                                (variations/malformed entities))
         keys-of   (into #{rules/database} (comp cat (map (comp second serialization/key-of))) (vals entities))
         dangling  (map-indexed (fn [n {:keys [model entity missing]}]
-                                 [model "missing_references" (identified model "dangling" n (keep (fn [[_ [parent k]]] (when (= parent (name model)) [(keyword k)])) missing) entity)])
+                                 [model
+                                  "missing_references"
+                                  (identified model "dangling" n (keep (fn [[_ [parent k]]] (when (= parent (name model)) [(keyword k)])) missing) entity)
+                                  (vals missing)])
                                (variations/dangling entities (into #{} (filter #(or (vector? %) (= rules/database %) (= 21 (count (str %))))) keys-of)))]
     (merge unreadable-files
            (entity-files "cyclic" cycles)
-           (entity-files "malformed" malformed)
-           (entity-files "dangling" dangling))))
+           (entity-files "malformed" (name-cases malformed))
+           (entity-files "dangling" (name-cases dangling)))))
 
 (defn- full-path
   "The `:serdes/meta` that an export up to release 64 gave `entity`, an entity of `model`: the path of entities around
@@ -192,9 +216,12 @@
                                        legacy
                                        ["mbql_query" "native_query" "deprecated_clauses"]))
            (entity-files "denormalized"
-                         (map-indexed (fn [n {:keys [model entity changes]}]
-                                        [model "nils_and_unknown_keys" (identified model "denormalized" n (map :path changes) entity)])
-                                      (variations/denormalized entities)))
+                         (name-cases
+                          (map-indexed (fn [n {:keys [model entity changes]}]
+                                         [model "nils_and_unknown_keys"
+                                          (identified model "denormalized" n (map :path changes) entity)
+                                          (map (comp first :id) changes)])
+                                       (variations/denormalized entities))))
            (entity-files "earlier"
                          (map-indexed (fn [n [model [entity]]]
                                         [model "full_path" (earlier-form model (identified model "earlier" n [] entity))])

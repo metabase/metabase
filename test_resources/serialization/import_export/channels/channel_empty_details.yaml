@@ -1,6 +1,6 @@
 active: false
 details: {}
-name: Channel other values 9
+name: Channel empty details
 type: channel/email
 serdes/meta:
 - model: Channel

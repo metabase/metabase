@@ -1,6 +1,6 @@
 creator_id: internal@metabase.com
 definition: text
 entity_id: denormalized_00000053
-term: Term 1
+term: Glossary every key
 serdes/meta:
 - model: Glossary

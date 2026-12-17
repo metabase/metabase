@@ -1,6 +1,6 @@
 creator_id: user@example.com
 definition: text
 entity_id: glossary_000000000001
-term: Term 1
+term: Glossary every key
 serdes/meta:
 - model: Glossary

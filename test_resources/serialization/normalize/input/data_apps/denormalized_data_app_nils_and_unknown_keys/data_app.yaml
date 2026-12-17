@@ -4,7 +4,7 @@ description: null
 entity_id: denormalized_00000033
 name: Data app every key
 path: text
-slug: data-app-1
+slug: data-app-every-key
 version: null
 serdes/meta:
 - model: DataApp

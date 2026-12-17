@@ -5,7 +5,7 @@ description: text
 entity_id: dataapp_0000000000001
 name: Data app every key
 path: dist/index.js
-slug: data-app-1
+slug: data-app-every-key
 version: 1
 serdes/meta:
 - model: DataApp
