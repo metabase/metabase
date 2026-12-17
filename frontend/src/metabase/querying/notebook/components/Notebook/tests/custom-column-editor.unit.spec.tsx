@@ -78,28 +78,8 @@ function createOrdersQueryWithDependentColumn() {
       {
         source: { type: "table", id: ORDERS_ID },
         expressions: [
-          {
-            name: "Tax plus one",
-            value: {
-              type: "operator",
-              operator: "+",
-              args: [
-                { type: "column", name: "TAX" },
-                { type: "literal", value: 1 },
-              ],
-            },
-          },
-          {
-            name: "Doubled",
-            value: {
-              type: "operator",
-              operator: "*",
-              args: [
-                { type: "column", name: "SUBTOTAL" },
-                { type: "literal", value: 2 },
-              ],
-            },
-          },
+          { name: "Double tax", value: doubled("TAX") },
+          { name: "Doubled", value: doubled("SUBTOTAL") },
           {
             name: "Dependent",
             value: {
@@ -529,12 +509,13 @@ describe("Notebook > custom column editor", () => {
 
     const input = await openColumn("Dependent");
     await typeFormula(input, "[Doubled] + 1 + 2");
-    await userEvent.click(getRemoveIcon("Tax plus one"));
+    await userEvent.click(getRemoveIcon("Double tax"));
 
     await waitFor(() =>
       expect(getExpressionNames()).toEqual(["Doubled", "Dependent"]),
     );
     expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(await getInput()).toBe(input);
     expect(input).toHaveValue("[Doubled] + 1 + 2");
 
     await userEvent.click(getRemoveIcon("Doubled"));
@@ -544,6 +525,7 @@ describe("Notebook > custom column editor", () => {
 
     expect(onUpdateQuestion).toHaveBeenCalledTimes(1);
     expect(getExpressionNames()).toEqual(["Doubled", "Dependent"]);
+    expect(await getInput()).toBe(input);
     expect(input).toHaveValue("[Doubled] + 1 + 2");
 
     await userEvent.click(getRemoveIcon("Doubled"));

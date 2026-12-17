@@ -129,36 +129,23 @@ function createOrdersQueryWithExpression(name: string) {
   return createOrdersQueryWithExpressions([name]);
 }
 
-function createOnePlusOneExpressions(names: string[]) {
-  return names.map((name) => ({
-    name,
-    value: {
-      type: "operator" as const,
-      operator: "+" as const,
-      args: [
-        { type: "literal" as const, value: 1 },
-        { type: "literal" as const, value: 1 },
-      ],
-    },
-  }));
-}
-
 function createOrdersQueryWithExpressions(names: string[]) {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [
       {
         source: { type: "table", id: ORDERS_ID },
-        expressions: createOnePlusOneExpressions(names),
+        expressions: names.map((name) => ({
+          name,
+          value: {
+            type: "operator",
+            operator: "+",
+            args: [
+              { type: "literal", value: 1 },
+              { type: "literal", value: 1 },
+            ],
+          },
+        })),
       },
-    ],
-  });
-}
-
-function createOrdersQueryWithExpressionsAfterEmptyStage(names: string[]) {
-  return Lib.createTestQuery(SAMPLE_PROVIDER, {
-    stages: [
-      { source: { type: "table", id: ORDERS_ID } },
-      { expressions: createOnePlusOneExpressions(names) },
     ],
   });
 }
@@ -296,11 +283,13 @@ describe("Notebook Editor > Expression Step", () => {
   });
 
   it("should ask before a removal that merges the empty first stage into the step of a changed column", async () => {
+    const query = Lib.appendStage(
+      Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+    );
+    const onePlusOne = () => Lib.expressionClause("+", [1, 1]);
+    const withFirst = Lib.expression(query, 1, "first", onePlusOne());
     const { onQueryChange } = setup({
-      query: createOrdersQueryWithExpressionsAfterEmptyStage([
-        "first",
-        "second",
-      ]),
+      query: Lib.expression(withFirst, 1, "second", onePlusOne()),
       stageIndex: 1,
     });
 
@@ -313,6 +302,7 @@ describe("Notebook Editor > Expression Step", () => {
     );
 
     expect(onQueryChange).not.toHaveBeenCalled();
+    expect(editor).toBeInTheDocument();
     expect(editor).toHaveValue("1 + 1 + 2");
   });
 
