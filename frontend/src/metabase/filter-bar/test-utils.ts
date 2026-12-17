@@ -1,4 +1,5 @@
 import { type Editor, findChildren } from "@tiptap/core";
+import { TextSelection } from "@tiptap/pm/state";
 
 import type { EditorContext } from "./editor/context";
 import { documentToTokens } from "./editor/document";
@@ -6,6 +7,7 @@ import { insertPillDraft } from "./editor/draft/layout";
 import { findDraftAt } from "./editor/draft/read";
 import { createEditorExtensions } from "./editor/extensions";
 import { isDraftNode } from "./editor/nodes/types";
+import { POINTER_META } from "./editor/plugins/selection";
 import {
   type PillToken,
   boolOpToken,
@@ -336,6 +338,15 @@ export const type = (editor: Editor, text: string) => {
       editor.view.dispatch(editor.state.tr.insertText(char, from, to));
     }
   });
+};
+
+/** Puts the caret at `pos`, which may leave a draft */
+export const clickAt = (editor: Editor, pos: number) => {
+  editor.view.dispatch(
+    editor.state.tr
+      .setSelection(TextSelection.create(editor.state.doc, pos))
+      .setMeta(POINTER_META, true),
+  );
 };
 
 export const findDraft = (editor: Editor) => {

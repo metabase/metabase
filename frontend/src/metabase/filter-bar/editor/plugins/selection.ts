@@ -11,30 +11,69 @@ import {
 
 import { getTreeRangeAt } from "../document";
 import { findDraftAt, getInputRange, getInputs } from "../draft/read";
+import type { DraftPos } from "../draft/types";
 
-const getAllowedRange = ($head: ResolvedPos): Range => {
-  const draft = findDraftAt($head);
+/**
+ * Transaction meta that ProseMirror sets on a selection made with a pointer (a
+ * click or a drag). Only such selections can take the caret out of a draft.
+ */
+export const POINTER_META = "pointer";
+
+const isInRange = ({ from, to }: Range, range: Range) =>
+  from >= range.from && to <= range.to;
+
+const isPosInRange = (pos: number, range: Range) =>
+  pos >= range.from && pos <= range.to;
+
+const getAllowedRange = (
+  $head: ResolvedPos,
+  draft: DraftPos | undefined,
+): Range => {
   if (!draft) {
     return getTreeRangeAt($head.doc, $head.pos);
   }
   return (
-    getInputs(draft).find(
-      ({ from, to }) => $head.pos >= from && $head.pos <= to,
-    ) ?? getInputRange(draft)
+    getInputs(draft).find((range) => isPosInRange($head.pos, range)) ??
+    getInputRange(draft)
   );
 };
 
+/** Is caret free to move to pos? */
+const isCaretFree = (
+  transactions: readonly Transaction[],
+  draft: DraftPos | undefined,
+  pos: number,
+) =>
+  !draft ||
+  transactions.some((transaction) => transaction.getMeta(POINTER_META)) ||
+  getInputs(draft).some((input) => isPosInRange(pos, input));
+
 const boundSelection = (
+  transactions: readonly Transaction[],
   oldState: EditorState,
   state: EditorState,
 ): Transaction | null => {
-  const { selection } = state;
-  if (selection.empty || selection instanceof NodeSelection) {
+  const isSelectionOnly =
+    transactions.some(({ selectionSet }) => selectionSet) &&
+    oldState.doc === state.doc;
+  if (!isSelectionOnly) {
     return null;
   }
-  const range = getAllowedRange(oldState.selection.$head);
-  const isInRange = selection.from >= range.from && selection.to <= range.to;
-  if (isInRange) {
+
+  const { selection } = state;
+  if (selection instanceof NodeSelection) {
+    return null;
+  }
+
+  const { $head } = oldState.selection;
+  const draft = findDraftAt($head);
+  const isFree =
+    selection.empty && isCaretFree(transactions, draft, selection.head);
+  if (isFree) {
+    return null;
+  }
+  const range = getAllowedRange($head, draft);
+  if (isInRange(selection, range)) {
     return null;
   }
   return state.tr.setSelection(
@@ -47,8 +86,11 @@ const boundSelection = (
 };
 
 /**
- * Clamps text selection to a draft field the caret is in, or, if outside a draft, to a tree.
- * This prevents illegal selections, like across a "and" (in a between operator) or across a "then"
+ * Clamps caret/selection to within the current draft field.
+ * When outside a draft, clamps selection to a tree.
+ *
+ * This is the desired editing UX, but it also prevents illegal selections, like across an "and"
+ * (in a between operator) or across a "then".
  */
 export const createSelectionBounds = () =>
   Extension.create({
@@ -57,12 +99,7 @@ export const createSelectionBounds = () =>
     priority: 1200,
     addProseMirrorPlugins: () => [
       new Plugin({
-        appendTransaction: (transactions, oldState, state) => {
-          const isSelectionOnly =
-            transactions.some(({ selectionSet }) => selectionSet) &&
-            oldState.doc === state.doc;
-          return isSelectionOnly ? boundSelection(oldState, state) : null;
-        },
+        appendTransaction: boundSelection,
       }),
     ],
   });

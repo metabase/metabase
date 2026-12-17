@@ -6,6 +6,7 @@ import {
   AND,
   OR,
   TEST_ADAPTER,
+  clickAt,
   createTestExtensions,
   findDraft,
   getCaretDraft,
@@ -166,33 +167,42 @@ describe("draft", () => {
       expect(findDraft(editor)?.text).toBe("st");
       expect(editor.state.selection.from).toBe(5);
     });
+
+    it("moves the caret to the start of its end of a range on Home", () => {
+      const { editor, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
+      press(editor, "Home");
+      expect(editor.state.selection.from).toBe(inputs()[1].from);
+    });
   });
 
   describe("leaving", () => {
-    it("removes the draft when the caret leaves it", () => {
+    it("removes the draft when a click takes the caret out of it", () => {
       const { editor } = createWithDraft([A, AND, B], 2, "x");
-      editor.commands.setTextSelection(0);
+      clickAt(editor, 0);
       expect(findDraft(editor)).toBeNull();
     });
 
+    // what ProseMirror reads from the DOM after a key moves the caret, such as
+    // ArrowUp, Alt+ArrowLeft or Ctrl+A on macOS
     it.each([
-      { key: "ArrowLeft", modifiers: {}, caret: 4 },
-      { key: "ArrowLeft", modifiers: { shiftKey: true }, caret: 4 },
-      { key: "ArrowLeft", modifiers: { altKey: true }, caret: 4 },
-      { key: "ArrowRight", modifiers: {}, caret: 5 },
-      { key: "ArrowRight", modifiers: { shiftKey: true }, caret: 5 },
-      { key: "ArrowUp", modifiers: {}, caret: 5 },
-      { key: "ArrowDown", modifiers: {}, caret: 5 },
+      { name: "before", pos: 0, expected: 4 },
+      { name: "after", pos: 8, expected: 5 },
     ])(
-      "keeps the caret in the draft on $key with $modifiers",
-      ({ key, modifiers, caret }) => {
+      "keeps a caret the keyboard moves $name the draft in its input",
+      ({ pos, expected }) => {
         const { editor } = createWithDraft([A, AND, B], 2, "x");
-        editor.commands.setTextSelection(caret);
-        expect(press(editor, key, modifiers)).toBe(true);
+        editor.commands.setTextSelection(pos);
         expect(findDraft(editor)).toMatchObject({ text: "x" });
-        expect(editor.state.selection.from).toBe(caret);
+        expect(editor.state.selection.from).toBe(expected);
       },
     );
+
+    it("keeps a caret the keyboard moves onto the parts of a draft in its input", () => {
+      const { editor, read, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
+      editor.commands.setTextSelection(3);
+      expect(editor.state.selection.from).toBe(inputs()[1].from);
+      expect(read()).toMatchObject({ texts: ["20", "100"] });
+    });
 
     it.each([
       { key: "ArrowLeft", anchor: 6, head: 4 },
@@ -205,25 +215,6 @@ describe("draft", () => {
         expect(press(editor, key)).toBe(false);
       },
     );
-
-    it.each([
-      { key: "ArrowLeft", anchor: 6, head: 4 },
-      { key: "ArrowRight", anchor: 4, head: 6 },
-    ])(
-      "keeps a selection at the draft edge in the draft on Shift-$key",
-      ({ key, anchor, head }) => {
-        const { editor } = createWithDraft([A, AND, B], 2, "xy");
-        selectText(editor, anchor, head);
-        expect(press(editor, key, { shiftKey: true })).toBe(true);
-        expect(findDraft(editor)).toMatchObject({ text: "xy" });
-      },
-    );
-
-    it("keeps the caret in the draft on ArrowUp with a selection", () => {
-      const { editor } = createWithDraft([A, AND, B], 2, "xy");
-      selectText(editor, 4, 6);
-      expect(press(editor, "ArrowUp")).toBe(true);
-    });
 
     it("keeps a new filter on ← from the operator to the column", () => {
       const { editor } = setup({ tokensByTree: [[]] });
@@ -630,7 +621,7 @@ describe("draft", () => {
     // TEST_ADAPTER makes no filters, so no draft here can be committed
     it("puts the pill back when the caret leaves a draft that is not a valid filter", () => {
       const { editor } = editA();
-      editor.commands.setTextSelection(editor.state.doc.content.size);
+      clickAt(editor, editor.state.doc.content.size);
       expect(findDraft(editor)).toBeNull();
       expect(getTokensByTree(editor)).toEqual([[A, AND, B]]);
     });
