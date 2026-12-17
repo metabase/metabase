@@ -130,6 +130,18 @@
 ;;; |                                       Table identifier qualification                                            |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defmulti db-slot-value
+  "The name of the catalog that holds the tables of `database`, as SQL names it in front of a schema
+  (`catalog.schema.table`): the database of SQL Server, the project of BigQuery. Nil for a driver whose SQL names no
+  catalog."
+  {:added "0.62.0" :arglists '([driver database])}
+  (fn [driver _] driver)
+  :hierarchy #'driver/hierarchy)
+
+(defmethod db-slot-value :default
+  [_ _database]
+  nil)
+
 (defmulti unqualified-names-only-in-default-schema?
   "Whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only a table
   of `default-schema`, which is the [[default-schema]] that sync stored for the Database.
