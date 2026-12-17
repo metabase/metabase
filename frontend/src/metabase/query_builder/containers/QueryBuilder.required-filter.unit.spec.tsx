@@ -2,14 +2,19 @@ import fetchMock from "fetch-mock";
 
 import { screen } from "__support__/ui";
 import {
-  RULE_SET_AT,
+  AFTER_RULE,
+  BEFORE_RULE,
   createRequiredFilterDatabase,
 } from "metabase/querying/required-filter/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { createMockUnsavedCard } from "metabase-types/api/mocks";
-import { ORDERS_ID, SAMPLE_DB_ID } from "metabase-types/api/mocks/presets";
+import {
+  ORDERS,
+  ORDERS_ID,
+  SAMPLE_DB_ID,
+} from "metabase-types/api/mocks/presets";
 
 import { TEST_STRUCTURED_CARD, setup } from "./test-utils";
 
@@ -38,7 +43,7 @@ describe("QueryBuilder > required filter", () => {
   it("sends the id of a question that predates the rule as question-id when an edit of it runs", async () => {
     const savedCard = {
       ...TEST_STRUCTURED_CARD,
-      created_at: new Date(Date.parse(RULE_SET_AT) - 1000).toISOString(),
+      created_at: BEFORE_RULE,
     };
     const editedCard = createMockUnsavedCard({
       original_card_id: TEST_STRUCTURED_CARD.id,
@@ -58,6 +63,41 @@ describe("QueryBuilder > required filter", () => {
     expect(new URL(call.url).searchParams.get("question-id")).toBe(
       String(TEST_STRUCTURED_CARD.id),
     );
+  });
+
+  it("sends no question-id when an edit of a question created after the rule runs", async () => {
+    const savedCard = { ...TEST_STRUCTURED_CARD, created_at: AFTER_RULE };
+    const editedCard = createMockUnsavedCard({
+      original_card_id: TEST_STRUCTURED_CARD.id,
+      dataset_query: Lib.toJsQuery(
+        Lib.createTestQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              filters: [
+                {
+                  type: "operator",
+                  operator: ">",
+                  args: [
+                    { type: "column", fieldId: ORDERS.CREATED_AT },
+                    { type: "literal", value: "2024-01-01" },
+                  ],
+                },
+              ],
+              limit: 2,
+            },
+          ],
+        }),
+      ),
+    });
+    await setup({
+      card: editedCard,
+      additionalCards: [savedCard],
+      database: createRequiredFilterDatabase(),
+    });
+
+    const [call] = getDatasetCalls();
+    expect(new URL(call.url).searchParams.has("question-id")).toBe(false);
   });
 
   it("sends no question-id when a new question runs", async () => {
