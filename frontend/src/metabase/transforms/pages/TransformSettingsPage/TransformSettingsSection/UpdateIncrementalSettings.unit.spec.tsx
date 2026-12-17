@@ -358,4 +358,41 @@ describe("UpdateIncrementalSettings", () => {
     expect(getCheckpointFieldInput()).toHaveValue("Tax");
     expect(getUpdateRequestBodies(transform.id)).toHaveLength(0);
   });
+
+  it.each([
+    { canRun: true, showsReset: true },
+    { canRun: false, showsReset: false },
+  ])(
+    "shows checkpoint reset by can_run when user cannot change transform (can_run: $canRun)",
+    async ({ canRun, showsReset }) => {
+      const transform = createMockTransform({
+        source: {
+          type: "query",
+          query: QUERY,
+          "source-incremental-strategy": {
+            type: "checkpoint",
+            "checkpoint-filter-field-id": ORDERS.TAX,
+          },
+        },
+        target: createMockTransformTarget({ type: "table-incremental" }),
+        last_checkpoint_value: "10",
+        can_write: false,
+        can_run: canRun,
+      });
+      setupAdhocQueryMetadataEndpoint(
+        createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
+      );
+      createOrdersTable().fields?.forEach((field) =>
+        setupFieldEndpoints(field),
+      );
+      renderWithProviders(
+        <UpdateIncrementalSettings transform={transform} readOnly />,
+      );
+
+      await waitFor(() => expect(getCheckpointFieldInput()).toHaveValue("Tax"));
+      expect(
+        screen.queryAllByRole("button", { name: /Reprocess all data/ }),
+      ).toHaveLength(showsReset ? 1 : 0);
+    },
+  );
 });

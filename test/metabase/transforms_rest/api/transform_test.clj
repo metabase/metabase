@@ -7,6 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [metabase.transforms-rest.api.transform]
    [metabase.transforms.core :as transforms.core]
@@ -853,3 +854,28 @@
                                                           :direction "downstream")))
                                #(t2/update! (t2/table-name :model/Transform) {:table_dependencies nil}))]
                (is (= few many))))))))))
+
+(deftest get-transform-target-table-can-write-test
+  (testing "GET /api/transform/:id says whether the current user can change the metadata of the target table"
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+        (mt/with-temp [:model/Collection        {coll-id :id}      {:type "library-data" :is_remote_synced true}
+                       :model/Table             {table-id :id}     {:db_id (mt/id) :schema "PUBLIC" :name "metadata_target"}
+                       :model/TableUserSettings _                  {:table_id table-id :is_published true :collection_id coll-id}
+                       :model/Transform         {transform-id :id} {:target {:type     "table"
+                                                                             :schema   "PUBLIC"
+                                                                             :name     "metadata_target"
+                                                                             :database (mt/id)}}]
+          (let [target-table (fn [user]
+                               (:table (mt/user-http-request user :get 200 (str "transform/" transform-id))))]
+            (testing "a superuser"
+              (is (=? {:id table-id :can_write true} (target-table :crowberto))))
+            (testing "a superuser, for a table published into synced content where synced content is read-only"
+              (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+                (is (=? {:id table-id :can_write false} (target-table :crowberto)))))
+            (mt/when-ee-evailable
+             (testing "a data analyst, who manages the metadata of every table"
+               (mt/with-data-analyst-role! (mt/user->id :lucky)
+                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
+                                                                               :perms/create-queries :query-builder-and-native}
+                   (is (=? {:id table-id :can_write true} (target-table :lucky)))))))))))))

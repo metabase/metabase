@@ -3652,6 +3652,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants

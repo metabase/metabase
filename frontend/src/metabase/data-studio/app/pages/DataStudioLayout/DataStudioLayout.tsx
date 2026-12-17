@@ -20,8 +20,7 @@ import {
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
-import { useSetting } from "metabase/settings";
-import { canAccessTransforms as canAccessTransformsSelector } from "metabase/transforms/selectors";
+import { canAccessTransforms } from "metabase/transforms/selectors";
 import * as Urls from "metabase/urls";
 
 import { getCurrentTab } from "./utils";
@@ -39,7 +38,7 @@ export function DataStudioLayout() {
 
   const { pathname } = useLocation();
   const canAccessDataModel = useSelector(canAccessDataModelSelector);
-  const canAccessTransforms = useSelector(canAccessTransformsSelector);
+  const shouldShowTransforms = useSelector(canAccessTransforms);
   const isAdmin = useSelector(getUserIsAdmin);
   const [isRemoteSyncSettingsOpen, setIsRemoteSyncSettingsOpen] =
     useState(false);
@@ -48,13 +47,6 @@ export function DataStudioLayout() {
   const hasDependenciesFeature = useHasTokenFeature("dependencies");
   const hasSchemaViewerFeature = useHasTokenFeature("schema-viewer");
   const hasRemoteSyncFeature = useHasTokenFeature("remote_sync");
-
-  const isTransformsSetupComplete = useSetting("transforms-setup-complete");
-  const areTransformsEnabled = useSetting("transforms-enabled");
-
-  const canUseTransforms = canAccessTransforms && areTransformsEnabled;
-  // if transform setup isn't complete, we still show transforms - that's where the upsell/enable pages are
-  const shouldShowTransforms = canUseTransforms || !isTransformsSetupComplete;
 
   const settings = useDataStudioSettings();
   const currentTab = getCurrentTab(pathname);
