@@ -88,4 +88,10 @@
                                        :unknown-key  {:native "SELECT * FROM secrets"}}]}
                 :mp         nil
                 :unchecked? true}
+               shared.content-store/default-store))))
+  (testing "and when a nesting edge holds native SQL as a JSON string"
+    (is (nil? (query-export/export->text
+               {:query      {:database 0, :type :query, :query (json/encode {:native "SELECT * FROM secrets"})}
+                :mp         nil
+                :unchecked? true}
                shared.content-store/default-store)))))

@@ -12,11 +12,13 @@
 (set! *warn-on-reflection* true)
 
 (defn- holds-native-marker?
-  "Whether a native-SQL marker appears anywhere in `query`, not only along its nesting edges."
+  "Whether `query` holds native SQL along its nesting edges, JSON-encoded ones included, or a native-SQL marker
+  anywhere else in it."
   [query]
   ;; Deliberately wider than [[native-sql/native-query?]]: this only decides whether to withhold a query whose
   ;; permissions could not be checked, so a false positive costs a hidden query and a false negative leaks SQL.
-  (boolean (some native-sql/native-marker? (tree-seq coll? seq query))))
+  (boolean (or (native-sql/native-query? query)
+               (some native-sql/native-marker? (tree-seq coll? seq query)))))
 
 (defn export->text
   "Render what [[shared.content-store/query-for-export]] returned, through `store`.
