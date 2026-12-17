@@ -6363,54 +6363,53 @@
       (is (=? {:archived false :collection_id collection-id}
               (t2/select-one :model/Dashboard :id dashboard-id))))))
 
-;; Subscription setup and listing go through these helpers, so the round trip below outlives a move of Dashboard
-;; subscriptions off Pulse: swap the helpers, keep the assertions.
 (defn- create-dashboard-subscription!
   [dashboard-id card-id dashcard-id recipient-id]
-  (mt/user-http-request :crowberto :post 200 "pulse"
-                        {:name         "Subscription"
-                         :dashboard_id dashboard-id
-                         :cards        [{:id card-id :include_csv false :include_xls false :dashboard_card_id dashcard-id}]
-                         :channels     [{:enabled       true
-                                         :channel_type  "email"
-                                         :schedule_type "daily"
-                                         :schedule_hour 12
-                                         :schedule_day  nil
-                                         :recipients    [{:id recipient-id}]}]}))
+  (mt/user-http-request :crowberto :post 200 "notification"
+                        {:payload_type  "notification/dashboard"
+                         :payload       {:dashboard_id                     dashboard-id
+                                         :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                             :dashboard_card_id dashcard-id}]}
+                         :subscriptions [{:type            "notification-subscription/cron"
+                                          :cron_schedule   "0 0 12 * * ?"
+                                          :ui_display_type "cron/builder"}]
+                         :handlers      [{:channel_type "channel/email"
+                                          :recipients   [{:type "notification-recipient/user" :user_id recipient-id}]}]}))
 
 (defn- dashboard-subscriptions
-  "The Dashboard's subscriptions, each as its card ids and its channels' type, schedule and recipients."
+  "The Dashboard's subscriptions, each as whether its Dashboard is archived, its card ids, its schedules and its
+  handlers' type and recipients."
   [dashboard-id]
-  (for [subscription (mt/user-http-request :crowberto :get 200 "pulse" :dashboard_id dashboard-id)]
-    {:cards    (map :id (:cards subscription))
-     :channels (for [channel (:channels subscription)]
-                 {:channel_type  (:channel_type channel)
-                  :schedule_type (:schedule_type channel)
-                  :schedule_hour (:schedule_hour channel)
-                  :recipients    (map :id (:recipients channel))})}))
+  (for [subscription (mt/user-http-request :crowberto :get 200 "notification" :dashboard_id dashboard-id)]
+    {:archived  (-> subscription :payload :dashboard :archived)
+     :cards     (map :card_id (-> subscription :payload :dashboard_subscription_dashcards))
+     :schedules (map :cron_schedule (:subscriptions subscription))
+     :handlers  (for [handler (:handlers subscription)]
+                  {:channel_type (:channel_type handler)
+                   :recipients   (map :user_id (:recipients handler))})}))
 
 (deftest trash-and-restore-dashboard-keeps-subscriptions-test
   (testing "trashing then restoring a Dashboard brings its subscriptions back unchanged"
-    (mt/with-fake-inbox
-      (mt/with-temp [:model/Collection    {collection-id :id} {}
-                     :model/Card          {card-id :id}       {:collection_id collection-id}
-                     :model/Dashboard     {dashboard-id :id}  {:collection_id collection-id}
-                     :model/DashboardCard {dashcard-id :id}   {:dashboard_id dashboard-id :card_id card-id}]
-        (mt/with-model-cleanup [:model/Pulse]
-          (let [recipient-id          (mt/user->id :rasta)
-                {subscription-id :id} (create-dashboard-subscription! dashboard-id card-id dashcard-id recipient-id)
-                before                (dashboard-subscriptions dashboard-id)]
-            (is (=? [{:cards [card-id] :channels [{:recipients [recipient-id]}]}]
-                    before))
+    (mt/with-temp [:model/Collection    {collection-id :id} {}
+                   :model/Card          {card-id :id}       {:collection_id collection-id}
+                   :model/Dashboard     {dashboard-id :id}  {:collection_id collection-id}
+                   :model/DashboardCard {dashcard-id :id}   {:dashboard_id dashboard-id :card_id card-id}]
+      (mt/with-model-cleanup [:model/Notification]
+        (let [recipient-id          (mt/user->id :rasta)
+              {subscription-id :id} (create-dashboard-subscription! dashboard-id card-id dashcard-id recipient-id)
+              before                (dashboard-subscriptions dashboard-id)]
+          (is (=? [{:archived false :cards [card-id] :handlers [{:recipients [recipient-id]}]}]
+                  before))
+          (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
+          (testing "a trashed Dashboard's subscriptions are still listed, marked that their Dashboard is archived"
+            (is (= (map #(assoc % :archived true) before)
+                   (dashboard-subscriptions dashboard-id))))
+          (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived false})
+          (is (= before (dashboard-subscriptions dashboard-id)))
+          (testing "permanently deleting the Dashboard deletes its subscriptions"
             (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
-            (testing "a trashed Dashboard lists no subscriptions"
-              (is (empty? (dashboard-subscriptions dashboard-id))))
-            (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived false})
-            (is (= before (dashboard-subscriptions dashboard-id)))
-            (testing "permanently deleting the Dashboard deletes its subscriptions"
-              (mt/user-http-request :crowberto :put 200 (str "dashboard/" dashboard-id) {:archived true})
-              (mt/user-http-request :crowberto :delete 204 (str "dashboard/" dashboard-id))
-              (mt/user-http-request :crowberto :get 404 (str "pulse/" subscription-id)))))))))
+            (mt/user-http-request :crowberto :delete 204 (str "dashboard/" dashboard-id))
+            (mt/user-http-request :crowberto :get 404 (str "notification/" subscription-id))))))))
 
 (deftest copy-dashboard-permission-model-test
   (testing "POST /api/dashboard/:id/copy needs only read-on-source + create-on-destination"

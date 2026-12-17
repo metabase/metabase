@@ -10,6 +10,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :refer [personal-collection-id]]
    [metabase.config.core :as config]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
@@ -1814,6 +1815,100 @@
                 (testing "a dashboard without notifications"
                   (is (= #{} (ids :dashboard_id Integer/MAX_VALUE)))))))))))))
 
+(defn- insert-dashboard-notifications!
+  "Insert `n` dashboard notifications created by `creator-id`, each sending the Card `card-id` of the dashcard
+  `dashcard-id` of the Dashboard `dashboard-id`, with an email handler to `recipient-id` when given, and return their
+  ids."
+  [n creator-id dashboard-id card-id dashcard-id & [recipient-id]]
+  (mapv :id (models.notification/create-notifications!
+             (vec (repeat n {:payload_type  :notification/dashboard
+                             :active        true
+                             :creator_id    creator-id
+                             :payload       {:dashboard_id                     dashboard-id
+                                             :dashboard_subscription_dashcards [{:card_id           card-id
+                                                                                 :dashboard_card_id dashcard-id}]}
+                             :subscriptions []
+                             :handlers      (if recipient-id [(notification.tu/email-handler [recipient-id])] [])})))))
+
+(deftest list-dashboard-notifications-statement-count-test
+  (testing "GET /api/notification as a non-admin runs as many statements for 10 dashboard notifications as for 40, and
+            lists only those the user created"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Collection    {collection-id :id} {}
+                       :model/Dashboard     {dashboard-id :id}  {:collection_id collection-id}
+                       :model/Card          {card-id :id}       {:collection_id collection-id}
+                       :model/DashboardCard {dashcard-id :id}   {:dashboard_id dashboard-id :card_id card-id}]
+          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) collection-id)
+          (let [insert!  #(insert-dashboard-notifications! %1 (mt/user->id %2) dashboard-id card-id dashcard-id)
+                others   (insert! 3 :crowberto)
+                list-ids #(set (map :id (mt/user-http-request :rasta :get 200 "notification")))
+                count-of (fn [n]
+                           (let [own (insert! n :rasta)]
+                             (list-ids)
+                             {:own   own
+                              :count (events.tu/real-statement-count! list-ids)}))
+                small    (count-of 10)
+                large    (count-of 40)]
+            (is (= (:count small) (:count large)))
+            (let [listed (list-ids)]
+              (is (every? listed (concat (:own small) (:own large))))
+              (is (not-any? listed others)))))))))
+
+(deftest list-dashboard-notifications-as-recipient-statement-count-test
+  (testing "GET /api/notification?creator_or_recipient_id runs as many statements for 10 dashboard notifications as for
+            40, and strips the dashcards and recipients of those on a Dashboard the user cannot read"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-model-cleanup [:model/Notification]
+        (mt/with-temp [:model/Collection    {readable-id :id}           {}
+                       :model/Collection    {hidden-id :id}             {}
+                       :model/Dashboard     {readable-dashboard-id :id} {:collection_id readable-id}
+                       :model/Dashboard     {hidden-dashboard-id :id}   {:collection_id hidden-id}
+                       :model/Card          {card-id :id}               {:collection_id readable-id}
+                       :model/DashboardCard {readable-dashcard-id :id}  {:dashboard_id readable-dashboard-id :card_id card-id}
+                       :model/DashboardCard {hidden-dashcard-id :id}    {:dashboard_id hidden-dashboard-id :card_id card-id}]
+          (perms/grant-collection-read-permissions! (perms/all-users-group) readable-id)
+          (let [rasta-id (mt/user->id :rasta)
+                insert!  (fn [n dashboard-id dashcard-id]
+                           (insert-dashboard-notifications! n (mt/user->id :crowberto) dashboard-id card-id dashcard-id
+                                                            rasta-id))
+                list!    #(mt/user-http-request :rasta :get 200 "notification" :creator_or_recipient_id rasta-id)
+                count-of (fn [n]
+                           (let [readable (insert! n readable-dashboard-id readable-dashcard-id)
+                                 hidden   (insert! n hidden-dashboard-id hidden-dashcard-id)]
+                             (list!)
+                             {:readable readable
+                              :hidden   hidden
+                              :count    (events.tu/real-statement-count! list!)}))
+                small    (count-of 10)
+                large    (count-of 40)
+                by-id    (m/index-by :id (list!))]
+            (is (= (:count small) (:count large)))
+            (doseq [id (concat (:readable small) (:readable large))]
+              (is (seq (get-in by-id [id :payload :dashboard_subscription_dashcards])))
+              (is (seq (-> (by-id id) :handlers first :recipients))))
+            (doseq [id (concat (:hidden small) (:hidden large))]
+              (is (contains? by-id id))
+              (is (not (contains? (get-in by-id [id :payload]) :dashboard_subscription_dashcards)))
+              (is (= [false] (map #(contains? % :recipients) (:handlers (by-id id))))))))))))
+
+(deftest unsubscribe-without-dashboard-access-test
+  (testing "A recipient who cannot read the Dashboard can still list and unsubscribe from its notification (#22473)"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {collection-id :id} {}]
+        (notification.tu/with-dashboard-notification
+          [notification {:dashboard {:collection_id collection-id}
+                         :card      {:collection_id collection-id}
+                         :handlers  [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+          (let [id         (:id notification)
+                rasta-id   (mt/user->id :rasta)
+                handler-id (-> notification :handlers first :id)]
+            (mt/user-http-request :rasta :get 403 (str "dashboard/" (-> notification :payload :dashboard_id)))
+            (is (some #(= id (:id %))
+                      (mt/user-http-request :rasta :get 200 "notification" :creator_or_recipient_id rasta-id)))
+            (mt/user-http-request :rasta :post 204 (format "notification/%d/unsubscribe" id))
+            (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id :user_id rasta-id)))))))))
+
 (defn- group-handler [group-id]
   {:channel_type "channel/email"
    :recipients   [{:type "notification-recipient/group" :permissions_group_id group-id}]})
@@ -2170,6 +2265,63 @@
             (testing "card notifications keep the notification-* topics"
               (is (= [:notification-create :notification-update]
                      (map first (audit-rows id)))))))))))
+
+(defn- max-audit-id []
+  (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0))
+
+(defn- audit-topics-since
+  "The audit rows written after the row with id `before`, oldest first, as `[topic model model_id]`."
+  [before]
+  (mapv (juxt :topic :model :model_id)
+        (t2/select [:model/AuditLog :topic :model :model_id] :id [:> before] {:order-by [[:id :asc]]})))
+
+(deftest dashboard-writes-record-no-subscription-update-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-temp [:model/Collection {collection-id :id} {}
+                     :model/Card       {new-card-id :id}   {}]
+        (notification.tu/with-dashboard-notification
+          [notification {:handlers [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+          (let [dashboard-id (-> notification :payload :dashboard_id)
+                url          (str "dashboard/" dashboard-id)
+                before       (max-audit-id)]
+            (mt/user-http-request :crowberto :put 200 url {:name "Renamed"})
+            (mt/user-http-request :crowberto :put 200 url {:collection_id collection-id})
+            (mt/user-http-request :crowberto :put 200 url
+                                  {:dashcards (conj (t2/select-fn-vec #(select-keys % [:id :card_id :row :col :size_x :size_y])
+                                                                      :model/DashboardCard :dashboard_id dashboard-id)
+                                                    {:id -1 :card_id new-card-id :row 8 :col 0 :size_x 4 :size_y 4})})
+            (testing "the new dashcard is synced into the notification"
+              (is (= 2 (t2/count :model/NotificationDashboardCard
+                                 :notification_dashboard_id (:payload_id notification)))))
+            (testing "the dashboard is the only thing recorded as updated"
+              (is (= [] (filter (comp #{:subscription-update :notification-update} first)
+                                (audit-topics-since before)))))))))))
+
+(deftest deactivating-a-recipient-records-only-user-deactivated-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (notification.tu/with-dashboard-notification
+          [_notification {:handlers [(notification.tu/email-handler [(mt/user->id :rasta) user-id])]}]
+          (let [before (max-audit-id)]
+            (mt/user-http-request :crowberto :delete 200 (str "user/" user-id))
+            (testing "the recipient is kept"
+              (is (t2/exists? :model/NotificationRecipient :user_id user-id)))
+            (is (= [[:user-deactivated "User" user-id]] (audit-topics-since before)))))))))
+
+(deftest deleting-dashboard-with-notification-audit-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:audit-app}
+      (notification.tu/with-dashboard-notification
+        [notification {:handlers [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+        (let [dashboard-id (-> notification :payload :dashboard_id)
+              before       (max-audit-id)]
+          (mt/user-http-request :crowberto :delete 204 (str "dashboard/" dashboard-id))
+          (testing "the notification is deleted with the dashboard"
+            (is (not (t2/exists? :model/Notification :id (:id notification)))))
+          (testing "only the deletion of the dashboard is recorded"
+            (is (= [[:dashboard-delete "Dashboard" dashboard-id]] (audit-topics-since before)))))))))
 
 (deftest dashboard-notification-sends-no-recipient-emails-test
   (notification.tu/with-channel-fixtures [:channel/email]
