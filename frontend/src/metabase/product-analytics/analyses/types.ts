@@ -5,7 +5,8 @@ import type {
   CohortsAnalysis,
   CommonProductAnalysis,
   HabitAnalysis,
-  ProductAnalysisCounting,
+  JsBreakoutClause,
+  ProductAnalysis,
   ProductAnalysisGranularity,
   ProductAnalyticsKind,
   Table,
@@ -21,12 +22,19 @@ export type AnalysisContext = {
   metadataProvider: Lib.MetadataProvider;
 };
 
+/** What an analysis counts. */
+export type ProductAnalysisCounting = "person" | "session" | "event";
+
 /**
- * The settings every kind of analysis has: what it stores, and a drill, which
- * isn't saved.
+ * The settings every kind of analysis has on the page: what every kind
+ * stores, and three that not every kind stores.
  */
 export type CommonSettings = CommonProductAnalysis & {
-  /** A clicked cell, and what to show for it in a modal. */
+  /** Not saved: every kind only counts people so far. */
+  counting: ProductAnalysisCounting;
+  /** Saved only by the kinds that offer a breakout. It's null for the rest. */
+  breakout: JsBreakoutClause | null;
+  /** A clicked cell, and what to show for it in a modal. It isn't saved. */
   drill: Lib.AnalysisDrill | null;
 };
 
@@ -55,6 +63,10 @@ export type AnalysisSettingsByKind = {
   cohorts: CohortsSettings;
 };
 
+export type ProductAnalysisByKind = {
+  [K in ProductAnalyticsKind]: Extract<ProductAnalysis, { kind: K }>;
+};
+
 export type AnalysisSettingDefinitions<TSettings> = CompleteSettingDefinitions<
   AnalysisContext,
   TSettings
@@ -76,10 +88,18 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
     settings: AnalysisSettingsByKind[K],
     commonState: Lib.CommonAnalysisState,
   ) => Lib.AnalysisStateByKind[K];
+  getProductAnalysis: (
+    settings: AnalysisSettingsByKind[K],
+    commonAnalysis: CommonProductAnalysis,
+  ) => ProductAnalysisByKind[K];
   getTitle: (settings: AnalysisSettingsByKind[K]) => string;
   getDisplay: (settings: AnalysisSettingsByKind[K]) => CardDisplayType;
   /** The chart settings the analysis derives, with the picked colors. */
   getVizSettings: (
+    settings: AnalysisSettingsByKind[K],
+  ) => VisualizationSettings;
+  /** Display settings the analysis starts with, which the user can change. */
+  getDefaultDisplaySettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
   /** The colors the user can pick, in the order the display panel lists them. */

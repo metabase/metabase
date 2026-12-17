@@ -51,7 +51,7 @@ import type {
   UnsavedCard,
 } from "metabase-types/api";
 import type { EntityToken } from "metabase-types/api/entity";
-import { isSavedCard } from "metabase-types/guards";
+import { isProductAnalysisCard, isSavedCard } from "metabase-types/guards";
 
 import { resetQB } from "../../store/actions";
 import {
@@ -373,6 +373,11 @@ async function handleQBInit(
   });
 
   if (isStale()) {
+    return;
+  }
+
+  if (isProductAnalysisCard(card)) {
+    navigate(Urls.card(card), { replace: true });
     return;
   }
 

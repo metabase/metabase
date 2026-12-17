@@ -12,6 +12,10 @@ import { EntityIcon } from "metabase/common/components/EntityIcon";
 import { EventSandbox } from "metabase/common/components/EventSandbox";
 import { Link } from "metabase/common/components/Link";
 import { MarkdownPreview } from "metabase/common/components/MarkdownPreview";
+import {
+  type PinnableModel,
+  isPinnable,
+} from "metabase/common/hooks/use-set-pinned";
 import { useGetIcon } from "metabase/hooks/use-icon";
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Box, Card, Checkbox, Ellipsified, Group } from "metabase/ui";
@@ -20,7 +24,6 @@ import type {
   Bookmark,
   Collection,
   CollectionItem,
-  CollectionItemModel,
   Database,
   RecentCollectionItem,
 } from "metabase-types/api";
@@ -30,12 +33,15 @@ import { SelectModeCardWrapper } from "./SelectModeCardWrapper";
 
 const TOOLTIP_MAX_WIDTH = 450;
 
-const DEFAULT_DESCRIPTION: Partial<Record<CollectionItemModel, string>> = {
+const DEFAULT_DESCRIPTION: Record<PinnableModel, string | null> = {
   get card() {
     return t`A question`;
   },
   get metric() {
     return t`A metric`;
+  },
+  get "product-analysis"() {
+    return t`A product analysis`;
   },
   get dashboard() {
     return t`A dashboard`;
@@ -46,6 +52,7 @@ const DEFAULT_DESCRIPTION: Partial<Record<CollectionItemModel, string>> = {
   get document() {
     return t`A document`;
   },
+  exploration: null,
 };
 
 export type CompactPinnedItemCardProps = {
@@ -91,7 +98,10 @@ export function CompactPinnedItemCard({
     display: item.display,
     moderated_status: item.moderated_status,
   });
-  const description = item.description || DEFAULT_DESCRIPTION[item.model] || "";
+  const defaultDescription = isPinnable(item)
+    ? DEFAULT_DESCRIPTION[item.model]
+    : null;
+  const description = item.description || defaultDescription || "";
   const actionMenuItem = isCollectionItem(item) ? item : null;
   const hasActionHandlers = Boolean(
     onCopy || onMove || createBookmark || deleteBookmark || collection,

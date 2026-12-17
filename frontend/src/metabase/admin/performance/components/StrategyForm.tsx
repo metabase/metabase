@@ -454,7 +454,7 @@ const ScheduleStrategyFormFields = ({
           aria-label={t`Describe how often the cache should be invalidated`}
         />
       </Stack>
-      {["question", "dashboard"].includes(targetModel) && (
+      {["question", "product-analysis", "dashboard"].includes(targetModel) && (
         <PLUGIN_CACHING.PreemptiveCachingSwitch
           handleSwitchToggle={onSwitchToggle}
         />
@@ -704,7 +704,7 @@ const DurationStrategyFormFields = ({
           />
         </Flex>
       </StrategyFormField>
-      {["question", "dashboard"].includes(targetModel) && (
+      {["question", "product-analysis", "dashboard"].includes(targetModel) && (
         <PLUGIN_CACHING.PreemptiveCachingSwitch
           handleSwitchToggle={onSwitchToggle}
         />

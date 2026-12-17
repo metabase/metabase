@@ -75,18 +75,10 @@ export const SmallMultiplesVisualization = ({
         : getSharedLegendItems({
             rawSeries,
             settings,
-            column,
             renderingContext,
             showAllLegendItems,
           }),
-    [
-      hideLegend,
-      rawSeries,
-      settings,
-      column,
-      renderingContext,
-      showAllLegendItems,
-    ],
+    [hideLegend, rawSeries, settings, renderingContext, showAllLegendItems],
   );
 
   const chartCount = charts.length;

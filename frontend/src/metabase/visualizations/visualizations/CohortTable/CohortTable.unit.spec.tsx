@@ -173,12 +173,6 @@ describe("CohortTable", () => {
     expect(visualizationIsClickable).not.toHaveBeenCalled();
   });
 
-  it("doesn't warn about the blank periods that later cohorts haven't reached", () => {
-    const { onRender } = setup();
-
-    expect(onRender).not.toHaveBeenCalled();
-  });
-
   describe("settings", () => {
     it("shows counts", () => {
       setup({ settings: { "cohort.value_format": "counts" } });

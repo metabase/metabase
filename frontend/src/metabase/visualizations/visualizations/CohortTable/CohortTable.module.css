@@ -70,7 +70,7 @@
 
 .initialCount {
   composes: label;
-  text-align: right;
+  text-align: center;
 }
 
 .cell {

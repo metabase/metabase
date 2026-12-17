@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { setupCardEndpoints } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import * as Analytics from "metabase/analytics";
 import type { Card, CardType } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
 
@@ -74,5 +75,26 @@ describe("ArchiveCardModal", () => {
     const request = fetchMock.callHistory.lastCall(`card-${card.id}-put`);
     const body: unknown = JSON.parse(String(request?.options.body));
     expect(body).toEqual({ archived: true });
+  });
+
+  it("reports moving an analysis to the trash as a product analysis", async () => {
+    const trackSchemaEvent = jest.spyOn(Analytics, "trackSchemaEvent");
+    const { onClose } = setup({
+      card: createMockCard({ id: 7, type: "product-analysis" }),
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Move to trash" }),
+    );
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(trackSchemaEvent).toHaveBeenCalledWith("simple_event", {
+      event: "moved-to-trash",
+      event_detail: "product-analysis",
+      target_id: 7,
+      triggered_from: "detail_page",
+      duration_ms: expect.any(Number),
+      result: "success",
+    });
   });
 });

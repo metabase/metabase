@@ -43,7 +43,7 @@ export const ArchivedAnalysisBanner = ({
   const handleMove = async (destination: CollectionPickerValueItem) => {
     try {
       await setCollection(
-        { model: "card", id: card.id },
+        { model: "product-analysis", id: card.id },
         {
           id: destination.id,
           type: destination.type === "trash" ? "trash" : undefined,
@@ -58,7 +58,7 @@ export const ArchivedAnalysisBanner = ({
 
   const handleDeletePermanently = async () => {
     try {
-      await deleteItem({ model: "card", id: card.id });
+      await deleteItem({ model: "product-analysis", id: card.id });
       navigate("/trash");
     } catch (error) {
       showError(error, t`There was an error permanently deleting this item.`);

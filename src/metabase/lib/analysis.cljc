@@ -144,12 +144,14 @@
   [{:keys [kind]}]
   (throw (ex-info "unsupported analysis kind" {:kind kind})))
 
-(defn- habit-period-aggregation [habit-values]
+(defn- habit-period-aggregation
+  "`percent-group` are the columns a percent is a share within: none for a share of everyone."
+  [habit-values percent-group]
   (case habit-values
     :count   (lib/count)
     :percent (lib// (lib/count)
                     (lib/window (lib/sum (lib/count))
-                                {:partition-by []}))))
+                                {:partition-by percent-group}))))
 
 (defn- filter-to-cell
   "Filters the last stage of `actors-query`, which has a row per actor, to the actors in the clicked cell. Throws when
@@ -185,14 +187,19 @@
         (lib/expression "breakout" window)
         (lib/append-stage))))
 
-(defn- add-breakout [query column-name source-ref]
+(defn- breakout-column
+  "The column of `query` named `column-name`, with any temporal bucket and binning of `source-ref`."
+  [query column-name source-ref]
   (let [[col]   (filter #(= column-name (:lib/original-name %))
                         (lib/breakoutable-columns query))
         bucket  (some-> source-ref lib/temporal-bucket)
         binning (some-> source-ref lib/binning)]
-    (lib/breakout query (cond-> col
-                          bucket  (lib/with-temporal-bucket bucket)
-                          binning (lib/with-binning binning)))))
+    (cond-> col
+      bucket  (lib/with-temporal-bucket bucket)
+      binning (lib/with-binning binning))))
+
+(defn- add-breakout [query column-name source-ref]
+  (lib/breakout query (breakout-column query column-name source-ref)))
 
 (defn- drill->mbql
   "The query `drill` asks for, from `actors-query`, whose last stage has a row per actor and the columns the drill's
@@ -202,11 +209,28 @@
     :actors (-> (filter-to-cell actors-query dimensions) project-visible-columns)
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
+(def ^:private features-by-kind
+  {:habit   [:nested-queries :expressions :window-functions]
+   :cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime]})
+
+(defn required-features
+  "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
+  [kind]
+  (get features-by-kind kind []))
+
+(defn- check-features
+  "Throws a 400 when the database of `base-query` lacks one of the [[required-features]] of `kind`."
+  [base-query kind]
+  (when-let [missing (seq (remove #(lib.metadata/database-supports? base-query %) (required-features kind)))]
+    (throw (ex-info (i18n/tru "This database doesn''t support this kind of analysis.")
+                    {:status-code 400, :missing-features (vec missing)}))))
+
 (defmethod ->mbql :habit
   [{:keys [base-query date-range granularity drill breakout]
     habit-values :habit.values
     habit-active :habit.active
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
+  (check-features base-query :habit)
   (let [base-query (in-date-range base-query date-range)
         timestamp-column (column/column-with-unique-key base-query timestamp-column-key)
         person-column (column/column-with-unique-key base-query person-column-key)
@@ -221,10 +245,13 @@
                          lib/append-stage)]
     (if drill
       (drill->mbql actors-query drill)
-      (-> actors-query
-          (lib/aggregate (named (habit-period-aggregation habit-values) "people"))
-          (cond-> breakout (add-breakout "breakout" breakout))
-          (add-breakout "periods" nil)))))
+      (let [percent-group (if breakout
+                            [(lib/ref (breakout-column actors-query "breakout" breakout))]
+                            [])]
+        (-> actors-query
+            (lib/aggregate (named (habit-period-aggregation habit-values percent-group) "people"))
+            (cond-> breakout (add-breakout "breakout" breakout))
+            (add-breakout "periods" nil))))))
 
 (defn- joined-columns
   "The columns `query` returns, as a query that joins it under `join-alias` sees them."
@@ -429,9 +456,9 @@
                              last-return (conj (lib/expression-ref query "last_returned"))))))
 
 (defn- cohort-actors
-  "A row per person and offset they can be observed at, with the columns `offset`, `cohort`, `events`, `returned` and
-  person, in that order. `events` is how many return events they did `offset` periods after their cohort, and
-  `returned` is 1 when they came back then by the return rule, else 0.
+  "A row per person and offset they can be observed at, with the columns person, `cohort`, `offset`, `events` and
+  `returned`, in that order, which is the order a drill lists them in. `events` is how many return events they did
+  `offset` periods after their cohort, and `returned` is 1 when they came back then by the return rule, else 0.
 
   `offsets` is from [[cohort-offsets]], `people` from [[cohort-people]] and `offset-activity` from
   [[activity-offsets]]. When `people` has `return_offset`, a person came back at every offset up to their last
@@ -452,12 +479,17 @@
     ;; again for every row before it. That is cheap for the few offsets, and the join after them looks a person up,
     ;; which an index on the person column answers.
     (-> actors
-        (join-query people "people" :inner-join [(lib/<= offset max-offset)] [person])
+        (join-query people "people" :inner-join [(lib/<= offset max-offset)] :none)
         (join-query offset-activity "activity" :left-join [(lib/= person activity-person)
                                                            (lib/= offset activity-offset)] :none)
         (lib/expression "cohort" cohort)
         (lib/expression "events" (events))
         (lib/expression "returned" (lib/case [[returned? 1]] 0))
+        (as-> query (lib/with-fields query [person
+                                            (lib/expression-ref query "cohort")
+                                            offset
+                                            (lib/expression-ref query "events")
+                                            (lib/expression-ref query "returned")]))
         lib/append-stage)))
 
 (defn- cohort-sizes
@@ -540,27 +572,12 @@
 (defn- cohort-drill->mbql
   "The query `drill` asks for, from `actors-query`, from [[cohort-actors]]: only the people who came back."
   [actors-query drill]
-  (let [[_offset _cohort _events returned] (lib/returned-columns actors-query)]
+  (let [[_person _cohort _offset _events returned] (lib/returned-columns actors-query)]
     (-> actors-query
         (lib/filter (lib/= returned 1))
         (drill->mbql drill)
         ;; It is 1 in every row that is left.
         (lib/remove-field -1 returned))))
-
-(def ^:private features-by-kind
-  {:cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime]})
-
-(defn required-features
-  "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
-  [kind]
-  (get features-by-kind kind []))
-
-(defn- check-cohorts-features
-  "Throws a 400 when the database of `base-query` lacks one of the [[required-features]] of Cohorts."
-  [base-query]
-  (when-let [missing (seq (remove #(lib.metadata/database-supports? base-query %) (required-features :cohorts)))]
-    (throw (ex-info (i18n/tru "This database doesn''t support cohorts.")
-                    {:status-code 400, :missing-features (vec missing)}))))
 
 (defmethod ->mbql :cohorts
   [{:keys [base-query date-range granularity drill]
@@ -570,7 +587,7 @@
     show-empty-periods?  :cohorts.show-empty-periods
     person-column-key    :columns.person
     timestamp-column-key :columns.timestamp}]
-  (check-cohorts-features base-query)
+  (check-features base-query :cohorts)
   (let [base-query      (in-date-range base-query date-range)
         person-column   (column/column-with-unique-key base-query person-column-key)
         period          (-> (column/column-with-unique-key base-query timestamp-column-key)

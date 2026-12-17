@@ -7065,7 +7065,7 @@
   (mt/test-drivers (mt/normal-driver-select {:-features [:row-generators]})
     (mt/with-model-cleanup [:model/Card]
       (testing "a database without what cohorts need refuses them when the analysis is saved"
-        (is (= "This database doesn't support cohorts."
+        (is (= "This database doesn't support this kind of analysis."
                (mt/user-http-request :crowberto :post 400 "card"
                                      (-> (card-with-name-and-query (mt/random-name) {})
                                          (dissoc :dataset_query)

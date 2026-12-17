@@ -155,7 +155,11 @@ const CohortGridView = memo(function CohortGridView({
           {grid.rows.map((row) => {
             const label = formatCohortLabel(row, columns, getColumnSettings);
             return (
-              <div key={String(row.cohort)} role="row" className={S.row}>
+              <div
+                key={JSON.stringify(row.cohort)}
+                role="row"
+                className={S.row}
+              >
                 <div role="presentation" className={S.frozen}>
                   <div role="rowheader" className={S.label}>
                     {label}

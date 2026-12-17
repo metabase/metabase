@@ -82,10 +82,7 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
 /** What a database needs to run a Cohorts analysis. The mock databases lack it. */
 export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
   ...COMMON_DATABASE_FEATURES,
-  "expressions/datetime",
-  "row-generators",
-  "stage-ctes",
-  "window-functions",
+  ...Lib.productAnalyticsRequiredFeatures("cohorts"),
 ];
 
 /** The unique key of the column `query` returns with this name. */

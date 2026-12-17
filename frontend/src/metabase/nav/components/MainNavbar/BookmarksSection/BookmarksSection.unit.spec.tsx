@@ -117,6 +117,31 @@ describe("BookmarkList", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders a product analysis bookmark with its icon and a link to its page", async () => {
+    await setup({
+      bookmarks: [
+        createMockBookmark({
+          id: "card-7",
+          type: "card",
+          card_type: "product-analysis",
+          item_id: 7,
+          name: "Weekly habit",
+        }),
+      ],
+    });
+
+    const bookmarkItem = screen.getByRole("listitem", {
+      name: "Weekly habit",
+    });
+    expect(
+      within(bookmarkItem).getByLabelText("funnel icon"),
+    ).toBeInTheDocument();
+    expect(within(bookmarkItem).getByRole("link")).toHaveAttribute(
+      "href",
+      "/product-analysis/7-weekly-habit",
+    );
+  });
+
   describe("keyboard navigation (#85912)", () => {
     const LONG_NAME = "A bookmark with a name long enough to be truncated";
 

@@ -10,7 +10,10 @@ import { ViewOnlyBadge } from "metabase/common/components/ViewOnlyBadge";
 import { useLoadTableWithMetadata } from "metabase/common/data-studio/hooks/use-load-table-with-metadata";
 import { useToast } from "metabase/common/hooks";
 import { useMetadataProvider } from "metabase/metadata-store";
-import { isEventTableSetUp } from "metabase/product-analytics-core";
+import {
+  canDatabaseRunAnalysisKind,
+  isEventTableSetUp,
+} from "metabase/product-analytics-core";
 import { useLocation } from "metabase/router";
 import { Group, Paper, Stack } from "metabase/ui";
 import { is403Error } from "metabase/utils/errors";
@@ -21,6 +24,7 @@ import type {
   ProductAnalyticsKind,
   RawSeries,
   SegmentId,
+  Table,
   TableId,
   VisualizationSettings,
 } from "metabase-types/api";
@@ -62,6 +66,7 @@ import { ArchivedAnalysisBanner } from "./ArchivedAnalysisBanner";
 import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 import { DrillModal } from "./DrillModal";
 import { FilterPills } from "./FilterPills";
+import { KindNotSupported } from "./KindNotSupported";
 import { SetupPanel } from "./SetupPanel";
 import { TableNotSetUp } from "./TableNotSetUp";
 import { SegmentsPanel } from "./segments/SegmentsPanel";
@@ -111,9 +116,10 @@ export const AnalysisWorkspace = ({
     saved !== undefined && (is403Error(error) || hiddenTableName !== undefined);
   // The metadata store leaves hidden tables out, so nothing can be built on
   // one.
-  const isTableSetUp =
-    table !== undefined && !isViewOnly && isEventTableSetUp(table);
-  const eventTable = isTableSetUp ? table : undefined;
+  const eventTable =
+    table !== undefined && !isViewOnly && canAnalyzeTable(table, kind)
+      ? table
+      : undefined;
   const [areFiltersExpanded, { open: expandFilters, toggle: toggleFilters }] =
     useDisclosure(false);
   // A saved analysis opens on its result. A new one opens on its setup, and
@@ -150,7 +156,7 @@ export const AnalysisWorkspace = ({
     baseQuery,
     title,
     display,
-    derivedVizSettings,
+    analysisVizSettings,
     vizSettings,
     colorSlots,
     productAnalysis,
@@ -217,17 +223,17 @@ export const AnalysisWorkspace = ({
   const displayChart = useMemo(
     (): DisplayPanelChart | null =>
       shownRawSeries !== null &&
-      derivedVizSettings !== undefined &&
+      analysisVizSettings !== undefined &&
       vizSettings !== undefined &&
       colorSlots !== undefined
         ? {
             series: shownRawSeries,
             settings: vizSettings,
-            derivedSettings: derivedVizSettings,
+            analysisSettings: analysisVizSettings,
             colorSlots,
           }
         : null,
-    [shownRawSeries, derivedVizSettings, vizSettings, colorSlots],
+    [shownRawSeries, analysisVizSettings, vizSettings, colorSlots],
   );
 
   const mode = useMemo(
@@ -444,24 +450,29 @@ export const AnalysisWorkspace = ({
                 loading={isLoading}
                 error={error}
               >
-                {table !== undefined &&
-                  (isTableSetUp ? (
-                    <AnalysisResult
-                      title={title}
-                      display={display}
-                      rawSeries={shownRawSeries}
-                      isRunning={isRunning}
-                      error={analysisError}
-                      mode={mode}
-                      isDisplayOpen={isDisplayOpen}
-                      onToggleDisplay={toggleDisplay}
+                {eventTable !== undefined ? (
+                  <AnalysisResult
+                    title={title}
+                    display={display}
+                    rawSeries={shownRawSeries}
+                    isRunning={isRunning}
+                    error={analysisError}
+                    mode={mode}
+                    isDisplayOpen={isDisplayOpen}
+                    onToggleDisplay={toggleDisplay}
+                  />
+                ) : (
+                  table !== undefined && (
+                    <UnavailableTable
+                      table={table}
+                      kind={kind}
+                      canPickTable={onTableChange !== undefined}
                     />
-                  ) : (
-                    <TableNotSetUp table={table} />
-                  ))}
+                  )
+                )}
               </LoadingAndErrorWrapper>
             </ResultPanel>
-            {isDisplayOpen && isTableSetUp && (
+            {isDisplayOpen && eventTable !== undefined && (
               <DisplayPanel
                 chart={displayChart}
                 onChangeSettings={handleDisplaySettingsChange}
@@ -527,6 +538,29 @@ const WorkspaceLayout = ({ card, header, children }: WorkspaceLayoutProps) => (
     {children}
   </Stack>
 );
+
+const canTableDatabaseRunKind = (table: Table, kind: ProductAnalyticsKind) =>
+  table.db === undefined || canDatabaseRunAnalysisKind(table.db, kind);
+
+const canAnalyzeTable = (table: Table, kind: ProductAnalyticsKind) =>
+  isEventTableSetUp(table) && canTableDatabaseRunKind(table, kind);
+
+type UnavailableTableProps = {
+  table: Table;
+  kind: ProductAnalyticsKind;
+  canPickTable: boolean;
+};
+
+const UnavailableTable = ({
+  table,
+  kind,
+  canPickTable,
+}: UnavailableTableProps) =>
+  canTableDatabaseRunKind(table, kind) ? (
+    <TableNotSetUp table={table} />
+  ) : (
+    <KindNotSupported canPickTable={canPickTable} />
+  );
 
 const WorkspaceBody = ({ children }: { children: ReactNode }) => (
   <Group

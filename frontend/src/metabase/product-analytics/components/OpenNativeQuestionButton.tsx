@@ -14,6 +14,8 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import { getNativeQuestionVizSettings } from "../native-question";
+
 type OpenNativeQuestionButtonProps = {
   query: Lib.Query;
   display: CardDisplayType;
@@ -53,7 +55,7 @@ export const OpenNativeQuestionButton = ({
       navigate(
         Urls.serializedQuestion({
           display,
-          visualization_settings: vizSettings,
+          visualization_settings: getNativeQuestionVizSettings(vizSettings),
           dataset_query: Lib.toJsQuery(nativeQuery),
         }),
       );

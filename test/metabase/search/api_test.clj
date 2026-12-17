@@ -19,6 +19,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -2848,6 +2849,25 @@
             (measure/update-measures! [{:id measure-id :archived false}])
             (is (=? [{:name measure-name :model "measure"}]
                     (search-request-data :crowberto :q measure-name)))))))))
+
+(deftest search-includes-product-analysis-cards
+  (let [analysis {:kind :habit
+                  :base-query (lib/query meta/metadata-provider
+                                         (lib.metadata/table meta/metadata-provider
+                                                             (meta/id :orders)))
+                  :date-range "past1days"
+                  :columns.person "hehe"
+                  :columns.timestamp "lol"
+                  :habit.values :count
+                  :granularity :day}
+        card {:name "poppy"
+              :type :product-analysis
+              :product_analysis analysis}]
+    (mt/with-temp [:model/Card _ card
+                   :model/Card _ (assoc card :name "heyo")]
+      (search/reindex! {:async? false :in-place? true})
+      (let [results (search-request-data :crowberto :q "poppy" :models "product-analysis")]
+        (is (= ["product-analysis"] (map :model results)))))))
 
 (deftest ^:synchronized measure-appdb-engine-test
   (when (search/supports-index?)

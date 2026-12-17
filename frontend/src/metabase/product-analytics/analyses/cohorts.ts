@@ -5,6 +5,7 @@ import type { SegmentedControlItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
+  CohortsAnalysis,
   CohortsReturnRule,
   ProductAnalysisGranularity,
 } from "metabase-types/api";
@@ -181,6 +182,16 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     "cohorts.return_rule": settings["cohorts.return_rule"],
     "cohorts.show_empty_periods": settings["cohorts.show_empty_periods"],
   }),
+  // The return type is spelled out so that a key the analysis doesn't have is
+  // an error: a returned object is only checked for extra keys against one.
+  getProductAnalysis: (settings, commonAnalysis): CohortsAnalysis => ({
+    ...commonAnalysis,
+    kind: "cohorts",
+    "cohorts.start": settings["cohorts.start"],
+    "cohorts.return": settings["cohorts.return"],
+    "cohorts.return_rule": settings["cohorts.return_rule"],
+    "cohorts.show_empty_periods": settings["cohorts.show_empty_periods"],
+  }),
   getTitle: () => t`Do people keep coming back?`,
   getDisplay: () => "cohort",
   getVizSettings: () => ({
@@ -191,6 +202,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
       },
     },
   }),
+  getDefaultDisplaySettings: () => ({}),
   // The cohort table has its own base color, among its display settings.
   getColorSlots: () => [],
   getDrillVizSettings: (settings, baseQuery) => {

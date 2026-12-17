@@ -8,6 +8,7 @@ export const DOCUMENT_LINK_MODELS: EntityPickerModalProps["models"] = [
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "collection",
   "document",

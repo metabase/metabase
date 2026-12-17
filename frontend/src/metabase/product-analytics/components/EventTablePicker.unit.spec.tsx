@@ -13,6 +13,7 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
 } from "__support__/ui";
 import * as Lib from "metabase-lib";
 import type {
@@ -58,7 +59,10 @@ const UNFINISHED_TABLE = createMockTable({
   event_settings: { "columns.person": "user_pseudo_id" },
 });
 
-const DATABASE = createMockDatabase({ id: SET_UP_TABLE.db_id, features: [] });
+const DATABASE = createMockDatabase({
+  id: SET_UP_TABLE.db_id,
+  features: Lib.productAnalyticsRequiredFeatures("habit"),
+});
 const COHORTS_DATABASE = createMockDatabase({
   id: SET_UP_TABLE.db_id,
   features: Lib.productAnalyticsRequiredFeatures("cohorts"),
@@ -191,21 +195,20 @@ describe("EventTablePicker", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("disables a table whose database can't run the analysis, and says why", async () => {
-    const { onChange } = setup({ kind: "cohorts" });
+  it("leaves out the tables whose database can't run the analysis", async () => {
+    setup({ kind: "cohorts" });
 
-    const item = await screen.findByRole("menuitem", { name: /Events/ });
-    expect(item).toHaveAttribute("aria-disabled", "true");
-    await userEvent.hover(item);
     expect(
-      await screen.findByText(
-        "This table's database doesn't support this kind of analysis.",
-      ),
+      await screen.findByRole("menuitem", { name: /Browse all/ }),
     ).toBeInTheDocument();
-
-    await userEvent.click(item);
-    expect(onChange).not.toHaveBeenCalled();
-    expect(screen.getByRole("menuitem", { name: /Events/ })).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menuitem", { name: /Events/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: /Page views/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("offers a table whose database can run the analysis", async () => {
@@ -214,9 +217,9 @@ describe("EventTablePicker", () => {
       databases: [COHORTS_DATABASE],
     });
 
-    const item = await screen.findByRole("menuitem", { name: /Events/ });
-    expect(item).not.toHaveAttribute("aria-disabled");
-    await userEvent.click(item);
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Events/ }),
+    );
 
     expect(onChange).toHaveBeenCalledWith(SET_UP_TABLE.id);
   });

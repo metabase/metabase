@@ -144,7 +144,7 @@ export type OmniPickerQuestionItem = Omit<
   OmniPickerCollectionItem,
   "id" | "model"
 > & {
-  model: "card" | "dataset" | "metric";
+  model: "card" | "dataset" | "metric" | "product-analysis";
   id: CardId;
 };
 

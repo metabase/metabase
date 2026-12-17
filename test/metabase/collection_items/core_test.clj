@@ -22,7 +22,9 @@
   (testing "the `?models=` values are the names of the items the specs declare, the models of the Collection items listing"
     (let [enum-values (-> (mc/schema collection-items/Models) mc/children first mc/children set)
           item-names  (set (keys (models.resolution/spec-entries-by-name collection-items.spec/spec)))]
-      (is (= (into item-names ["no_models" "measure"])
+      ;; it's OK for product-analysis to be missing here since question types are
+      ;; treated the same as product-analysis
+      (is (= (into item-names ["no_models" "measure" "product-analysis"])
              enum-values)))))
 
 (deftest every-item-name-has-a-spec-test
@@ -77,13 +79,15 @@
                         (request/with-limit-and-offset 50 0
                           (:models (collection-items/collection-children collection/root-collection options)))))]
     (testing "the plain listing of the Root Collection"
-      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :pulse :timeline]
+      (is (= [:card :collection :dashboard :dataset :document :exploration :metric
+              :product-analysis :pulse :timeline]
              (list-models (options)))))
     (testing "the pinned items of the Root Collection"
-      (is (= [:card :collection :dashboard :dataset :document :exploration :metric :pulse :timeline]
+      (is (= [:card :collection :dashboard :dataset :document :exploration :metric
+              :product-analysis :pulse :timeline]
              (list-models (options :pinned-state :is_pinned)))))
     (testing "the items of the Root Collection created by a user"
-      (is (= [:card :dashboard :dataset :document :metric]
+      (is (= [:card :dashboard :dataset :document :metric :product-analysis]
              (list-models (options :created-by-id (mt/user->id :crowberto))))))))
 
 (deftest root-collection-items-query-count-test

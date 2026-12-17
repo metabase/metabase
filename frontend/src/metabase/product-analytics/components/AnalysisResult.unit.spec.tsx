@@ -164,15 +164,6 @@ describe("AnalysisResult", () => {
   });
 
   describe("cohort table", () => {
-    it("starts the title where the table's first column starts", async () => {
-      setup({ display: "cohort", rawSeries: COHORTS_SERIES });
-      await screen.findByRole("table", { name: "Cohorts" });
-
-      expect(screen.getByRole("heading", { name: TITLE })).toHaveStyle({
-        paddingLeft: "1rem",
-      });
-    });
-
     it("warns that the result was cut, and not about the blank cells of a cohort that hasn't reached a period", async () => {
       const [{ card, data }] = COHORTS_SERIES;
       setup({

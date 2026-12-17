@@ -2,6 +2,7 @@ export { AnalysisKindMenuItem } from "./AnalysisKindMenuItem";
 export {
   type AnalysisKindInfo,
   canDatabaseRunAnalysisKind,
+  canDatabaseRunAnyAnalysisKind,
   getAnalysisKindInfo,
   getAnalysisKinds,
   getUnsupportedDatabaseMessage,

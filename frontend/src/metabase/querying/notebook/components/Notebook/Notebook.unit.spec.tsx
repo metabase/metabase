@@ -65,14 +65,26 @@ const TEST_RECENT_MODEL = createMockRecentCollectionItem({
   name: "Model",
 });
 
+const TEST_RECENT_ANALYSIS = createMockRecentCollectionItem({
+  model: "product-analysis",
+  name: "Analysis",
+  parent_collection: TEST_COLLECTION,
+});
+
 const TEST_RECENT_CARD = createMockRecentCollectionItem({
   model: "card",
   name: "Card",
   parent_collection: TEST_COLLECTION,
 });
 
+// Product analyses aren't data sources
+type DataSourceModel = Exclude<
+  DataPickerValue["model"],
+  "database" | "product-analysis"
+>;
+
 const dataPickerValueMap: Record<
-  Exclude<DataPickerValue["model"], "database">,
+  DataSourceModel,
   {
     recentItem: RecentItem;
     itemPickerData: string[];
@@ -100,7 +112,7 @@ const dataPickerValueMap: Record<
   },
 };
 
-const TEST_ENTITY_TYPES: Exclude<DataPickerValue["model"], "database">[] = [
+const TEST_ENTITY_TYPES: DataSourceModel[] = [
   "table",
   "metric",
   "card",
@@ -126,6 +138,7 @@ function setup({
           TEST_RECENT_METRIC,
           TEST_RECENT_MODEL,
           TEST_RECENT_CARD,
+          TEST_RECENT_ANALYSIS,
         ]
       : [],
     ["selections"],
@@ -314,41 +327,56 @@ describe("Notebook", () => {
     });
   });
 
-  describe("when filtering with modelsFilterList", () => {
-    describe.each<Exclude<DataPickerValue["model"], "database">>([
-      "metric",
-      "card",
-      "dataset",
-    ])("when filtering with %s", (entityType) => {
-      it(`should show the entity picker when modelsFilterList=[${entityType}]`, async () => {
-        setup({
-          question: createSummarizedQuestion("question"),
-          modelsFilterList: [entityType],
-        });
+  it("doesn't offer a recent product analysis as a data source", async () => {
+    setup({ question: createSummarizedQuestion("question") });
 
-        const {
-          pickerColIdx = 1,
-          recentItem,
-          itemPickerData,
-        } = dataPickerValueMap[entityType];
+    await goToEntityModal();
+    await userEvent.click(await screen.findByText(/Recent items/));
+    await waitForLoaderToBeRemoved();
 
-        await goToEntityModal();
-        await userEvent.click(await screen.findByText(/Our analytics/));
-
-        await assertDataInPickerColumn({
-          columnIndex: pickerColIdx,
-          data: itemPickerData,
-        });
-
-        await userEvent.click(await screen.findByText(/Recent items/));
-        await waitForLoaderToBeRemoved();
-
-        await assertDataInPickerColumn({
-          columnIndex: 1,
-          data: [recentItem.name],
-        });
-      });
+    await assertDataInPickerColumn({
+      columnIndex: 1,
+      data: [TEST_RECENT_CARD.name],
     });
+    expect(
+      screen.queryByText(TEST_RECENT_ANALYSIS.name),
+    ).not.toBeInTheDocument();
+  });
+
+  describe("when filtering with modelsFilterList", () => {
+    describe.each<DataSourceModel>(["metric", "card", "dataset"])(
+      "when filtering with %s",
+      (entityType) => {
+        it(`should show the entity picker when modelsFilterList=[${entityType}]`, async () => {
+          setup({
+            question: createSummarizedQuestion("question"),
+            modelsFilterList: [entityType],
+          });
+
+          const {
+            pickerColIdx = 1,
+            recentItem,
+            itemPickerData,
+          } = dataPickerValueMap[entityType];
+
+          await goToEntityModal();
+          await userEvent.click(await screen.findByText(/Our analytics/));
+
+          await assertDataInPickerColumn({
+            columnIndex: pickerColIdx,
+            data: itemPickerData,
+          });
+
+          await userEvent.click(await screen.findByText(/Recent items/));
+          await waitForLoaderToBeRemoved();
+
+          await assertDataInPickerColumn({
+            columnIndex: 1,
+            data: [recentItem.name],
+          });
+        });
+      },
+    );
   });
 });
 

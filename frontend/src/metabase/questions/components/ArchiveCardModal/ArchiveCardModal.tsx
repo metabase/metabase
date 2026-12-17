@@ -127,7 +127,6 @@ function getWarningMessage(card: Card) {
 function getModel(card: Card) {
   switch (card.type) {
     case "question":
-    case "product-analysis":
       return "card";
     default:
       return card.type;
