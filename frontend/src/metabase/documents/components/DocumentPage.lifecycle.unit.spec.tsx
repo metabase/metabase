@@ -203,7 +203,7 @@ describe("DocumentPage lifecycle", () => {
   });
 
   afterEach(() => {
-    jest.restoreAllMocks();
+    jest.useRealTimers();
   });
 
   describe("duplicating", () => {
@@ -631,8 +631,8 @@ describe("DocumentPage lifecycle", () => {
 
       // The editor groups edits that are less than 500 ms apart into one undo
       // step. Move the clock so that the save cannot join the typing step.
-      const realNow = Date.now;
-      jest.spyOn(Date, "now").mockImplementation(() => realNow() + 1000);
+      jest.useFakeTimers({ advanceTimers: true });
+      jest.setSystemTime(Date.now() + 1000);
 
       await userEvent.keyboard("{Control>}s{/Control}");
       await waitFor(() =>
