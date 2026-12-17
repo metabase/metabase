@@ -42,9 +42,9 @@ jobs:
       # npm scans a new version before it is available: about 5 minutes, sometimes more.
       - name: Verify version exists on npm
         run: |
-          for _ in $(seq 40); do
+          for _ in $(seq 80); do
             npm view "@metabase/embedding-sdk-react@$VERSION" version && exit 0
-            sleep 30
+            sleep 15
           done
           exit 1
 
