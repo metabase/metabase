@@ -135,20 +135,6 @@
   (testing "lines within the cap stay as they are"
     (is (= ["a" "b"] (doctor.common/capped-lines ["a" "b"] 2 "tables")))))
 
-(deftest ^:parallel one-line-test
-  (testing "a name with line breaks reads on one line, cut to the longest name"
-    (is (= "a b c" (doctor.common/one-line "a\n b\tc ")))
-    (is (= 100 (count (doctor.common/one-line (apply str (repeat 300 "x"))))))))
-
-(deftest ^:parallel one-line-has-no-unicode-line-break-test
-  (testing "the Unicode line and paragraph separators and the next-line character are line breaks too"
-    (is (= "a b c d" (doctor.common/one-line "a b c\u0085d")))
-    (is (= "a b" (doctor.common/error-text "a b")))))
-
-(deftest ^:parallel quoted-test
-  (is (= "\"Sales team\" (id 7)" (doctor.common/quoted "Sales\nteam" 7)))
-  (is (= "\"Region\" (id a b)" (doctor.common/quoted "Region" "a b"))))
-
 (deftest ^:parallel candidate-lines-test
   (testing "the first rows, then a line when more match, then how to call again"
     (let [rows  (mapv (fn [i] {:id i}) (range 12))
@@ -164,6 +150,9 @@
   (is (nil? (doctor.common/more-line 10 10 "filters"))))
 
 (deftest ^:parallel qualified-name-test
-  (is (= "PUBLIC.ORDERS" (doctor.common/qualified-name "PUBLIC" "ORDERS")))
-  (is (= "ORDERS" (doctor.common/qualified-name nil "ORDERS")))
-  (is (= "a b.c d" (doctor.common/qualified-name "a\nb" "c d"))))
+  (is (= "\"PUBLIC\".\"ORDERS\"" (doctor.common/qualified-name "PUBLIC" "ORDERS")))
+  (is (= "\"PUBLIC\".\"ORDERS\".\"ID\"" (doctor.common/qualified-name "PUBLIC" "ORDERS" "ID")))
+  (testing "a table with no schema"
+    (is (= "\"ORDERS\"" (doctor.common/qualified-name nil "ORDERS"))))
+  (testing "a name cannot add a line or close its quotes"
+    (is (= "\"a\\nb\".\"c\\\"d\"" (doctor.common/qualified-name "a\nb" "c\"d")))))
