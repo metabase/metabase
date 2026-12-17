@@ -97,6 +97,13 @@
   {:arglists '([metric curated-dimensions])}
   (fn [metric _curated-dimensions] (:lib/type metric)))
 
+(defmulti dimension-ids-in-use
+  "The ids of the dimensions of the metrics with `metric-ids` that `referrer` refers to, as a set. A `referrer` is
+   what stores the ids of dimensions outside the metrics themselves: its module implements this method for a keyword
+   of its own, in a namespace that its `init` namespace loads."
+  {:arglists '([referrer metric-ids])}
+  (fn [referrer _metric-ids] referrer))
+
 ;;; An export made before curated dimensions holds the dimension list of a metric in the earlier format.
 ;;; [[stored-lists->curated-dimensions]] converts such a list to a curated list.
 

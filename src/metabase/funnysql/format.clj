@@ -3,7 +3,7 @@
   function absent from [[clause-fns]]/[[call!]] throws. Values bind as `?`; only integers, booleans, validated
   tokens, `[:literal s]` and `[:inline <number>]` are spliced. A map compiles as a query only at top level or when
   marked `^:allow-subquery`. No support at all for `:raw`."
-  (:refer-clojure :exclude [format])
+  (:refer-clojure :exclude [format first not-empty reduce])
   (:require
    [clojure.string :as str]
    [flatland.ordered.map :as ordered-map]
@@ -12,7 +12,10 @@
    [metabase.funnysql.schema :as funnysql.schema]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.performance :as perf :refer [first not-empty reduce]])
+  (:import
+   (java.util ArrayList)))
 
 (set! *warn-on-reflection* true)
 
@@ -22,7 +25,7 @@
   {:engine  engine
    :options options
    :sql     (StringBuilder.)
-   :args    (volatile! (transient []))})
+   :args    (ArrayList.)})
 
 (defn- engine
   "The engine `context` compiles for."
@@ -43,13 +46,18 @@
 (defn- append-arg!
   "Append `arg` to the arguments of `context`."
   [context arg]
-  (vswap! (:args context) conj! arg)
+  (.add ^ArrayList (:args context) arg)
   nil)
 
 (defn- result!
   "The `[sql & args]` written to `context`."
   [context]
-  (into [(str (:sql context))] (persistent! @(:args context))))
+  (let [args (:args context)]
+    (as-> (perf/counted-transient (inc (count args)))
+          result
+      (conj! result (str (:sql context)))
+      (reduce conj! result args)
+      (persistent! result))))
 
 (declare expr! call! query!)
 
@@ -63,7 +71,7 @@
   "Whether `x` is a vector headed by a keyword, the shape of a call."
   [x]
   (and (vector? x)
-       (keyword? (get x 0))))
+       (keyword? (first x))))
 
 (defn- call-of-type?
   "Whether `x` is a call of the operator `k-or-k-set`, or of one of the set of them."
@@ -87,7 +95,7 @@
     ;; don't trust `(str n)` blindly -- fail closed instead of splicing whatever it produces. This rejects
     ;; non-finite Doubles (`NaN`, `Infinity`) and guards against a hostile custom `Number` implementation whose
     ;; `toString` isn't numeric SQL syntax.
-    (when-not (re-matches #"-?\d+(\.\d+)?([eE][+-]?\d+)?" s)
+    (when-not (re-matches #"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?" s)
       (throw (ex-info "Invalid number" {:n n})))
     (append-sql! context s)))
 
@@ -102,17 +110,29 @@
     (splice-number! n context)
     (bind-value! n context)))
 
-(defn- interpose-fn
-  "Iterate all elements in `xs`. Execute `(x-fn <x>)` for each item in `xs`. Execute `(separator-fn)` in between each
+(let [nothing (Object.)]
+  (defn- interpose-fn
+    "Iterate all elements in `xs`. Execute `(x-fn <x>)` for each item in `xs`. Execute `(separator-fn)` in between each
   item in `xs`."
-  [xs x-fn separator-fn]
-  {:pre [(or (nil? xs) (coll? xs))]} ; maps are ok here, we can iterate over the pairs
-  (when (seq xs)
-    (loop [[x & more] xs]
-      (x-fn x)
-      (when (seq more)
-        (separator-fn)
-        (recur more)))))
+    ([xs x-fn separator-fn]
+     (interpose-fn xs x-fn separator-fn identity))
+    ([xs x-fn separator-fn xform]
+     (assert (or (nil? xs) (coll? xs))) ; maps are ok here, we can iterate over the pairs
+     ;; Artistic usage of transduce + rf's 1-arity. Each step doesn't perform an action with the current element;
+     ;; instead, it remembers the current element, and calls `x-fn` on the previous element, and calls `separator-fn`.
+     ;; On transduce completion, it finishes off with the last remembered element.
+     (transduce xform
+                (fn
+                  ([] nothing)
+                  ([last-item]
+                   (when-not (identical? last-item nothing)
+                     (x-fn last-item)))
+                  ([last-item x]
+                   (when-not (identical? last-item nothing)
+                     (x-fn last-item)
+                     (separator-fn))
+                   x))
+                xs))))
 
 (defn- ->sequence
   "Normalize a clause value that is allowed to be either a single item or a sequence of them. Honey SQL accepts
@@ -188,8 +208,14 @@
 
 (defn- identifier!
   "Emit a (possibly qualified) identifier composed of multiple [[identifier-part!]]s."
-  [s context]
-  (interpose-fn (str/split s #"\.") #(identifier-part! % context) #(append-sql! context ".")))
+  [^String s context]
+  (loop [start 0]
+    (let [dot-idx (.indexOf s "." start)]
+      (if (= dot-idx -1)
+        (identifier-part! (if (= start 0) s (.substring s start)) context)
+        (do (identifier-part! (.substring s start dot-idx) context)
+            (append-sql! context ".")
+            (recur (inc dot-idx)))))))
 
 (defn- alias!
   "Emit the alias in `<x> AS <alias>`. An alias names a single thing, so like Honey SQL, an unqualified keyword alias is
@@ -401,11 +427,11 @@
   `[:and x (when y z)]` work -- and if nothing is left we compile `identity-value` (`TRUE` for AND, `FALSE` for OR)
   rather than emitting nothing at all."
   [sql identity-value xs context]
-  (let [xs (filter some? xs)]
-    (condp = (count xs)
+  (let [non-nil-cnt (reduce (fn [acc x] (cond-> acc (some? x) inc)) 0 xs)]
+    (condp = non-nil-cnt
       0 (expr! identity-value context)
-      1 (expr! (first xs) context)
-      (interpose-fn xs #(parens! % context) #(append-sql! context sql)))))
+      1 (expr! (perf/find-if some? xs) context)
+      (interpose-fn xs #(parens! % context) #(append-sql! context sql) (filter some?)))))
 
 (defn- param-value
   "The value `context`'s options bind to `k`, for a `[:param k]` form. Throws if param named by `k` is missing from
@@ -475,9 +501,10 @@
           (subquery? vs)
           (expr! vs context)
 
-          ;; sequence of sequences
-          (and (sequential? (first vs))
-               (not (call-form? (first vs))))
+          ;; collection of sequences
+          (let [fvs (first vs)]
+            (and (sequential? fvs)
+                 (not (call-form? fvs))))
           (do
             (append-sql! context "(")
             (interpose-fn vs #(list! % context) #(append-sql! context ", "))
@@ -881,64 +908,66 @@
 
 (defn- call!
   "Compile a call, dispatching on its operator like [[::funnysql.schema/expr.call]]."
-  [[f & args :as form] context]
+  [form context]
   ;; This `case` has no default behavior for an unknown function on purpose: `f` can come from attacker-derived input,
   ;; so an unrecognized function name must throw instead of being spliced into the SQL raw. All allowed functions need
   ;; to be explicitly whitelisted.
   ;;
   ;; ⚠⚠⚠ DO NOT ADD SUPPORT FOR `:raw` -- IT IS NOT SUPPORTED ON PURPOSE ⚠⚠⚠
   ;;
-  (case f
-    :=                 (call-=! form context)
-    (:<> :!= :not=)    (call-<>! form context)
-    :and               (call-and! form context)
-    :or                (call-or! form context)
-    :not               (call-not! form context)
-    :between           (call-between! form context)
-    :case              (call-case! form context)
-    :cast              (call-cast! form context)
-    :composite         (call-composite! form context)
-    :current-timestamp (call-current-timestamp! form context)
-    :date-add          (call-date-add! form context)
-    :exists            (call-exists! form context)
-    :not-exists        (call-not-exists! form context)
-    :in                (call-in! form context)
-    :not-in            (call-not-in! form context)
-    :inline            (call-inline! form context)
-    :lift              (call-lift! form context)
-    :over              (call-over! form context)
-    :timestampdiff     (call-timestampdiff! form context)
-    :extract           (call-extract! form context)
-    :distinct-count    (call-distinct-count! form context)
-    :percentile-cont   (call-percentile-cont! form context)
-    :collate           (call-collate! form context)
-    :literal           (call-literal! form context)
-    :escape            (call-escape! form context)
-    :position          (call-position! form context)
-    :match-against     (call-match-against! form context)
-    :system-variable   (call-system-variable! form context)
-    :call              (call-call! form context)
+  (let [f (nth form 0)
+        args (subvec form 1)]
+    (case f
+      :=                 (call-=! form context)
+      (:<> :!= :not=)    (call-<>! form context)
+      :and               (call-and! form context)
+      :or                (call-or! form context)
+      :not               (call-not! form context)
+      :between           (call-between! form context)
+      :case              (call-case! form context)
+      :cast              (call-cast! form context)
+      :composite         (call-composite! form context)
+      :current-timestamp (call-current-timestamp! form context)
+      :date-add          (call-date-add! form context)
+      :exists            (call-exists! form context)
+      :not-exists        (call-not-exists! form context)
+      :in                (call-in! form context)
+      :not-in            (call-not-in! form context)
+      :inline            (call-inline! form context)
+      :lift              (call-lift! form context)
+      :over              (call-over! form context)
+      :timestampdiff     (call-timestampdiff! form context)
+      :extract           (call-extract! form context)
+      :distinct-count    (call-distinct-count! form context)
+      :percentile-cont   (call-percentile-cont! form context)
+      :collate           (call-collate! form context)
+      :literal           (call-literal! form context)
+      :escape            (call-escape! form context)
+      :position          (call-position! form context)
+      :match-against     (call-match-against! form context)
+      :system-variable   (call-system-variable! form context)
+      :call              (call-call! form context)
 
-    (:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not)
-    (call-comparison! form context)
+      (:< :<= :> :>= :like :ilike :not-like :regexp :is :is-not)
+      (call-comparison! form context)
 
-    (:+ :- :/ :* :% :||)
-    (call-arithmetic! form context)
+      (:+ :- :/ :* :% :||)
+      (call-arithmetic! form context)
 
-    #_else
-    (cond
-      ;; [[honey.sql.pg-ops/atat]] is just `:@@`, but that doesn't work as a keyword literal, and [[case]] treats the
-      ;; raw symbol as a compile-time constant instead of evaluating it to `:@@`
-      (= f honey.sql.pg-ops/atat)
-      (call-full-text-match! form context)
+      #_else
+      (cond
+        ;; [[honey.sql.pg-ops/atat]] is just `:@@`, but that doesn't work as a keyword literal, and [[case]] treats the
+        ;; raw symbol as a compile-time constant instead of evaluating it to `:@@`
+        (= f honey.sql.pg-ops/atat)
+        (call-full-text-match! form context)
 
-      (contains? funnysql.schema/function-names f)
-      (call-function! form context)
+        (contains? funnysql.schema/function-names f)
+        (call-function! form context)
 
-      :else
-      (throw (ex-info (clojure.core/format "Function %s is not currently supported; add it to metabase.funnysql.schema/function-arities or metabase.funnysql.format/call! if it should be"
-                                           (pr-str f))
-                      {:f f, :args args})))))
+        :else
+        (throw (ex-info (clojure.core/format "Function %s is not currently supported; add it to metabase.funnysql.schema/function-arities or metabase.funnysql.format/call! if it should be"
+                                             (pr-str f))
+                        {:f f, :args args}))))))
 
 (defn- ctes!
   "Compile `<sql>` followed by CTEs."
@@ -1518,22 +1547,24 @@
    :returning               clause-returning!
    :nest                    clause-nest!))
 
-(def ^:private clause-rank
-  (into {}
-        (map-indexed (fn [i [k _f]] [k i]))
-        clause-fns))
+(def ^:private clause-order (vec (keys clause-fns)))
 
 (defn- query!
   "Compile a query map, its clauses in SQL order. This is normally only allowed by [[format]] but not by [[expr!]] to
   avoid accidentally compiling subqueries where unintended."
   [m context]
-  (interpose-fn (sort-by clause-rank (keys m))
-                (fn [k]
-                  (let [f (or (clause-fns k)
-                              (throw (ex-info (clojure.core/format "Top-level map key %s is not currently supported" (pr-str k))
-                                              {:k k})))]
-                    (f (get m k) context)))
-                #(append-sql! context " ")))
+  (reduce-kv (fn [_ k _]
+               (when-not (get clause-fns k)
+                 (throw (ex-info (clojure.core/format "Top-level map key %s is not currently supported" (pr-str k))
+                                 {:k k}))))
+             nil m)
+  (interpose-fn
+   clause-order
+   (fn [k]
+     (let [f (get clause-fns k)]
+       (f (get m k) context)))
+   #(append-sql! context " ")
+   (filter (fn [k] (contains? m k)))))
 
 (mu/defn format :- ::funnysql.schema/compiled
   "Compile `form`, a top-level map or an individual clause, to the standard `[sql & args]` for `engine`, with

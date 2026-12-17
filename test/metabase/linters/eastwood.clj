@@ -31,7 +31,9 @@
     {;; a spy that calls the real function for its side effect
      metabase-enterprise.search.semantic.migration-test true
      ;; `Class/forName` to load the JDBC driver class
-     metabase.driver.presto-jdbc-test                   true}
+     metabase.driver.presto-jdbc-test                   true
+     ;; `reduce-kv` run for its side effects (validating query map keys), chosen for perf
+     metabase.funnysql.format                           true}
 
     ;; `(is true)` in branches that skip a test, or that follow a call whose only check is that it didn't throw
     :suspicious-test
