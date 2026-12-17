@@ -3644,6 +3644,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
@@ -4692,9 +4693,16 @@
            logger
            metabot
            notification
+           permissions
            premium-features
            queries
+           request
+           settings
+           sso
+           sso.auth-identity
            task.history
+           users
+           users.tenants
            util
            util.config
            warehouses

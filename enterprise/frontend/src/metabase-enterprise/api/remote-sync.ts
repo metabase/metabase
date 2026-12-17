@@ -1,7 +1,4 @@
-import {
-  invalidateRemoteSyncContentTags,
-  provideRemoteSyncContentTags,
-} from "metabase/api/tags";
+import { provideRemoteSyncContentTags } from "metabase/api/tags";
 import type {
   CheckoutWorktreeRequest,
   CreateBranchRequest,
@@ -29,7 +26,12 @@ import type {
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
-import { invalidateTags, listTag, tag } from "./tags";
+import {
+  invalidateEnterpriseRemoteSyncContentTags,
+  invalidateTags,
+  listTag,
+  tag,
+} from "./tags";
 
 export const remoteSyncApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -147,12 +149,12 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
         invalidateTags(error, [
           tag("session-properties"),
           tag("current-user"),
-          listTag("collection"),
           listTag("remote-sync-worktree"),
           tag("remote-sync-branches"),
           tag("remote-sync-changes"),
           tag("remote-sync-current-task"),
           tag("remote-sync-remote-changes"),
+          ...invalidateEnterpriseRemoteSyncContentTags(),
         ]),
     }),
     cancelRemoteSyncCurrentTask: builder.mutation<RemoteSyncTask, void>({
@@ -191,7 +193,7 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
           listTag("remote-sync-worktree"),
           tag("current-user"),
           tag("session-properties"),
-          ...invalidateRemoteSyncContentTags(),
+          ...invalidateEnterpriseRemoteSyncContentTags(),
         ]),
     }),
     checkoutWorktree: builder.mutation<void, CheckoutWorktreeRequest>({
@@ -208,7 +210,7 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
           tag("remote-sync-current-task"),
           tag("remote-sync-remote-changes"),
           listTag("remote-sync-worktree"),
-          ...invalidateRemoteSyncContentTags(),
+          ...invalidateEnterpriseRemoteSyncContentTags(),
         ]),
     }),
     createBranch: builder.mutation<CreateBranchResponse, CreateBranchRequest>({
