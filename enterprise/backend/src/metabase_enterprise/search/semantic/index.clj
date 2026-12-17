@@ -666,8 +666,9 @@
                      (seq models) [:in :model models]
                      (some? models) [:= [:inline 1] [:inline 0]])]])
    (for [[k value] (dissoc (search.filter/filter-values search-context) :collection-id :native-query :curated)
+         ;; Existing documents already store :last_edited_at from the search spec in metadata.
          :let [column (if (= k :last-edited-at)
-                        :model_updated_at
+                        [:cast [:->> :metadata "last_edited_at"] :timestamptz]
                         (keyword (get-in search.config/filters [k :field])))]]
      [k (search.filter/filter-clause k column value)])))
 
@@ -755,7 +756,7 @@
 
 (defn- hnsw-search-query
   "Build the semantic vector subquery using the HNSW index, applying `filters` after candidate selection."
-  [index embedding-literal filters cutoff]
+  [index embedding-literal filters cutoff last-edited-filter?]
   ;; The inner `vector_candidates` CTE is a pure vector search (ORDER BY distance LIMIT) so the planner uses
   ;; the HNSW index. HNSW is an approximate-nearest-neighbour index, so its results are approximate regardless
   ;; of filtering -- that's the trade-off we accept for its speed. Running the filters only in the outer query
@@ -763,9 +764,9 @@
   ;; when the globally-closest rows are dominated by a cluster the filters reject, we can return fewer rows than
   ;; asked for -- or none at all. `brute-force-search-query` sidesteps both by skipping the index and scanning
   ;; every filtered row.
-  ;; TODO: only pull in necessary extra columns from configured filters
-  (let [hnsw-query {:select (into common-search-columns
-                                  [[[:raw (str "embedding <=> " embedding-literal)] :distance]])
+  (let [hnsw-query {:select (cond-> (conj common-search-columns
+                                          [[:raw (str "embedding <=> " embedding-literal)] :distance])
+                              last-edited-filter? (conj :metadata))
                     :from   [(keyword (:table-name index))]
                     :order-by [[[:raw (str "embedding <=> " embedding-literal)] :asc]]
                     :limit  (semantic-settings/semantic-search-results-limit)}
@@ -852,7 +853,8 @@
     (cond
       (= :brute-force strategy)          (brute-force-search-query index embedding-literal filters cutoff)
       (iterative-strategy->guc strategy) (hnsw-iterative-search-query index embedding-literal filters cutoff)
-      (= :hnsw strategy)                 (hnsw-search-query index embedding-literal filters cutoff)
+      (= :hnsw strategy)                 (hnsw-search-query index embedding-literal filters cutoff
+                                                            (contains? (:filters search-context) :last-edited-at))
       :else (do (log/warnf "Unknown vector-search strategy %s; falling back to :brute-force" (pr-str strategy))
                 (brute-force-search-query index embedding-literal filters cutoff)))))
 
