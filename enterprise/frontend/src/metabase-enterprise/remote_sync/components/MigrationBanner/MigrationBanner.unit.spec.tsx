@@ -37,10 +37,10 @@ describe("MigrationBanner", () => {
     });
 
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "You have content that isn't in your repository yet, so Git integration is now read-write. Turn off main branch protection to push it.",
+      "You have content that isn't in your repository yet, so Git integration is now read-write. Turn off main branch protection in Admin settings to push it.",
     );
     expect(
-      screen.getByRole("link", { name: "Git integration" }),
+      screen.getByRole("link", { name: "Admin settings" }),
     ).toHaveAttribute("href", "/admin/settings/git-sync");
   });
 
@@ -51,7 +51,7 @@ describe("MigrationBanner", () => {
         "git-sync-original-auto-import": true,
       },
       message:
-        "is now read-write. Push it, then go back to read-only with automatic pulls.",
+        "is now read-write. Push it, then go back to read-only with automatic pulls in Admin settings.",
     },
     {
       settings: {
@@ -59,7 +59,7 @@ describe("MigrationBanner", () => {
         "git-sync-original-auto-import": true,
       },
       message:
-        "stopped pulling automatically. Push it, then turn automatic pulls back on.",
+        "stopped pulling automatically. Push it, then turn automatic pulls back on in Admin settings.",
     },
   ] satisfies { settings: Partial<EnterpriseSettings>; message: string }[])(
     "shows '$message'",
@@ -72,7 +72,7 @@ describe("MigrationBanner", () => {
   it("can be dismissed", async () => {
     setup({ "git-sync-original-type": "read-only" });
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "is now read-write. Push it, then go back to read-only.",
+      "is now read-write. Push it, then go back to read-only in Admin settings.",
     );
 
     await userEvent.click(screen.getByLabelText("close icon"));

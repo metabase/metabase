@@ -45,10 +45,14 @@ export function MigrationBanner() {
       contentGroupProps={{ wrap: "nowrap" }}
       body={
         <Text lh="inherit">
-          {getChangeMessage(isTypeChanged)}{" "}
-          {isReadWrite && !canPush
-            ? t`Turn off main branch protection to push it.`
-            : getPushMessage(isTypeChanged, isAutoImportChanged)}
+          {isTypeChanged
+            ? t`You have content that isn't in your repository yet, so Git integration is now read-write.`
+            : t`You have content that isn't in your repository yet, so Git integration stopped pulling automatically.`}{" "}
+          {getNextStepMessage({
+            isProtected: isReadWrite && !canPush,
+            isTypeChanged,
+            isAutoImportChanged,
+          })}
         </Text>
       }
       closable
@@ -58,7 +62,13 @@ export function MigrationBanner() {
   );
 }
 
-function getChangeMessage(isTypeChanged: boolean) {
+type NextStepOptions = {
+  isProtected: boolean;
+  isTypeChanged: boolean;
+  isAutoImportChanged: boolean;
+};
+
+function getNextStepMessage(options: NextStepOptions) {
   const settingsLink = (
     <Anchor
       key="link"
@@ -68,25 +78,27 @@ function getChangeMessage(isTypeChanged: boolean) {
       c="inherit"
       td="underline"
     >
-      {t`Git integration`}
+      {t`Admin settings`}
     </Anchor>
   );
 
-  return isTypeChanged
-    ? jt`You have content that isn't in your repository yet, so ${settingsLink} is now read-write.`
-    : jt`You have content that isn't in your repository yet, so ${settingsLink} stopped pulling automatically.`;
-}
-
-function getPushMessage(isTypeChanged: boolean, isAutoImportChanged: boolean) {
-  return match({ isTypeChanged, isAutoImportChanged })
+  return match(options)
+    .with(
+      { isProtected: true },
+      () => jt`Turn off main branch protection in ${settingsLink} to push it.`,
+    )
     .with(
       { isTypeChanged: true, isAutoImportChanged: true },
-      () => t`Push it, then go back to read-only with automatic pulls.`,
+      () =>
+        jt`Push it, then go back to read-only with automatic pulls in ${settingsLink}.`,
     )
-    .with({ isTypeChanged: true }, () => t`Push it, then go back to read-only.`)
+    .with(
+      { isTypeChanged: true },
+      () => jt`Push it, then go back to read-only in ${settingsLink}.`,
+    )
     .with(
       { isTypeChanged: false },
-      () => t`Push it, then turn automatic pulls back on.`,
+      () => jt`Push it, then turn automatic pulls back on in ${settingsLink}.`,
     )
     .exhaustive();
 }
