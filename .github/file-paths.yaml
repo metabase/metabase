@@ -66,6 +66,9 @@ frontend_specs: &frontend_specs
   - "frontend/**/*.unit.*"
   - "enterprise/frontend/**/*.unit.*"
   - "metaplow/**/*.unit.*"
+  # The e2e gate does not run jest, so these unit specs and the reporter they cover are gated here.
+  - "e2e/**/*.unit.*"
+  - "e2e/support/ci_conductor.ts"
   - "jest.config.js"
   - "jest.base.conf.js"
   - "jest.esm-packages.js"

@@ -149,6 +149,14 @@ describe("file-paths.yaml", () => {
     expect(matches("frontend_specs", "metaplow/sink.unit.spec.js")).toBe(true);
   });
 
+  it.each([
+    "e2e/support/ci_conductor.ts",
+    "e2e/support/ci_conductor.unit.spec.ts",
+    "e2e/coverage/manifest.unit.spec.js",
+  ])("runs the frontend unit tests when %s changes", (path) => {
+    expect(matches("frontend_specs", path)).toBe(true);
+  });
+
   // e2e-containers.unit.spec.ts asserts over these, and it runs in the ci-scripts suite.
   it.each([
     ".github/workflows/e2e-test.yml",
