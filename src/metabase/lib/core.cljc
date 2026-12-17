@@ -1325,6 +1325,17 @@
     xs :- [:maybe [:sequential [:or ::lib.schema.metadata/column ::lib.schema.ref/ref]]]]
    (lib.field/with-fields a-query stage-number xs)))
 
+(mu/defn with-fields-unchecked :- ::lib.schema/query
+  "[[with-fields]] without its check that no later stage loses a column it references. Only for callers whose `xs`
+  are all the columns that the target stage of `a-query` returns without `:fields`, its expressions included, so that
+  the stage keeps returning the same columns and no later stage loses one.
+
+  **Code Health:** Single use. Use [[with-fields]]."
+  [a-query      :- ::lib.schema/query
+   stage-number :- :int
+   xs           :- [:maybe [:sequential [:or ::lib.schema.metadata/column ::lib.schema.ref/ref]]]]
+  (lib.field/with-fields-unchecked a-query stage-number xs))
+
 (shared.ns/import-fns
  [lib.field
   find-visible-column-for-ref
