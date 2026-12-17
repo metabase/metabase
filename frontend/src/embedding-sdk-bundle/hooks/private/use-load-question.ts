@@ -6,7 +6,7 @@ import { useSdkComponentPerformance } from "embedding-sdk-bundle/analytics/sdk-f
 import {
   loadQuestionSdk,
   runQuestionOnNavigateSdk,
-  runQuestionQuerySdk,
+  runQuestionQueryForComponent,
   updateQuestionSdk,
 } from "embedding-sdk-bundle/lib/sdk-question";
 import { useSdkDispatch, useSdkSelector } from "embedding-sdk-bundle/store";
@@ -20,7 +20,6 @@ import type {
 } from "embedding-sdk-bundle/types/question";
 import { isAbortError } from "metabase/api/client";
 import { isStaticEmbeddingEntityLoadingError } from "metabase/utils/errors/is-static-embedding-entity-loading-error";
-import type { StaticEmbeddingEntityError } from "metabase/utils/errors/types";
 import type Question from "metabase-lib/v1/Question";
 import type {
   ParameterValuesMap,
@@ -134,32 +133,25 @@ export function useLoadQuestion({
 
     setIsLoadInFlight(true);
 
-    const questionState = await dispatch(
-      loadQuestionSdk({
-        options,
-        deserializedCard,
-        questionId,
-        token: tokenRef.current,
-        initialSqlParameters,
-        targetDashboardId,
-      }),
-    ).catch((error: unknown) => {
-      if (isStaticEmbeddingEntityLoadingError(error, { isGuestEmbed })) {
-        showGuestEmbedError(error);
-      }
-      clearQuestion();
-      return null;
-    });
-
-    if (!questionState) {
-      return {};
-    }
-
-    mergeQuestionState(questionState);
-    componentPerformance?.recordMark("metadata_end");
-
     try {
-      const results = await runQuestionQuerySdk({
+      const questionState = await dispatch(
+        loadQuestionSdk({
+          options,
+          deserializedCard,
+          questionId,
+          token: tokenRef.current,
+          initialSqlParameters,
+          targetDashboardId,
+        }),
+      );
+
+      mergeQuestionState(questionState);
+      componentPerformance?.recordMark("metadata_end");
+
+      // A failed query resolves with the error as its result, so only a card
+      // that cannot load, a cancelled query or a guest embed entity error gets
+      // to the `catch`.
+      const results = await runQuestionQueryForComponent({
         question: questionState.question,
         isGuestEmbed,
         token: tokenRef.current,
@@ -168,6 +160,7 @@ export function useLoadQuestion({
         signal: nextSignal(),
         dispatch,
         initialVisualization,
+        shouldRejectGuestEntityError: true,
         onQueryStart: () => componentPerformance?.recordMark("query_start"),
         onQueryEnd: (result) =>
           finishSdkComponentPerformanceAtQueryEnd(componentPerformance, result),
@@ -181,43 +174,30 @@ export function useLoadQuestion({
       // Ignore cancelled requests (e.g. when the component unmounts, or when a
       // controlled `sqlParameters` push cancels the in-flight query via the
       // shared `controllerRef`). React simulates unmounting on strict mode,
-      // therefore the aborted query would be shown as an error without this.
+      // therefore "Question not found" will be shown without this.
       if (isAbortError(error)) {
         setIsLoadInFlight(false);
         return {};
       }
 
       if (isStaticEmbeddingEntityLoadingError(error, { isGuestEmbed })) {
-        showGuestEmbedError(error);
-        clearQuestion();
-        return {};
+        dispatch(
+          setError({
+            status: error.status,
+            message: error.data,
+          }),
+        );
       }
 
-      // A failed query keeps the question and shows the error as its result, as
-      // the query builder does.
-      finishSdkComponentPerformanceAtQueryEnd(componentPerformance, { error });
-      mergeQuestionState({ queryResults: [{ error }] });
-      setIsLoadInFlight(false);
-      return {};
-    }
-
-    function showGuestEmbedError(error: StaticEmbeddingEntityError) {
-      dispatch(
-        setError({
-          status: error.status,
-          message: error.data,
-        }),
-      );
-    }
-
-    function clearQuestion() {
-      setIsLoadInFlight(false);
       mergeQuestionState({
         question: undefined,
         originalQuestion: undefined,
         queryResults: undefined,
         parameterValues: undefined,
       });
+
+      setIsLoadInFlight(false);
+      return {};
     }
   }, [
     dispatch,
@@ -238,7 +218,7 @@ export function useLoadQuestion({
       }
 
       try {
-        const state = await runQuestionQuerySdk({
+        const state = await runQuestionQueryForComponent({
           question,
           isGuestEmbed,
           token,
@@ -253,14 +233,13 @@ export function useLoadQuestion({
 
         return state.question;
       } catch (error) {
+        // `useAsyncFn` resolves with the error, which callers would take for
+        // the question.
         if (isAbortError(error)) {
           return;
         }
 
-        // A failed query keeps the question and shows the error as its result.
-        mergeQuestionState({ queryResults: [{ error }] });
-
-        return question;
+        throw error;
       }
     },
     [
