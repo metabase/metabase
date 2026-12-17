@@ -41,6 +41,14 @@
 
 (defmethod sql.qp/quote-style :clickhouse [_] ::clickhouse)
 
+;; ClickHouse rejects plain `UNION` without a `union_default_mode` setting — it requires `UNION ALL` or
+;; `UNION DISTINCT`.
+(defmethod sql.qp/set-operation-honeysql-op :clickhouse
+  [_driver op]
+  (case op
+    :union :union-distinct
+    op))
+
 ;; without try, there might be test failures when QP is not yet initialized
 ;; e.g., when a test is preparing the dataset
 (defn- get-report-timezone-id-safely
@@ -805,3 +813,9 @@
 (defmethod sql.params.substitution/->replacement-snippet-info [:clickhouse UUID]
   [_driver this]
   {:replacement-snippet (format "CAST('%s' AS UUID)" (str this))})
+
+(defmethod sql.qp/sequence->honeysql :clickhouse
+  [driver row-count column-name]
+  ;; `number` is unsigned, and subtracting from it would wrap around instead of going negative.
+  {:select [[[:'toInt64 :number] [(sql.qp/->honeysql driver (h2x/identifier :field-alias column-name))]]]
+   :from   [[[:'numbers [:inline row-count]]]]})

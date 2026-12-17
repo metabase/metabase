@@ -6,7 +6,7 @@ describe("data studio table routes", () => {
   it("resolves every page", async () => {
     const loaders = lazyLoaders(getDataStudioTableRoutes());
 
-    expect(loaders).toHaveLength(11);
+    expect(loaders).toHaveLength(12);
 
     for (const load of loaders) {
       expect((await load()).Component).toBeDefined();

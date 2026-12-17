@@ -210,6 +210,14 @@ export type SdkQuestionProviderProps = PropsWithChildren<
        * @internal
        */
       navigatedEntity?: NavigatedSqlEntityOptions;
+
+      /**
+       * Whether the question can be a product analysis. Only a static question
+       * can show one, since an analysis can't be explored.
+       *
+       * @internal
+       */
+      canShowProductAnalysis?: boolean;
     }
 >;
 

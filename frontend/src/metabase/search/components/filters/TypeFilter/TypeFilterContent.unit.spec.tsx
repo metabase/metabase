@@ -25,6 +25,7 @@ const MODEL_NAME: Record<EnabledSearchModel, string> = {
   dataset: "Model",
   measure: "Measure",
   metric: "Metric",
+  "product-analysis": "Product analysis",
   table: "Table",
   "indexed-entity": "Indexed record",
   document: "Document",

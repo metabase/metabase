@@ -219,8 +219,12 @@ const getMissingSourceMessage = (sourceKind: GoalSourceKind | undefined) =>
     .with("model", () => t`This model no longer exists`)
     .with("metric", () => t`This metric no longer exists`)
     .with("measure", () => t`This measure no longer exists`)
-    // a deleted card can't tell which kind it was
-    .with(undefined, () => t`This source no longer exists`)
+    // a deleted card can't tell which kind it was, and an analysis can't be
+    // picked as a source
+    .with(
+      P.union("product-analysis", undefined),
+      () => t`This source no longer exists`,
+    )
     .exhaustive();
 
 const getTooManyRowsMessage = (sourceKind: GoalSourceKind | undefined) =>
@@ -235,7 +239,10 @@ const getTooManyRowsMessage = (sourceKind: GoalSourceKind | undefined) =>
       "measure",
       () => t`The measure's result must be a single value or row.`,
     )
-    .with(undefined, () => t`The result must be a single value or row.`)
+    .with(
+      P.union("product-analysis", undefined),
+      () => t`The result must be a single value or row.`,
+    )
     .exhaustive();
 
 const getHasParametersMessage = (sourceKind: GoalSourceKind | undefined) =>
@@ -255,9 +262,10 @@ const getHasParametersMessage = (sourceKind: GoalSourceKind | undefined) =>
       () =>
         t`This metric is built on a question that uses variables. A goal runs on its own and can't fill them in, so pick a source without variables.`,
     )
-    // measures can't have variables; sourceKind can be undefined e.g. for deleted entities
+    // measures and analyses can't have variables; sourceKind can be undefined
+    // e.g. for deleted entities
     .with(
-      P.union("measure", undefined),
+      P.union("measure", "product-analysis", undefined),
       () =>
         t`This source uses variables. A goal runs on its own and can't fill them in, so pick a source without variables.`,
     )

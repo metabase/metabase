@@ -26,6 +26,7 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.metrics.core :as metrics]
@@ -159,6 +160,11 @@
                        changes)
                  {:writer :sync}))
 
+(def ^:private decode-product-analysis
+  {:in  mi/json-in
+   :out (comp #(lib.normalize/normalize ::lib.schema/product-analysis %)
+              mi/json-out-with-keywordization)})
+
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
    :public_uuid            (mi/transform-encrypted-text "report_card.public_uuid")
@@ -169,6 +175,7 @@
    :visualization_settings lib-be/transform-visualization-settings
    :parameters             parameters/transform-parameters
    :parameter_mappings     parameters/transform-parameter-mappings
+   :product_analysis       decode-product-analysis
    :type                   mi/transform-keyword
    :dimensions             metrics/transform-dimensions
    :dimension_mappings     metrics/transform-dimension-mappings})
@@ -314,17 +321,23 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
+(defn- source-stage
+  "The stage that gives the Table or Card `card` is on: the primary source stage of its `dataset_query`, or when that
+  has none, like a Cohorts analysis, which starts at a row generator, that of the base query of its analysis."
+  [{query :dataset_query, analysis :product_analysis}]
+  (or (lib-be/query-primary-source-stage query)
+      (some-> analysis :base-query lib-be/query-primary-source-stage)))
+
 (defn populate-query-fields
   "`card` with the `database_id`, `table_id`, `query_type` and `source_card_id` its query gives, read without the app
   DB. A query on a Card keeps the `table_id` given, and one on the virtual saved-questions database leaves
   `database_id` as it is, which [[assoc-source-card-tables]] fills; `clear-stale-table-id?` false keeps a `table_id`
-  the query no longer names."
+  the query no longer names. An analysis is on the Table or Card of its base query, see [[source-stage]]."
   ([card]
    (populate-query-fields card true))
   ([{query :dataset_query, :as card} clear-stale-table-id?]
    (if-let [stage (lib-be/query-first-stage query)]
-     (let [source-card-id (:source-card stage)
-           table-id       (:source-table stage)]
+     (let [{source-card-id :source-card, table-id :source-table} (source-stage card)]
        (merge card
               {:source_card_id source-card-id
                :query_type     (if (= :mbql.stage/native (:lib/type stage)) :native :query)}
@@ -338,7 +351,7 @@
   "`rows`, each with the `table_id` of the Card its query is built on, and its `database_id` when the query names the
   virtual saved-questions database, reading those Cards at once."
   [rows]
-  (let [source-card-id-of (comp :source-card lib-be/query-first-stage :dataset_query)
+  (let [source-card-id-of (comp :source-card source-stage)
         source-ids        (into #{} (keep source-card-id-of) rows)
         sources           (when (seq source-ids)
                             (u/index-by :id (queries.db/cards-table-ids source-ids)))]
@@ -475,7 +488,7 @@
 (defn- check-dashboard-internal-card-shape
   "Throws unless the new Card `card`, which is in a Dashboard, is a question with no position in a Collection."
   [card]
-  (when (or (not (contains? #{:question "question" nil} (:type card)))
+  (when (or (not (contains? #{:question "question" nil :product-analysis} (:type card)))
             (some? (:collection_position card)))
     (throw (ex-info (tru "Invalid dashboard-internal card")
                     {:status-code 400
@@ -1935,19 +1948,29 @@
     (check-id-setting visibility :timeline.selected_timeline_ids
                       (tru "Selected timeline IDs must be a sequence of positive integers."))))
 
+(defn- check-not-set-operation-dataset-query
+  "Throw if `dataset-query` is a set-operation query. Consumption of a set-operation card as `:source-card` isn't
+   wired up yet, so cards with such a dataset-query would persist but be unusable as sources."
+  [dataset-query]
+  (when (:set-operation (lib-be/normalize-query dataset-query))
+    (throw (ex-info (tru "Can''t save a card with a set-operation query. Wrap it as a CTE first.")
+                    {:status-code 400}))))
+
 (defn- check-new-cards
   "Throw unless every one of `rows`, the new Cards of one batch, with the `placement` they read, satisfies these rules:
 
   - it can go where it is put
   - its timeline ids are sequences of positive integers
   - its parameters and parameter mappings are well formed
+  - its dataset-query is not a set-operation query
   - a native query that filters on Fields filters on Fields of its Database"
   [rows placement]
   (run! #(check-new-card-placement % placement) rows)
   (doseq [row rows]
     (check-timeline-settings row)
     (params/assert-valid-parameters row)
-    (params/assert-valid-parameter-mappings row))
+    (params/assert-valid-parameter-mappings row)
+    (some-> (:dataset_query row) check-not-set-operation-dataset-query))
   (check-field-filter-fields-are-from-correct-database
    (into [] (keep #(when (:dataset_query %) {:dataset_query (lib-be/normalize-query (:dataset_query %))})) rows)))
 
@@ -2400,11 +2423,13 @@
 (defn- check-update-queries
   "Throw a 400 unless every one of `updates` that gives a query satisfies these rules:
 
-  - its query does not depend on its own Card through the Cards it reads"
+  - its query does not depend on its own Card through the Cards it reads
+  - its query is not a set-operation query"
   [updates]
   (doseq [{:keys [id dataset_query]} updates
           :when                    (seq dataset_query)]
-    (check-no-save-cycle {:id id :dataset_query dataset_query})))
+    (check-no-save-cycle {:id id :dataset_query dataset_query})
+    (check-not-set-operation-dataset-query dataset_query)))
 
 (defn- derive-update-columns
   "`updates`, with the columns that its query, its metadata and the schema of its stored Card give each, `id->stored` being
@@ -2885,7 +2910,7 @@
   [card creator-id]
   (->> (-> (select-keys card [:dataset_query :description :display :name :visualization_settings :parameters
                               :parameter_mappings :collection_id :collection_position :cache_ttl :type :dashboard_id
-                              :document_id :result_metadata])
+                              :document_id :product_analysis :result_metadata])
            (assoc :creator_id creator-id))
        (lib/normalize ::queries.schema/card.create)))
 
@@ -2937,7 +2962,7 @@
   `:collection_id` and a few others even when nil and the rest only when not nil."
   [changes]
   (u/select-keys-when changes
-                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type}
+                      :present #{:collection_id :collection_position :description :cache_ttl :dashboard_id :document_id :embedding_type :product_analysis}
                       :non-nil #{:dataset_query :display :name :visualization_settings :archived
                                  :enable_embedding :type :parameters :parameter_mappings :embedding_params
                                  :result_metadata :verified-result-metadata?}))
@@ -3002,7 +3027,7 @@
            :metabase_version :type :initially_published_at :archived_directly
            :dataset_query_metrics_v2_migration_backup :source_card_id :dashboard_id :card_schema :document_id
            :legacy_query :embedding_type :public_uuid_prefix :dimensions :dimension_mappings :metabot_conversation_id
-           :metabot_chart_id]
+           :metabot_chart_id :product_analysis]
    :skip  [:last_used_at :view_count :cache_invalidated_at]})
 
 (defmethod serialization/spec :model/Card [_]
@@ -3025,7 +3050,8 @@
                          :visualization_settings serialization/visualization-settings-transform
                          :result_metadata        queries.serialization/result-metadata-transform
                          :dimensions             queries.serialization/dimensions-transform
-                         :dimension_mappings     queries.serialization/dimension-mappings-transform}
+                         :dimension_mappings     queries.serialization/dimension-mappings-transform
+                         :product_analysis       queries.serialization/product-analysis-transform}
    :defaults            {:archived          false
                          :archived_directly false
                          :enable_embedding  false}
@@ -3045,7 +3071,7 @@
   {:track         [:name :description :display :type :dataset_query :visualization_settings :parameters
                    :parameter_mappings :cache_ttl :result_metadata :card_schema :collection_id :dashboard_id
                    :database_id :table_id :query_type :source_card_id :archived :archived_directly
-                   :dataset_query_metrics_v2_migration_backup]
+                   :dataset_query_metrics_v2_migration_backup :product_analysis]
    :schema        ::queries.schema/card.revision
    :skip          [:cache_invalidated_at :collection_position :creator_id :dimension_mappings :dimensions
                    :document_id :embedding_params :embedding_type :enable_embedding :entity_id
@@ -3064,8 +3090,8 @@
                     :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings :dimensions :display
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
-                    :parameter_mappings :parameters :public_uuid :public_uuid_prefix :query_type :result_metadata
-                    :source_card_id :type :visualization_settings]
+                    :parameter_mappings :parameters :public_uuid :public_uuid_prefix :product_analysis
+                    :query_type :result_metadata :source_card_id :type :visualization_settings]
    :skip           [:cache_invalidated_at :collection_position :entity_id :last_used_at :view_count]
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}
@@ -3079,7 +3105,8 @@
   [_model]
   {"card"    (queries.search/card-search-spec "question")
    "dataset" (queries.search/card-search-spec "model")
-   "metric"  (queries.search/card-search-spec "metric")})
+   "metric"  (queries.search/card-search-spec "metric")
+   "product-analysis" (queries.search/card-search-spec "product-analysis")})
 
 (defmethod dependencies/spec :model/Card [_model]
   {:type  :card
@@ -3111,7 +3138,10 @@
               :hydrate queries.collection-items/hydrate-models}
    "metric"  {:rank    4
               :items   queries.db/collection-metric-items
-              :hydrate queries.collection-items/hydrate}})
+              :hydrate queries.collection-items/hydrate}
+   "product-analysis" {:rank    5
+                       :items   queries.db/collection-product-analysis-items
+                       :hydrate queries.collection-items/hydrate}})
 
 (defmethod recent-views/spec :model/Card [_model]
   {"card"    {:load   queries.db/recent-view-cards
@@ -3122,7 +3152,10 @@
               :type   "model"}
    "metric"  {:load   queries.db/recent-view-cards
               :render queries.recent-views/render-metric
-              :type   "metric"}})
+              :type   "metric"}
+   "product-analysis" {:load   queries.db/recent-view-cards
+                       :render queries.recent-views/render-product-analysis
+                       :type   "product-analysis"}})
 
 (defmethod staleness/spec :model/Card [_model]
   {:candidates queries.db/stale-card-candidates

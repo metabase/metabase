@@ -3,11 +3,14 @@
   (:require
    [medley.core :as m]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema :as lib.schema]
    [metabase.metrics.core :as metrics]
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.serialization.core :as serialization]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [metabase.util.malli.humanize :as mu.humanize]
+   [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
 
@@ -164,6 +167,61 @@
   {:export export-dimension-mappings
    :import import-dimension-mappings})
 
+(defn- validate-imported-product-analysis
+  "`analysis`, throwing when this instance's product analysis schema rejects it."
+  [analysis]
+  (when-not (mr/validate ::lib.schema/product-analysis analysis)
+    (throw (ex-info (str "Refusing to import a product analysis that does not match this Metabase's product analysis "
+                         "schema.")
+                    {:type          :serialization/query-schema-error
+                     :schema-errors (mu.humanize/humanize (mr/explain ::lib.schema/product-analysis analysis))})))
+  analysis)
+
+(defn- walk-export-product-analysis
+  "`analysis`, a product analysis, with each id replaced by what `visit` returns for its reference."
+  [visit analysis]
+  (when analysis
+    (let [settings (:display.settings analysis)]
+      (cond-> (serialization/walk-export visit (dissoc analysis :display.settings))
+        settings (assoc :display.settings (serialization/walk-export-visualization-settings visit settings))))))
+
+(defn- walk-import-product-analysis
+  "`analysis`, an exported product analysis, with each reference replaced by what `visit` returns for it. Throws when
+  this instance's product analysis schema rejects the result, unless the options of `visit` have
+  `:skip-schema-validation?`."
+  [visit analysis]
+  (when analysis
+    (let [settings (some->> (:display.settings analysis) (serialization/walk-import-visualization-settings visit))
+          analysis (dissoc analysis :display.settings)]
+      (if (serialization/collecting? visit)
+        (serialization/walk-import-refs visit analysis)
+        ;; The base query is imported as a query, which also renames its card template tags and converts legacy MBQL.
+        (let [base-query (some->> (:base-query analysis) (serialization/walk-import visit))
+              validate?  (not (:skip-schema-validation? (serialization/options visit)))]
+          (cond-> (->> (dissoc analysis :base-query)
+                       (serialization/walk-import-refs visit)
+                       (lib/normalize ::lib.schema/product-analysis))
+            base-query (assoc :base-query base-query)
+            settings   (assoc :display.settings settings)
+            validate?  validate-imported-product-analysis))))))
+
+(defn- export-product-analyses
+  "Exports the `product_analysis` values `xs` of cards with references in place of ids."
+  [store _cards xs _opts]
+  (serialization/export-in-bulk store xs walk-export-product-analysis))
+
+(defn- import-product-analyses
+  "Imports the exported `product_analysis` values `xs` with ids in place of references."
+  [store _entities xs opts]
+  (serialization/import-in-bulk store xs opts walk-import-product-analysis))
+
+(def product-analysis-transform
+  "The transform of the `product_analysis` of Cards.
+  The import validates the whole analysis."
+  {:validates-query? true
+   :export           export-product-analyses
+   :import           import-product-analyses})
+
 (defn- dimension-mappings-dependencies
   "The dependencies of a Card's `:dimension_mappings`: what their targets refer to, found with `mbql`."
   [mappings {:keys [mbql]}]
@@ -171,8 +229,8 @@
 
 (defn- card-dependencies
   "The dependencies of a Card, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
-  [{:keys [collection_id dataset_query dimension_mappings parameter_mappings result_metadata source_card_id
-           dashboard_id document_id] :as card}
+  [{:keys [collection_id dataset_query dimension_mappings parameter_mappings product_analysis result_metadata
+           source_card_id dashboard_id document_id] :as card}
    {:keys [mbql parameters visualization-settings] :as walkers}]
   (set
    (concat
@@ -185,6 +243,8 @@
     (when document_id #{[:model/Document document_id]})
     (result-metadata-dependencies result_metadata walkers)
     (mbql dataset_query)
+    (mbql (dissoc product_analysis :display.settings))
+    (visualization-settings (:display.settings product_analysis))
     (visualization-settings (:visualization_settings card)))))
 
 (defn- export-card-dependencies

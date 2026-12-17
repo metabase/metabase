@@ -15,6 +15,7 @@ import type {
 
 import { rootId } from "../constants/simple";
 import {
+  getApiCacheableModel,
   getFieldsForStrategyType,
   getStrategyValidationSchema,
   populateMinDurationSeconds,
@@ -36,7 +37,7 @@ export const useSaveStrategy = (
       const { strategies } = PLUGIN_CACHING;
 
       const isRoot = targetId === rootId;
-      const apiModel = model === "metric" ? "question" : model;
+      const apiModel = getApiCacheableModel(model);
       const baseConfig: Pick<CacheConfig, "model" | "model_id"> = {
         model: isRoot ? "root" : apiModel,
         model_id: targetId,

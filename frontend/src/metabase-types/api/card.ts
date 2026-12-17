@@ -32,6 +32,7 @@ import type {
   ParameterValueOrArray,
 } from "./parameters";
 import type { DownloadPermission } from "./permissions";
+import type { ProductAnalysis } from "./product-analytics";
 import type { DatasetQuery, FieldReference, PublicDatasetQuery } from "./query";
 import type { CollectionEssentials } from "./search";
 import type { Table, TableId } from "./table";
@@ -47,7 +48,12 @@ import type {
   TreemapRow,
 } from "./visualization-settings";
 
-export const CARD_TYPES = ["model", "question", "metric"] as const;
+export const CARD_TYPES = [
+  "model",
+  "question",
+  "metric",
+  "product-analysis",
+] as const;
 export type CardType = (typeof CARD_TYPES)[number];
 
 export type CardQueryType = "query" | "native";
@@ -103,6 +109,8 @@ export interface Card<
   metabot_chart_id?: string | null;
   dashboard_count: number | null;
   parameter_usage_count?: number | null;
+  /** Set when `type` is "product-analysis". */
+  product_analysis?: ProductAnalysis | null;
   parameter_mappings?: CardParameterMapping[] | null;
 
   result_metadata: DatasetColumn[] | null;
@@ -455,6 +463,12 @@ export type VisualizationSettings = {
   "graph.split_panels"?: boolean;
 
   /**
+   * Result column name: draws a chart per value of it, one above another.
+   * `null` draws one chart. Only product analyses let the user change it.
+   */
+  "small_multiples.column"?: string | null;
+
+  /**
    * Where the legend sits on charts that have one: cartesian, row, scatter,
    * and box plot charts with several series or a breakout, pies, bar-type
    * funnels, and region maps. "auto" lets the chart pick a side that fits;
@@ -719,6 +733,15 @@ export interface CreateCardRequest {
   source_card_id?: CardId;
 }
 
+/** A product analysis's card. The server compiles its query from the analysis. */
+export interface CreateProductAnalysisCardRequest extends Omit<
+  CreateCardRequest,
+  "dataset_query" | "type"
+> {
+  type: "product-analysis";
+  product_analysis: ProductAnalysis;
+}
+
 export interface CreateCardFromCsvRequest {
   collection_id?: CollectionId;
   file: File;
@@ -744,6 +767,7 @@ export interface UpdateCardRequest {
   result_metadata?: DatasetColumn[] | null;
   cache_ttl?: number;
   delete_old_dashcards?: boolean;
+  product_analysis?: ProductAnalysis;
 }
 
 export type UpdateCardKeyRequest<PropertyKey extends keyof UpdateCardRequest> =

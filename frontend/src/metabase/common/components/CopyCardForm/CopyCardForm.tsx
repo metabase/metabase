@@ -4,9 +4,13 @@ import _ from "underscore";
 import * as Yup from "yup";
 
 import { FormCollectionAndDashboardPicker } from "metabase/common/collections/containers/FormCollectionAndDashboardPicker";
-import { getEntityTypeFromCardType } from "metabase/common/collections/utils";
+import {
+  canSaveToDashboard,
+  getEntityTypeFromCardType,
+} from "metabase/common/collections/utils";
 import { FormDashboardTabSelect } from "metabase/common/components/FormDashboardTabSelect";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
+import { getPlaceholder } from "metabase/common/components/SaveQuestionForm/util";
 import { QUESTION_NAME_MAX_LENGTH } from "metabase/common/utils/card";
 import {
   Form,
@@ -26,16 +30,13 @@ import type {
   DashboardTabId,
 } from "metabase-types/api";
 
-const QUESTION_SCHEMA = Yup.object({
+const CARD_COPY_SCHEMA = Yup.object({
   name: Yup.string()
     .required(Errors.required)
     .max(QUESTION_NAME_MAX_LENGTH, Errors.maxLength)
     .default(""),
   description: Yup.string().nullable().default(null),
   collection_id: Yup.number().nullable().default(null),
-});
-
-const MAYBE_DASHBOARD_QUESTION_SCHEMA = QUESTION_SCHEMA.shape({
   dashboard_id: Yup.number().nullable().default(undefined),
   dashboard_tab_id: Yup.number().default(undefined),
 });
@@ -66,23 +67,10 @@ export const CopyCardForm = ({
   onSaved,
   model,
 }: CopyCardFormProps) => {
-  const formProviderProps = useMemo(() => {
-    return model === "question"
-      ? {
-          validationSchema: MAYBE_DASHBOARD_QUESTION_SCHEMA,
-          initialValues: {
-            ...MAYBE_DASHBOARD_QUESTION_SCHEMA.getDefault(),
-            ...initialValues,
-          },
-        }
-      : {
-          validationSchema: QUESTION_SCHEMA,
-          initialValues: {
-            ...QUESTION_SCHEMA.getDefault(),
-            ...initialValues,
-          },
-        };
-  }, [initialValues, model]);
+  const formInitialValues = useMemo(
+    () => ({ ...CARD_COPY_SCHEMA.getDefault(), ...initialValues }),
+    [initialValues],
+  );
 
   const handleDuplicate = async (vals: CopyCardProperties) => {
     const dashboardTabId = _.isString(vals.dashboard_tab_id)
@@ -96,12 +84,16 @@ export const CopyCardForm = ({
     onSaved?.(newCard, { dashboardTabId });
   };
 
+  const entityType = model ? getEntityTypeFromCardType(model) : undefined;
   const models: OmniPickerItem["model"][] =
-    model === "question" ? ["collection", "dashboard"] : ["collection"];
+    entityType !== undefined && canSaveToDashboard(entityType)
+      ? ["collection", "dashboard"]
+      : ["collection"];
 
   return (
     <FormProvider
-      {...formProviderProps}
+      validationSchema={CARD_COPY_SCHEMA}
+      initialValues={formInitialValues}
       onSubmit={handleDuplicate}
       enableReinitialize
       // shows validation errors if the name is too long for being saved
@@ -113,7 +105,7 @@ export const CopyCardForm = ({
             <FormTextInput
               name="name"
               label={t`Name`}
-              placeholder={t`What is the name of your dashboard?`}
+              placeholder={model && getPlaceholder(model)}
               autoFocus
             />
             <FormTextarea
@@ -128,7 +120,7 @@ export const CopyCardForm = ({
               dashboardIdFieldName="dashboard_id"
               dashboardTabIdFieldName="dashboard_tab_id"
               title={t`Where do you want to save this?`}
-              entityType={model ? getEntityTypeFromCardType(model) : undefined}
+              entityType={entityType}
               collectionPickerModalProps={{ models }}
             />
             <FormDashboardTabSelect

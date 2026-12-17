@@ -1,5 +1,5 @@
 (ns metabase.lib.util
-  (:refer-clojure :exclude [format every? mapv select-keys update-keys some get-in #?(:clj for)])
+  (:refer-clojure :exclude [format every? mapv not-empty select-keys update-keys some get-in #?(:clj for)])
   (:require
    #?@(:clj
        ([potemkin :as p])
@@ -10,6 +10,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.lib.common :as lib.common]
+   [metabase.lib.cte.view :as lib.cte.view]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.options :as lib.options]
@@ -26,7 +27,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [every? mapv select-keys update-keys some get-in dropv #?(:clj for)]]))
+   [metabase.util.performance :refer [every? mapv not-empty select-keys update-keys some get-in dropv #?(:clj for)]]))
 
 #?(:clj
    (set! *warn-on-reflection* true))
@@ -327,15 +328,18 @@
   `stages`. `-1` = the last stage, `-2` = the penultimate stage, etc."
   [query        :- ::legacy-or-mbql5-query
    stage-number :- :int]
-  (let [{:keys [stages]} (pipeline query)
-        stage-number'    (if (neg? stage-number)
-                           (+ (count stages) stage-number)
-                           stage-number)]
-    (when (or (>= stage-number' (count stages))
-              (neg? stage-number'))
-      (throw (ex-info (i18n/tru "Stage {0} does not exist" stage-number)
-                      {:num-stages (count stages)})))
-    stage-number'))
+  (let [{:keys [stages], :as q} (pipeline query)]
+    (when (contains? q :set-operation)
+      (throw (ex-info (i18n/tru "Can''t apply a pipeline operation to a set-operation query. Wrap it as a CTE first.")
+                      {:query q})))
+    (let [stage-number' (if (neg? stage-number)
+                          (+ (count stages) stage-number)
+                          stage-number)]
+      (when (or (>= stage-number' (count stages))
+                (neg? stage-number'))
+        (throw (ex-info (i18n/tru "Stage {0} does not exist" stage-number)
+                        {:num-stages (count stages)})))
+      stage-number')))
 
 (mu/defn previous-stage-number :- [:maybe [:int {:min 0}]]
   "The index of the previous stage, if there is one. `nil` if there is no previous stage."
@@ -406,6 +410,22 @@
         stages'                     (apply update (vec stages) stage-number' f args)]
     (assoc query :stages stages')))
 
+(mu/defn query-for-join :- ::lib.schema/query
+  "A workable query whose shape is the stages of `join` executed in the scope of `outer-query`. The join's `:ctes`
+  extend the outer query's, so `:source-cte` refs inside the join resolve against either scope. `join` may lack its
+  `:alias`, as one does before [[metabase.lib.join/join]] gives it a default."
+  [outer-query :- ::lib.schema/query
+   join        :- [:merge
+                   [:ref ::lib.schema.join/join]
+                   [:map [:alias {:optional true} [:ref ::lib.schema.join/alias]]]]]
+  (let [join-cte-names (into #{} (map :cte-name) (:ctes join))
+        visible-outer-ctes (filterv (complement (comp join-cte-names :cte-name)) (:ctes outer-query))
+        all-ctes (into visible-outer-ctes (:ctes join))]
+    (-> outer-query
+        (assoc :stages (:stages join))
+        (dissoc :ctes)
+        (m/assoc-some :ctes (not-empty all-ctes)))))
+
 (mu/defn drop-later-stages :- ::lib.schema/query
   "Drop any stages in the `query` that come after `stage-number`."
   [query        :- ::legacy-or-mbql5-query
@@ -454,6 +474,22 @@
   "If this query has a `:source-card` ID, return it."
   [query :- ::lib.schema/query]
   (-> query :stages first :source-card))
+
+(defn primary-source-stage
+  "The stage with the `:source-table` or `:source-card` that `query`, an MBQL 5 query, primarily reads: its first stage
+  when that reads one, else, when the first stage reads a CTE, the primary source stage of the CTE's body, and for a
+  set operation, that of its first branch. Nil for a query that starts elsewhere, like a native query or a sequence."
+  [query]
+  (letfn [(source-stage [q seen]
+            (if-let [branch (-> q :set-operation :branches first)]
+              (source-stage branch seen)
+              (let [{cte-uuid :source-cte, :as stage} (-> q :stages first)]
+                (cond
+                  (or (:source-table stage) (:source-card stage)) stage
+                  ;; A CTE can't read itself, but a malformed query shouldn't loop forever.
+                  (and cte-uuid (not (contains? seen cte-uuid)))
+                  (some-> (lib.cte.view/find-cte-in-tree query cte-uuid) :query (source-stage (conj seen cte-uuid)))))))]
+    (source-stage query #{})))
 
 (def ^:private strip-id-regex
   #?(:cljs (js/RegExp. " id$" "i")

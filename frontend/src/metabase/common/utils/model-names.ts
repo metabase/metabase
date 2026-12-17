@@ -32,6 +32,9 @@ const TRANSLATED_NAME_BY_MODEL_TYPE: Record<ModelNames, string> = {
   get metric() {
     return t`Metric`;
   },
+  get "product-analysis"() {
+    return t`Product analysis`;
+  },
   get segment() {
     return t`Segment`;
   },

@@ -1,5 +1,5 @@
 (ns metabase.lib.metadata
-  (:refer-clojure :exclude [every? empty? not-empty #?(:clj doseq) get-in #?(:clj for)])
+  (:refer-clojure :exclude [empty? not-empty some #?(:clj doseq) get-in])
   (:require
    [medley.core :as m]
    [metabase.lib.metadata.cache :as lib.metadata.cache]
@@ -11,11 +11,12 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.types.isa :as lib.types.isa]
    [metabase.lib.util :as lib.util]
+   [metabase.lib.walk :as lib.walk]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.namespaces :as shared.ns]
-   [metabase.util.performance :refer [every? empty? not-empty #?(:clj doseq) get-in #?(:clj for)]]))
+   [metabase.util.performance :refer [empty? not-empty some #?(:clj doseq) get-in]]))
 
 ;;; TODO -- deprecate all the schemas below, and just use the versions in [[lib.schema.metadata]] instead.
 
@@ -208,22 +209,34 @@
     (card metadata-providerable card-id)
     (table metadata-providerable table-id)))
 
-(defn- editable-stages?
-  [query stages]
-  (let [{:keys [source-table source-card] :as stage0} (first stages)]
-    (boolean (and (when-let [{:keys [id]} (database query)]
-                    (= (:database query) id))
-                  (or (and source-table (table query source-table))
-                      (and source-card  (card  query source-card))
-                      (and
-                       (= (:lib/type stage0) :mbql.stage/native)
-                       ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular dependency
-                       ;; TODO Find a way to unify has-write-permissions and this function?
-                       (= :write (:native-permissions (database query)))))
-                  (every? #(editable-stages? query %)
-                          (for [a-stage      stages
-                                a-join       (:joins a-stage)]
-                            (:stages a-join)))))))
+(defn- pipeline-stage-0-reachable?
+  "A pipeline query-like (has `:stages`) is editable iff stage 0's source is reachable in `query`'s metadata — a
+  `:source-table`, a `:source-card`, a `:source-cte` declared on this query-like, a `:source-sequence`, or a native
+  stage on a database with write permissions."
+  [query query-like]
+  (let [{:keys [source-table source-card source-cte source-sequence] :as stage0} (first (:stages query-like))]
+    (or (some? source-sequence)
+        (and source-table (table query source-table))
+        (and source-card  (card  query source-card))
+        (and source-cte   (some #(= (:lib/uuid %) source-cte) (:ctes query-like)))
+        (and
+         (= (:lib/type stage0) :mbql.stage/native)
+         ;; Couldn't import and use `lib.native/has-write-permissions` here due to a circular dependency
+         ;; TODO Find a way to unify has-write-permissions and this function?
+         (= :write (:native-permissions (database query)))))))
+
+(defn- editable-shape?
+  "A query-like is editable iff `query`'s database is present AND every pipeline query-like reachable from `shape`
+  (the outer, each CTE body, each set-operation branch, each join body) has a reachable stage-0 source."
+  [query shape]
+  (boolean (and (when-let [{:keys [id]} (database query)]
+                  (= (:database query) id))
+                (not (false? (lib.walk/walk-query-likes
+                              shape
+                              (fn [query-like _path]
+                                (when (and (seq (:stages query-like))
+                                           (not (pipeline-stage-0-reachable? query query-like)))
+                                  (reduced false)))))))))
 
 (mu/defn editable? :- :boolean
   "Given a query, returns whether it is considered editable.
@@ -236,9 +249,8 @@
   If metadata for the `:source-table` or `:source-card` can be found, then the query is editable.
   The above conditions must hold for every joined source too."
   [query :- ::lib.schema/query]
-  (let [stages (:stages query)]
-    (mu/disable-enforcement
-      (editable-stages? query stages))))
+  (mu/disable-enforcement
+    (editable-shape? query query)))
 
 (mu/defn database-supports? :- :boolean
   "Does `metadata-providerable`'s [[database]] support the given `feature`?

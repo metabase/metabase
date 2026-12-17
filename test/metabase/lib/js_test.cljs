@@ -104,6 +104,16 @@
                    (lib/breakout (meta/field-metadata :products :category)))]
         (is (lib.js/query= q1 q2))))))
 
+(deftest ^:parallel query=-cte-test
+  (letfn [(count-of [table]
+            (-> (lib/query meta/metadata-provider (meta/table-metadata table))
+                (lib/wrap-as-cte "source")
+                (lib/aggregate (lib/count))))]
+    (testing "the uuid of a CTE is ignored where a stage names it, like every other uuid"
+      (is (lib.js/query= (count-of :orders) (count-of :orders))))
+    (testing "queries that read different CTEs are not equal"
+      (is (not (lib.js/query= (count-of :orders) (count-of :venues)))))))
+
 (deftype FakeJoin [guts]
   Object
   (raw [_this] guts))
@@ -638,6 +648,33 @@
           (lib.js/from-js-query
            (lib.js/metadataProvider 1 #js {})
            #js {:database 1, :type "query", :query #js {:source-table 2}}))))
+
+(deftest ^:parallel filter-clause-to-js-test
+  (let [mp       (lib.tu/mock-metadata-provider meta/metadata-provider
+                                                {:segments [{:id         1
+                                                             :name       "Large orders"
+                                                             :table-id   (meta/id :orders)
+                                                             :definition nil}]})
+        query    (lib/query mp (meta/table-metadata :orders))
+        category (m/find-first #(= "CATEGORY" (:name %)) (lib/filterable-columns query))
+        filters  (-> query
+                     (lib/filter (lib/= category "Widget"))
+                     (lib/filter (lib/> (meta/field-metadata :orders :total) 100))
+                     (lib/filter (lib.metadata/segment mp 1))
+                     lib/filters)]
+    (testing "a filter clause survives a round trip through JSON"
+      (doseq [filter-clause filters]
+        (is (= filter-clause
+               (-> filter-clause
+                   lib.js/to-js-filter-clause
+                   js/JSON.stringify
+                   js/JSON.parse
+                   lib.js/from-js-filter-clause)))))
+    (testing "a value that isn't a filter clause reads as nil"
+      (are [value] (nil? (lib.js/from-js-filter-clause value))
+        "not a filter"
+        #js ["not-an-operator" #js {} 1]
+        nil))))
 
 (deftest ^:parallel query-equals-should-work-on-js-and-cljs-mbql-4-and-5
   (let [queries {"Cljs MBQL 4" {:database 1, :type :query, :query {:source-table 2}}

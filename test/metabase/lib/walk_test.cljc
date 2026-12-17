@@ -22,16 +22,21 @@
 (deftest ^:parallel walk-test
   (let [query {:stages [{:joins [{:stages [{:source-card 1}]}]}]}
         order (atom -1)]
-    (is (= {:stages [{:joins     [{:stages    [{:source-card 1
-                                                :path-type   :lib.walk/stage
-                                                :path        [:stages 0 :joins 0 :stages 0]
-                                                :order       0}]
-                                   :path-type :lib.walk/join
-                                   :path      [:stages 0 :joins 0]
-                                   :order     1}]
-                      :path-type :lib.walk/stage
-                      :path      [:stages 0]
-                      :order     2}]}
+    ;; Post-order: innermost stage, then the join body (single `:lib.walk/join` event), then the outer stage,
+    ;; finally the root via `:lib.walk/root`.
+    (is (= {:stages    [{:joins     [{:stages    [{:source-card 1
+                                                   :path-type   :lib.walk/stage
+                                                   :path        [:stages 0 :joins 0 :stages 0]
+                                                   :order       0}]
+                                      :path-type :lib.walk/join
+                                      :path      [:stages 0 :joins 0]
+                                      :order     1}]
+                         :path-type :lib.walk/stage
+                         :path      [:stages 0]
+                         :order     2}]
+            :path-type :lib.walk/root
+            :path      []
+            :order     3}
            (lib.walk/walk
             query
             (fn [_query path-type path stage-or-join]
@@ -43,36 +48,39 @@
                                            {}]}
                                  {:stages [{:source-table 4}]}]}]}
         order (atom -1)]
-    (is (= {:stages [{:joins     [{:stages    [{:source-card 1
-                                                :path-type   :lib.walk/stage
-                                                :path        [:stages 0 :joins 0 :stages 0]
-                                                :order       6}]
-                                   :path-type :lib.walk/join
-                                   :path      [:stages 0 :joins 0]
-                                   :order     7}]
-                      :path-type :lib.walk/stage
-                      :path      [:stages 0]
-                      :order     8}
-                     {:joins     [{:stages    [{:source-table 3
-                                                :path-type    :lib.walk/stage
-                                                :path         [:stages 1 :joins 0 :stages 0]
-                                                :order        3}
-                                               {:path-type    :lib.walk/stage
-                                                :path         [:stages 1 :joins 0 :stages 1]
-                                                :order        2}]
-                                   :path-type :lib.walk/join
-                                   :path      [:stages 1 :joins 0]
-                                   :order     4}
-                                  {:stages    [{:source-table 4
-                                                :path-type    :lib.walk/stage
-                                                :path         [:stages 1 :joins 1 :stages 0]
-                                                :order        0}]
-                                   :path-type :lib.walk/join
-                                   :path      [:stages 1 :joins 1]
-                                   :order     1}]
-                      :path-type :lib.walk/stage
-                      :path      [:stages 1]
-                      :order     5}]}
+    (is (= {:stages    [{:joins     [{:stages    [{:source-card 1
+                                                   :path-type   :lib.walk/stage
+                                                   :path        [:stages 0 :joins 0 :stages 0]
+                                                   :order       6}]
+                                      :path-type :lib.walk/join
+                                      :path      [:stages 0 :joins 0]
+                                      :order     7}]
+                         :path-type :lib.walk/stage
+                         :path      [:stages 0]
+                         :order     8}
+                        {:joins     [{:stages    [{:source-table 3
+                                                   :path-type    :lib.walk/stage
+                                                   :path         [:stages 1 :joins 0 :stages 0]
+                                                   :order        3}
+                                                  {:path-type    :lib.walk/stage
+                                                   :path         [:stages 1 :joins 0 :stages 1]
+                                                   :order        2}]
+                                      :path-type :lib.walk/join
+                                      :path      [:stages 1 :joins 0]
+                                      :order     4}
+                                     {:stages    [{:source-table 4
+                                                   :path-type    :lib.walk/stage
+                                                   :path         [:stages 1 :joins 1 :stages 0]
+                                                   :order        0}]
+                                      :path-type :lib.walk/join
+                                      :path      [:stages 1 :joins 1]
+                                      :order     1}]
+                         :path-type :lib.walk/stage
+                         :path      [:stages 1]
+                         :order     5}]
+            :path-type :lib.walk/root
+            :path      []
+            :order     9}
            (lib.walk/walk
             query
             (fn [_query path-type path stage-or-join]
@@ -94,19 +102,106 @@
       (is (= [[:stages 0 :joins 0 :stages 0]]
              @nodes-visited)))))
 
+(deftest ^:parallel reduce-walk-clauses-reduced-test
+  (testing "reduce-walk-clauses short-circuits when the callback returns (reduced v)"
+    (let [mp     meta/metadata-provider
+          venues (lib.metadata/table mp (meta/id :venues))
+          id     (fn [q] (first (filter #(= "ID" (:name %)) (lib/visible-columns q))))
+          q      (-> (lib/query mp venues)
+                     (as-> q (lib/filter q (lib/= (id q) 1)))
+                     (as-> q (lib/filter q (lib/= (id q) 2))))]
+      (is (true?
+           (lib.walk/reduce-walk-clauses
+            (fn [_ c] (if (= c 1) (reduced true) false))
+            false
+            q))))))
+
 (deftest ^:parallel ignore-joins-in-native-stages-test
   (let [query {:stages [{:lib/type :mbql.stage/native
                          :joins    [{:stages [{:source-card 1}]}]}]}
         order (atom -1)]
-    (is (= {:stages [{:lib/type  :mbql.stage/native
-                      :joins     [{:stages [{:source-card 1}]}]
-                      :path-type :lib.walk/stage
-                      :path      [:stages 0]
-                      :order     0}]}
+    (is (= {:stages    [{:lib/type  :mbql.stage/native
+                         :joins     [{:stages [{:source-card 1}]}]
+                         :path-type :lib.walk/stage
+                         :path      [:stages 0]
+                         :order     0}]
+            :path-type :lib.walk/root
+            :path      []
+            :order     1}
            (lib.walk/walk
             query
             (fn [_query path-type path stage-or-join]
               (assoc stage-or-join :path-type path-type, :path path, :order (swap! order inc))))))))
+
+(deftest ^:parallel walk-ctes-on-query-test
+  (testing "walks CTE body stages before main stages"
+    (let [query {:ctes   [{:cte-name "a"
+                           :query    {:stages [{:source-table 1}]}}]
+                 :stages [{:source-cte "uuid-a"}]}
+          visited (atom [])]
+      (lib.walk/walk
+       query
+       (fn [_query path-type path _stage-or-join]
+         (swap! visited conj [path-type path])
+         nil))
+      (is (= [[:lib.walk/stage    [:ctes 0 :query :stages 0]]
+              [:lib.walk/cte-body [:ctes 0 :query]]
+              [:lib.walk/stage    [:stages 0]]
+              [:lib.walk/root    []]]
+             @visited)))))
+
+(deftest ^:parallel query-for-path-with-ctes-test
+  (let [cte-body {:lib/type :mbql/query
+                  :stages [{:lib/type :mbql.stage/mbql :source-table 42}]}
+        mp meta/metadata-provider
+        query {:lib/type :mbql/query
+               :database 1
+               :lib/metadata mp
+               :ctes [{:lib/type :mbql/cte
+                       :lib/uuid "u"
+                       :cte-name "a"
+                       :query cte-body}]
+               :stages [{:lib/type :mbql.stage/mbql :source-cte "u"}]}]
+    (testing "a CTE body's stage resolves to the CTE body + stage number; outer :database and :lib/metadata are inherited"
+      (is (= {:query (assoc cte-body :database 1 :lib/metadata mp) :stage-number 0}
+             (lib.walk/query-for-path query [:ctes 0 :query :stages 0]))))
+    (testing "a main stage still resolves normally"
+      (is (= {:query query :stage-number 0}
+             (lib.walk/query-for-path query [:stages 0]))))))
+
+(deftest ^:parallel query-for-path-with-ctes-on-join-test
+  (testing ":ctes step on a join path resolves against the join's own :ctes"
+    (let [mp        meta/metadata-provider
+          venues    (lib.metadata/table mp (meta/id :venues))
+          price     (fn [q] (first (filter #(= "PRICE" (:name %)) (lib/visible-columns q))))
+          checkins  (lib.metadata/table mp (meta/id :checkins))
+          v-filt    (as-> (lib/query mp venues) q (lib/filter q (lib/= (price q) 4)))
+          main      (lib/wrap-as-cte (lib/query mp checkins) "x")
+          join-body (lib/wrap-as-cte v-filt "a")
+          joined    (lib/join main (lib/join-clause join-body [(lib/= 1 1)]))
+          at-path   (lib.walk/query-for-path joined [:stages 0 :joins 0 :ctes 0 :query :stages 0])]
+      (is (= (meta/id :venues)
+             (-> at-path :query :stages (nth (:stage-number at-path)) :source-table))))))
+
+(deftest ^:parallel walk-ctes-on-join-test
+  (testing "walks CTEs on a join before the join's stages"
+    (let [query {:stages [{:source-table 1
+                           :joins [{:ctes   [{:cte-name "a"
+                                              :query    {:stages [{:source-table 2}]}}]
+                                    :stages [{:source-cte "uuid-a"}]}]}]}
+          visited (atom [])]
+      (lib.walk/walk
+       query
+       (fn [_query path-type path _stage-or-join]
+         (swap! visited conj [path-type path])
+         nil))
+      (is (= [[:lib.walk/stage    [:stages 0 :joins 0 :ctes 0 :query :stages 0]]
+              [:lib.walk/cte-body [:stages 0 :joins 0 :ctes 0 :query]]
+              [:lib.walk/stage    [:stages 0 :joins 0 :stages 0]]
+              [:lib.walk/join     [:stages 0 :joins 0]]
+              [:lib.walk/stage    [:stages 0]]
+              [:lib.walk/root    []]]
+             @visited)))))
 
 (deftest ^:parallel splice-at-point-test
   (is (= {:stages [{:n 0} {:n 1}        ; before
@@ -127,42 +222,54 @@
                            :original-stage 0}
                           {:lib/type :mbql.stage/mbql, :original-stage 1}
                           {:lib/type :mbql.stage/mbql, :original-stage 2}]}]
-      (is (= {:stages [{:lib/type       :mbql.stage/mbql
-                        :joins          [{:stages [{:lib/type    :mbql.stage/mbql
-                                                    :source-card 1
-                                                    :path        [:stages 0 :joins 0 :stages 0]}]}]
-                        :path           [:stages 0]
-                        :original-stage 0}
-                       {:lib/type :mbql.stage/mbql, :new-stage 0, :path [:stages 1]}
-                       {:lib/type :mbql.stage/mbql, :new-stage 1, :path [:stages 1]}
-                       {:lib/type :mbql.stage/mbql, :new-stage 2, :path [:stages 1]}
-                       ;; should see the updated path
-                       {:lib/type :mbql.stage/mbql, :original-stage 2, :path [:stages 4]}]}
-             (lib.walk/walk
-              query
-              (fn [_query path-type path stage-or-join]
-                (cond
-                  ;; ignore joins
-                  (= path-type :lib.walk/join)
-                  stage-or-join
+      (testing "lib.walk/walk — the `:lib.walk/root` event falls through the cond's `:else` and assocs `:path []`"
+        (is (= {:stages [{:lib/type       :mbql.stage/mbql
+                          :joins          [{:stages [{:lib/type    :mbql.stage/mbql
+                                                      :source-card 1
+                                                      :path        [:stages 0 :joins 0 :stages 0]}]}]
+                          :path           [:stages 0]
+                          :original-stage 0}
+                         {:lib/type :mbql.stage/mbql, :new-stage 0, :path [:stages 1]}
+                         {:lib/type :mbql.stage/mbql, :new-stage 1, :path [:stages 1]}
+                         {:lib/type :mbql.stage/mbql, :new-stage 2, :path [:stages 1]}
+                         ;; should see the updated path
+                         {:lib/type :mbql.stage/mbql, :original-stage 2, :path [:stages 4]}]
+                :path   []}
+               (lib.walk/walk
+                query
+                (fn [_query path-type path stage-or-join]
+                  (cond
+                    ;; ignore joins
+                    (= path-type :lib.walk/join)
+                    stage-or-join
 
-                  ;; replace the second stage with multiple new stages
-                  (= (last path) 1)
-                  [{:lib/type :mbql.stage/mbql, :new-stage 0, :path path}
-                   {:lib/type :mbql.stage/mbql, :new-stage 1, :path path}
-                   {:lib/type :mbql.stage/mbql, :new-stage 2, :path path}]
+                    ;; replace the second stage with multiple new stages
+                    (= (last path) 1)
+                    [{:lib/type :mbql.stage/mbql, :new-stage 0, :path path}
+                     {:lib/type :mbql.stage/mbql, :new-stage 1, :path path}
+                     {:lib/type :mbql.stage/mbql, :new-stage 2, :path path}]
 
-                  :else
-                  (assoc stage-or-join :path path))))
-             (lib.walk/walk-stages
-              query
-              (fn [_query path stage]
-                (if (= (last path) 1)
-                  ;; replace the second stage with multiple new stages
-                  [{:lib/type :mbql.stage/mbql, :new-stage 0, :path path}
-                   {:lib/type :mbql.stage/mbql, :new-stage 1, :path path}
-                   {:lib/type :mbql.stage/mbql, :new-stage 2, :path path}]
-                  (assoc stage :path path)))))))))
+                    :else
+                    (assoc stage-or-join :path path)))))))
+      (testing "lib.walk/walk-stages — only stage events, no query-like events, so no `:path` assoc on joins or root"
+        (is (= {:stages [{:lib/type       :mbql.stage/mbql
+                          :joins          [{:stages [{:lib/type    :mbql.stage/mbql
+                                                      :source-card 1
+                                                      :path        [:stages 0 :joins 0 :stages 0]}]}]
+                          :path           [:stages 0]
+                          :original-stage 0}
+                         {:lib/type :mbql.stage/mbql, :new-stage 0, :path [:stages 1]}
+                         {:lib/type :mbql.stage/mbql, :new-stage 1, :path [:stages 1]}
+                         {:lib/type :mbql.stage/mbql, :new-stage 2, :path [:stages 1]}
+                         {:lib/type :mbql.stage/mbql, :original-stage 2, :path [:stages 4]}]}
+               (lib.walk/walk-stages
+                query
+                (fn [_query path stage]
+                  (if (= (last path) 1)
+                    [{:lib/type :mbql.stage/mbql, :new-stage 0, :path path}
+                     {:lib/type :mbql.stage/mbql, :new-stage 1, :path path}
+                     {:lib/type :mbql.stage/mbql, :new-stage 2, :path path}]
+                    (assoc stage :path path))))))))))
 
 (deftest ^:parallel return-multiple-joins-test
   (testing "If walk fn returns multiple stages, splice them in to replace the stage. Subsequent calls should see correct path."
@@ -188,11 +295,12 @@
                                                      :path     [:stages 0 :joins 3 :stages 0]}]
                                     :original-join 2
                                     :path          [:stages 0 :joins 3]}]
-                        :path     [:stages 0]}]}
+                        :path     [:stages 0]}]
+              :path   []}
              (lib.walk/walk
               query
-              (fn [_query _path-type path stage-or-join]
-                (if (= path [:stages 0 :joins 1])
+              (fn [_query path-type path stage-or-join]
+                (if (and (= path-type :lib.walk/join) (= path [:stages 0 :joins 1]))
                   [{:stages   [{:lib/type :mbql.stage/mbql}]
                     :new-join 0
                     :path     path}
@@ -364,3 +472,39 @@
                    false]]
                  false]]]
               @calls)))))
+
+(deftest ^:parallel walk-query-likes-test
+  (testing "walk-query-likes visits every query-like in the tree, children before parents"
+    (let [query {:ctes   [{:cte-name "c"
+                           :query    {:set-operation
+                                      {:op :union-all
+                                       :branches [{:stages [{:source-table 1}]}
+                                                  {:stages [{:source-table 2}]}]}}}]
+                 :stages [{:source-cte "c"
+                           :joins      [{:stages [{:source-table 3}]}]}]}
+          visited (atom [])]
+      (lib.walk/walk-query-likes query (fn [_ path] (swap! visited conj path) nil))
+      (is (= [;; CTE body's branches visited before the CTE body itself.
+              [:ctes 0 :query :set-operation :branches 0]
+              [:ctes 0 :query :set-operation :branches 1]
+              [:ctes 0 :query]
+              ;; Join body visited before the outer.
+              [:stages 0 :joins 0]
+              []]
+             @visited))))
+  (testing "f returning a transformed query-like writes it back at its path"
+    (let [query {:stages [{:source-table 1}]}]
+      (is (= {:stages [{:source-table 1}]
+              :tagged-root? true}
+             (lib.walk/walk-query-likes query
+                                        (fn [q path]
+                                          (when (= path [])
+                                            (assoc q :tagged-root? true))))))))
+  (testing "(reduced v) short-circuits and returns v unwrapped"
+    (let [query {:stages [{:source-table 1
+                           :joins [{:stages [{:source-table 2}]}]}]}]
+      (is (= :found
+             (lib.walk/walk-query-likes query
+                                        (fn [_ path]
+                                          (when (= path [:stages 0 :joins 0])
+                                            (reduced :found)))))))))

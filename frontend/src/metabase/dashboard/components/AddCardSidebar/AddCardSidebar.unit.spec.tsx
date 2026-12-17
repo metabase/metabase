@@ -209,6 +209,32 @@ describe("AddCardSideBar", () => {
       });
     });
 
+    it("lists a product analysis without offering to visualize it another way", async () => {
+      await setup({
+        collections: COLLECTIONS,
+        dashboard: dashboardInRootCollection,
+        collectionItems: [
+          createMockCollectionItem({
+            id: getNextId(),
+            model: "card",
+            name: "A question",
+          }),
+          createMockCollectionItem({
+            id: getNextId(),
+            model: "product-analysis",
+            name: "Weekly habit",
+          }),
+        ],
+      });
+
+      expect(
+        screen.getByRole("menuitem", { name: "Weekly habit" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getAllByRole("button", { name: "Visualize another way" }),
+      ).toHaveLength(1);
+    });
+
     it("should search questions only in public collections", async () => {
       await setup({
         collections: COLLECTIONS,
@@ -218,7 +244,7 @@ describe("AddCardSideBar", () => {
       const typedText = "dashboard";
       await userEvent.type(screen.getByPlaceholderText("Search…"), typedText);
       const baseQuery = {
-        models: ["card", "dataset", "metric"],
+        models: ["card", "dataset", "metric", "product-analysis"],
         offset: 0,
         limit: 50,
       };
@@ -315,7 +341,7 @@ describe("AddCardSideBar", () => {
       const typedText = "dashboard";
       await userEvent.type(screen.getByPlaceholderText("Search…"), typedText);
       const baseQuery = {
-        models: ["card", "dataset", "metric"],
+        models: ["card", "dataset", "metric", "product-analysis"],
         offset: 0,
         limit: 50,
       };
@@ -425,7 +451,7 @@ describe("AddCardSideBar", () => {
       const typedText = "dashboard";
       await userEvent.type(screen.getByPlaceholderText("Search…"), typedText);
       const baseQuery = {
-        models: ["card", "dataset", "metric"],
+        models: ["card", "dataset", "metric", "product-analysis"],
         offset: 0,
         limit: 50,
       };

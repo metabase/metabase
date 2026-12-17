@@ -102,6 +102,7 @@
                               :now                              true
                               :regex/lookaheads-and-lookbehinds false
                               :rename                           true
+                              :row-generators                   true
                               :schemas                          true
                               :set-timezone                     true
                               :split-part                       true
@@ -114,6 +115,7 @@
                               :transforms/table                 true
                               :transforms/testing               true
                               :upload-with-auto-pk              false
+                              :window-functions/ntile           false
                               :window-functions/cumulative      (not driver-api/is-test?)
                               :window-functions/offset          true}]
   (defmethod driver/database-supports? [:clickhouse feature] [_driver _feature _db] supported?))

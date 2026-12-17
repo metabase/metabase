@@ -26,6 +26,7 @@ import { waitForRequestsToSettle } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { NewItemMenu } from "metabase/nav/components/NewItemMenu";
 import { Outlet, Route } from "metabase/router";
+import * as Lib from "metabase-lib";
 import type {
   Collection,
   Database,
@@ -35,6 +36,7 @@ import {
   createMockCollection,
   createMockCollectionItemFromCollection,
   createMockDashboard,
+  createMockDatabase,
   createMockUser,
   createMockUserMetabotPermissions,
   createMockUserPermissions,
@@ -56,6 +58,10 @@ type SetupOpts = {
 };
 
 const SAMPLE_DATABASE = createSampleDatabase();
+const COHORTS_DATABASE = createMockDatabase({
+  id: 2,
+  features: Lib.productAnalyticsRequiredFeatures("cohorts"),
+});
 const COLLECTION = createMockCollection();
 
 async function setup({
@@ -169,6 +175,7 @@ describe("NewItemMenu", () => {
 
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{ArrowDown}");
 
     expect(
       await screen.findByRole("menuitem", { name: /Dashboard/ }),
@@ -179,6 +186,89 @@ describe("NewItemMenu", () => {
     expect(
       await screen.findByRole("dialog", { name: /New dashboard/ }),
     ).toBeInTheDocument();
+  });
+
+  it("lists the kinds of analysis under Product analysis", async () => {
+    const { store } = await setup();
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+
+    const habit = await screen.findByRole("menuitem", { name: /Habit/ });
+    expect(habit).toHaveAttribute("href", "/product-analysis/new?kind=habit");
+    expect(screen.queryByText("Question")).not.toBeInTheDocument();
+
+    await userEvent.click(habit);
+    expect(store.getState().app.isNavbarOpen).toBe(false);
+  });
+
+  it("disables a kind of analysis that none of the databases can run, and says why", async () => {
+    await setup();
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+    const cohorts = await screen.findByRole("menuitem", {
+      name: /Cohort retention/,
+    });
+
+    expect(cohorts).toHaveAttribute("aria-disabled", "true");
+    expect(cohorts).not.toHaveAttribute("href");
+    await userEvent.hover(cohorts);
+    expect(
+      await screen.findByText(
+        "None of your databases support this kind of analysis.",
+      ),
+    ).toBeInTheDocument();
+
+    await userEvent.click(cohorts);
+    expect(
+      screen.getByRole("menuitem", { name: /Cohort retention/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a kind of analysis that one of the databases can run", async () => {
+    await setup({ databases: [SAMPLE_DATABASE, COHORTS_DATABASE] });
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+
+    const cohorts = await screen.findByRole("menuitem", {
+      name: /Cohort retention/,
+    });
+    expect(cohorts).toHaveAttribute(
+      "href",
+      "/product-analysis/new?kind=cohorts",
+    );
+    expect(cohorts).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("doesn't offer Product analysis without data access", async () => {
+    await setup({ canCreateQueries: false });
+
+    expect(await screen.findByText("Dashboard")).toBeInTheDocument();
+    expect(screen.queryByText("Product analysis")).not.toBeInTheDocument();
+  });
+
+  it("keeps focus in the menu when it shows the kinds of analysis", async () => {
+    await setup();
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+    const habit = await screen.findByRole("menuitem", { name: /Habit/ });
+    expect(habit).toHaveFocus();
+
+    // A key pressed with focus outside the menu closes it, so this checks
+    // that Cmd-clicking a kind, to open it in a new tab, keeps the menu open.
+    await userEvent.keyboard("{Meta}");
+    expect(screen.getByRole("menuitem", { name: /Habit/ })).toBeInTheDocument();
+  });
+
+  it("shows the usual items again when reopened", async () => {
+    await setup();
+
+    await userEvent.click(await screen.findByText("Product analysis"));
+    await screen.findByRole("menuitem", { name: /Habit/ });
+    await userEvent.click(screen.getByText("New"));
+    await userEvent.click(screen.getByText("New"));
+
+    expect(await screen.findByText("Question")).toBeInTheDocument();
+    expect(screen.queryByText("Habit")).not.toBeInTheDocument();
   });
 
   describe("navbar collapsing", () => {

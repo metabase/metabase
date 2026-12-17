@@ -360,7 +360,7 @@
                         :native             "update users set name = 'foo' where id = {{x}}"})}))))
 
 (deftest ^:parallel first-mbql-stage-cannot-be-empty-test
-  (is (= {:stages [["Initial MBQL stage must have either :source-table or :source-card (but not both)"]]}
+  (is (= {:stages [["Initial MBQL stage must have exactly one of :source-table, :source-card, :source-cte, or :source-sequence"]]}
          (me/humanize (mr/explain ::lib.schema/query
                                   {:lib/type :mbql/query, :database 2378, :stages [{:lib/type :mbql.stage/mbql}]})))))
 
@@ -453,3 +453,84 @@
                            :lib/type      :mbql.stage/native}]
                :lib/type :mbql/query}
               normalized)))))
+
+(defn- habit-analysis []
+  {:kind              "habit"
+   :base-query        (lib/query meta/metadata-provider (meta/table-metadata :orders))
+   :date-range        "past30days"
+   :columns.person    "USER_ID"
+   :columns.timestamp "CREATED_AT"
+   :habit.values      "count"
+   :granularity       "week"})
+
+(deftest ^:parallel product-analysis-kind-test
+  (let [normalize (fn [analysis] (lib/normalize ::lib.schema/product-analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::lib.schema/product-analysis (normalize analysis))))]
+    (testing "an analysis is read by its kind, sent as a string or a keyword"
+      (doseq [kind ["habit" :habit]
+              :let [analysis (normalize (assoc (habit-analysis) :kind kind))]]
+        (is (=? {:kind :habit, :habit.values :count, :granularity :week}
+                analysis))
+        (is (not (mr/explain ::lib.schema/product-analysis analysis)))))
+    (testing "an unknown or a missing kind is not an analysis"
+      (is (= ["Invalid analysis :kind"]
+             (error (assoc (habit-analysis) :kind "determination"))))
+      (is (= ["Invalid analysis :kind"]
+             (error (dissoc (habit-analysis) :kind)))))
+    (testing "a kind requires its own settings"
+      (is (=? {:habit.values ["missing required key"]}
+              (error (dissoc (habit-analysis) :habit.values)))))
+    (testing "a setting that no kind has is not accepted"
+      (is (=? {:funnel.steps ["disallowed key"]}
+              (error (assoc (habit-analysis) :funnel.steps [])))))
+    (testing "a setting of another kind is not accepted"
+      (let [cohorts (-> (habit-analysis)
+                        (dissoc :habit.values)
+                        (assoc :kind "cohorts", :cohorts.return-rule "or-later"))]
+        (is (=? {:kind :cohorts, :cohorts.return-rule :or-later}
+                (normalize cohorts)))
+        (is (not (error cohorts)))
+        (is (=? {:habit.values ["disallowed key"]}
+                (error (assoc cohorts :habit.values "count"))))
+        (is (=? {:cohorts.return-rule ["disallowed key"]}
+                (error (assoc (habit-analysis) :cohorts.return-rule "exactly"))))
+        (testing "nor a granularity or a breakout that the kind doesn't have"
+          (is (=? {:granularity [some?]}
+                  (error (assoc cohorts :granularity "year"))))
+          (is (=? {:breakout ["disallowed key"]}
+                  (error (assoc cohorts :breakout nil)))))))
+    (testing "the settings every kind shares are accepted"
+      (is (not (error (assoc (habit-analysis)
+                             :display.settings {:graph.show_values true}
+                             :display.colors   {"series" "#EF8C8C"})))))))
+
+(deftest ^:parallel source-cte-references-test
+  (let [venues   (lib/query meta/metadata-provider (meta/table-metadata :venues))
+        bogus    "00000000-0000-0000-0000-000000000bad"
+        valid?   #(mr/validate ::lib.schema/query %)
+        wrapped  (lib/wrap-as-cte venues "a")
+        twice    (lib/wrap-as-cte wrapped "b")
+        joined   (lib/join venues (lib/join-clause wrapped [(lib/= (meta/field-metadata :venues :id)
+                                                                   (meta/field-metadata :venues :id))]))
+        union    (lib/union-all [wrapped venues])]
+    (testing "a query whose `:source-cte`s point at its CTEs is valid"
+      (is (valid? wrapped))
+      (testing "including a CTE body reading a CTE declared beside it"
+        (is (valid? twice)))
+      (testing "including a join reading the CTE it declares"
+        (is (valid? joined)))
+      (testing "including a set-operation branch reading the CTE it declares"
+        (is (valid? union))))
+    (testing "a `:source-cte` that points at no CTE is invalid"
+      (is (= [(str "Unresolvable :source-cte #{" (pr-str bogus) "}")]
+             (me/humanize (mr/explain ::lib.schema/query (assoc-in wrapped [:stages 0 :source-cte] bogus)))))
+      (testing "in a CTE body"
+        (is (not (valid? (assoc-in twice [:ctes 1 :query :stages 0 :source-cte] bogus)))))
+      (testing "in a join"
+        (is (not (valid? (assoc-in joined [:stages 0 :joins 0 :stages 0 :source-cte] bogus)))))
+      (testing "in a set-operation branch"
+        (is (not (valid? (assoc-in union [:set-operation :branches 0 :stages 0 :source-cte] bogus))))))
+    (testing "a set-operation branch can't read a CTE of the query that holds it"
+      (is (not (valid? (-> union
+                           (assoc :ctes (:ctes wrapped))
+                           (update-in [:set-operation :branches 0] dissoc :ctes))))))))

@@ -15,6 +15,7 @@ import { useListRecentsQuery } from "metabase/api";
 import { useGetDefaultCollectionId } from "metabase/common/collections/hooks";
 import {
   canPlaceEntityInCollection,
+  canSaveToDashboard,
   getEntityTypeFromCardType,
   isInstanceAnalyticsCollection,
 } from "metabase/common/collections/utils";
@@ -135,7 +136,7 @@ export const SaveQuestionProvider = ({
     );
 
   const initialDashboardId =
-    question.type() === "question" &&
+    canSaveToDashboard(entityType) &&
     !isAnalytics &&
     // `userTargetCollection` and `userInitialCollectionId` come from the
     // `targetCollection` / `initialCollection` sdk props and should take

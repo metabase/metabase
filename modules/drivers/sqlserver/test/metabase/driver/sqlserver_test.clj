@@ -26,6 +26,8 @@
    [metabase.lib.core :as lib]
    [metabase.lib.expression :as lib.expression]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
@@ -129,6 +131,11 @@
                       (t/local-date 2026 8 2)]
                      (sql.qp/format-honeysql :sqlserver (sql.qp/->honeysql :sqlserver today)))))))))))
 
+(defn- fix-stages
+  "Wrap `stages` in a top-level query-like and drive the sqlserver fixer over it, returning the fixed stages."
+  [stages]
+  (:stages (#'sqlserver/fix-order-bys-everywhere {:stages stages})))
+
 (deftest ^:parallel fix-order-bys-test
   (testing "Remove order-by from joins"
     (let [original [{:joins [{:alias  "C3"
@@ -145,10 +152,10 @@
                                         :order-by     [[:asc [:field 2 nil]]]
                                         :limit        10}]}]}]]
       (is (= expected
-             (#'sqlserver/fix-order-bys original false)))
+             (fix-stages original)))
       (testing "Inside a non-final stage"
         (is (= (conj expected {})
-               (#'sqlserver/fix-order-bys (conj original {}) false)))))))
+               (fix-stages (conj original {}))))))))
 
 (deftest ^:parallel fix-order-bys-test-2
   (testing "Add limit for non-final stage order bys"
@@ -157,26 +164,23 @@
                       :order-by     [[:asc 2]]}]
         (testing "Final stage -- don't do anything"
           (is (= original
-                 (first (#'sqlserver/fix-order-bys [original] false)))))
+                 (first (fix-stages [original])))))
         (testing "Non-final stage -- add `:limit`"
           (is (= [(assoc original :limit driver-api/absolute-max-results)
                   {}]
-                 (#'sqlserver/fix-order-bys [original {}] false))))
+                 (fix-stages [original {}]))))
         (testing "Nested non-final stages -- add `:limit` at both levels"
           (is (= [(assoc original :limit driver-api/absolute-max-results)
                   {:order-by [[:asc [:field 1]]]
                    :limit    driver-api/absolute-max-results}
                   {}]
-                 (#'sqlserver/fix-order-bys [original
-                                             {:order-by [[:asc [:field 1]]]}
-                                             {}]
-                                            false))))
+                 (fix-stages [original
+                              {:order-by [[:asc [:field 1]]]}
+                              {}]))))
         (testing "Non-final stage inside join -- add `:limit`"
           (is (= [{:joins [{:stages [(assoc original :limit driver-api/absolute-max-results)
                                      {}]}]}]
-                 (#'sqlserver/fix-order-bys
-                  [{:joins [{:stages [original {}]}]}]
-                  false))))))))
+                 (fix-stages [{:joins [{:stages [original {}]}]}]))))))))
 
 ;;; -------------------------------------------------- VARCHAR(MAX) --------------------------------------------------
 
@@ -1257,6 +1261,16 @@
                                                                      [[1 true] [2 false]] false))]
       (is (not (re-find #"(?i)\bTRUE\b|\bFALSE\b" sql)))
       (is (= [1 true 2 false] params)))))
+
+(deftest ^:parallel preprocess-does-not-add-empty-stages-on-set-operation-test
+  (testing "preprocess :sqlserver on a top-level set-operation query doesn't add :stages"
+    (qp.store/with-metadata-provider meta/metadata-provider
+      (binding [driver/*driver* :sqlserver]
+        (let [set-operation (lib/union [(lib.tu/venues-query)
+                                        (lib.tu/venues-query)])
+              out    ((get-method sql.qp/preprocess :sqlserver) :sqlserver set-operation)]
+          (is (not (contains? out :stages)))
+          (is (contains? out :set-operation)))))))
 
 (deftest ^:parallel compile-create-temp-table-from-a-set-operation-test
   (mt/test-driver :sqlserver

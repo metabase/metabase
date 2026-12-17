@@ -5,7 +5,35 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 # Driver Interface Changelog
 
+## Metabase 0.67.0
+
+- `:row-generators` -- new driver feature: the driver can compile a stage whose source is a `:source-sequence`,
+  the integers 0 to `:count` - 1 in one column. Defaults to `false`. A `:sql` driver that supports it implements
+  `metabase.driver.sql.query-processor/sequence->honeysql` `[driver row-count column-name]`, a new multimethod with no
+  default, which returns a HoneySQL relation of those integers, in any order, in a column named `column-name`.
+
 ## Metabase 0.66.0
+
+- Added six new feature flags for general window function handling:
+  - `:window-functions` — the base feature. Defaults to `true` for every `:sql` driver.
+  - `:window-functions/frames` — explicit `ROWS`/`RANGE`/`GROUPS` frames. Defaults to the value of
+    `:window-functions`.
+  - `:window-functions/ntile` — `NTILE(n)`. Defaults to the value of `:window-functions`.
+  - `:window-functions/nth-value` — `NTH_VALUE(col, n)`. Defaults to the value of `:window-functions`.
+  - `:window-functions/exclude` — `EXCLUDE { CURRENT ROW | GROUP | TIES | NO OTHERS }` on a frame. Defaults to `false`.
+  - `:window-functions/interval-frame-offsets` — an `:interval` MBQL clause as a `:range` frame-bound offset
+    (e.g. `RANGE BETWEEN INTERVAL '7' day PRECEDING AND CURRENT ROW`). Defaults to `false`.
+
+- `metabase.driver.sql.query-processor/window-frame-interval-honeysql` `[driver amount unit]` -- new multimethod that
+  returns a HoneySQL form for a standalone interval literal used as a `:range` window-frame offset. Default is the
+  SQL-standard `INTERVAL '<n>' <unit>`.
+
+- Two new driver features gate SQL set-operation compilation:
+  - `:set-operations/union-all` — `UNION ALL`; defaults to `true` for every `:sql` driver.
+  - `:set-operations/union` — distinct `UNION`; defaults to `true` for every `:sql` driver.
+
+- `metabase.driver.sql.query-processor/set-operation-honeysql-op` `[driver op]` -- new multimethod returning the
+  HoneySQL clause keyword to emit for an MBQL `:set-operation` `:op`. The default returns `op` unchanged.
 
 - `metabase.driver/revoke-workspace-read-access!` `[driver database workspace schemas]` -- new multimethod, the
   inverse of `grant-workspace-read-access!`, called when input schemas are removed from a live workspace. A driver that

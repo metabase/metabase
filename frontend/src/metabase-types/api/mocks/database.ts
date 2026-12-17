@@ -23,6 +23,7 @@ export const COMMON_DATABASE_FEATURES: DatabaseFeature[] = [
   "inner-join",
   "full-join",
   "saved-question-sandboxing",
+  "window-functions",
 ];
 
 export const createMockDatabaseAnonymousReach = (

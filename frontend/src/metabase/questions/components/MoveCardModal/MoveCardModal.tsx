@@ -2,11 +2,12 @@ import { useState } from "react";
 import { c, t } from "ttag";
 import _ from "underscore";
 
-import { getDashboard, useUpdateCardMutation } from "metabase/api";
+import { useUpdateCardMutation } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils";
 import { QuestionMoveConfirmModal } from "metabase/common/collections/components/QuestionMoveConfirmModal";
 import type { MoveDestination } from "metabase/common/collections/types";
 import {
+  canSaveToDashboard,
   canonicalCollectionId,
   getEntityTypeFromCardType,
 } from "metabase/common/collections/utils";
@@ -17,10 +18,10 @@ import { MoveModal } from "metabase/common/components/Pickers";
 import { useDispatch } from "metabase/redux";
 import { questionUpdated } from "metabase/redux/query-builder";
 import { addUndo } from "metabase/redux/undo";
-import { useNavigate } from "metabase/router";
 import { Icon, Radio, Text, Title } from "metabase/ui";
-import * as Urls from "metabase/urls";
 import type { Card } from "metabase-types/api";
+
+import { useNavigateToDashboardQuestion } from "../../hooks/use-navigate-to-dashboard-question";
 
 import MoveCardToast from "./MoveCardToast";
 
@@ -36,7 +37,7 @@ type ConfirmationTypes =
 
 export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
+  const navigateToDashboardQuestion = useNavigateToDashboardQuestion();
 
   const [updateCard] = useUpdateCardMutation();
 
@@ -84,26 +85,10 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         );
 
         if (destination.model === "dashboard") {
-          const dashboard = await dispatch(
-            getDashboard.initiate({ id: destination.id }),
-          )
-            .unwrap()
-            .catch(() => undefined); // we can fallback to navigation w/o this info
-          const dashcard = dashboard?.dashcards.find(
-            (c) => c.card_id === card.id,
-          );
-
-          if (!dashboard || !dashcard) {
-            console.warn(
-              "Could not fetch dashcard position on dashboard, falling back to navigation without auto-scrolling",
-            );
-          }
-
-          const url = Urls.dashboard(
-            { id: destination.id, name: "", ...dashboard },
-            { editMode: true, scrollToDashcard: dashcard?.id },
-          );
-          navigate(url);
+          await navigateToDashboardQuestion({
+            dashboardId: destination.id,
+            cardId: card.id,
+          });
         }
 
         onClose();
@@ -142,6 +127,19 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
     }
   };
 
+  const isAnalysis = card.type === "product-analysis";
+  const currentDashboard = (
+    <>
+      <Icon
+        key="icon"
+        name="dashboard"
+        style={{ marginBottom: -2 }}
+        size={20}
+      />{" "}
+      <DashboardName key="name" id={card.dashboard_id} />
+    </>
+  );
+
   if (confirmMoveState?.type === "dashboard-to-collection") {
     return (
       <ConfirmModal
@@ -152,19 +150,15 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         errorMessage={errorMessage}
         title={
           <Title order={3}>
-            {c(
-              "{0} is the dashboard name the question currently has dashcards in",
-            ).jt`Do you still want this question to appear in ${(
-              <>
-                <Icon
-                  key="icon"
-                  name="dashboard"
-                  style={{ marginBottom: -2 }}
-                  size={20}
-                />{" "}
-                <DashboardName key="name" id={card.dashboard_id} />
-              </>
-            )}?`}
+            {isAnalysis
+              ? c(
+                  "{0} is the dashboard name the analysis currently has dashcards in",
+                )
+                  .jt`Do you still want this analysis to appear in ${currentDashboard}?`
+              : c(
+                  "{0} is the dashboard name the question currently has dashcards in",
+                )
+                  .jt`Do you still want this question to appear in ${currentDashboard}?`}
           </Title>
         }
         message={
@@ -205,18 +199,11 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
         errorMessage={errorMessage}
         title={
           <Title fz="1.25rem" lh={1.5}>
-            {c("{0} is the name of a dashboard")
-              .jt`Moving this question to another dashboard will remove it from ${(
-              <>
-                <Icon
-                  key="icon"
-                  name="dashboard"
-                  style={{ marginBottom: -2 }}
-                  size={20}
-                />{" "}
-                <DashboardName key="name" id={card.dashboard_id} />
-              </>
-            )}`}
+            {isAnalysis
+              ? c("{0} is the name of a dashboard")
+                  .jt`Moving this analysis to another dashboard will remove it from ${currentDashboard}`
+              : c("{0} is the name of a dashboard")
+                  .jt`Moving this question to another dashboard will remove it from ${currentDashboard}`}
           </Title>
         }
         message={t`You can move it to a collection if you want to use it in both dashboards.`}
@@ -233,7 +220,7 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
           {
             name: card.name,
             id: card.id,
-            model: "card",
+            model: getEntityTypeFromCardType(card.type),
           },
         ]}
         onConfirm={() => handleMoveConfirm(true)}
@@ -260,7 +247,9 @@ export const MoveCardModal = ({ card, onClose }: MoveCardModalProps) => {
       title={t`Where do you want to save this?`}
       onClose={onClose}
       onMove={handleChooseMoveLocation}
-      canMoveToDashboard={card.type === "question"}
+      canMoveToDashboard={canSaveToDashboard(
+        getEntityTypeFromCardType(card.type),
+      )}
       movingItem={{
         ...card,
         collection: {
