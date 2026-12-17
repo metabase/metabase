@@ -1,4 +1,5 @@
 import type {
+  CacheStrategy,
   Card,
   CardId,
   DashCardDataMap,
@@ -92,6 +93,8 @@ export type StoreDashboard = Omit<Dashboard, "dashcards" | "tabs"> & {
   dashcards: DashCardId[];
   tabs?: StoreDashboardTab[];
   isDirty?: boolean;
+  /** PROTOTYPE: the caching policy picked while editing, until "Save" stores it */
+  prototypeCacheStrategy?: CacheStrategy;
 };
 
 export type StoreDashcard = DashboardCard & {

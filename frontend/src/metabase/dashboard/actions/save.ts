@@ -349,10 +349,13 @@ export const updateDashboardAndCards = createThunkAction(
         .filter((tab) => !tab.isRemoved)
         .map(({ id, name }) => ({ id, name }));
 
+      // PROTOTYPE: the caching policy has its own endpoint, which the "Save" button calls
+      const { prototypeCacheStrategy: _policy, ...dashboardToSave } = dashboard;
+
       // `runRtkEndpoint` is untyped; `updateDashboard` responds with the saved dashboard
       const updatedDashboard = (await runRtkEndpoint(
         {
-          ...dashboard,
+          ...dashboardToSave,
           dashcards: dashcardsToUpdate,
           tabs: tabsToUpdate,
         },

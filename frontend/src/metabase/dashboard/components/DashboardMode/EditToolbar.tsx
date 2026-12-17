@@ -1,7 +1,5 @@
 import { t } from "ttag";
 
-import { setDashboardAttributes } from "metabase/dashboard/actions";
-import { trackDashboardWidthChange } from "metabase/dashboard/analytics";
 import {
   getDashboardComplete,
   getHasModelActionsEnabled,
@@ -11,7 +9,7 @@ import {
   isVersionCOrLater,
   usePrototypeSetting,
 } from "metabase/prototype";
-import { useDispatch, useSelector } from "metabase/redux";
+import { useSelector } from "metabase/redux";
 import { Flex, Switch } from "metabase/ui";
 
 import {
@@ -25,25 +23,32 @@ import { AddLinkOrEmbedButton } from "../DashboardHeader/buttons/AddLinkOrEmbedB
 
 import S from "./DashboardMode.module.css";
 import { DashboardModeSwitch } from "./DashboardModeSwitch";
+import { DashboardSettingsMenu } from "./DashboardSettingsMenu";
 import { useDashboardMode } from "./dashboard-mode";
+import { useFullWidth } from "./use-full-width";
 
 /**
  * PROTOTYPE: what the header of a dashboard that is being edited has on its right. In "Build",
  * the buttons that add things (a card, text, a link, a section, a filter, an action button). In
  * "Style", the dashboard's own style choices. Then the Build / Style switch.
- * Figma: "Replace the visualizer", nodes 132:5755 and 132:6009; node 209:236 for Version C.
+ * In Version D, the style choices are in the settings menu at the right end, in both modes.
+ * Figma: "Replace the visualizer", nodes 132:5755 and 132:6009; node 209:236 for Version C;
+ * node 257:2537 for Version D.
  */
 export function EditToolbar() {
   const mode = useDashboardMode();
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const hasSettingsMenu = version === "vd";
   return (
     <Flex
       align="center"
       gap={mode === "build" && !isVersionCOrLater(version) ? "lg" : "xl"}
       data-testid="dashboard-edit-toolbar"
     >
-      {mode === "build" ? <AddButtons /> : <FullWidthSwitch />}
+      {mode === "build" && <AddButtons />}
+      {mode === "style" && !hasSettingsMenu && <FullWidthSwitch />}
       <DashboardModeSwitch />
+      {hasSettingsMenu && <DashboardSettingsMenu />}
     </Flex>
   );
 }
@@ -73,23 +78,12 @@ function AddButtons() {
 }
 
 function FullWidthSwitch() {
-  const dispatch = useDispatch();
-  const dashboard = useSelector(getDashboardComplete);
-  if (!dashboard) {
-    return null;
-  }
-  const handleChange = (isFullWidth: boolean) => {
-    const width = isFullWidth ? "full" : "fixed";
-    dispatch(
-      setDashboardAttributes({ id: dashboard.id, attributes: { width } }),
-    );
-    trackDashboardWidthChange(dashboard.id, width);
-  };
+  const [isFullWidth, setIsFullWidth] = useFullWidth();
   return (
     <Switch
-      checked={dashboard.width === "full"}
+      checked={isFullWidth}
       label={t`Full width`}
-      onChange={(event) => handleChange(event.currentTarget.checked)}
+      onChange={(event) => setIsFullWidth(event.currentTarget.checked)}
     />
   );
 }

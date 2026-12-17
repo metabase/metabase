@@ -1,8 +1,13 @@
 import { msgid, ngettext, t } from "ttag";
 
+// eslint-disable-next-line boundaries/element-types -- PROTOTYPE: to ship this, the caching policy's parts come from the caching plugin
+import { useSaveStrategy } from "metabase/admin/performance/hooks/useSaveStrategy";
 import { ActionButton } from "metabase/common/components/ActionButton";
 import { useDashboardContext } from "metabase/dashboard/context/context";
-import { getMissingRequiredParameters } from "metabase/dashboard/selectors";
+import {
+  getDashboard,
+  getMissingRequiredParameters,
+} from "metabase/dashboard/selectors";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import { useDispatch, useSelector } from "metabase/redux";
 import { dismissAllUndo } from "metabase/redux/undo";
@@ -25,10 +30,21 @@ export const SaveEditButton = () => {
   );
   const isSaveDisabled = missingRequiredParameters.length > 0;
 
+  // PROTOTYPE (Version D): the caching policy picked in the dashboard's settings menu
+  const dashboard = useSelector(getDashboard);
+  const cacheStrategy = dashboard?.prototypeCacheStrategy;
+  const saveCacheStrategy = useSaveStrategy(
+    typeof dashboard?.id === "number" ? dashboard.id : null,
+    "dashboard",
+  );
+
   const onSave = async () => {
     // optimistically dismissing all the undos before the saving has finished
     // clicking on them wouldn't do anything at this moment anyway
     dispatch(dismissAllUndo());
+    if (cacheStrategy) {
+      await saveCacheStrategy(cacheStrategy);
+    }
     await updateDashboardAndCards(location);
     onRefreshPeriodChange(null);
   };
