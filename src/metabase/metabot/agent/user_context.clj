@@ -374,20 +374,6 @@
       [:join join-alias]
       [:source])))
 
-(defn- fair-shares
-  "How many lines each group keeps, for groups of `sizes` that share `limit` lines.
-
-    (fair-shares [150 150 3] 100) ;=> [49 48 3]
-
-  A group smaller than an equal share keeps all its lines, and its unused lines go to the other groups. The
-  lines that do not divide evenly go to the first groups that are still cut."
-  [sizes limit]
-  (let [used        (fn [level] (reduce + (map #(min % level) sizes)))
-        level       (last (take-while #(<= (used %) limit) (range (inc limit))))
-        spare       (- limit (used level))
-        extra-line? (set (take spare (keep-indexed (fn [i size] (when (> size level) i)) sizes)))]
-    (into [] (map-indexed (fn [i size] (if (extra-line? i) (inc level) (min size level)))) sizes)))
-
 (defn- hidden-count-line
   "The line that counts the `hidden` columns of a cut group.
 
@@ -417,7 +403,7 @@
           one-group? (= 1 (count groups))
           shares     (if (<= (count columns) max-listed-columns)
                        (map count groups)
-                       (fair-shares (map count groups) max-listed-columns))]
+                       (metabot.u/fair-shares (map count groups) max-listed-columns))]
       (te/lines (map (fn [group share]
                        (let [hidden (- (count group) share)]
                          [(map #(column-line query %) (take share group))

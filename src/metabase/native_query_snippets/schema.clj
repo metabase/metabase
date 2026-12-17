@@ -16,7 +16,7 @@
    :name              :string
    :content           :string
    :description       :string
-   :creator_id        ::lib.schema.id/user
+   :creator_id        ::models.schema/creator-id
    :archived          [:boolean {:default false}]
    :archived_directly [:boolean {:default false}]
    :collection_id     ::lib.schema.id/collection

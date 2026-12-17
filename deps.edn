@@ -469,9 +469,9 @@
   :ci
   {:jvm-opts ["-Xmx12g"
               "-Xms12g"
-              ;; normally CircleCI sets `CI` as an env var, so this is mostly to replicate that locally. Hawk will not
-              ;; print the progress bar in output when this is set. Progress bars aren't very CI friendly
-              "-Dci=TRUE"]}
+              ;; Replicates the `CI` env var that CI systems set, for local runs.
+              ;; Hawk skips its progress bar when it is set, since progress bars don't suit CI output.
+              "-Dci=true"]}
 
   ;; include EE source code.
   :ee
