@@ -78,9 +78,9 @@
     (str (name value) (when-let [label (get labels value)] (str " (\"" label "\")")))))
 
 (defn- column-name
-  "The column as `schema.table.column`."
+  "The column with its schema and table, as [[doctor.common/qualified-name]] gives it."
   [{:keys [table_schema table_name name]}]
-  (str (doctor.common/qualified-name table_schema table_name) "." (doctor.common/one-line name)))
+  (doctor.common/qualified-name table_schema table_name name))
 
 (defn- filtering-set?
   "Whether the Filtering `has-field-values` was set by an admin: not empty, and not the `auto-list` of a scan."
@@ -173,7 +173,7 @@
      (if (seq odd)
        (concat [(str "Columns with a setting that changes filters or the query builder (" (count odd) "):")]
                (doctor.common/capped-lines (for [[{:keys [id name]} settings] (sort-by (comp :active first) odd)]
-                                             (str "- " (doctor.common/one-line name) " (field id " id "): "
+                                             (str "- " (doctor.common/quoted-name name) " (field id " id "): "
                                                   (str/join ", " settings)))
                                            max-columns
                                            "columns"))
@@ -199,8 +199,8 @@
           (doctor.common/candidate-lines "Columns that match:"
                                          found
                                          (fn [{:keys [id name display_name]}]
-                                           (str (doctor.common/one-line name) " (\"" (doctor.common/one-line display_name)
-                                                "\", field id " id ")"))
+                                           (str (doctor.common/quoted-name name) " (" (doctor.common/quoted-name display_name)
+                                                ", field id " id ")"))
                                          "Call again with field_id."))))))
 
 (defn- field-status [field-id]
@@ -220,7 +220,7 @@
          [dashcard card])))
 
 (defn- filter-label [{:keys [id name type]}]
-  (str "\"" (doctor.common/one-line name) "\" (id " (doctor.common/one-line id)
+  (str (doctor.common/quoted-name name) " (id " (doctor.common/quoted-name id)
        (when type (str ", " (u/qualified-name type))) ")"))
 
 (defn- source-text
@@ -237,7 +237,7 @@
                      (if (= :not-found fallback)
                        (str "from question id " card-id ", which does not exist")
                        (let [{:keys [name collection_id]} (queries/card-summary card-id)]
-                         (str "from the question " (doctor.common/quoted name card-id) ", in collection "
+                         (str "from the question " (doctor.common/quoted-name name) " (id " card-id "), in collection "
                               (if collection_id (str "id " collection_id) "\"root\"")
                               (case fallback
                                 :archived        ", in the trash: the filter uses the connected columns instead"
@@ -300,9 +300,12 @@
       (when (input-box-widget? parameter pairs)
         "an Input box"))))
 
+(defn- dashboard-label [{:keys [id name]}]
+  (str "Dashboard: " (doctor.common/quoted-name name) " (id " id ")"))
+
 (defn- overview-lines [dashboard parameters cards]
   (concat
-   [(str "Dashboard: " (doctor.common/quoted (:name dashboard) (:id dashboard)) ", " (count parameters)
+   [(str (dashboard-label dashboard) ", " (count parameters)
          " filters, " (count cards) " cards with data")]
    (for [{:keys [id values_query_type] :as parameter} (take max-filters parameters)
          :let [{:keys [live stale]} (mappings-of cards id)]]
@@ -316,7 +319,7 @@
      ["To see the cards and columns of one filter, call again with filter."])))
 
 (defn- card-text [dashcard card]
-  (str "\"" (doctor.common/one-line (:name card)) "\" (card id " (:id card) ", dashcard " (:id dashcard) ")"))
+  (str (doctor.common/quoted-name (:name card)) " (card id " (:id card) ", dashcard " (:id dashcard) ")"))
 
 (defn- connection-lines
   "The columns that the mapping `pairs` of a filter connect it to: `:lines`, one per column with its settings and
@@ -355,8 +358,8 @@
         card-source? (= :card (some-> (:values_source_type parameter) keyword))
         no-list      (no-list-widget parameter pairs)]
     (concat
-     [(str "Dashboard: " (doctor.common/quoted (:name dashboard) (:id dashboard)))
-      (str "Filter: " (filter-label parameter) (when slug (str ", slug " (doctor.common/one-line slug))))
+     [(dashboard-label dashboard)
+      (str "Filter: " (filter-label parameter) (when slug (str ", slug " (doctor.common/quoted-name slug))))
       (str "Default: " (default-text parameter))
       (str "Values: " (source-text parameter no-list))
       (str "Values query type: " (if-let [query-type (:values_query_type parameter)]
