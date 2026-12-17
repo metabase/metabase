@@ -27,6 +27,30 @@ const setup = (props: EntityModerationIconProps) => {
 };
 
 describe("EntityModerationIcon", () => {
+  it("hides verified icon when synced content is official", () => {
+    setupEnterprisePlugins();
+    renderWithProviders(
+      <EntityModerationIcon
+        moderationReviews={[createMockModerationReview()]}
+      />,
+      {
+        storeInitialState: createMockState({
+          settings: mockSettings({
+            "token-features": createMockTokenFeatures({
+              content_verification: true,
+            }),
+            "git-sync-enabled": true,
+            "git-sync-mark-official": true,
+          }),
+        }),
+      },
+    );
+
+    expect(
+      screen.queryByRole("img", { name: /verified/ }),
+    ).not.toBeInTheDocument();
+  });
+
   describe("questions", () => {
     it("verified question", () => {
       setup({

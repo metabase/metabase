@@ -6,11 +6,18 @@ import {
   PLUGIN_CONTENT_VERIFICATION,
   PLUGIN_REMOTE_SYNC,
 } from "metabase/plugins";
+import type { OfficialContentOpts } from "metabase/settings";
 import type { ColorName } from "metabase/ui/colors/types";
 import type Question from "metabase-lib/v1/Question";
 import type { BaseUser, IconName, ModerationReview } from "metabase-types/api";
 
 import { MODERATION_STATUS_ICONS } from "./constants";
+
+export function isContentVerificationEnabled({
+  isSyncedContentOfficial,
+}: OfficialContentOpts): boolean {
+  return PLUGIN_CONTENT_VERIFICATION.isEnabled && !isSyncedContentOfficial;
+}
 
 export function isCuratedFilterEnabled(): boolean {
   return PLUGIN_CONTENT_VERIFICATION.isEnabled || PLUGIN_REMOTE_SYNC.isEnabled;
@@ -37,8 +44,9 @@ export const getStatusIcon = (
 
 export function getVisibleStatusIcon(
   status: string | null | undefined,
+  opts: OfficialContentOpts,
 ): { name: IconName; color: ColorName } | undefined {
-  if (!PLUGIN_CONTENT_VERIFICATION.isEnabled) {
+  if (!isContentVerificationEnabled(opts)) {
     return undefined;
   }
   const { name, color } = getStatusIcon(status);
@@ -143,8 +151,9 @@ const getModerationReviewEventText = (
 export function getModerationTimelineEvents(
   reviews: ModerationReview[],
   currentUser: BaseUser | null,
+  opts: OfficialContentOpts,
 ): RevisionOrModerationEvent[] {
-  if (!PLUGIN_CONTENT_VERIFICATION.isEnabled) {
+  if (!isContentVerificationEnabled(opts)) {
     return [];
   }
 

@@ -1,6 +1,12 @@
-import { setupCollectionByIdEndpoint } from "__support__/server-mocks";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+
+import {
+  setupCollectionByIdEndpoint,
+  setupGetDashboardEndpoint,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen } from "__support__/ui";
-import { Route } from "metabase/router";
+import type { Collection, Dashboard, DashboardId } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDashboard,
@@ -19,40 +25,103 @@ const DASHBOARD = createMockDashboard({
   collection_id: 3,
 });
 
-function setup() {
-  setupCollectionByIdEndpoint({ collections: [COLLECTION] });
+type SetupOpts = {
+  collection?: Collection;
+  dashboard?: Dashboard;
+};
+
+function setup({ collection = COLLECTION, dashboard }: SetupOpts = {}) {
+  setupCollectionByIdEndpoint({ collections: [collection] });
+  if (dashboard) {
+    setupGetDashboardEndpoint(dashboard.id, dashboard);
+  }
 
   return renderWithProviders(
-    <Route
-      path="*"
-      element={
-        <CollectionBreadcrumbs
-          baseCollectionId={null}
-          collection={COLLECTION}
-          dashboard={DASHBOARD}
-        />
-      }
+    <CollectionBreadcrumbs
+      collectionId={collection.id}
+      dashboardId={dashboard?.id}
     />,
     { withRouter: true },
   );
 }
 
+function BreadcrumbsWithDashboardToggle() {
+  const [dashboardId, setDashboardId] = useState<DashboardId | undefined>(
+    DASHBOARD.id,
+  );
+
+  return (
+    <>
+      <CollectionBreadcrumbs
+        collectionId={COLLECTION.id}
+        dashboardId={dashboardId}
+      />
+      <button onClick={() => setDashboardId(undefined)}>Clear dashboard</button>
+    </>
+  );
+}
+
 describe("CollectionBreadcrumbs", () => {
-  it("renders dashboard breadcrumbs inside the same wrapper as collection breadcrumbs (#76202)", async () => {
-    const { container } = setup();
+  it("renders dashboard breadcrumbs after collection breadcrumbs (#76202)", async () => {
+    setup({ dashboard: DASHBOARD });
 
-    const collectionLink = (await screen.findByText("Foo Collection")).closest(
-      "a",
-    );
-    const dashboardLink = screen.getByText("Bar Dashboard").closest("a");
+    const collectionLink = await screen.findByRole("link", {
+      name: /Foo Collection/,
+    });
+    const dashboardLink = await screen.findByRole("link", {
+      name: /Bar Dashboard/,
+    });
 
-    expect(collectionLink).not.toBeNull();
-    expect(dashboardLink).not.toBeNull();
-    expect(collectionLink?.parentElement).toBe(dashboardLink?.parentElement);
+    expect(screen.getAllByRole("link")).toEqual([
+      collectionLink,
+      dashboardLink,
+    ]);
+  });
+
+  it("renders the collection without a dashboard", async () => {
+    setup();
+
     expect(
-      Array.from(container.children).filter(
-        (child) => child.tagName.toLowerCase() !== "style",
-      ),
-    ).toHaveLength(1);
+      await screen.findByRole("link", { name: /Foo Collection/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Bar Dashboard")).not.toBeInTheDocument();
+  });
+
+  it("removes the dashboard breadcrumb when its ID is cleared", async () => {
+    setupCollectionByIdEndpoint({ collections: [COLLECTION] });
+    setupGetDashboardEndpoint(DASHBOARD.id, DASHBOARD);
+    renderWithProviders(<BreadcrumbsWithDashboardToggle />, {
+      withRouter: true,
+    });
+    expect(
+      await screen.findByRole("link", { name: /Bar Dashboard/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Clear dashboard" }),
+    );
+
+    expect(
+      screen.queryByRole("link", { name: /Bar Dashboard/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Foo Collection/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders ancestor names from the supplied collection response", async () => {
+    setup({
+      collection: createMockCollection({
+        ...COLLECTION,
+        effective_ancestors: [{ id: 2, name: "Parent collection" }],
+      }),
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Parent collection/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Foo Collection/ }),
+    ).toBeInTheDocument();
   });
 });

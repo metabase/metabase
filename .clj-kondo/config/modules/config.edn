@@ -518,7 +518,8 @@
    :model-exports #{:model/CardBookmark
                     :model/CollectionBookmark
                     :model/DashboardBookmark
-                    :model/DocumentBookmark}
+                    :model/DocumentBookmark
+                    :model/ExplorationBookmark}
    :model-imports #{:model/Card
                     :model/Collection
                     :model/Dashboard
@@ -1353,7 +1354,8 @@
            models
            remote-sync
            serialization
-           util}
+           util
+           util.config}
    :model-exports #{:model/Glossary}
    :model-imports #{:model/User}}
 
@@ -1563,7 +1565,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -1581,6 +1586,7 @@
            metabase.mcp.core
            metabase.mcp.http-handler
            metabase.mcp.init
+           metabase.mcp.query-guards
            metabase.mcp.usage
            metabase.mcp.v2.api
            metabase.mcp.v2.registry}
@@ -1607,7 +1613,6 @@
            mcp.oauth-server
            measures.schema
            metabot
-           metabot.agent-api
            metabot.llm
            metabot.toolkit
            metrics
@@ -1662,7 +1667,6 @@
            events
            lib.schema
            mcp
-           metabot.agent-api
            models
            premium-features
            request
@@ -1682,7 +1686,7 @@
   measures
   {:team "UX West"
    :module-exports #{measures.schema}
-   :api  #{metabase.measures.api metabase.measures.init}
+   :api  #{metabase.measures.api metabase.measures.core metabase.measures.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -1715,7 +1719,6 @@
    :api  #{metabase.measures.schema}
    :uses #{lib
            lib.be
-           lib.metric
            lib.schema
            models
            users.schema
@@ -1835,40 +1838,8 @@
   {:team    "Metabot"
    :module-exports #{metabot.agent-api.usage}
    :ns-prefix "metabase.agent-api"
-   :api     #{metabase.agent-api.api
-              metabase.agent-api.init
-              metabase.agent-api.models.agent-api-call-log
-              metabase.agent-api.query-guards
-              metabase.agent-api.settings}
-   :uses    #{ai-tracing
-              analytics.interface
-              api
-              app-db
-              channel
-              collections
-              dashboards
-              events
-              lib
-              lib.be
-              lib.schema
-              metabot
-              metabot.llm
-              queries
-              query-permissions
-              query-processor
-              request
-              server
-              settings
-              sso.auth-identity
-              util}
-   :model-imports #{:model/Card
-                    :model/Collection
-                    :model/Dashboard
-                    :model/DashboardCard
-                    :model/DashboardTab
-                    :model/Database
-                    :model/Table
-                    :model/User}}
+   :api     #{metabase.agent-api.init metabase.agent-api.models.agent-api-call-log}
+   :uses    #{app-db lib.schema util}}
 
   metabot.agent-api.usage
   {:team "Metabot"
@@ -1955,10 +1926,10 @@
 
   metrics
   {:team "UX West"
-   :api  #{metabase.metrics.api
-           metabase.metrics.core}
+   :api  #{metabase.metrics.api metabase.metrics.core metabase.metrics.init}
    :uses #{api
            app-db
+           collections
            lib
            lib.be
            lib.metadata
@@ -1967,10 +1938,13 @@
            models
            parameters
            permissions
+           queries
            query-processor
            request
            serialization
            server
+           settings
+           task
            util}
    :model-imports #{:model/Card
                     :model/Field
@@ -2084,7 +2058,6 @@
            change-log
            channel
            dashboards
-           driver
            dynamic-goals
            embedding
            events
@@ -2358,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -2389,8 +2361,7 @@
 
   queries
   {:team "Querying"
-   :api  #{metabase.queries.card-schema
-           metabase.queries.core
+   :api  #{metabase.queries.core
            metabase.queries.init
            metabase.queries.models.card
            metabase.queries.models.parameter-card
@@ -2611,6 +2582,7 @@
            query-processor.cache-backend
            query-processor.pivot
            request
+           serialization
            server
            settings
            sync.analyze
@@ -2630,7 +2602,10 @@
    :ns-prefix "metabase.query-processor.middleware.cache-backend"
    :api       #{metabase.query-processor.middleware.cache-backend.db
                 metabase.query-processor.middleware.cache-backend.interface}
-   :uses      #{cache premium-features util}
+   :uses      #{cache
+                lib.schema
+                premium-features
+                util}
    :model-imports #{:model/QueryCache}}
 
   query-processor.driver-api
@@ -2843,6 +2818,7 @@
                     :model/Document
                     :model/DocumentBookmark
                     :model/Exploration
+                    :model/ExplorationBookmark
                     :model/Measure
                     :model/ModelIndex
                     :model/ModerationReview
@@ -2875,7 +2851,7 @@
   {:team "UX West"
    :module-exports #{segments.rest
                      segments.schema}
-   :api  #{metabase.segments.init}
+   :api  #{metabase.segments.core metabase.segments.init}
    :uses #{api.eid-translation
            app-db
            audit-app
@@ -2943,6 +2919,7 @@
                     :model/Channel
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
                     :model/Dimension
@@ -3274,6 +3251,7 @@
    :uses #{api
            app-db
            lib.schema
+           logger
            models
            permissions
            premium-features
@@ -3548,7 +3526,8 @@
            models
            transforms.base
            transforms.indexes
-           util}
+           util
+           util.config}
    :model-imports #{:model/TransformDagRun :model/TransformJobRun}}
 
   upload
@@ -3742,6 +3721,7 @@
            app-db
            audit-app
            change-log
+           dependencies
            driver
            events
            lib
@@ -3844,7 +3824,6 @@
            parameters.schema
            permissions
            premium-features
-           queries
            query-permissions
            query-processor
            remote-sync
@@ -3880,6 +3859,7 @@
            app-db
            collections
            database-routing
+           dependencies
            driver
            events
            funnysql
@@ -3997,11 +3977,13 @@
            api-keys
            app-db
            driver
+           global-system
            lib
            lib.schema
            permissions
            premium-features
            sample-data
+           server
            settings
            setup
            sso.auth-identity
@@ -4312,7 +4294,6 @@
            models
            permissions
            premium-features
-           queries
            remote-sync
            search
            serialization
@@ -4378,12 +4359,14 @@
            audit-app
            collections
            database-routing
+           dependencies
            driver
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           measures
            measures.schema
            model-persistence
            models
@@ -4396,16 +4379,18 @@
            request
            revisions
            run-tracking
+           segments
            segments.schema
            serialization
            settings
            sql-tools
            sql-tools.parsing
            task
+           transforms
            transforms.base
            transforms.schema
            util
-           workspaces}
+           enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest
                     :model/DataTestRun
@@ -4491,6 +4476,7 @@
            util
            util.config
            util.graph
+           enterprise/data-testing
            enterprise/permissions.sandbox}
    :model-imports #{:model/Action
                     :model/Card
@@ -4655,6 +4641,7 @@
            driver
            lib.schema
            metabot
+           metabot.llm
            metabot.slackbot
            permissions
            query-processor
@@ -4710,9 +4697,14 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
+           global-system
+           logger
            metabot
+           notification
            premium-features
+           pulse
            queries
            task.history
            util
@@ -5052,9 +5044,9 @@
   {:team       "Data Apps"
    :codeowners true
    :api #{metabase-enterprise.serialization.api
-           metabase-enterprise.serialization.cmd
-           metabase-enterprise.serialization.core
-           metabase-enterprise.serialization.init}
+          metabase-enterprise.serialization.cmd
+          metabase-enterprise.serialization.core
+          metabase-enterprise.serialization.init}
    :uses #{analytics
            api
            app-db
@@ -5300,6 +5292,7 @@
            sample-data
            settings
            sql-tools
+           transforms
            util
            warehouses
            warehouses.secrets

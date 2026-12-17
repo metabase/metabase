@@ -21,7 +21,7 @@ The [Metabase Representation Format](https://github.com/metabase/representations
 ## Serialization use cases
 
 - **Staging environments**. Enable a staging-to-production workflow for important dashboards by exporting from a staging instance of Metabase and then importing them into your production instance(s).
-- **Version control**. Check the exported files into version control and audit changes to them, as the YAML files contained within the export are pretty readable. For a built-in Git workflow with push/pull from the Metabase UI, see [Remote Sync](../data-modeling/semantic-layer/remote-sync.md).
+- **Version control**. Check the exported files into version control and audit changes to them, as the YAML files contained within the export are pretty readable. For a built-in Git workflow with push/pull from the Metabase UI, see [Git integration](../data-modeling/semantic-layer/git-integration.md).
 - **Duplicating assets to other Metabases**. Export the "template" data from a source Metabase and import them to one or more target instances.
 
 Check out our guides for:
@@ -190,7 +190,10 @@ To get an item's Entity ID in Metabase:
 
 1. Visit the item in Metabase.
 2. Click on the info button.
-3. At the bottom of the info panel, click **Entity ID info**, then copy the Entity ID.
+3. At the bottom of the info panel, click **Entity ID info**.
+4. Copy the Entity ID.
+
+The **Entity ID info** section only appears on Pro and Enterprise plans, and not when Metabase is embedded in an iframe.
 
 You can also see the Entity IDs of items in the exported YAML files in the `entity_id` field. This ID also appears in the `serdes/meta → id` field (these IDs must match).
 
@@ -645,7 +648,7 @@ We're interested in how we can improve serialization to suit your workflow. [Upv
 
 ## Further reading
 
-- [Remote Sync](../data-modeling/semantic-layer/remote-sync.md)
+- [Git integration](../data-modeling/semantic-layer/git-integration.md)
 - [Serialization tutorial](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/serialization)
 - [Database routing](../permissions/database-routing.md)
 - [Multiple environments](https://www.metabase.com/learn/metabase-basics/administration/administration-and-operation/multi-env)

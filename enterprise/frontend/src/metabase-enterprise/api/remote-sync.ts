@@ -12,6 +12,7 @@ import type {
   ImportChangesRequest,
   ImportChangesResponse,
   RemoteSyncChangesResponse,
+  RemoteSyncHasSyncedContentResponse,
   RemoteSyncIsDirtyResponse,
   RemoteSyncTask,
   RemoteSyncWorktree,
@@ -38,6 +39,19 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
       query: () => ({
         method: "GET",
         url: "/api/ee/remote-sync/dirty",
+      }),
+      providesTags: () => [
+        tag("remote-sync-changes"),
+        ...provideRemoteSyncContentTags(),
+      ],
+    }),
+    getRemoteSyncHasSyncedContent: builder.query<
+      RemoteSyncHasSyncedContentResponse,
+      void
+    >({
+      query: () => ({
+        method: "GET",
+        url: "/api/ee/remote-sync/has-synced-content",
       }),
       providesTags: () => [
         tag("remote-sync-changes"),
@@ -223,6 +237,7 @@ export const remoteSyncApi = EnterpriseApi.injectEndpoints({
 
 export const {
   useGetRemoteSyncChangesQuery,
+  useGetRemoteSyncHasSyncedContentQuery,
   useGetRemoteSyncIsDirtyQuery,
   useLazyGetRemoteSyncIsDirtyQuery,
   useGetHasRemoteChangesQuery,

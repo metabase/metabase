@@ -131,7 +131,10 @@
 
 (t2/define-before-update :model/Transform
   [transform]
-  (let [changes    (t2/changes transform)
+  (let [transform  (cond-> transform
+                     (nil? (:source_database_id (t2/changes transform) :unchanged))
+                     (assoc :source_database_id (source-database-id transform)))
+        changes    (t2/changes transform)
         definition (when (definition-changed? transform) (merge transform (derived-columns transform)))]
     (when (and (or (contains? changes :source_type)
                    (and (contains? changes :source_database_id) (source-database-id transform)))
@@ -764,6 +767,13 @@
   of, a cache no rule reads and no event reports."
   [id->dependencies-json :- [:map-of ::lib.schema.id/transform :string]]
   (transforms.db/set-table-dependencies! id->dependencies-json))
+
+(mu/defn forget-checkpoints! :- :int
+  "Make the next run of every incremental Transform whose target is in one of the Databases with `database-ids` read its
+  whole source and write its target anew. For when the targets are gone, so that a run from the checkpoint would write
+  only the rows after it. Publishes no event: the checkpoint is a state of the runs, not a part of the definition."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (transforms.db/forget-checkpoints-of-target-databases! database-ids))
 
 (defmethod database/delete-for-databases! :model/Transform
   [_model databases]

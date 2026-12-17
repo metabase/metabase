@@ -6,6 +6,7 @@ memory: project
 skills:
   - backend-module-conventions
   - backend-model-rules
+  - backend-serialization-rules
   - backend-worktree-rules
   - permission-flags
 ---

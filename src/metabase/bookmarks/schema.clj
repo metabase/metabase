@@ -2,28 +2,33 @@
   "Malli schemas for the bookmarks module."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
 (mr/def ::bookmark-ordering.type
   [:enum "card" "dashboard" "collection" "document" "exploration"])
 
+(def ^:private properties
+  "The schema of each property of a BookmarkOrdering."
+  {:id       ms/PositiveInt
+   :user_id  ::lib.schema.id/user
+   :type     ::bookmark-ordering.type
+   :item_id  ms/PositiveInt
+   :ordering :int})
+
 (mr/def ::bookmark-ordering
   "A BookmarkOrdering as selected from the app DB: every column of `:bookmark_ordering`."
-  [:map {:closed true}
-   [:id       ms/PositiveInt]
-   [:user_id  {:optional true} ::lib.schema.id/user]
-   [:type     {:optional true} ::bookmark-ordering.type]
-   [:item_id  {:optional true} ms/PositiveInt]
-   [:ordering {:optional true} :int]])
+  (mu/map-of
+   properties
+   {:required         [:id]
+    :optional-not-nil [:user_id :type :item_id :ordering]}))
 
 (mr/def ::bookmark-ordering.create
   "What a caller gives to create a BookmarkOrdering."
-  [:map {:closed true}
-   [:user_id  ::lib.schema.id/user]
-   [:type     ::bookmark-ordering.type]
-   [:item_id  ms/PositiveInt]
-   [:ordering :int]])
+  (mu/map-of
+   properties
+   {:required [:user_id :type :item_id :ordering]}))
 
 (mr/def ::bookmark.create
   "What a caller gives to bookmark an item: the bookmark type of the item, its id and the User."

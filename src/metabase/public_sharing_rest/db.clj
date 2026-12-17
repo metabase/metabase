@@ -1,4 +1,4 @@
-(ns metabase.public-sharing-rest.db
+(ns ^{:instrument/args true} metabase.public-sharing-rest.db
   "Application database queries for the public sharing REST module. Every function here is a direct Toucan 2 call with
   no additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
@@ -18,7 +18,7 @@
   (when-not (or (nil? card-id) (pos-int? card-id))
     (throw (ex-info "card-id must be a positive integer" {:card-id card-id})))
   (t2/select-one [:model/Card :id :dataset_query :description :display :name :parameters :visualization_settings
-                  :card_schema :type :entity_id :result_metadata :dimensions :dimension_mappings]
+                  :type :entity_id]
                  {:where [:and
                           [:= :id card-id]
                           [:= :archived false]

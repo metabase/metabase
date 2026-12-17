@@ -4,6 +4,7 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncHasSyncedContentEndpoint,
   setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
@@ -33,6 +34,7 @@ interface SetupOpts {
   tokenFeatures?: Partial<TokenFeatures>;
   transformsEnabled?: boolean;
   transformsSetupComplete?: boolean;
+  initialRoute?: string;
 }
 
 export const setup = ({
@@ -44,6 +46,7 @@ export const setup = ({
   tokenFeatures,
   transformsEnabled = false,
   transformsSetupComplete = false,
+  initialRoute = "/",
 }: SetupOpts = {}) => {
   const settings = createMockSettings({
     "git-sync-enabled": remoteSyncBranch != null,
@@ -72,6 +75,7 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
+  setupRemoteSyncHasSyncedContentEndpoint();
   setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
 
@@ -94,8 +98,9 @@ export const setup = ({
   renderWithProviders(
     <Route path="/" element={<DataStudioLayout />}>
       <Route index element={<div data-testid="content">{"Content"}</div>} />
+      <Route path="*" element={<div data-testid="content">{"Content"}</div>} />
     </Route>,
-    { storeInitialState: state, withRouter: true },
+    { storeInitialState: state, withRouter: true, initialRoute },
   );
 };
 

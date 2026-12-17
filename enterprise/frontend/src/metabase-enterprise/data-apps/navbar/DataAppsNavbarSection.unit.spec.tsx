@@ -1,10 +1,18 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
+import { setupUpdateSettingEndpoint } from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
-import { act, renderWithProviders, screen, within } from "__support__/ui";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import * as Analytics from "metabase/analytics";
 import { Route } from "metabase/router";
-import type { DataApp, Settings } from "metabase-types/api";
+import type { DataApp, Settings, UserSettings } from "metabase-types/api";
 import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
 
 import { DataAppsNavbarSection } from "./DataAppsNavbarSection";
@@ -14,7 +22,7 @@ const GUIDE_TITLE = "How to build a data app";
 type SetupOpts = {
   apps?: DataApp[];
   isAdmin?: boolean;
-  settings?: Partial<Settings>;
+  settings?: Partial<Settings & UserSettings>;
 };
 
 function setup({ apps = [], isAdmin = false, settings }: SetupOpts) {
@@ -173,5 +181,40 @@ describe("DataAppsNavbarSection", () => {
       event: "data_app_guide_opened",
       triggered_from: "nav-heading",
     });
+  });
+
+  it("is expanded by default and saves collapsed state", async () => {
+    setupUpdateSettingEndpoint();
+    setup({ apps: [createMockDataApp({ name: "Gizmo" })] });
+    expect(
+      await screen.findByRole("link", { name: /Gizmo/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /Data apps/ }));
+
+    expect(
+      screen.queryByRole("link", { name: /Gizmo/ }),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory
+          .calls("path:/api/setting/expand-data-apps-in-nav")
+          .map(({ options }): unknown => JSON.parse(String(options.body))),
+      ).toEqual([{ value: false }]),
+    );
+  });
+
+  it("restores collapsed state", async () => {
+    setup({
+      apps: [createMockDataApp({ name: "Gizmo" })],
+      settings: { "expand-data-apps-in-nav": false },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Data apps/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("link", { name: /Gizmo/ }),
+    ).not.toBeInTheDocument();
   });
 });

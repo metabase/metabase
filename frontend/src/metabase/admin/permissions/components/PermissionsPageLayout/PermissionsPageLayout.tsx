@@ -7,7 +7,7 @@ import { ConfirmModal } from "metabase/common/components/ConfirmModal";
 import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { getPermissionsBasePath } from "metabase/common/components/PermissionsBasePath/base-path";
 import CS from "metabase/css/core/index.css";
-import { CONTENT_PADDING_X } from "metabase/nav/components/AreaLayout";
+import { AREA_LAYOUT_CONTENT_PADDING_X } from "metabase/nav/constants";
 import {
   LegacyPermissionsModal,
   type PermissionsGraphDiff,
@@ -135,7 +135,7 @@ export function PermissionsPageLayout({
             pl="lg"
             pr={
               isEmbeddingHubPermissions()
-                ? `calc(${CONTENT_PADDING_X} - 0.75rem)`
+                ? `calc(${AREA_LAYOUT_CONTENT_PADDING_X} - 0.75rem)`
                 : "lg"
             }
           >

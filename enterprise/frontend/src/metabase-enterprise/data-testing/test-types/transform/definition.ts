@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { skipToken, useGetTransformQuery } from "metabase/api";
+import { skipToken } from "metabase/api";
 import * as Urls from "metabase/urls";
 import {
   useGetTransformTestQuery,
@@ -9,11 +9,8 @@ import {
 } from "metabase-enterprise/api";
 import type { TransformId, TransformTest } from "metabase-types/api";
 
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { TransformLink } from "./TransformLink";
 import { TransformTestDefinition } from "./TransformTestDefinition";
@@ -26,24 +23,6 @@ function useListTransformTestsBySubjectQuery(
   );
 }
 
-function useTransformReadOnly({
-  subjectId: transformId,
-}: {
-  subjectId: TransformId | typeof skipToken;
-}): DataTestReadOnlyResult {
-  const {
-    data: transform,
-    isLoading,
-    error,
-  } = useGetTransformQuery(transformId);
-
-  return {
-    readOnly: !transform?.can_write,
-    isLoading,
-    error,
-  };
-}
-
 const TRANSFORM_TEST_URLS: DataTestUrls<TransformTest> = {
   getTestUrl: (test) => Urls.transformTest(test.transform_id, test.id),
   getTestRunsUrl: (test, params) =>
@@ -54,7 +33,7 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   useGetTestQuery: useGetTransformTestQuery,
   useListTestsQuery: useListTransformTestsBySubjectQuery,
   useRunTestMutation: useRunTransformTestMutation,
-  useReadOnly: useTransformReadOnly,
+  useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.transform_id,
   useTestUrls: () => TRANSFORM_TEST_URLS,
   testType: "transform",

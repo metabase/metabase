@@ -8,6 +8,7 @@
    [malli.util :as mut]
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
@@ -278,26 +279,29 @@
   (perms/grant-collection-readwrite-permissions! (perms/data-analyst-group) collection))
 
 (defn create-library-collection!
-  "Creates the remote-synced Library Collection with its Data and Metrics Collections and returns it, throwing when
-  a Library already exists."
+  "Creates the remote-synced Library Collection, with its Data and Metrics Collections, in the remote sync worktree
+  that this thread works in, and returns it. Throws a 400 when that worktree already has a Library: of concurrent
+  calls in one worktree, one creates the Library and the others throw."
   []
-  (let [[library]       (create-collections! [{:name             "Library"
-                                               :type             library-collection-type
-                                               :location         "/"
-                                               :entity_id        library-entity-id
-                                               :is_remote_synced true}])
-        base-location   (str "/" (:id library) "/")
-        _               (create-collections! [{:name             "Data"
-                                               :type             library-data-collection-type
-                                               :location         base-location
-                                               :entity_id        library-data-entity-id
-                                               :is_remote_synced true}
-                                              {:name             "Metrics"
-                                               :type             library-metrics-collection-type
-                                               :location         base-location
-                                               :entity_id        library-metrics-entity-id
-                                               :is_remote_synced true}])]
-    library))
+  (cluster-lock/with-cluster-lock ::create-library
+    (t2/with-transaction [_conn]
+      (let [[library]       (create-collections! [{:name             "Library"
+                                                   :type             library-collection-type
+                                                   :location         "/"
+                                                   :entity_id        library-entity-id
+                                                   :is_remote_synced true}])
+            base-location   (str "/" (:id library) "/")
+            _               (create-collections! [{:name             "Data"
+                                                   :type             library-data-collection-type
+                                                   :location         base-location
+                                                   :entity_id        library-data-entity-id
+                                                   :is_remote_synced true}
+                                                  {:name             "Metrics"
+                                                   :type             library-metrics-collection-type
+                                                   :location         base-location
+                                                   :entity_id        library-metrics-entity-id
+                                                   :is_remote_synced true}])]
+        library))))
 
 (methodical/defmethod t2/table-name :model/Collection [_model] :collection)
 
@@ -730,7 +734,7 @@
    [:slug                  {:optional true} :string]
    [:namespace             {:optional true} [:maybe [:or :keyword :string]]]
    [:authority_level       {:optional true} [:maybe [:or :keyword :string]]]
-   [:entity_id             {:optional true} :string]
+   [:entity_id             {:optional true} ms/NanoIdString]
    [:created_at            {:optional true} ms/TemporalInstant]
    [:type                  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_sample             {:optional true} :boolean]
@@ -1011,6 +1015,13 @@
   [collection]
   (first (maybe-localize-tenant-collection-names [collection])))
 
+(defn localize-collection-names
+  "`collections` with the names the current user sees for Personal and tenant Collections."
+  [collections]
+  (-> collections
+      personal-collections-with-ui-details
+      maybe-localize-tenant-collection-names))
+
 (def ^:private CollectionWithLocationAndPersonalOwnerID
   "Schema for a Collection instance that has a valid `:location`, and a `:personal_owner_id` key *present* (but not
   necessarily non-nil)."
@@ -1280,13 +1291,15 @@
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
 (defn- effective-ancestors*
-  "The effective ancestors at `effective-location`: `root` when the current user can read it, then the readable
-  Collections of `collection-id->collection` on that location, each keeping its `:can_write`."
-  [effective-location root collection-id->collection]
+  "The effective ancestors at `effective-location`: `root` when the current user can read it, then the Collections of
+  `readable-id->collection` on that location, each keeping its `:can_write`."
+  [effective-location root readable-id->collection]
   (->> (location-path->ids effective-location)
-       (keep collection-id->collection)
-       (filter mi/can-read?)
-       (map #(t2/instance :model/Collection (select-keys % [:name :id :personal_owner_id :type :can_write])))
+       (keep readable-id->collection)
+       (map maybe-mark-collection-as-library-root)
+       (map #(t2/instance :model/Collection
+                          (select-keys % [:name :id :personal_owner_id :type :can_write
+                                          :authority_level :is_remote_synced :is_library_root])))
        (concat (when (mi/can-read? root)
                  [root]))
        doall))
@@ -1313,9 +1326,12 @@
   (let [rows                      (filterv #(and (some? %) (not (collection.root/is-root-collection? %))) collections)
         row->location             (zipmap rows (map :effective_location (t2/hydrate rows :effective_location)))
         all-ids                   (mapcat location-path->ids (vals row->location))
-        collection-id->collection (if (seq all-ids)
-                                    (u/index-by :id (t2/hydrate (vals (collections.db/collections-by-ids all-ids))
-                                                                :can_read :can_write))
+        readable-id->collection   (if (seq all-ids)
+                                    (->> (t2/hydrate (vals (collections.db/collections-by-ids all-ids))
+                                                     :can_read :can_write)
+                                         (filter mi/can-read?)
+                                         localize-collection-names
+                                         (u/index-by :id))
                                     {})
         namespace->root           (into {}
                                         (map (fn [collection-namespace]
@@ -1327,7 +1343,7 @@
            (assoc collection
                   :effective_ancestors
                   (if-let [location (row->location collection)]
-                    (effective-ancestors* location (namespace->root (:namespace collection)) collection-id->collection)
+                    (effective-ancestors* location (namespace->root (:namespace collection)) readable-id->collection)
                     [])))
          collections)))
 
@@ -1633,10 +1649,17 @@
         (mi/can-write? (t2/hydrate new-parent :can_write))
         (can-write-collection-ids? (vec (collection-ids-for-moving collection new-parent))))))
 
+(defn- can-set-remote-synced?
+  "Whether the current user may set the `is_remote_synced` that `collection` has."
+  [collection]
+  (and (mi/superuser?) (remote-sync-writable? collection)))
+
 (defmethod mi/can-create? :model/Collection
-  [_model {:keys [parent_id location], collection-namespace :namespace}]
-  (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
-                                 {:root-namespace collection-namespace}))
+  [_model {:keys [parent_id location is_remote_synced], collection-namespace :namespace, :as collection}]
+  (and (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
+                                      {:root-namespace collection-namespace})
+       (or (not is_remote_synced)
+           (can-set-remote-synced? collection))))
 
 (def ^:private archivable-item-models
   "The models that follow the `archived` state of their Collection by `collection_id`, in the order their cascades run,
@@ -1674,6 +1697,9 @@
         (if-let [new-parent (move-target collection changes)]
           (can-move-to? collection new-parent)
           true)
+        (or (not (contains? changes :is_remote_synced))
+            (= (:is_remote_synced changes) (:is_remote_synced collection))
+            (can-set-remote-synced? (merge collection changes)))
         (archive-subtree-writable? collection changes)
         (archive-followers-updatable? collection changes))))
 
@@ -1975,7 +2001,7 @@
       (let [msg (tru "You cannot move a Collection to a different namespace once it has been created.")]
         (throw (ex-info msg {:status-code 400, :errors {:namespace msg}}))))
     (cond-> row
-      (:name changes) (assoc :slug (slugify (:name changes))))))
+      (or (:name changes) (nil? (:slug changes :unchanged))) (assoc :slug (slugify (:name row))))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defonce ^:dynamic ^{:doc "Whether to allow deleting Personal Collections. Normally we should *never* allow this, but
@@ -3272,10 +3298,8 @@
                    :created-at           true
                    ;; intentionally not tracked
                    :updated-at           false}
-    :search-terms [:name]
+    :search-terms [:name :description]
     :render-terms {:archived-directly          true
-                   ;; Why not make this a search term? I suspect it was just overlooked before.
-                   :description                true
                    :collection_authority_level :authority_level
                    :collection_name            :name
                    ;; `:location` is read by the toucan2 effective-location hydration when collection

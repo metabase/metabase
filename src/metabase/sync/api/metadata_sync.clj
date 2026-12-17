@@ -5,9 +5,8 @@
   - On the sender: `POST /metadata/changes` answers a request with the next part of what differs.
   - On the receiver: `POST /metadata/request` builds the next request, and `POST /metadata/apply` applies an answer.
 
-  The app repeats `request`, `changes` and `apply` while the result of `apply` has `more`, and stops with an error
-  when it has `more` and no `progress`. After a lost response of `apply`, the app sends a new request, not the same
-  answer again: an answer applied again writes nothing, so it has no `progress`.
+  The app repeats `request`, `changes` and `apply` while the result of `apply` has `more`. The docstring of `apply`
+  says when the app stops with an error, and what it does after a lost response.
 
   The routes read and write the metadata of the default remote sync worktree, as sync does."
   (:require
@@ -31,7 +30,7 @@
   soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a
   links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in
   full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and
-  `engine` of its request. Needs a superuser.
+  `engine` of its request, and repeats its `receiver_database_id`. Needs a superuser.
 
   Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this
   endpoint:
@@ -88,8 +87,16 @@
   default schema, and whether each Table is writable, with one query for each of the two values, not one per Table.
   Needs a superuser.
 
-  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer
-  applied again writes nothing, and so it has no `progress`: after a lost response, send a new request.
+  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. After a lost
+  response, send a new request, not the same answer. Never apply an answer after a later one, which would undo what the
+  later one did.
+
+  `more` with no `progress` means that the answer had nothing new for the Database. Stop with an error then, except in
+  two cases: after a lost response of an earlier `apply`, which can still be running, and while another copy into this
+  Database runs. Until that `apply` or that copy ends, an answer can have no `progress`, or fail with
+  `metadata-sync-apply-failed`, although the copy can go on: send a new request.
+  No answer says when that `apply` or that copy ends, and a write can fail with the same error each time, so set a
+  limit, such as a number of rounds or a time, and stop with an error when it is reached.
 
   What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a
   value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an
