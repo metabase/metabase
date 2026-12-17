@@ -1,9 +1,17 @@
 import fetchMock from "fetch-mock";
 
+import type { DeepPartial } from "metabase/embedding-sdk/types/utils";
 import type {
+  ChannelApiResponse,
   NotificationChannel,
   NotificationChannelUsageInfo,
 } from "metabase-types/api";
+
+export const setupNotificationChannelsEndpoints = (
+  channelData: DeepPartial<Required<ChannelApiResponse["channels"]>>,
+) => {
+  fetchMock.get("path:/api/channel/form-input", { channels: channelData });
+};
 
 export const setupWebhookChannelsEndpoint = (
   channels: NotificationChannel[] = [],

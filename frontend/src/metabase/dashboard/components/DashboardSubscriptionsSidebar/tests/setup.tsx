@@ -4,11 +4,11 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupUserRecipientsEndpoint } from "__support__/server-mocks";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import {
   setupListDashboardNotificationsEndpoint,
   setupSendUnsavedNotificationEndpoint,
 } from "__support__/server-mocks/notification";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState, createMockState } from "__support__/state";
 import type { Screen } from "__support__/ui";

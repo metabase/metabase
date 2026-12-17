@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { setupBookmarksEndpoints } from "__support__/server-mocks";
-import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
+import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/channel";
 import {
   createMockDashboardState,
   createMockStoreDashboard,
