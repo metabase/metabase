@@ -3,12 +3,14 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
+   [metabase-enterprise.permission-debug.reasons :as reasons]
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor :as qp]
    [metabase.request.core :as request]
    [metabase.test :as mt]
@@ -632,3 +634,102 @@
           (perms/grant-collection-readwrite-permissions! group collection.root/root-collection)
           (is (= ["allow" "curate" {"All Users" "none" "Sales" "curate"}] (answer)))
           (is (true? (:can_write (mt/user-http-request user-id :get 200 "collection/root")))))))))
+
+(deftest group-with-baseline-combines-view-data-as-for-a-person-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup group {:name "Legacy"}]
+      (perms/set-table-permission! group (mt/id :venues) :perms/view-data :legacy-no-self-service)
+      (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/view-data :blocked)
+      (testing "a blocked View data of All Users overrides a legacy View data of the group"
+        (is (=? {:view-data {:value "legacy-no-self-service" :with-baseline "blocked"}}
+                (reasons/group-table-reasons group (mt/id :venues))))
+        (is (= :blocked (get-in (reasons/database-reasons {:group group} (mt/id))
+                                [:with-baseline :view-data (mt/id :venues)]))))
+      (testing "but not an unrestricted View data of the group"
+        (perms/set-table-permission! group (mt/id :venues) :perms/view-data :unrestricted)
+        (is (=? {:view-data {:value "unrestricted" :with-baseline "unrestricted"}}
+                (reasons/group-table-reasons group (mt/id :venues))))))))
+
+(deftest group-with-baseline-without-a-row-agrees-with-enforcement-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Legacy"}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}]
+      (perms/set-table-permission! group (mt/id :venues) :perms/view-data :legacy-no-self-service)
+      ;; All Users has no View data row on the Database. The permission functions cannot make this state.
+      (t2/delete! :model/DataPermissions :group_id (u/the-id (perms/all-users-group)) :perm_type :perms/view-data
+                  :db_id (mt/id))
+      (let [person (get (perms/table-permissions-for-user (perms/user-info user-id) :perms/view-data
+                                                          {(mt/id :venues) (mt/id)})
+                        (mt/id :venues))]
+        (testing "a missing View data row of All Users does not block the group's legacy View data"
+          (is (= :legacy-no-self-service person))
+          (is (=? {:view-data {:value "legacy-no-self-service" :with-baseline (name person)}}
+                  (reasons/group-table-reasons group (mt/id :venues))))
+          (is (= person (get-in (reasons/database-reasons {:group group} (mt/id))
+                                [:with-baseline :view-data (mt/id :venues)]))))))))
+
+(deftest group-native-answer-agrees-with-enforcement-test
+  (mt/with-no-data-perms-for-all-users!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id :as group} {:name "Native"}
+                   :model/User {user-id :id} {}
+                   :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-id}]
+      (perms/set-database-permission! group (mt/id) :perms/view-data :unrestricted)
+      (perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder-and-native)
+      (let [person-native? #(request/with-current-user user-id
+                              (contains? (query-perms/native-query-database-ids [(mt/id)]) (mt/id)))
+            group-native   #(:native? (reasons/database-reasons {:group group} (mt/id)))]
+        (testing "a Database-level grant gives the SQL editor, to the group and to its member"
+          (is (true? (person-native?)))
+          (is (= {:value true :with-baseline true} (group-native))))
+        (testing "a Table with a lower grant closes it for both"
+          (perms/set-table-permission! group (mt/id :venues) :perms/create-queries :query-builder)
+          (is (false? (person-native?)))
+          (is (= {:value false :with-baseline false} (group-native))))
+        (testing "a Table with no row of the group, as for a Table that a sync adds later, is left out by both"
+          ;; Table-level rows that give native queries on every Table but one, which has no row. The permission
+          ;; functions cannot make this state: Tenants makes it for All tenant users when a sync adds a Table.
+          (let [rows (t2/select :model/DataPermissions :group_id group-id :perm_type :perms/create-queries)]
+            (t2/delete! :model/DataPermissions :group_id group-id :perm_type :perms/create-queries)
+            (t2/insert! :model/DataPermissions (for [row   rows
+                                                     :when (not= (mt/id :venues) (:table_id row))]
+                                                 (-> (into {} row)
+                                                     (dissoc :id)
+                                                     (assoc :perm_value :query-builder-and-native)))))
+          (is (true? (person-native?)))
+          (is (= {:value true :with-baseline true} (group-native))))))))
+
+(deftest table-reasons-statement-count-test
+  (mt/with-no-data-perms-for-all-users!
+    (let [table-ids (t2/select-pks-vec :model/Table :db_id (mt/id) :active true {:order-by [[:id :asc]]})
+          counted   (fn [user-id n]
+                      (t2/with-call-count [call-count]
+                        (reasons/table-reasons user-id (take n table-ids))
+                        (call-count)))]
+      (mt/with-temp [:model/PermissionsGroup {group-1 :id} {:name "One"}
+                     :model/PermissionsGroup {group-2 :id} {:name "Two"}
+                     :model/User {user-id :id} {}
+                     :model/PermissionsGroupMembership _ {:user_id user-id :group_id group-1}]
+        (counted user-id 1)
+        (testing "the statements do not grow with the Tables"
+          (is (= (counted user-id 2) (counted user-id 6))))
+        (testing "nor with the groups of the person"
+          (let [one-group (counted user-id 4)]
+            (t2/insert! :model/PermissionsGroupMembership {:user_id user-id :group_id group-2})
+            (is (= one-group (counted user-id 4)))))
+        (testing "nor as a superuser"
+          (is (= (counted (mt/user->id :crowberto) 2) (counted (mt/user->id :crowberto) 6))))))))
+
+(deftest database-reasons-statement-count-test
+  (mt/with-temp [:model/PermissionsGroup group {:name "Counted"}]
+    (doseq [[label subject] [["a group" {:group group}] ["a person" {:user-id (mt/user->id :rasta)}]]]
+      (testing (str "a check of " label " on a Database reads every Table with a fixed number of statements")
+        (let [counted (fn [] (t2/with-call-count [call-count]
+                               (reasons/database-reasons subject (mt/id))
+                               (call-count)))]
+          (counted)
+          (let [before (counted)]
+            (mt/with-temp [:model/Table _ {:db_id (mt/id) :active true :name "EXTRA_1"}
+                           :model/Table _ {:db_id (mt/id) :active true :name "EXTRA_2"}
+                           :model/Table _ {:db_id (mt/id) :active true :name "EXTRA_3"}]
+              (is (= before (counted))))))))))

@@ -141,7 +141,9 @@
   [group-ids :- [:set ms/PositiveInt]
    objects   :- [:sequential :string]]
   (when (seq group-ids)
-    (t2/select-fn-vec (juxt :group_id :object) :model/Permissions :group_id [:in group-ids] :object [:in objects])))
+    (mdb/select-batched #(t2/select-fn-vec (juxt :group_id :object) :model/Permissions
+                                           :group_id [:in group-ids] :object [:in %])
+                        objects)))
 
 (mu/defn tables-with-database
   "The `:id`, `:db_id`, `:schema`, `:name` (the display name) and `:db_name` of the Tables with `table-ids`, in ID
@@ -161,11 +163,13 @@
 
 (mu/defn sandboxes
   "The Sandboxes of the groups with `group-ids` on the Tables with `table-ids`, with their `:id`, `:group_id`,
-  `:table_id`, `:card_id` and `:attribute_remappings`."
+  `:table_id`, `:card_id` and `:attribute_remappings`, in id order. The Table ids are read in partitions, as a check
+  of a Database gives all its Tables."
   [group-ids :- [:set ms/PositiveInt]
    table-ids :- [:set ::lib.schema.id/table]]
   (when (and (seq group-ids) (seq table-ids))
-    (t2/select :model/Sandbox :group_id [:in group-ids] :table_id [:in table-ids] {:order-by [[:id :asc]]})))
+    (sort-by :id (mdb/select-batched #(t2/select :model/Sandbox :group_id [:in group-ids] :table_id [:in %])
+                                     (vec table-ids)))))
 
 (mu/defn field-labels
   "A map of Field id to `Table.Field`, by their display names, of the Fields with `field-ids`."
@@ -194,6 +198,47 @@
                :from   [[(t2/table-name :model/DatabaseRouter) :r]]
                :join   [[:metabase_database :db] [:= :r.database_id :db.id]]
                :where  [:in :r.database_id database-ids]})))
+
+;;; ------------------------------------------ Subjects of a permission check ------------------------------------------
+
+(def ^:private subject-user-columns
+  "The columns of a User that a permission check shows about the person or API key that it checks."
+  [:model/User :id :first_name :last_name :email :type :is_active :is_superuser])
+
+(def ^:private subject-user-types
+  "The kinds of User that hold permissions of their own: people and API keys. Internal and stand-in Users do not."
+  ["personal" "api-key"])
+
+(mu/defn subject-user
+  "The person or API key with `user-id`, or nil. An internal or a stand-in User is nil."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-one subject-user-columns :id user-id :type [:in subject-user-types]))
+
+(mu/defn subject-users-named
+  "Up to `limit` people and API keys, in id order, whose email or full name is `text`, ignoring case. The full name is
+  the first and the last name with a space between them, so a person with only one of them is found by it. The name of
+  an API key is its first name."
+  [text  :- :string
+   limit :- ms/PositiveInt]
+  (let [text (u/lower-case-en text)]
+    (t2/select subject-user-columns
+               {:where    [:and
+                           [:in :type subject-user-types]
+                           [:or
+                            [:= [:lower :email] text]
+                            [:= [:lower [:trim [:concat [:coalesce :first_name ""] " " [:coalesce :last_name ""]]]] text]
+                            [:and [:= :type "api-key"] [:= [:lower :first_name] text]]]]
+                :order-by [[:id :asc]]
+                :limit    limit})))
+
+(mu/defn subject-groups-named
+  "Up to `limit` PermissionsGroups, in id order, whose name is `text`, ignoring case."
+  [text  :- :string
+   limit :- ms/PositiveInt]
+  (t2/select [:model/PermissionsGroup :id :name :magic_group_type :is_tenant_group]
+             {:where    [:= [:lower :name] (u/lower-case-en text)]
+              :order-by [[:id :asc]]
+              :limit    limit}))
 
 (mu/defn destination-database
   "The `:id` and `:name` of the destination Database of the router Database `router-database-id` named
