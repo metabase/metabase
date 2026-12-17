@@ -115,30 +115,27 @@
   [driver conn]
   (sql-jdbc.execute/is-conn-open? (sql-jdbc.execute/try-ensure-open-conn! driver conn) :check-valid? true))
 
-(defn- probe-error-or-abort!
-  [e probe-abort-error]
-  (let [cleanup? (boolean (::probe-cleanup-failed (ex-data e)))]
-    (when-let [abort (when probe-abort-error (probe-abort-error e cleanup?))]
-      (throw abort))
-    (if cleanup? (ex-cause e) e)))
+(defn- probe-error
+  [e]
+  (if (::probe-cleanup-failed (ex-data e)) (ex-cause e) e))
 
 (defn- recovery-probe-allows-table?
   "Whether the probe completes or is canceled on the connection that replaced the closed `conn`."
-  [driver conn sql-args probe-abort-error]
+  [driver conn sql-args]
   (try
     (execute-select-probe-query driver (sql-jdbc.execute/try-ensure-open-conn! driver conn) sql-args)
     true
     (catch Throwable e
-      (driver/query-canceled? driver (probe-error-or-abort! e probe-abort-error)))))
+      (driver/query-canceled? driver (probe-error e)))))
 
 (defmethod sql-jdbc.sync.interface/have-select-privilege? :sql-jdbc
   [driver ^Connection outer-conn table-schema table-name
-   & {:keys [retry? reuse-connection? probe-abort-error], :as options}]
+   & {:keys [retry?], :as options}]
   ;; Query completes = we have SELECT privileges
   ;; Query throws some sort of no permissions exception = no SELECT privileges
   (let [sql-args (simple-select-probe-query driver table-schema table-name)
         ;; An open listing result set must survive even if the probe connection closes.
-        conn (sql-jdbc.execute/try-ensure-open-conn! driver outer-conn :force-context-local? (not reuse-connection?))]
+        conn (sql-jdbc.execute/try-ensure-open-conn! driver outer-conn :force-context-local? true)]
     (log/debugf "have-select-privilege? sql-jdbc: Checking for SELECT privileges for %s"
                 (pr-table table-schema table-name))
     (try
@@ -156,7 +153,7 @@
           (try (when-not (.getAutoCommit conn)
                  (.rollback conn))
                (catch Throwable _))
-          (let [error  (probe-error-or-abort! e probe-abort-error)
+          (let [error  (probe-error e)
                 allow? (driver/query-canceled? driver error)]
             (if allow?
               (log/infof "%s: Assuming SELECT privileges: query was canceled" (pr-table table-schema table-name))
@@ -171,7 +168,7 @@
                                                               (assoc options :retry? true))
 
               (database-reachable? driver conn)
-              (recovery-probe-allows-table? driver conn sql-args probe-abort-error)
+              (recovery-probe-allows-table? driver conn sql-args)
 
               :else
               (throw error))))))))
