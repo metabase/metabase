@@ -246,6 +246,7 @@ function DefaultValueInput({
             rightSection={
               canClear ? (
                 <Input.ClearButton
+                  c="text-secondary"
                   aria-label={t`Clear`}
                   onClick={() => onChange(null)}
                 />
