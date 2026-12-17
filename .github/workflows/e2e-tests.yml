@@ -40,7 +40,7 @@ jobs:
       chunks: 50
       test-plan-artifact-id: ${{ inputs.test-plan-artifact-id }}
       # Every shard of the e2e-tests job below runs on this runner.
-      shard-runner: ${{ fromJSON(needs.runners.outputs.map)['e2e-test - e2e-tests'] }}
+      shard-runner: ${{ fromJSON(needs.runners.outputs.map).e2e-tests['e2e-test - e2e-tests'] }}
 
   e2e-snapshots:
     name: Generate E2E snapshots

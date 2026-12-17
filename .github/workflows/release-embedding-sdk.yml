@@ -448,7 +448,7 @@ jobs:
       - read-sdk-release-metadata
     uses: ./.github/workflows/embedding-sdk-tag-latest.yml
     with:
-      runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-tag-latest - tag-latest'] }}
+      runner: ${{ fromJSON(needs.runners.outputs.map).tag-latest['embedding-sdk-tag-latest - tag-latest'] }}
       version: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
     secrets: inherit
 
