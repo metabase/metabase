@@ -9,7 +9,7 @@ import { DATA_APP_REBUILT_EVENT } from "../constants/bundle";
 import { DATA_APP_DIAGNOSTICS_CHANGED_EVENT } from "../constants/diagnostics-channel";
 import { DATA_APP_MB_URL_ENV } from "../constants/env";
 import {
-  DATA_APP_COLLECTIONS_DIRECTORY,
+  COLLECTIONS_DIRECTORY,
   DATA_APP_MANIFEST_FILE_NAME,
 } from "../constants/paths";
 
@@ -19,7 +19,7 @@ import { getAppBundleMiddleware } from "./middlewares/app-bundle-middleware";
 import { getDiagnosticsEndpointMiddleware } from "./middlewares/diagnostics-endpoint-middleware";
 import { getIndexHtmlMiddleware } from "./middlewares/index-html-middleware";
 import { getResourceMiddleware } from "./middlewares/resource-middleware";
-import { getResourcesFolderName, isResourceFile } from "./repository-resource";
+import { isResourceFile } from "./repository-resource";
 import {
   loadDataAppVirtualModule,
   resolveDataAppVirtualId,
@@ -68,21 +68,14 @@ export function dataAppSandboxDevPlugin(
         onError: (message) => server.config.logger.error(message),
       });
 
-      const collectionsPath = path.join(
-        envDir || root,
-        DATA_APP_COLLECTIONS_DIRECTORY,
-      );
-      const resourcesPath = path.join(
-        collectionsPath,
-        getResourcesFolderName(appSlug),
-      );
+      const collectionsPath = path.join(envDir || root, COLLECTIONS_DIRECTORY);
 
       if (fs.existsSync(collectionsPath)) {
         server.watcher.add(collectionsPath);
       }
 
       server.middlewares.use(getAppBundleMiddleware(bundle));
-      server.middlewares.use(getResourceMiddleware(resourcesPath));
+      server.middlewares.use(getResourceMiddleware(collectionsPath));
       server.middlewares.use(
         getDiagnosticsEndpointMiddleware({
           store: diagnostics,
@@ -108,7 +101,7 @@ export function dataAppSandboxDevPlugin(
           return;
         }
 
-        if (isResourceFile(resourcesPath, file)) {
+        if (isResourceFile(collectionsPath, file)) {
           server.ws.send({ type: "custom", event: DATA_APP_REBUILT_EVENT });
 
           return;
