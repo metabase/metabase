@@ -30,13 +30,15 @@
 
 (deftest startup-engine-configuration-mismatch-test
   (let [reduced-support (disj all-engines :search.engine/semantic)]
-    (doseq [[supported configured expected]
-            [[all-engines     :semantic 0.0]
-             [reduced-support :semantic 1.0]
-             [reduced-support nil       0.0]
-             [all-engines     :retired  1.0]
-             [all-engines     :fulltext 0.0]
-             [all-engines     ""        0.0]]]
+    (doseq [[supported        configured                 expected]
+            [[all-engines     :semantic                  0.0]
+             [reduced-support :semantic                  1.0]
+             [reduced-support nil                        0.0]
+             [all-engines     :retired                   1.0]
+             [all-engines     :fulltext                  0.0]
+             [all-engines     ""                         0.0]
+             [all-engines     " "                        0.0]
+             [all-engines     (keyword "search.engine/") 1.0]]]
       (testing (pr-str [supported configured])
         (with-engines {:supported supported, :configured configured}
           (mt/with-prometheus-system! [_ system]

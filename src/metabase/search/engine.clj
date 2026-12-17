@@ -219,11 +219,12 @@
 (defn default-selection
   "Resolve the default and check for a mismatch from one setting read. Unknown settings always mismatch."
   []
-  (let [raw        (some-> (settings/configured-search-engine) name not-empty)
-        configured (validated-engine raw)
+  (let [raw        (settings/configured-search-engine)
+        set?       (not (str/blank? (some-> raw u/qualified-name)))
+        configured (when set? (validated-engine raw))
         default    (default-engine configured)]
     {:default   default
-     :mismatch? (and (some? raw) (not= configured default))}))
+     :mismatch? (and set? (not= configured default))}))
 
 (defn log-resolution!
   "Log the engine that serves search."
