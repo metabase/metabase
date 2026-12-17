@@ -546,7 +546,8 @@ describe("Notebook > custom column preview", () => {
     });
 
     await userEvent.click(screen.getByText("Double subtotal"));
-    await userEvent.click(await screen.findByRole("button", { name: "Run" }));
+    await userEvent.click(await getFormulaInput());
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
 
     expect(
       await within(
@@ -1013,8 +1014,8 @@ describe("Notebook > custom column preview > refresh", () => {
     setup({ query: createOrdersQuery(), getDataset: responses.getDataset });
 
     await userEvent.click(screen.getByText("Double subtotal"));
-    await screen.findByTestId("custom-expression-query-editor");
-    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await userEvent.click(await getFormulaInput());
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await responses.respond(0, createOrdersPreviewDataset(1));
     expect(await getPreviewHeaders()).toContain("Double subtotal");
 

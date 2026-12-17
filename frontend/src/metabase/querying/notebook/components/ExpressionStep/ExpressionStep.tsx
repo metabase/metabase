@@ -139,7 +139,7 @@ export const ExpressionStep = ({
                   readOnly={readOnly}
                   rename={readOnly ? undefined : getRename(clause, displayName)}
                   onOpen={
-                    canOpen ? () => stepEditor.openClause(clause) : undefined
+                    canOpen ? () => stepEditor.toggleClause(clause) : undefined
                   }
                   onRemove={readOnly ? undefined : () => handleRemove(clause)}
                 />

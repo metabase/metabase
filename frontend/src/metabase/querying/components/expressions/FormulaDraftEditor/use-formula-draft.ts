@@ -277,13 +277,19 @@ export function useFormulaDraft({
     [query, compile, handleSourceChange, run],
   );
 
+  const isDirty = initialDraft !== null && source !== initialDraft.source;
+  const isUnchangedClause =
+    initialClause !== undefined && initialDraft !== null && !isDirty;
+
   const apply = useCallback(async () => {
     if (isApplying || initialDraft == null) {
       return;
     }
-    const isUnchanged = initialClause != null && source === initialDraft.source;
-    if (isUnchanged) {
-      draftPreview?.commit();
+    if (isUnchangedClause) {
+      // a Run of an edit that the user has undone must not stay in the preview
+      if (getCurrentRun(source, lastRun) !== null) {
+        draftPreview?.commit();
+      }
       onClose();
       return;
     }
@@ -324,7 +330,7 @@ export function useFormulaDraft({
   }, [
     isApplying,
     initialDraft,
-    initialClause,
+    isUnchangedClause,
     source,
     hasRunStep,
     lastRun,
@@ -367,13 +373,20 @@ export function useFormulaDraft({
     draftPreview?.setDraftRefresh(isPreviewOutdated ? refreshPreview : null);
   }, [draftPreview, isPreviewOutdated, refreshPreview]);
 
+  const shortcutAction = getAction(source, lastRun, hasRunStep);
+  // Done closes an unchanged clause, while Mod+Enter still previews it from the code or
+  // from an empty Ask AI prompt
+  const action =
+    shortcutAction === "run" && isUnchangedClause ? "done" : shortcutAction;
+
   /**
-   * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
-   * one that it was compiled against, and runs the formula again after a query change or
-   * a rename. Without a Run step, Mod+Enter only checks and formats the formula.
+   * Mod+Enter: Run the formula, also an unchanged one. Shows the last Run again while the
+   * query is the one that it was compiled against, and runs the formula again after a
+   * query change or a rename.
+   *
+   * Without a Run step, Mod+Enter only checks and formats the formula.
    */
   const submit = () => {
-    const action = getAction(source, lastRun, hasRunStep);
     const isLastRunCurrent =
       source === lastRun?.source &&
       !isRenamedAfterRun &&
@@ -382,18 +395,19 @@ export function useFormulaDraft({
       if (lastRun.previewQuery != null) {
         draftPreview?.show(lastRun.previewQuery);
       }
-    } else if (action !== "cancel") {
+    } else if (shortcutAction !== "cancel") {
       run(source);
     }
   };
 
   return {
     isLoading: initialDraft == null,
-    isDirty: initialDraft != null && source !== initialDraft.source,
+    isDirty,
     isApplying,
     source,
     error,
-    action: getAction(source, lastRun, hasRunStep),
+    action,
+    shortcutAction,
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
     run: () => run(source),

@@ -21,6 +21,21 @@ import {
 registerVisualizations();
 
 describe("Notebook > custom summary editor", () => {
+  it("should close an unchanged custom summary on Done, or when its open pill is clicked again", async () => {
+    const { onUpdateQuestion } = setup();
+
+    await openClause(getSummarizeStep(), "Average order");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+
+    await openClause(getSummarizeStep(), "Average order");
+    await userEvent.click(
+      within(getSummarizeStep()).getByText("Average order"),
+    );
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
   it("should apply only the edited summary once, and keep its custom name and the groupings", async () => {
     const { query, onUpdateQuestion, getUpdatedQuery } = setup();
 
@@ -212,7 +227,7 @@ describe("Notebook > rename a summary", () => {
   it("should close an unchanged editor on a rename, and keep the preview of its Run", async () => {
     setup();
     await openClause(getSummarizeStep(), "Average order");
-    await run();
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
     expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
 
     await pressF2("Total sum");
