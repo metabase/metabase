@@ -588,7 +588,6 @@ describe("DashboardSubscriptionsSidebar", () => {
           },
         ],
       });
-      expect(fetchMock.callHistory.called("path:/api/pulse")).toBe(false);
     });
 
     it(`should keep the recipient of an existing subscription when it is edited and ${testScenarioCondition}`, async () => {

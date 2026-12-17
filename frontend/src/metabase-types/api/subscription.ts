@@ -1,16 +1,9 @@
-import type { Card } from "./card";
 import type { RegularCollectionId } from "./collection";
 import type { DashCardId, DashboardCard, DashboardId } from "./dashboard";
 import type { BaseEntityId } from "./entity-id";
 import type { Channel } from "./notification-channels";
 import type { Parameter } from "./parameters";
 import type { User } from "./user";
-
-export type ListSubscriptionsRequest = {
-  archived?: boolean;
-  dashboard_id?: DashboardId;
-  creator_or_recipient?: boolean;
-};
 
 export interface DashboardSubscription {
   archived: boolean;
@@ -61,31 +54,6 @@ export type DraftDashboardSubscription = Pick<
 export type DashboardSubscriptionData =
   | DashboardSubscription
   | DraftDashboardSubscription;
-
-export interface CreateSubscriptionRequest {
-  name: string;
-  cards: Card[];
-  channels: Channel[];
-  skip_if_empty?: boolean;
-  collection_id?: RegularCollectionId | null;
-  collection_position?: number | null;
-  dashboard_id?: DashboardId;
-  parameters?: Parameter[];
-}
-
-export interface UpdateSubscriptionRequest {
-  id: number;
-  name?: string;
-  cards?: Card[];
-  channels?: Channel[];
-  skip_if_empty?: boolean;
-  collection_id?: RegularCollectionId | null;
-  collection_position?: number | null;
-  dashboard_id?: DashboardId;
-  parameters?: Parameter[];
-  archived?: boolean;
-  can_write?: boolean;
-}
 
 export type SubscriptionSupportingCard = Pick<
   DashboardCard["card"],
