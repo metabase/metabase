@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { skipToken, useGetDatabaseQuery } from "metabase/api";
 import {
@@ -105,7 +105,8 @@ export function InlineExpressionEditor({
     availableColumns,
   });
 
-  const isDirty = draft.isDirty || hasUnappliedName;
+  const [hasPendingPrompt, setHasPendingPrompt] = useState(false);
+  const isDirty = draft.isDirty || hasUnappliedName || hasPendingPrompt;
   useEffect(() => setIsDirty(isDirty), [isDirty, setIsDirty]);
   useEffect(() => {
     onDraftNameChange?.(draft.draftName);
@@ -130,6 +131,7 @@ export function InlineExpressionEditor({
       expressionListContainer={hasExpressionList ? sidePanelContainer : null}
       onCancel={closeEditor}
       onUnhandledEscape={() => runAfterDiscard(closeEditor)}
+      setHasPendingPrompt={setHasPendingPrompt}
     />
   );
 }

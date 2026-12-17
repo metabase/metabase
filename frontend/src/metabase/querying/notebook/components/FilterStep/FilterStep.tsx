@@ -87,7 +87,7 @@ export function FilterStep({
           clause: filter,
           name: renderFilterName(filter),
           isActive: stepEditor.isEdited(filter),
-          onOpen: () => stepEditor.openClause(filter),
+          onOpen: () => stepEditor.toggleClause(filter),
         }
       : undefined;
 

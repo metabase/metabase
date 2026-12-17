@@ -30,9 +30,10 @@ type UseClausePillOptions = {
 };
 
 /**
- * The open and rename behavior of a clause pill. Enter or Space on the pill opens it, and
- * F2 or a double-click renames it. With `rename`, a click waits until it can't become a
- * double-click.
+ * The open and rename behavior of a clause pill. Enter or Space opens a pill that isn't
+ * selected, and F2 or a double-click renames it. A click calls `onOpen` also on a selected
+ * pill, so that the host can close it. With `rename`, a click waits until it can't become
+ * a double-click.
  *
  * A rename ends without a change when the pill unmounts, after `dropRename`, or when
  * `clause` stops being the clause that the rename started on.
@@ -125,7 +126,9 @@ export function useClausePill({
       (event.key === "Enter" || event.key === " ")
     ) {
       event.preventDefault();
-      onOpen();
+      if (!isSelected) {
+        onOpen();
+      }
     }
   };
 

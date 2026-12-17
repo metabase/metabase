@@ -68,6 +68,7 @@ export type FormulaDraftEditorProps = {
   expressionListContainer?: HTMLElement | null;
   onCancel: () => void;
   onUnhandledEscape?: () => void;
+  setHasPendingPrompt?: (hasPendingPrompt: boolean) => void;
 };
 
 export function FormulaDraftEditor({
@@ -85,6 +86,7 @@ export function FormulaDraftEditor({
   expressionListContainer = null,
   onCancel,
   onUnhandledEscape,
+  setHasPendingPrompt,
 }: FormulaDraftEditorProps) {
   const editorRef = useRef<CodeMirrorRef>(null);
   const expressionList = useExpressionList(editorRef);
@@ -128,7 +130,11 @@ export function FormulaDraftEditor({
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const stopButtonRef = useRef<HTMLButtonElement>(null);
   const insertInCode = expressionList.insert;
-  const { isGenerating, stop: stopGeneration } = ai;
+  const { isGenerating, hasPendingPrompt, stop: stopGeneration } = ai;
+
+  useEffect(() => {
+    setHasPendingPrompt?.(hasPendingPrompt);
+  }, [hasPendingPrompt, setHasPendingPrompt]);
 
   useGenerationFocus({ isGenerating, isAiMode, stopButtonRef, promptRef });
 
@@ -244,9 +250,10 @@ export function FormulaDraftEditor({
     }
   };
   const handleSubmitShortcut = () => {
-    if (action === "run") {
+    const shortcutAction = isPromptToRun ? "run" : draft.shortcutAction;
+    if (shortcutAction === "run") {
       handleRun();
-    } else if (action === "done") {
+    } else if (shortcutAction === "done") {
       draft.apply();
     }
   };
