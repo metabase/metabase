@@ -2058,7 +2058,6 @@
            change-log
            channel
            dashboards
-           driver
            dynamic-goals
            embedding
            events
@@ -2332,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -4698,11 +4696,14 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
            global-system
            logger
            metabot
+           notification
            premium-features
+           pulse
            queries
            task.history
            util
