@@ -6,7 +6,6 @@
   (:require
    [clojure.string :as str]
    [medley.core :as m]
-   [metabase.agent-lib.native-sql :as native-sql]
    [metabase.api.common :as api]
    [metabase.channel.urls :as channel.urls]
    [metabase.collections.models.collection :as collection]
@@ -23,6 +22,7 @@
    [metabase.mcp.v2.skills :as skills]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]

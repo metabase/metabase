@@ -4,7 +4,6 @@
    and only when the SQL is a single read-only SELECT statement."
   (:require
    [clojure.string :as str]
-   [metabase.agent-lib.native-sql :as native-sql]
    [metabase.api.common :as api]
    [metabase.audit-app.core :as audit]
    [metabase.driver.util :as driver.u]
@@ -17,6 +16,7 @@
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.tmpl :as te]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.recoverable.common :as recoverable.common]
    [metabase.metabot.tools.shared :as shared]

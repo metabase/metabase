@@ -9,7 +9,6 @@
    execute tool), the metric shape gate (`lib/can-save?`: one stage, exactly one aggregation, at
    most one breakout), and refusing to retype an existing question or model."
   (:require
-   [metabase.agent-lib.native-sql :as native-sql]
    [metabase.api.common :as api]
    [metabase.channel.urls :as channel.urls]
    [metabase.collections.models.collection :as collection]
@@ -24,6 +23,7 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.mcp.v2.write :as v2.write]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.queries.core :as queries]
    [metabase.queries.models.card :as queries.card]
    [metabase.queries.schema :as queries.schema]

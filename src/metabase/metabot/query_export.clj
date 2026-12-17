@@ -4,7 +4,7 @@
   provider, so the permission check in [[metabase.metabot.tools.shared.content-store]] runs first
   and this namespace turns its answer into the text the caller renders."
   (:require
-   [metabase.agent-lib.native-sql :as native-sql]
+   [metabase.metabot.toolkit.native-sql :as native-sql]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.util :as metabot.u]))

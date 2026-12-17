@@ -1,4 +1,4 @@
-(ns metabase.agent-lib.native-sql
+(ns metabase.metabot.toolkit.native-sql
   "Whether a query that an agent or client hands over holds native SQL, read from the payload as it arrived.
 
   MCP and Metabot both take queries they cannot trust to be MBQL: base64 handles, continuation tokens, stored state,

@@ -1445,10 +1445,7 @@
   lib.agent-lib
   {:team "Metabot"
    :ns-prefix "metabase.agent-lib"
-   :api #{metabase.agent-lib.native-sql
-          metabase.agent-lib.representations
-          metabase.agent-lib.representations.repair
-          metabase.agent-lib.representations.resolve}
+   :api #{metabase.agent-lib.representations metabase.agent-lib.representations.repair metabase.agent-lib.representations.resolve}
    :uses #{lib
            lib.be
            lib.metadata
@@ -1912,7 +1909,10 @@
 
   metabot.toolkit
   {:team "Metabot"
-   :api  #{metabase.metabot.toolkit.dashboard-op-schema metabase.metabot.toolkit.dashboard-ops metabase.metabot.toolkit.dashboard-write}
+   :api  #{metabase.metabot.toolkit.dashboard-op-schema
+           metabase.metabot.toolkit.dashboard-ops
+           metabase.metabot.toolkit.dashboard-write
+           metabase.metabot.toolkit.native-sql}
    :uses #{api
            app-db
            dashboards
