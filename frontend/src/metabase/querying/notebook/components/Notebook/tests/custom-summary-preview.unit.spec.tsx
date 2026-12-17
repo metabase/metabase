@@ -197,6 +197,22 @@ function setup({
   return { updateQuestion, changeHostQuery };
 }
 
+function withWeeklyGrouping(query: Lib.Query) {
+  const [breakout] = Lib.breakouts(query, 0);
+  const column = checkNotNull(Lib.breakoutColumn(query, 0, breakout));
+  const week = checkNotNull(
+    Lib.availableTemporalBuckets(query, 0, column).find(
+      (bucket) => Lib.displayInfo(query, 0, bucket).shortName === "week",
+    ),
+  );
+  return Lib.replaceClause(
+    query,
+    0,
+    breakout,
+    Lib.withTemporalBucket(column, week),
+  );
+}
+
 async function openStepPreview() {
   await userEvent.click(
     within(getSummarizeStep()).getByTestId("step-preview-button"),
@@ -332,21 +348,7 @@ describe("Notebook > custom summary preview", () => {
       "Sum of Total ÷ Count",
     ]);
 
-    changeHostQuery((query) => {
-      const [breakout] = Lib.breakouts(query, 0);
-      const column = checkNotNull(Lib.breakoutColumn(query, 0, breakout));
-      const week = checkNotNull(
-        Lib.availableTemporalBuckets(query, 0, column).find(
-          (bucket) => Lib.displayInfo(query, 0, bucket).shortName === "week",
-        ),
-      );
-      return Lib.replaceClause(
-        query,
-        0,
-        breakout,
-        Lib.withTemporalBucket(column, week),
-      );
-    });
+    changeHostQuery(withWeeklyGrouping);
     expect(
       await screen.findByTestId("custom-column-preview-outdated"),
     ).toBeInTheDocument();
@@ -374,6 +376,34 @@ describe("Notebook > custom summary preview", () => {
     const bucket = Lib.temporalBucket(breakout);
     expect(bucket && Lib.displayInfo(lastQuery, 0, bucket).shortName).toBe(
       "week",
+    );
+  });
+
+  it("should run the draft again on Refresh when the grouping changes before Done", async () => {
+    const { changeHostQuery } = setup({
+      query: createOrdersQuery([AVERAGE_ORDER]),
+    });
+
+    const input = await openClause(getSummarizeStep(), "Sum of Total ÷ Count");
+    await typeFormula(input, "Sum([Subtotal]) / Count()");
+    await run();
+    expect(await getPreviewHeaders()).toContain("Sum of Subtotal ÷ Count");
+
+    changeHostQuery(withWeeklyGrouping);
+    await userEvent.click(
+      await within(screen.getByTestId("custom-column-preview")).findByRole(
+        "button",
+        { name: "Refresh" },
+      ),
+    );
+
+    await waitFor(async () =>
+      expect(await getPreviewHeaders()).toEqual([
+        "Created At: Week",
+        "Sum([Subtotal])",
+        "Count()",
+        "Sum of Subtotal ÷ Count",
+      ]),
     );
   });
 

@@ -353,11 +353,13 @@ export function useFormulaDraft({
   const shownSource = lastRun?.source ?? initialDraft?.source;
   const isRenamedAfterRun =
     lastRun !== null && customName !== lastRun.customName;
+  const isQueryChangedAfterRun =
+    lastRun !== null && !isSameQuery(lastRun.baseQuery, query);
   // a cleared draft has nothing to preview, so the preview shows the applied clause
   const isPreviewOutdated =
     initialDraft !== null &&
     !isCleared &&
-    (source !== shownSource || isRenamedAfterRun);
+    (source !== shownSource || isRenamedAfterRun || isQueryChangedAfterRun);
   // the preview keeps one refresh while the formula changes, and it runs the latest one
   const runLatest = useLatest(() => run(source));
   const refreshPreview = useCallback(() => runLatest.current(), [runLatest]);
