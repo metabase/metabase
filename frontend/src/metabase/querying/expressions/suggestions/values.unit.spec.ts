@@ -147,14 +147,35 @@ describe("suggestColumnValues", () => {
     });
   });
 
-  it("should replace an unclosed text only up to the cursor", async () => {
+  it.each([
+    [
+      "a text followed by a condition",
+      '[Product → Category] = "Gi|zmo" and [Total] > 1',
+      '"Gizmo"',
+    ],
+    [
+      "a text followed by a comma",
+      'in([Product → Category], "Gi|zmo", "Widget")',
+      '"Gizmo"',
+    ],
+    [
+      "an unclosed text, up to the cursor",
+      '[Product → Category] = "Gi| and [Total] > 1',
+      '"Gi',
+    ],
+    [
+      "an unclosed text before the opening quote of a later value, up to the cursor",
+      '[Product → Category] = "Gi| and [Product → Category] = "Widget"',
+      '"Gi',
+    ],
+  ])("should replace %s", async (_, doc, replacedText) => {
     const { getResult } = setup({ values: ["Gizmo"] });
 
-    const result = await getResult(
-      '[Product → Category] = "Gi| and [Total] > 1',
-    );
+    const result = await getResult(doc);
 
-    expect(result).toMatchObject({ from: 23, to: 26 });
+    expect(doc.replace("|", "").slice(result?.from, result?.to)).toBe(
+      replacedText,
+    );
   });
 
   it("should quote a typed word and escape quotes in values", async () => {

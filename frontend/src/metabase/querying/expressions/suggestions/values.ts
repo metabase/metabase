@@ -9,6 +9,7 @@ import * as Lib from "metabase-lib";
 import { getMBQLName } from "../clause";
 import { EDITOR_FK_SYMBOLS, getDisplayNameWithSeparator } from "../identifier";
 import {
+  BOOLEAN,
   CALL,
   COMMA,
   END_OF_INPUT,
@@ -20,6 +21,7 @@ import {
   LOGICAL_AND,
   LOGICAL_NOT,
   LOGICAL_OR,
+  NUMBER,
   STRING,
   type Token,
   lexify,
@@ -67,6 +69,8 @@ const TOKENS_AFTER_EMPTY_VALUE = new Set([
   LOGICAL_AND,
   LOGICAL_OR,
 ]);
+
+const WORD_TOKENS = new Set([IDENTIFIER, CALL, FIELD, NUMBER, BOOLEAN, STRING]);
 
 type ValuePosition = {
   columnName: string;
@@ -251,20 +255,27 @@ function getValuePosition(source: string, pos: number): ValuePosition | null {
       quote: STRING_LITERAL_DEFAULT_QUOTE,
     };
   }
-  return getStringPosition(source, pos, token, columnName);
+  return getStringPosition(source, pos, token, tokens[index + 1], columnName);
 }
 
 function getStringPosition(
   source: string,
   pos: number,
   token: Token,
+  nextToken: Token | undefined,
   columnName: string,
 ): ValuePosition | null {
   const quote = token.text[0];
   if (quote !== '"' && quote !== "'") {
     return null;
   }
-  const isClosed = isClosedString(token.text, quote);
+  // in `"Sa and [City] = "Boston"`, the quote before Boston opens a value, it doesn't close one
+  const isOpeningQuoteOfNextValue =
+    nextToken !== undefined &&
+    nextToken.start === token.end &&
+    WORD_TOKENS.has(nextToken.type);
+  const isClosed =
+    isClosedString(token.text, quote) && !isOpeningQuoteOfNextValue;
   if (isClosed && pos === token.end) {
     return null;
   }
