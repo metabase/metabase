@@ -4,11 +4,10 @@ import path from "node:path";
 import { type Plugin, loadEnv } from "vite";
 
 import { dropInstanceOrigin } from "../config/dev-instance-relay";
-import { readManifest } from "../config/read-manifest";
 import { validateDataAppManifest } from "../config/validate-manifest";
 import { DATA_APP_REBUILT_EVENT } from "../constants/bundle";
 import { DATA_APP_DIAGNOSTICS_CHANGED_EVENT } from "../constants/diagnostics-channel";
-import { DATA_APP_MB_API_KEY_ENV, DATA_APP_MB_URL_ENV } from "../constants/env";
+import { DATA_APP_MB_URL_ENV } from "../constants/env";
 import {
   DATA_APP_COLLECTIONS_DIRECTORY,
   DATA_APP_MANIFEST_FILE_NAME,
@@ -16,12 +15,11 @@ import {
 
 import { createAppBundle } from "./app-bundle";
 import { DiagnosticsStore } from "./diagnostics-store";
-import { toInstanceQuery } from "./instance-query";
 import { getAppBundleMiddleware } from "./middlewares/app-bundle-middleware";
 import { getDiagnosticsEndpointMiddleware } from "./middlewares/diagnostics-endpoint-middleware";
 import { getIndexHtmlMiddleware } from "./middlewares/index-html-middleware";
 import { getResourceMiddleware } from "./middlewares/resource-middleware";
-import { isEntityFile } from "./repository-resource";
+import { getResourcesFolderName, isResourceFile } from "./repository-resource";
 import {
   loadDataAppVirtualModule,
   resolveDataAppVirtualId,
@@ -41,17 +39,14 @@ export function dataAppSandboxDevPlugin(
 ): Plugin {
   const diagnostics = new DiagnosticsStore();
   let instanceUrl: string | null = null;
-  let apiKey: string | undefined;
 
   return {
     name: "metabase-data-app-dev",
     apply: "serve",
 
     configResolved: (config) => {
-      const env = loadEnv(config.mode, config.envDir, "");
-
-      instanceUrl = env[DATA_APP_MB_URL_ENV] || null;
-      apiKey = env[DATA_APP_MB_API_KEY_ENV];
+      instanceUrl =
+        loadEnv(config.mode, config.envDir, "")[DATA_APP_MB_URL_ENV] || null;
     },
 
     resolveId: (id) => resolveDataAppVirtualId(id),
@@ -77,20 +72,17 @@ export function dataAppSandboxDevPlugin(
         envDir || root,
         DATA_APP_COLLECTIONS_DIRECTORY,
       );
+      const resourcesPath = path.join(
+        collectionsPath,
+        getResourcesFolderName(appSlug),
+      );
 
       if (fs.existsSync(collectionsPath)) {
         server.watcher.add(collectionsPath);
       }
 
       server.middlewares.use(getAppBundleMiddleware(bundle));
-      server.middlewares.use(
-        getResourceMiddleware({
-          collectionsPath,
-          getAppCollection: () => readManifest(root)?.manifest.collection,
-          toInstanceQuery: (query) =>
-            toInstanceQuery({ instanceUrl, apiKey, query }),
-        }),
-      );
+      server.middlewares.use(getResourceMiddleware(resourcesPath));
       server.middlewares.use(
         getDiagnosticsEndpointMiddleware({
           store: diagnostics,
@@ -116,7 +108,7 @@ export function dataAppSandboxDevPlugin(
           return;
         }
 
-        if (isEntityFile(collectionsPath, file)) {
+        if (isResourceFile(resourcesPath, file)) {
           server.ws.send({ type: "custom", event: DATA_APP_REBUILT_EVENT });
 
           return;

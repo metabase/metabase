@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import fetchMock from "fetch-mock";
 import { build, loadEnv } from "vite";
 
 import {
@@ -361,17 +360,19 @@ describe("dataAppSandboxDevPlugin", () => {
       expect(server.watcher.add).not.toHaveBeenCalled();
     });
 
-    it("watches the collections of the repository and reloads the preview when a YAML file there changes", async () => {
+    it("watches the collections of the repository and reloads the preview when a YAML file of the app changes", async () => {
       mockedFs.existsSync.mockReturnValue(true);
 
       const { server } = await setup();
 
-      expect(server.watcher.add).toHaveBeenCalledWith("/repo/collections");
+      expect(server.watcher.add).toHaveBeenCalledWith(
+        "/repo/collections/data_apps",
+      );
 
       await server.watcher.emit(
         "all",
         "change",
-        "/repo/collections/data_apps/team_list.yaml",
+        "/repo/collections/data_apps/data_app__test_app/team_list.yaml",
       );
 
       expect(mockedBuild).toHaveBeenCalledTimes(1);
@@ -381,43 +382,18 @@ describe("dataAppSandboxDevPlugin", () => {
       });
     });
 
-    it("serves a question's query converted by the instance with the API key", async () => {
-      const instanceQuery = { database: 2, stages: [{ "source-table": 15 }] };
-      mockedLoadEnv.mockReturnValue({
-        DATA_APP_MB_URL: "http://localhost:3000",
-        DATA_APP_MB_API_KEY: "mb_dev_key",
-      });
+    it("does not reload the preview when a YAML file of another app changes", async () => {
       mockedFs.existsSync.mockReturnValue(true);
-      mockedFs.readdirSync.mockImplementation(
-        (folder) =>
-          // `readdirSync` is overloaded, and the mock takes the return type of its last overload.
-          (folder === "/repo/collections/data_apps"
-            ? ["data_app__test_app/team_list.yaml"]
-            : []) as unknown as ReturnType<typeof fs.readdirSync>,
-      );
-      mockedFs.readFileSync.mockImplementation((file) =>
-        file === path.join("/app", "data_app.yaml")
-          ? "collection: testAppCollection0001\n"
-          : "entity_id: teamListQuestion00001\ncollection_id: testAppCollection0001\ndataset_query:\n  database: Warehouse\n",
-      );
-      fetchMock.post("http://localhost:3000/api/dataset/instance", {
-        query: instanceQuery,
-      });
-      const server = new FakeDevServer();
-      const plugin = makePlugin(APP_SLUG);
-      plugin.configResolved({ mode: "development", envDir: "/repo" });
-      await plugin.configureServer(server);
 
-      const { body } = await server.request(
-        "/__data-app/resource?model=card&entity_id=teamListQuestion00001",
+      const { server } = await setup();
+
+      await server.watcher.emit(
+        "all",
+        "change",
+        "/repo/collections/data_apps/data_app__other_app/team_list.yaml",
       );
 
-      expect(body).toEqual({ query: instanceQuery });
-      const [call] = fetchMock.callHistory.calls();
-      expect(JSON.parse(String(call.options.body))).toEqual({
-        query: { database: "Warehouse" },
-      });
-      expect(call.options.headers).toMatchObject({ "x-api-key": "mb_dev_key" });
+      expect(server.ws.send).not.toHaveBeenCalled();
     });
 
     it("ignores changes outside the app's src/", async () => {
