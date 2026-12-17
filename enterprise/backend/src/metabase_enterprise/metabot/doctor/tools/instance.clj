@@ -8,10 +8,10 @@
    [clojure.string :as str]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.analytics.core :as analytics]
-   ;; Only for `mdb/db-type`: the app-DB type is a status field, and no other module's `:api` gives it.
+   ;; Only for `mdb/db-type` and `mdb/application-database-details`: the type and the version of the app DB are status
+   ;; fields, and the app-db module owns them.
    ^{:clj-kondo/ignore [:discouraged-namespace]}
    [metabase.app-db.core :as mdb]
-   [metabase.bug-reporting.core :as bug-reporting]
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools]
    [metabase.premium-features.core :as premium-features]
@@ -48,7 +48,7 @@
   []
   (str "Application database version: "
        (try
-         (let [{:keys [database jdbc-driver]} (bug-reporting/application-database-details)]
+         (let [{:keys [database jdbc-driver]} (mdb/application-database-details)]
            (str (:name database) " " (:version database)
                 ", JDBC driver " (:name jdbc-driver) " " (:version jdbc-driver)))
          (catch Exception e

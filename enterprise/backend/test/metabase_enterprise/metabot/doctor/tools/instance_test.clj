@@ -4,7 +4,6 @@
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.tools.instance :as doctor.instance]
    [metabase.app-db.core :as mdb]
-   [metabase.bug-reporting.core :as bug-reporting]
    [metabase.config.core :as config]
    [metabase.metabot.tools.core :as tools.core]
    [metabase.test :as mt])
@@ -37,7 +36,7 @@
   (testing "a self-hosted instance also shows the facts of a bug report about the server and the application database"
     (mt/with-premium-features #{}
       (let [out                            (instance-status)
-            {:keys [database jdbc-driver]} (bug-reporting/application-database-details)]
+            {:keys [database jdbc-driver]} (mdb/application-database-details)]
         (is (re-find #"(?m)^Hosting: self-hosted$" out))
         (doseq [pattern server-line-patterns]
           (is (re-find pattern out) (str pattern)))
@@ -57,7 +56,7 @@
 (deftest instance-status-app-db-version-read-fails-test
   (testing "when the read of the version of the application database fails, the other lines stay"
     (mt/with-premium-features #{}
-      (mt/with-dynamic-fn-redefs [bug-reporting/application-database-details (fn [] (throw (ex-info "no connection" {})))]
+      (mt/with-dynamic-fn-redefs [mdb/application-database-details (fn [] (throw (ex-info "no connection" {})))]
         (let [out (instance-status)]
           (is (str/includes? out (str "Metabase version: " config/mb-version-string)))
           (is (re-find #"(?m)^Hosting: self-hosted$" out))
