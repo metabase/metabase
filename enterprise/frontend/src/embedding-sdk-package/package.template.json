@@ -1,6 +1,6 @@
 {
   "name": "@metabase/embedding-sdk-react",
-  "version": "0.67.0-alpha.0",
+  "version": "0.67.0-alpha.1",
   "sdkRelease": {
     "distTag": "67-alpha",
     "tagAsLatest": false
