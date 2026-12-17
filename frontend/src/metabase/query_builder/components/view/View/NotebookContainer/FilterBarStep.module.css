@@ -51,6 +51,10 @@
   --filter-bar-input-bg: transparent;
   --filter-bar-input-color: var(--mb-color-core-filter);
   --filter-bar-placeholder-color: var(--mb-color-core-filter);
+  /* the prompt and typed text that isn't a pill yet */
+  --filter-bar-text-color: var(--mb-color-core-filter);
+  --filter-bar-text-font-weight: bold;
+  --filter-bar-text-opacity: 0.8;
   --filter-bar-connector-height: var(--filter-bar-pill-height);
   --filter-bar-connector-padding: 0 var(--cell-item-padding);
   --filter-bar-connector-radius: 6px;

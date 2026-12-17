@@ -63,8 +63,9 @@
   display: inline-block;
   width: 0;
   color: var(--filter-bar-placeholder-color, var(--mb-color-text-disabled));
-  font-size: 0.75rem;
+  font-weight: var(--filter-bar-text-font-weight, inherit);
   white-space: nowrap;
+  opacity: var(--filter-bar-text-opacity, 1);
   vertical-align: top;
   pointer-events: none;
   user-select: none;
