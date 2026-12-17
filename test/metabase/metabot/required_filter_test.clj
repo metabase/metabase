@@ -16,6 +16,7 @@
    [metabase.mcp.v2.tools.browse :as tools.browse]
    ;; Register the MCP tools these tests call.
    [metabase.mcp.v2.tools.query]
+   [metabase.mcp.v2.tools.visualize]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.test-util :as metabot.tu]
    [metabase.metabot.tools :as tools]
@@ -28,7 +29,7 @@
 
 (set! *warn-on-reflection* true)
 
-(comment metabase.mcp.v2.tools.query/keep-me)
+(comment metabase.mcp.v2.tools.query/keep-me metabase.mcp.v2.tools.visualize/keep-me)
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
@@ -43,11 +44,12 @@
   "Run `thunk` with the id of the default segment of `orders` while `orders` has a required filter on `created_at` with
   the default value `default`."
   [default thunk]
-  (let [mp (lib-be/application-database-metadata-provider (mt/id))]
+  (let [mp       (lib-be/application-database-metadata-provider (mt/id))
+        orders   (lib.metadata/table mp (mt/id :orders))
+        quantity (lib.metadata/field mp (mt/id :orders :quantity))]
     (mt/with-temp [:model/Segment {segment-id :id} {:name       "Big orders"
                                                     :table_id   (mt/id :orders)
-                                                    :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                                                                    (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 4)))}]
+                                                    :definition (lib/filter (lib/query mp orders) (lib/> quantity 4))}]
       (try
         (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
                            :required_filter_default  default
@@ -76,7 +78,8 @@
 (defn- default-filters
   "The first-stage filters of a query that got the default of the required filter and nothing else."
   []
-  [[:time-interval {} [:field {} (mt/id :orders :created_at)] -30 :day]])
+  [[:time-interval {} [:field {} (mt/id :orders :created_at)]
+    (:value past-30-days) (keyword (:unit past-30-days))]])
 
 ;;; ------------------------------------------------------ Metabot -----------------------------------------------------
 
@@ -158,6 +161,23 @@
          (is (=? (default-filters)
                  (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored)))))))))
 
+(deftest ^:synchronized mcp-visualize-default-filter-test
+  (do-with-orders-rule!
+   past-30-days
+   (fn [_segment-id]
+     (testing "visualize_query adds the default of the required filter and no segment to the query it stores"
+       (let [session-id (str (random-uuid))
+             outcome    (mt/with-current-user (mt/user->id :rasta)
+                          (registry/call-tool v2.tu/all-scopes session-id "visualize_query" {:query (orders-query)}
+                                              {:supports-mcp-ui? true}))
+             stored     (mt/with-current-user (mt/user->id :rasta)
+                          (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta)
+                                                                    (-> outcome :result :structuredContent
+                                                                        :query_handle))))]
+         (is (not (mcp-error? outcome)))
+         (is (=? (default-filters)
+                 (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored)))))))))
+
 (deftest ^:synchronized mcp-no-default-value-test
   (do-with-orders-rule!
    nil
@@ -193,7 +213,10 @@
    past-30-days
    (fn [segment-id]
      (testing "get_fields shows the rule"
-       (is (=? {:note            string?
+       (is (=? {:note            #(str/includes? % (str "Its default filter is \"Created At is in the previous 30 "
+                                                        "days\". The query-building tools add it when a new query "
+                                                        "has no filter on the field, but the query of a saved "
+                                                        "question must contain it."))
                 :required_filter {:field_id       (mt/id :orders :created_at)
                                   :field_name     "CREATED_AT"
                                   :default_filter "Created At is in the previous 30 days"}

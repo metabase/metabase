@@ -700,7 +700,10 @@
                          :segments (when with-segments?
                                      (not-empty (mapv #(convert-measure-or-segment % :filters)
                                                       (lib/available-segments table-query))))
-                         :new_query_rule (some-> table-query shared.required-filter/table-rule-details))
+                         :new_query_rule (some-> table-query
+                                                 (shared.required-filter/table-rule-details
+                                                  #(boolean (seq (context-permission-filter-columns
+                                                                  column-context [%] nil))))))
            (merge related))))))
 
 (defn- fk-related-table-groups

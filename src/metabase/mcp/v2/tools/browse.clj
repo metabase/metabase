@@ -375,26 +375,39 @@
                 (update :fields (partial mapv #(dissoc % :fingerprint)))))
             tables))))
 
+(defn- database-new-query-rules
+  "`[table-id rule]` pairs for `db-tables`, the tables of Database `db-id` that have a rule, with their Lib metadata
+  loaded in one batch. `visible-field?` says whether the current user can see a column."
+  [db-id db-tables visible-field?]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    (lib.metadata/bulk-metadata mp :metadata/table (map :id db-tables))
+    (when-let [field-ids (seq (keep :required_filter_field_id db-tables))]
+      (lib.metadata/bulk-metadata mp :metadata/column field-ids))
+    (when-let [segment-ids (seq (keep :default_segment_id db-tables))]
+      (lib.metadata/bulk-metadata mp :metadata/segment segment-ids))
+    (for [{:keys [id]} db-tables
+          :let [table (lib.metadata/table mp id)
+                rule  (when table
+                        (metabot.required-filter/table-rule-details (lib/query mp table) visible-field?))]
+          :when rule]
+      [id rule])))
+
 (defn- attach-new-query-rules
   "Assoc `:new_query_rule` onto each table in `tables` that has a required field or a default segment in effect. Tables
-  with neither setting cost nothing; the rest load their Lib metadata in one batch per Database."
+  with neither setting cost nothing; the rest load their Lib metadata in one batch per Database. A rule masks a
+  required field that the user's column sandbox hides."
   [tables]
-  (let [ruled (filterv #(or (:required_filter_field_id %) (:default_segment_id %)) tables)
-        rules (into {}
-                    (mapcat (fn [[db-id db-tables]]
-                              (let [mp (lib-be/application-database-metadata-provider db-id)]
-                                (lib.metadata/bulk-metadata mp :metadata/table (map :id db-tables))
-                                (when-let [field-ids (seq (keep :required_filter_field_id db-tables))]
-                                  (lib.metadata/bulk-metadata mp :metadata/column field-ids))
-                                (when-let [segment-ids (seq (keep :default_segment_id db-tables))]
-                                  (lib.metadata/bulk-metadata mp :metadata/segment segment-ids))
-                                (for [{:keys [id]} db-tables
-                                      :let [rule (some->> (lib.metadata/table mp id)
-                                                          (lib/query mp)
-                                                          metabot.required-filter/table-rule-details)]
-                                      :when rule]
-                                  [id rule]))))
-                    (group-by :db_id ruled))]
+  (let [ruled          (filterv #(or (:required_filter_field_id %) (:default_segment_id %)) tables)
+        restricted     (when-let [table-ids (not-empty (into #{} (comp (filter :required_filter_field_id) (map :id))
+                                                             ruled))]
+                         (metabot.perms/sandbox-restricted-fields table-ids))
+        visible-field? (fn [{:keys [id table-id]}]
+                         (if-let [allowed-ids (get restricted table-id)]
+                           (contains? allowed-ids id)
+                           true))
+        rules          (into {}
+                             (mapcat (fn [[db-id db-tables]] (database-new-query-rules db-id db-tables visible-field?)))
+                             (group-by :db_id ruled))]
     (mapv #(m/assoc-some % :new_query_rule (rules (:id %))) tables)))
 
 (defn- brief-row
@@ -557,7 +570,7 @@
     [:maybe [:sequential [:string {:min 1 :description "Dot-paths picked from the detailed row shape, item-relative (e.g. \"fields.name\"). Mutually exclusive with response_format. Not supported for list_schemas."}]]]]])
 
 (registry/deftool browse-data
-  "Browse the data hierarchy: databases → schemas → tables → fields. Actions: list_databases — databases you can see; list_schemas — schema names in a database; list_tables — tables in a database, scoped to `schema` (omit it for databases without schemas) and optionally narrowed with `search`; list_models — models built on a database; get_fields — field metadata for up to 20 tables in one call, each table carrying its measures, segments, metrics, and related tables (FK targets with column names) for query construction. list_* actions return the {data, returned, total} envelope paged with limit/offset. get_fields returns whole tables within a response byte budget and names any tables it had to omit; a single table too large for the budget comes back as a position-ordered field slice with a continuation offset."
+  "Browse the data hierarchy: databases → schemas → tables → fields. Actions: list_databases — databases you can see; list_schemas — schema names in a database; list_tables — tables in a database, scoped to `schema` (omit it for databases without schemas) and optionally narrowed with `search`; list_models — models built on a database; get_fields — field metadata for up to 20 tables in one call, each table carrying its measures, segments, metrics, related tables (FK targets with column names), and new_query_rule (the required filter and default segment of new queries, when it has them) for query construction. list_* actions return the {data, returned, total} envelope paged with limit/offset. get_fields returns whole tables within a response byte budget and names any tables it had to omit; a single table too large for the budget comes back as a position-ordered field slice with a continuation offset."
   {:name           "browse_data"
    :default-access :allowed
    :scope          metabot.scope/agent-content-read

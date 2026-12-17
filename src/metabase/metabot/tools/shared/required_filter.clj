@@ -6,17 +6,25 @@
    [metabase.lib.core :as lib]))
 
 (defn- note
-  "What an agent has to do for new queries on the Table, in a few sentences."
-  [field field-name default-filter segment]
+  "What an agent has to do for new queries on the Table, in a few sentences. `required-filter` is nil when the Table has
+  a required field that the user cannot see."
+  [field {:keys [field_id field_display_name default_filter] :as required-filter} segment]
   (str/join " " (cond-> []
-                  field
-                  (conj (format "Queries on this table must filter on the field \"%s\" (id %d)." field-name (:id field)))
+                  (and field (not required-filter))
+                  (conj (str "New queries on this table need a filter on a column the user cannot access, so the user "
+                             "cannot start a new query from this table and should use saved questions or queries "
+                             "built on them."))
 
-                  (and field default-filter)
-                  (conj (format "When a new query has no filter on it, the server adds the filter \"%s\"."
-                                default-filter))
+                  required-filter
+                  (conj (format "Queries on this table must filter on the field \"%s\" (id %d)."
+                                field_display_name field_id))
 
-                  (and field (not default-filter))
+                  default_filter
+                  (conj (format (str "Its default filter is \"%s\". The query-building tools add it when a new query "
+                                     "has no filter on the field, but the query of a saved question must contain it.")
+                                default_filter))
+
+                  (and required-filter (not default_filter))
                   (conj "There is no default value, so add a filter on it yourself.")
 
                   segment
@@ -27,16 +35,17 @@
 (defn table-rule-details
   "The rule that new queries on the Table that `table-query` reads get, or nil when the Table has none in effect:
   `:required_filter` with the field and the default filter when there is one, `:default_segment`, and a `:note` that
-  tells the agent what to do. Reads nothing more when the Table has no rule."
-  [table-query]
+  tells the agent what to do. `visible-field?` says whether the current user can see a column. A required field that
+  the user cannot see gets no `:required_filter`, and the note names no part of it. Reads nothing more when the Table
+  has no rule."
+  [table-query visible-field?]
   (when-let [{:keys [field default-filter segment]} (lib/required-filter-rule table-query)]
-    (let [field-name   (some->> field (lib/display-name table-query))
-          default-text (some->> default-filter (lib/display-name table-query))]
-      (m/assoc-some {:note (note field field-name default-text segment)}
-                    :required_filter (when field
-                                       (m/assoc-some {:field_id           (:id field)
-                                                      :field_name         (:name field)
-                                                      :field_display_name field-name}
-                                                     :default_filter default-text))
+    (let [required-filter (when (some-> field visible-field?)
+                            (m/assoc-some {:field_id           (:id field)
+                                           :field_name         (:name field)
+                                           :field_display_name (lib/display-name table-query field)}
+                                          :default_filter (some->> default-filter (lib/display-name table-query))))]
+      (m/assoc-some {:note (note field required-filter segment)}
+                    :required_filter required-filter
                     :default_segment (when segment
                                        {:id (:id segment), :name (:name segment)})))))
