@@ -26,7 +26,7 @@
    [:message [:maybe :string]]
    [:user_id [:maybe pos-int?]]
    [:transform_name {:optional true} [:maybe :string]]
-   [:transform_entity_id {:optional true} [:maybe :string]]
+   [:transform_entity_id {:optional true} [:maybe ms/NanoIdString]]
    [:transform {:optional true} [:maybe :map]]
    [:metered_as {:optional true} [:maybe :string]]
    [:checkpoint_filter_field_id {:optional true} [:maybe pos-int?]]

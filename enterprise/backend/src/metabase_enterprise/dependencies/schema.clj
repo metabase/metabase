@@ -3,6 +3,7 @@
    [metabase.documents.schema :as documents.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.queries.schema :as queries.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -58,6 +59,13 @@
    [:depended-on-only? {:optional true} :boolean]
    [:synced-only?      {:optional true} :boolean]])
 
+(mr/def ::pending-analysis-opts
+  "The `::job-opts` of an analysis batch, and which pending statuses it takes: `:edited` those that count a write,
+  `:backlog` the missing and outdated ones, both when absent."
+  [:merge ::job-opts
+   [:map {:closed true}
+    [:pending {:optional true} [:enum :edited :backlog]]]])
+
 (mr/def ::findings-opts
   "Options of a drain and of the findings it makes current: `synced-only?` narrows them to the entities remote sync
   syncs."
@@ -87,34 +95,48 @@
    [:measure   {:optional true} [:set ::lib.schema.id/measure]]
    [:action    {:optional true} [:set ::lib.schema.id/action]]])
 
+(def ^:private analysis-finding-error-properties
+  "The schema of each property of an AnalysisFindingError."
+  {:analyzed_entity_type [:or :keyword :string]
+   :analyzed_entity_id   ms/PositiveInt
+   :error_type           [:or :keyword :string]
+   :error_detail         :string
+   :source_entity_type   [:or :keyword :string]
+   :source_entity_id     ms/PositiveInt
+   :id                   ms/PositiveInt})
+
 (mr/def ::analysis-finding-error
   "A AnalysisFindingError as selected from the app DB: every column of `:analysis_finding_error`."
-  [:merge
-   ::analysis-finding-error.update
-   [:map {:closed true}
-    [:id                   ms/PositiveInt]]])
+  (mu/map-of
+   analysis-finding-error-properties
+   {:required [:id]
+    :optional [:analyzed_entity_type :analyzed_entity_id :error_type :error_detail :source_entity_type
+               :source_entity_id]}))
 
 (mr/def ::analysis-finding-error.update
   "What an update (or insert) of a AnalysisFindingError accepts: every column of `:analysis_finding_error` except `id`, all optional."
-  [:map {:closed true}
-   [:analyzed_entity_type {:optional true} [:maybe [:or :keyword :string]]]
-   [:analyzed_entity_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:error_type           {:optional true} [:maybe [:or :keyword :string]]]
-   [:error_detail         {:optional true} [:maybe :string]]
-   [:source_entity_type   {:optional true} [:maybe [:or :keyword :string]]]
-   [:source_entity_id     {:optional true} [:maybe ms/PositiveInt]]])
+  (mu/map-of
+   analysis-finding-error-properties
+   {:optional [:analyzed_entity_type :analyzed_entity_id :error_type :error_detail :source_entity_type
+               :source_entity_id]}))
+
+(def ^:private dependency-properties
+  "The schema of each property of a Dependency."
+  {:from_entity_type [:or :keyword :string]
+   :from_entity_id   ms/PositiveInt
+   :to_entity_type   [:or :keyword :string]
+   :to_entity_id     ms/PositiveInt
+   :id               ms/PositiveInt})
 
 (mr/def ::dependency
   "A Dependency as selected from the app DB: every column of `:dependency`."
-  [:merge
-   ::dependency.update
-   [:map {:closed true}
-    [:id               ms/PositiveInt]]])
+  (mu/map-of
+   dependency-properties
+   {:required [:id]
+    :optional [:from_entity_type :from_entity_id :to_entity_type :to_entity_id]}))
 
 (mr/def ::dependency.update
   "What an update (or insert) of a Dependency accepts: every column of `:dependency` except `id`, all optional."
-  [:map {:closed true}
-   [:from_entity_type {:optional true} [:maybe [:or :keyword :string]]]
-   [:from_entity_id   {:optional true} [:maybe ms/PositiveInt]]
-   [:to_entity_type   {:optional true} [:maybe [:or :keyword :string]]]
-   [:to_entity_id     {:optional true} [:maybe ms/PositiveInt]]])
+  (mu/map-of
+   dependency-properties
+   {:optional [:from_entity_type :from_entity_id :to_entity_type :to_entity_id]}))

@@ -175,6 +175,7 @@ export const DocumentHeader = ({
           transition={saveButtonTransition}
           duration={200}
           keepMounted
+          keepMountedMode="display-none"
         >
           {(style) => (
             <Box

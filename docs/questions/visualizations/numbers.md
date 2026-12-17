@@ -46,4 +46,8 @@ In the **Formatting** tab, you can add a prefix or suffix, set the number of dec
 
 To change the color of the displayed number based on the value, go to the **Conditional colors** tab option in chart settings. Add the intervals and the corresponding colors (for example, make the number red if the value is less than 50, and green if it's more than 50). You can leave the lower and/or upper bounds empty.
 
+A bound can also come from your data: hover over the **Min** or **Max** field of the interval, and click the **hexagon** icon (**Pick a dynamic value**). Then select a column with **Value from this question**, or pick a metric, a measure, or a saved question with **Value from another question**. Not every question can be a source: the rules are the same as for [goal lines](./visualization-settings/goal-lines.md#sources-that-can-be-used-for-a-goal). If Metabase can't get a bound's value from another question, it treats the bound as empty.
+
+Metabase gets a bound from another question each time it loads the chart. It runs that question without dashboard filters, so a filter changes the number, but not its bounds. People who view the chart need permission to view the source, or Metabase treats the bound as empty for them. On public links, and in guest embeds, everyone who views the chart gets the bound, unless the embed's token sets a value for any parameter. A locked parameter often keeps each customer to their own data, but Metabase runs the source without it, so in that case Metabase treats every bound from another question as empty.
+
 ![Number color](https://cdn.metabase.com/docs/c335ee460284acf88ab8d1a96dfcd96dadd7161e51163f4a718beb2a360c8a9f/number-colors.png)

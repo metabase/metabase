@@ -25,10 +25,13 @@
   (:require
    [metabase.serialization.dependencies :as serialization.dependencies]
    [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.error :as serialization.error]
    [metabase.serialization.export :as serialization.export]
    [metabase.serialization.files :as serialization.files]
+   [metabase.serialization.lint :as serialization.lint]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.mbql :as serialization.mbql]
+   [metabase.serialization.normalize :as serialization.normalize]
    [metabase.serialization.parameters :as serialization.parameters]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.protocol.app-db :as protocol.app-db]
@@ -52,13 +55,16 @@
   export-dependencies
   export-escapes
   export-mbql-dependencies
+  export-parameter-mappings-dependencies
   export-parameters-dependencies
   export-visualization-settings-dependencies
   import-dependencies
   import-escapes
   import-mbql-dependencies
+  import-parameter-mappings-dependencies
   import-parameters-dependencies
-  import-visualization-settings-dependencies]
+  import-visualization-settings-dependencies
+  walk-dependencies]
  [serialization.entity
   entity-ref
   check-entity
@@ -78,12 +84,19 @@
   import
   load
   load-all
-  load-error
-  load-error?
   load-order
   loaded-entities
   local-rows
   with-import-transaction]
+ [serialization.lint
+  lint-all]
+ [serialization.error
+  error-type
+  load-error?
+  missing-entity-error?
+  read-error
+  read-error?
+  schema-error?]
  [serialization.writes
   delete!
   insert!
@@ -101,6 +114,7 @@
   resolve-storage-paths
   resource-files
   serialization-sorted-map
+  shared-top-level-paths
   slugify-name
   without-resources
   yaml-content
@@ -126,16 +140,18 @@
   recording-card-entity-ids
   serialized-query-source-table
   walk-export
+  walk-export-clause
+  walk-export-query-refs
+  walk-export-template-tags
   walk-import
-  walk-export-refs
-  walk-import-refs]
+  walk-import-clause
+  walk-import-query-refs
+  walk-import-template-tags]
  [resolve
   collecting?
   export-in-bulk
   found-or-nil
   import-in-bulk
-  target-not-found
-  target-not-found?
   visit-some]
  [protocol.app-db
   channel-rows-by-refs
@@ -149,6 +165,8 @@
   setting-rows-by-refs
   table-rows-by-refs
   table-user-settings-rows-by-refs]
+ [serialization.normalize
+  normalize-all]
  [serialization.parameters
   export-parameter-mappings
   export-parameters

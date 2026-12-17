@@ -256,6 +256,7 @@ export type TransformTag = {
   created_at: string;
   updated_at: string;
   can_run: boolean;
+  can_write?: boolean;
 };
 
 export type TransformJob = {
@@ -273,6 +274,7 @@ export type TransformJob = {
   last_run?: TransformRun | null;
   next_run?: { start_time: string } | null;
   can_run?: boolean;
+  can_write?: boolean;
 };
 
 export type CreateTransformRequest = {
@@ -477,6 +479,7 @@ export type TestPythonTransformResponse = {
 export type PythonLibrary = {
   path: string;
   source: string;
+  can_write?: boolean;
 };
 
 export type GetPythonLibraryRequest = {
