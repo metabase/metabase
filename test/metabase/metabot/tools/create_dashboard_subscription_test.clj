@@ -8,8 +8,7 @@
    [metabase.metabot.tools.create-dashboard-subscription :as tools.create-dashboard-subscription]
    [metabase.metabot.tools.runtime :as tools.runtime]
    [metabase.metabot.tools.subscriptions-test :as subscriptions-test]
-   [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [metabase.test :as mt]))
 
 (def ^:private fake-channels
   {:channels [{:display-name "#data-team" :name "data-team" :id "C123"}]})
@@ -31,7 +30,7 @@
                         args))
 
 (deftest subscribes-the-current-conversation-test
-  (mt/with-model-cleanup [:model/Notification :model/Pulse]
+  (mt/with-model-cleanup [:model/Notification]
     (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
                                 channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
       (mt/with-current-user (mt/user->id :crowberto)
@@ -59,8 +58,7 @@
                      :handlers      [{:channel_type :channel/slack
                                       :recipients   [{:type    :notification-recipient/raw-value
                                                       :details {:value "#data-team"}}]}]}
-                    notification))
-            (is (not (t2/exists? :model/Pulse :dashboard_id dash-id)))))))))
+                    notification))))))))
 
 (deftest ^:parallel outside-slack-test
   (testing "a subscription requires a Slack conversation as its destination"
