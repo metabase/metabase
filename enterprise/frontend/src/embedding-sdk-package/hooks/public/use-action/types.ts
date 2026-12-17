@@ -195,10 +195,12 @@ type RequiredParameterNames<TParameters> = {
 /**
  * The parameters of an action definition, which type the hook's `execute`:
  * each typed by its `jsType`, optional unless it is `required`, and never
- * `null`. The server ignores a `null`, so an action can't clear a column: leave
- * a parameter out to keep its column as it is. The action of an app built for
- * Metabase 65 or 66 takes its table's fields, by `slug`, each optional, since
- * the database decides what a row needs.
+ * `null`. The server ignores a `null`, so an action can't clear a column. A
+ * parameter left out takes the default its form settings give, if any: on a
+ * create, that default is written; on an update, a parameter with a default is
+ * required, and one without keeps its column as it is when left out. The
+ * action of an app built for Metabase 65 or 66 takes its table's fields, by
+ * `slug`, each optional, since the database decides what a row needs.
  *
  * @category useAction
  * @notExported ActionParamValue
