@@ -478,20 +478,6 @@
    collection-ids :- [:sequential ::lib.schema.id/collection]]
   (not-empty (app-db/select-batched #(t2/select-pks-vec model {:where (restorable-where model %)}) collection-ids)))
 
-(mu/defn pulse-ids-archived-with-collections
-  "The IDs of the unarchived Pulses in the Collections with `collection-ids`, which archiving them archives along with
-  them, leaving out dashboard subscriptions, which follow their Dashboard's `archived` flag."
-  [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (not-empty (app-db/select-batched #(t2/select-pks-vec :model/Pulse :collection_id [:in %], :dashboard_id nil, :archived false) collection-ids)))
-
-(mu/defn pulse-ids-restored-with-collections
-  "The IDs of the Pulses in the Collections with `collection-ids` that were archived along with them, leaving out
-  dashboard subscriptions as [[pulse-ids-archived-with-collections]] does."
-  [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (not-empty (app-db/select-batched #(t2/select-pks-vec :model/Pulse :collection_id [:in %], :dashboard_id nil, :archived true
-                                                        :archived_directly false)
-                                    collection-ids)))
-
 (mu/defn card-ids-in-collections
   "The IDs of the Cards in the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
@@ -501,11 +487,6 @@
   "The IDs of the Dashboards in the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (not-empty (app-db/select-batched #(t2/select-pks-vec :model/Dashboard :collection_id [:in %]) collection-ids)))
-
-(mu/defn pulse-ids-in-collections
-  "The IDs of the Pulses in the Collections with `collection-ids`."
-  [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (not-empty (app-db/select-batched #(t2/select-pks-vec :model/Pulse :collection_id [:in %]) collection-ids)))
 
 (mu/defn published-table-ids-in-collections
   "The IDs of the published Tables in the Collections with `collection-ids`."

@@ -643,7 +643,6 @@
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
-                    :model/PulseChannel
                     :model/User}}
 
   channel.rest
@@ -747,7 +746,6 @@
                     :model/ModerationReview
                     :model/NativeQuerySnippet
                     :model/Permissions
-                    :model/Pulse
                     :model/Table
                     :model/TableUserSettings
                     :model/Timeline
@@ -904,7 +902,6 @@
            parameters.schema
            permissions
            public-sharing
-           pulse
            queries
            query-permissions
            query-processor
@@ -933,8 +930,6 @@
                     :model/Notification
                     :model/NotificationDashboard
                     :model/ParameterCard
-                    :model/Pulse
-                    :model/PulseCard
                     :model/Revision
                     :model/User}}
 
@@ -2330,7 +2325,7 @@
 
   pulse
   {:team "Gadget"
-   :api  #{metabase.pulse.api metabase.pulse.init metabase.pulse.models.pulse}
+   :api  #{metabase.pulse.api metabase.pulse.init}
    :uses #{api
            api.eid-translation
            app-db
@@ -2349,13 +2344,9 @@
            permissions
            premium-features
            request
-           users
            util
            util.config}
-   :model-exports #{:model/Pulse
-                    :model/PulseCard
-                    :model/PulseChannel
-                    :model/PulseChannelRecipient}
+   :model-exports #{:model/Pulse :model/PulseCard :model/PulseChannel}
    :model-imports #{:model/Card
                     :model/Channel
                     :model/Collection
@@ -3631,7 +3622,6 @@
                     :model/DataPermissions
                     :model/Database
                     :model/PermissionsGroupMembership
-                    :model/PulseChannelRecipient
                     :model/Tenant}}
 
   users.rest

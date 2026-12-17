@@ -2476,7 +2476,7 @@
 
 (def ^:private positioned-models
   "The models whose rows have a position in their Collection."
-  [:model/Card :model/Dashboard :model/Pulse :model/Document])
+  [:model/Card :model/Dashboard :model/Document])
 
 (defn position-updates
   "The `{:id :collection_position}` of each of `rows`, with an `:id` and a `:collection_position`, whose position
@@ -2673,26 +2673,21 @@
 (defn item-ids-to-archive
   "The ids of the `model` rows in the Collections with `collection-ids` that archiving them archives along with them."
   [model collection-ids]
-  (if (= model :model/Pulse)
-    (collections.db/pulse-ids-archived-with-collections (vec collection-ids))
-    (collections.db/item-ids-archived-with-collections model (vec collection-ids))))
+  (collections.db/item-ids-archived-with-collections model (vec collection-ids)))
 
 (defn item-ids-to-restore
   "The ids of the `model` rows in the Collections with `collection-ids` that were archived along with them and come back
   when they do."
   [model collection-ids]
-  (if (= model :model/Pulse)
-    (collections.db/pulse-ids-restored-with-collections (vec collection-ids))
-    (collections.db/item-ids-restored-with-collections model (vec collection-ids))))
+  (collections.db/item-ids-restored-with-collections model (vec collection-ids)))
 
 (defn item-ids-in-collections
-  "The ids of the `model` rows, a Card, Dashboard or Pulse, in the Collections with `collection-ids`."
+  "The ids of the `model` rows, a Card or Dashboard, in the Collections with `collection-ids`."
   [model collection-ids]
   (let [ids (vec collection-ids)]
     (case model
       :model/Card      (collections.db/card-ids-in-collections ids)
-      :model/Dashboard (collections.db/dashboard-ids-in-collections ids)
-      :model/Pulse     (collections.db/pulse-ids-in-collections ids))))
+      :model/Dashboard (collections.db/dashboard-ids-in-collections ids))))
 
 (defn- each-follower!
   "Calls `multi` for each of `models`, in order, with `collection-ids` and `opts`, after loading the model."
@@ -2705,17 +2700,17 @@
   "The models that archive with their Collection, in the order they follow it: Cards before the Dashboards and Documents
   that carry the Cards they hold."
   [:model/Card :model/Dashboard :model/Document :model/Exploration :model/Timeline :model/NativeQuerySnippet
-   :model/Pulse :model/Action])
+   :model/Action])
 
 (def ^:private restore-followers
   "The models that restore with their Collection, in the order they follow it: Dashboards, Explorations and Documents
   before the Cards and Documents they hold."
   [:model/Dashboard :model/Exploration :model/Document :model/Timeline :model/NativeQuerySnippet :model/Card
-   :model/Pulse :model/Action])
+   :model/Action])
 
 (def ^:private delete-followers
   "The models that are deleted with their Collection, in order."
-  [:model/Card :model/Dashboard :model/NativeQuerySnippet :model/Pulse :model/Timeline :model/Action])
+  [:model/Card :model/Dashboard :model/NativeQuerySnippet :model/Timeline :model/Action])
 
 (def ^:private unpublish-followers
   "The models that unpublish the Tables of a Collection that is archived or deleted."

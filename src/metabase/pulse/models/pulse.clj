@@ -27,7 +27,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.change-log.core :as change-log]
-   [metabase.channel.models.channel :as channel.models]
    [metabase.collection-items.spec :as collection-items]
    [metabase.collections.models.collection :as collection]
    [metabase.eid-translation.spec :as eid-translation]
@@ -44,7 +43,6 @@
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
@@ -984,37 +982,6 @@
                          with-cards)]
     (into (replace-pulse-cards! changed (or existing {}))
           (replace-pulse-channels! (into {} (comp (filter #(contains? % :channels)) (map (juxt :id :channels))) rows)))))
-
-(defmethod collection/positioned-rows-in-collections :model/Pulse
-  [_model collection-ids]
-  (pulse.db/positioned-pulses-in-collections (vec collection-ids)))
-
-(defmethod collection/update-positions! :model/Pulse
-  [_model id->position]
-  (update-pulses! (mapv (fn [[id position]] {:id id :collection_position position}) id->position)))
-
-(defmethod collection/archive-in-collections! :model/Pulse
-  [model collection-ids opts]
-  (when-let [ids (not-empty (collection/item-ids-to-archive model collection-ids))]
-    (update-pulses! (mapv #(hash-map :id % :archived true) ids) opts)))
-
-(defmethod collection/restore-in-collections! :model/Pulse
-  [model collection-ids opts]
-  (when-let [ids (not-empty (collection/item-ids-to-restore model collection-ids))]
-    (update-pulses! (mapv #(hash-map :id % :archived false) ids) opts)))
-
-(defmethod collection/delete-in-collections! :model/Pulse
-  [model collection-ids opts]
-  (when-let [ids (not-empty (collection/item-ids-in-collections model collection-ids))]
-    (delete-pulses! ids opts)))
-
-(defmethod channel.models/delete-for-channels! :model/PulseChannel
-  [_model channel-ids opts]
-  (remove-pulse-channels! (pulse.db/pulse-channel-ids-for-channels channel-ids) opts))
-
-(defmethod user/delete-for-users! :model/PulseChannelRecipient
-  [_model user-ids opts]
-  (delete-pulse-channel-recipients-for-users! (vec user-ids) opts))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

@@ -482,11 +482,6 @@
                        [:= :p.dashboard_id nil]
                        (collections.listing/pinned-state->clause pinned-state :p.collection_position)]}))
 
-(mu/defn pulse-channel-ids-for-channels
-  "The IDs of the PulseChannels of the Channels with `channel-ids`."
-  [channel-ids :- [:sequential ms/PositiveInt]]
-  (app-db/select-batched #(t2/select-pks-vec :model/PulseChannel :channel_id [:in %]) channel-ids))
-
 (mu/defn positioned-pulses-in-collections :- [:sequential [:map {:closed true}
                                                            [:id                  ms/PositiveInt]
                                                            [:collection_id       [:maybe ms/PositiveInt]]

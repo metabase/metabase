@@ -33,7 +33,6 @@
                          :model/Document           summary      {:collection_id (:id top), :exploration_id (:id exploration), :creator_id creator}
                          :model/Timeline           timeline     {:collection_id (:id top), :creator_id creator}
                          :model/TimelineEvent      event        {:timeline_id (:id timeline), :creator_id creator}
-                         :model/Pulse              pulse        {:collection_id (:id top), :creator_id creator}
                          :model/NativeQuerySnippet snippet      {:collection_id (:id snippet-coll), :creator_id creator}
                          :model/Action             action       {:type :query, :name "Rename", :model_id nil, :collection_id (:id actions-coll)}]
             (doseq [coll [top sub snippet-coll actions-coll]]
@@ -43,8 +42,7 @@
                                :model/Dashboard          [dashboard]
                                :model/Document           [document summary]
                                :model/Exploration        [exploration]
-                               :model/Timeline           [timeline]
-                               :model/Pulse              [pulse]}
+                               :model/Timeline           [timeline]}
                   all-flags   (fn [expected]
                                 (every? (fn [[_model flags]] (every? #(= expected %) (vals flags)))
                                         (archived-flags rows)))]
