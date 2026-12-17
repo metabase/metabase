@@ -2,6 +2,9 @@
 
 This guide covers Clojure and ClojureScript coding conventions for Metabase. See also: `CLOJURE_STYLE_GUIDE.adoc` for the Community Clojure Style Guide.
 
+For a `.cljc` or `.cljs` file, also read [the guide for `.cljc` and `.cljs` files](clojure-cljc-style-guide.md): reader
+conditionals, importing vars, macros and the checks for both platforms.
+
 ## Naming Conventions
 
 **General Naming:**
@@ -242,7 +245,7 @@ several steps compose with `comp`.
 (defprotocol Feedable
   (feed [this seeds]))
 
-;; good, in a `.clj` file
+;; good
 (:require
  [potemkin :as p])
 
@@ -255,23 +258,47 @@ several steps compose with `comp`.
 (p/defprotocol+ Feedable
   (feed [this seeds]))
 
-;; good, in a `.cljc` file — Potemkin is JVM-only, so ClojureScript keeps the core macros
-(:require
- #?@(:clj ([potemkin :as p])))
-
-(#?(:clj p/deftype+ :cljs deftype) BirdFeeder [seeds]
-  ...)
-
-(#?(:clj p/defrecord+ :cljs defrecord) Bird [species]
-  ...)
-
-(#?(:clj p/defprotocol+ :cljs defprotocol) Feedable
-  (feed [this seeds]))
 ```
 
 When a namespace is reloaded in the REPL, the Potemkin macros keep the existing class or protocol unless its
 definition has changed. The core macros replace it on every reload, which breaks the instances and the
-implementations of it that already exist in the REPL session.
+implementations of it that already exist in the REPL session. Potemkin is JVM-only: the guide for `.cljc` and `.cljs`
+files has the form for a `.cljc` file.
+
+**Prefer Clojure core functions to Java interop:**
+
+| Interop                                                               | Use                                                    |
+| --------------------------------------------------------------------- | ------------------------------------------------------ |
+| `(.length s)`                                                         | `(count s)`                                            |
+| `(Math/round x)`, `(Math/floor x)`, `(Math/pow x y)`                  | `(math/round x)` … from `[clojure.math :as math]`      |
+| `(Long/parseLong s)`, `(Double/parseDouble s)`, `(UUID/fromString s)` | `(parse-long s)`, `(parse-double s)`, `(parse-uuid s)` |
+| `(instance? java.util.UUID x)`                                        | `(uuid? x)`                                            |
+| `(class x)`                                                           | `(type x)`                                             |
+| `(.getMessage e)`, `(.getCause e)`                                    | `(ex-message e)`, `(ex-cause e)`                       |
+| `(Character/isWhitespace c)`                                          | `(str/blank? (str c))`                                 |
+| `(.toUpperCase s Locale/ENGLISH)`, `(.toLowerCase s Locale/ENGLISH)`  | `(u/upper-case-en s)`, `(u/lower-case-en s)`           |
+
+The core function compiles as ClojureScript too, so the code needs no reader conditional when its file becomes `.cljc`,
+and it needs no type hint.
+
+The `parse-` functions return nil for a string that they cannot parse, where the Java methods throw: handle the nil.
+`parse-boolean` is not `Boolean/parseBoolean`: it returns nil for anything but `"true"` and `"false"` in lower case.
+`(type x)` is `(class x)` unless `x` has `:type` metadata.
+
+**Throw `ex-info`, not a Java exception class:**
+
+```clojure
+;; bad
+(throw (Exception. (tru "No magnitude known for {0}" coercion-type)))
+
+;; good
+(throw (ex-info (tru "No magnitude known for {0}" coercion-type)
+                {:coercion-type coercion-type}))
+```
+
+`ex-info` works in ClojureScript, and its data map tells whoever catches or logs the exception what it was about: put
+the values that explain the failure in the map. Use a Java exception class only where a caller or a Java API needs
+that class.
 
 ## Tests
 
@@ -417,7 +444,7 @@ A fixed sleep is the #1 source of CI flake. Tests should fail fast and loud when
 **Module Structure:**
 
 - REST API endpoints go in `<module>.api` or `<module>.api.*` namespaces
-- Put module public API in `<module>.core` using Potemkin imports
+- Put module public API in `<module>.core` using Potemkin imports, or `shared.ns/import-fns` when the file is `.cljc` or `.cljs`
 - Put Toucan models in `<module>.models.*`
 - Put settings in `<module>.settings`
 - Put schemas in `<module>.schema`
@@ -644,6 +671,10 @@ The full `metabase.util.cljc` is ~1300 lines — when in doubt, grep it.
 ## `metabase.util.namespaces` (aliased `shared.ns`)
 
 - `(shared.ns/import-fns [other-ns f1 f2] [another-ns f3])` — re-export defns from another ns through the current ns. The `:require [other-ns :as other-ns]` alias **must stay** — clj-kondo may flag it as unused but it's needed at macro expansion. Add a `;; needed for import-fns` comment so it doesn't get auto-stripped.
+- `[other-ns [f1 new-name]]` in that list imports `f1` as `new-name`. `(shared.ns/import-fn other-ns/f1 new-name)` imports one var.
+
+In a `.cljc` or `.cljs` file, import vars with `import-fns` and never with a reader conditional around
+`p/import-vars`: see the guide for `.cljc` and `.cljs` files.
 
 ## Toucan 2 (aliased `[toucan2.core :as t2]`)
 
@@ -716,6 +747,33 @@ When a schema is used in 2+ places or has a name worth documenting, extract it i
 `mr/def` with a `::qualified` keyword, and other schemas reference it by that keyword, not by var. This holds in
 `dev/` and research code too: registered schemas resolve through the default registry, get cached validators and
 explainers, and `mr/def` takes a docstring.
+
+The rule holds in a file whose older schemas are bare `def`s: a schema that you add or port there is still an
+`mr/def` or an inline schema. A `def` that only gives another schema a second name, or picks a schema per platform
+(`(def KeywordOrString #?(:clj ms/KeywordOrString :cljs [:or :keyword :string]))`), is a bare-`def` schema too.
+
+**Use the schema that Lib already has.** Before you define a schema, look in `metabase.lib.schema.*`, and reference
+what is there by its keyword: `::lib.schema.common/non-blank-string`, `::lib.schema.id/table`. Do not define the same
+schema again under another name.
+
+In Lib, query processor, driver and Honey SQL code, and in every `.cljc` file, use the Lib schema and not the
+`metabase.util.malli.schema` (`ms/`) one: `::lib.schema.common/non-blank-string`, not `ms/NonBlankString`. Where Lib
+has no schema, write the raw schema: `[:or :keyword :string]`, not `ms/KeywordOrString`.
+
+**A schema for an instance of a class is `(lib.schema.common/instance-of-class SomeClass)`**, not
+`[:fn #(instance? SomeClass %)]`:
+
+```clojure
+;; bad
+[:fn #(instance? java.time.temporal.Temporal %)]
+
+;; good
+(lib.schema.common/instance-of-class java.time.temporal.Temporal)
+```
+
+`instance-of-class` gives the error message "instance of java.time.temporal.Temporal", gives a JSON schema for the
+classes that JSON encodes as strings, and returns the same schema every time it is called with the same class. It
+takes more than one class: `(lib.schema.common/instance-of-class LocalDate LocalDateTime)`. It is JVM-only.
 
 ### Decoders — `mr/cached` + `mr/explain`, not a `def`'d `mc/coercer`
 
@@ -795,12 +853,16 @@ Other useful map ops:
 - **Plain `defn` or `defn-` in a source namespace** — use `mu/defn` in place of `defn`, and `mu/defn-` in place of `defn-`, with a `:- schema` on the return value and on each argument. This holds in every source namespace, `dev/` included, and also in a namespace that uses no `mu/defn` yet. Fall back to plain `defn` only when there is genuinely no contract to state. Helper functions in test namespaces may use plain `defn` and `defn-`.
 - **`(:import (java.time …))` + `(LocalDate/now)`** in new code — use `[java-time.api :as t]` + `[metabase.util.date-2 :as u.date]`. Direct `java.time` interop only when a Java API genuinely needs the class.
 - **Vanilla `defmethod`** — use `mu/defmethod`, with schemas as for `mu/defn`. A method of a multimethod defined with `methodical/defmulti` is the exception: write it with `methodical/defmethod`, which such a multimethod needs. Do not use `methodical/defmethod` for a multimethod defined with plain `defmulti`.
-- **Plain `deftype`, `defrecord` or `defprotocol`** — use Potemkin's `p/deftype+`, `p/defrecord+` and `p/defprotocol+`, or `(#?(:clj p/deftype+ :cljs deftype) …)` and its siblings in a `.cljc` file. A reload in the REPL then keeps the class or protocol, and what already uses it, unless the definition changed. See "Style Conventions".
+- **Plain `deftype`, `defrecord` or `defprotocol`** — use Potemkin's `p/deftype+`, `p/defrecord+` and `p/defprotocol+`. A reload in the REPL then keeps the class or protocol, and what already uses it, unless the definition changed. See "Style Conventions".
+- **`(.length s)`, `(Math/round x)`, `(Long/parseLong s)`, `(instance? UUID x)`, `(class x)` where a core function does the job** — use `(count s)`, `(math/round x)`, `(parse-long s)`, `(uuid? x)`, `(type x)`. See the table under "Prefer Clojure core functions to Java interop".
+- **`(throw (Exception. msg))` or another Java exception class** — `(throw (ex-info msg {…}))`, with the values that explain the failure in the map. See "Throw `ex-info`".
 - **`(when (premium/has-feature? :flag) …)` in code** — gate via `defenterprise` so OSS/EE bodies live in their respective namespaces; never sprinkle runtime feature checks.
 - **`(set! *warn-on-reflection* true)` missing from a file that does Java interop, or present in one that does not** — the line is there to surface reflective calls, so it follows the interop, not the convention of neighbouring files. In `.cljc`, it is `#?(:clj (set! *warn-on-reflection* true))` when a `:clj` branch does interop. See the `*warn-on-reflection*` paragraph under "Code Organization".
 - **`(ns … (:require [a :as a] [b :as b]))` on one line; `(:import java.io.File java.net.URI)` bare** — both wrong shapes. Requires one per line under `:require`, imports as `(Package Class)` lists.
 - **Inventing a fresh `:as` alias for `metabase.util`, `metabase.util.malli`, `metabase.util.log`, `java-time.api`, etc.** — use the canonical alias (see the table in Style Conventions). Mixing aliases makes `grep`-based discovery worse.
-- **`(def Foo [:map …])` for a Malli schema** — `(mr/def ::foo "doc" [:map …])` and reference it as `::foo`, even in `dev/`. See "Schemas".
+- **`(def Foo [:map …])` for a Malli schema** — `(mr/def ::foo "doc" [:map …])` and reference it as `::foo`, even in `dev/`, and even in a file whose older schemas are bare `def`s. See "Schemas".
+- **`ms/NonBlankString` and other `ms/` schemas in Lib, query processor, driver or Honey SQL code, or in a `.cljc` file; a schema that copies one in Lib** — reference the Lib schema, e.g. `::lib.schema.common/non-blank-string`, or write the raw schema where Lib has none. See "Schemas".
+- **`[:fn #(instance? SomeClass %)]`** — `(lib.schema.common/instance-of-class SomeClass)`. See "Schemas".
 - **`(def decode (mc/decoder ::foo xf))` or `mc/coercer`** — build the decoder inside the fn with `(mr/cached ::key ::foo #(mc/decoder ::foo xf))` and validate with `mr/explain`. See "Decoders".
 
 ## When in doubt

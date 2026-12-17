@@ -488,7 +488,7 @@
 
 (deftest ^:parallel native-test
   (testing "a native query compiles to itself"
-    (is (= {:query "select 1", :lib/type :mbql.stage/native}
+    (is (= {:query "select 1", :params nil}
            (compile-lite {:stages [{:native "select 1"}]}))))
   (testing "a stage on a native stage selects from it"
     (is (= {:query  (sql "SELECT COUNT(*) AS \"count\""

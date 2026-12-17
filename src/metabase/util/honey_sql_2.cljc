@@ -5,31 +5,23 @@
    [+ - / * abs mod inc dec cast concat format second])
   (:require
    #?@(:clj
-       ([metabase.util.malli.schema :as ms]
-        [potemkin.types :as p.types])
+       ([potemkin.types :as p.types])
        :cljs
        ([goog.string :as gstring]
         [goog.string.format]))
    [clojure.string :as str]
    [honey.sql :as sql]
    [honey.sql.protocols :as sql.protocols]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.util :as u]
-   [metabase.util.malli :as mu])
-  #?(:clj
-     (:import
-      (java.util Locale))))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]))
 
 #?(:clj (set! *warn-on-reflection* true))
 
 (def ^:private format*
   "`clojure.core/format`, which ClojureScript does not have, and which this namespace shadows."
   #?(:clj clojure.core/format :cljs gstring/format))
-
-(def ^:private NonBlankString
-  #?(:clj ms/NonBlankString :cljs [:and :string [:fn {:error/message "non-blank string"} (complement str/blank?)]]))
-
-(def ^:private KeywordOrString
-  #?(:clj ms/KeywordOrString :cljs [:or :keyword :string]))
 
 (defn assert-map-or-nil!
   "`honeysql`, a Honey SQL query or conditions map (or nil), to pass to a Toucan 2 call such as `t2/select` after the
@@ -119,31 +111,38 @@
      [x]
      (instance? InlineFloat x)))
 
-#?(:cljs
-   (defn inline-float-value
-     "The number in `x` when it is an [[InlineFloat]], and `x` itself otherwise."
-     [x]
-     (if (inline-float? x)
-       (.-n ^InlineFloat x)
-       x)))
+(defn inline-float-value
+  "The number in `x` when it is an `InlineFloat`, which only ClojureScript has, and `x` itself otherwise."
+  [x]
+  #?(:clj  x
+     :cljs (if (inline-float? x)
+             (.-n ^InlineFloat x)
+             x)))
 
-#?(:cljs
-   (defn inline-number?
-     "Whether `x` is a value that is inlined into SQL as a number: a number, an [[InlineFloat]], an [[InlineDecimal]],
-  or a JavaScript BigInt, which is how ClojureScript holds an integer that a double cannot hold exactly."
-     [x]
-     (or (number? x)
-         (inline-float? x)
-         (instance? InlineDecimal x)
-         (identical? (goog/typeOf x) "bigint"))))
+(defn inline-number?
+  "Whether `x` is a value that is inlined into SQL as a number. On the JVM that is any number. In ClojureScript it is
+  a number, an `InlineFloat`, an `InlineDecimal`, or a JavaScript BigInt, which is how ClojureScript holds an integer
+  that a double cannot hold exactly."
+  [x]
+  (or (number? x)
+      #?@(:cljs [(inline-float? x)
+                 (instance? InlineDecimal x)
+                 (identical? (goog/typeOf x) "bigint")])))
 
-#?(:cljs
-   (mu/defn parse-decimal :- [:maybe [:fn {:error/message "an InlineDecimal"} #(instance? InlineDecimal %)]]
-     "Parse `s`, the text of a decimal number, as `java.math.BigDecimal` does: an optional sign, digits with an optional
-  decimal point, and an optional exponent. Returns an [[InlineDecimal]] that keeps every digit and is written as
-  `BigDecimal.toString` writes the number: `\"1.50\"` as `1.50`, and `\"1e3\"` as `1E+3`. Returns nil when `s` is
-  anything else, such as `\"NaN\"`, a number with spaces around it, or one with a suffix."
-     [s :- :string]
+(mu/defn parse-decimal :- [:maybe [:fn {:error/message "a decimal number"} inline-number?]]
+  "Parse `s`, the text of a decimal number, as `java.math.BigDecimal` does: an optional sign, digits with an optional
+  decimal point, and an optional exponent. Returns nil when `s` is anything else, such as `\"NaN\"`, a number with
+  spaces around it, or one with a suffix.
+
+  On the JVM the number is a `BigDecimal`. In ClojureScript it is an `InlineDecimal` that keeps every digit and is
+  written as `BigDecimal.toString` writes the number: `\"1.50\"` as `1.50`, and `\"1e3\"` as `1E+3`."
+  [s :- :string]
+  #?(:clj
+     (try
+       (bigdec s)
+       (catch NumberFormatException _
+         nil))
+     :cljs
      (when-let [[_ sign int-digits fraction-digits point-digits exponent]
                 (re-matches #"([+-])?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?" s)]
        (let [fraction (or fraction-digits point-digits "")
@@ -176,20 +175,24 @@
      "The least and the greatest integer that a JVM Long holds."
      [(js/BigInt "-9223372036854775808") (js/BigInt "9223372036854775807")]))
 
-#?(:cljs
-   (mu/defn parse-integer :- [:maybe [:fn {:error/message "a number or a BigInt"} inline-number?]]
-     "Parse `s`, the text of an integer: digits with an optional sign. An integer that a double cannot hold exactly is
-  a JavaScript BigInt. Returns nil when `s` is anything else. With `long?`, also when a JVM Long cannot hold the
-  integer, as `Long/parseLong` rejects it."
-     [s     :- :string
-      long? :- :boolean]
-     (when (re-matches #"[+-]?\d+" s)
-       (or (parse-long s)
-           (let [n                (js/BigInt s)
-                 [least greatest] long-range]
-             (when (or (not long?)
-                       (and (>= n least) (<= n greatest)))
-               n))))))
+(mu/defn parse-integer :- [:maybe [:fn {:error/message "an integer"} inline-number?]]
+  "Parse `s`, the text of an integer: digits with an optional sign. Returns nil when `s` is anything else. With
+  `long?`, also when a JVM Long cannot hold the integer, as `Long/parseLong` rejects it.
+
+  On the JVM the integer is a Long with `long?`, and a `BigInt` without. In ClojureScript an integer that a double
+  cannot hold exactly is a JavaScript BigInt."
+  [s     :- :string
+   long? :- :boolean]
+  (when (re-matches #"[+-]?\d+" s)
+    #?(:clj  (if long?
+               (parse-long s)
+               (bigint s))
+       :cljs (or (parse-long s)
+                 (let [n                (js/BigInt s)
+                       [least greatest] long-range]
+                   (when (or (not long?)
+                             (and (>= n least) (<= n greatest)))
+                     n))))))
 
 (defn inline-float
   "The number `n` as a floating-point number to inline into SQL, as in `[:inline (inline-float n)]`, so that it is
@@ -207,9 +210,8 @@
   table names, like we are using below in the `:h2` `honeysql.format` function can cause issues when the user has
   changed the locale to a language that has different upper-case characters. Turkish is one example, where `i` gets
   converted to `İ`. This causes the `SETTING` table to become the `SETTİNG` table, which doesn't exist."
-  [#?(:clj ^CharSequence s :cljs s)]
-  #?(:clj  (-> s str (.toUpperCase Locale/ENGLISH))
-     :cljs (.toUpperCase (str s))))
+  [s]
+  (u/upper-case-en s))
 
 (sql/register-dialect!
  :h2
@@ -414,8 +416,8 @@
   (let [[expr-sql & expr-args] (sql/format-expr expr {:nested true})
         [zone-sql & zone-args] (sql/format-expr (literal zone))]
     (into [(format* "(%s AT TIME ZONE %s)"
-                                expr-sql
-                                zone-sql)]
+                    expr-sql
+                    zone-sql)]
           cat
           [expr-args zone-args])))
 
@@ -449,16 +451,22 @@
    [:database-type
     {:optional true}
     [:and
-     NonBlankString
+     ::lib.schema.common/non-blank-string
      [:fn
       {:error/message "lowercased string"}
       (fn [s]
         (= s (u/lower-case-en s)))]]]])
 
+(mr/def ::honeysql-form
+  "A Honey SQL expression, or a value for one: a keyword, a string, a number, a boolean, a vector or a list, an
+  instant, or nil. On the JVM it is also a `java.time` temporal value."
+  [:maybe [:or :keyword :string number? :boolean sequential? inst?
+           #?@(:clj [(lib.schema.common/instance-of-class java.time.temporal.Temporal)])]])
+
 (def ^:private TypeInfo
   "Type info for a `TypedHoneySQLForm` before [[normalize-type-info]], open to the namespaced keys drivers own (e.g. `:metabase.driver.postgres/target-timezone`)."
   [:map {:closed false}
-   [:database-type  {:optional true} [:maybe KeywordOrString]]
+   [:database-type  {:optional true} [:maybe [:or :keyword :string]]]
    [:base-type      {:optional true} [:maybe :keyword]]
    [:effective-type {:optional true} [:maybe :keyword]]])
 
@@ -510,7 +518,6 @@
        (if (typed? this)
          (clojure.core/second this)
          this)))
-
    ;; ClojureScript has more than one type of vector and no common superclass for them, so one implementation for every
    ;; value, nil included, asks [[typed?]], which is true only for a vector.
    :cljs
@@ -583,8 +590,8 @@
     (with-database-type-info :field \"text\")
     ;; -> [::typed :field \"text\"]"
   {:style/indent [:form]}
-  [honeysql-form :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]
-   db-type       :- [:maybe KeywordOrString]]
+  [honeysql-form :- ::honeysql-form
+   db-type       :- [:maybe [:or :keyword :string]]]
   (if (some? db-type)
     (with-type-info honeysql-form {:database-type db-type})
     (unwrap-typed-honeysql-form honeysql-form)))
@@ -658,8 +665,8 @@
 
 (mu/defn cast :- TypedExpression
   "Generate a statement like `cast(expr AS sql-type)`. Returns a typed HoneySQL form."
-  [sql-type :- KeywordOrString
-   expr     :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]]
+  [sql-type :- [:or :keyword :string]
+   expr     :- ::honeysql-form]
   (-> (if (raw-type-name? sql-type)
         [:cast expr [::raw-type-name (name sql-type)]]
         [:cast expr (identifier :type-name (name sql-type))])
@@ -667,8 +674,8 @@
 
 (mu/defn maybe-cast :- TypedExpression
   "Cast `expr` to `sql-type`, unless `expr` is typed and already of that type. Returns a typed HoneySQL form."
-  [sql-type :- [:maybe KeywordOrString]
-   expr     :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]]
+  [sql-type :- [:maybe [:or :keyword :string]]
+   expr     :- ::honeysql-form]
   (if (or (nil? sql-type)
           (is-of-type? expr sql-type))
     expr
@@ -704,7 +711,7 @@
                             args)]
       (cond-> (into [operator]
                     (map (fn [arg]
-                           (if #?(:clj (number? arg) :cljs (inline-number? arg))
+                           (if (inline-number? arg)
                              [:inline arg]
                              arg)))
                     args)
@@ -865,8 +872,8 @@
 (defmethod add-interval-honeysql-form :default
   [db-type hsql-form amount unit]
   (throw (ex-info (format* (str "metabase.util.honey-sql-2/add-interval-honeysql-form not implemented for db-type %s. "
-                                            "You might want to be calling metabase.driver.sql.query-processor/add-interval-honeysql-form instead.")
-                                       db-type)
+                                "You might want to be calling metabase.driver.sql.query-processor/add-interval-honeysql-form instead.")
+                           db-type)
                   {:db-type db-type
                    :hsql-form hsql-form
                    :amount amount

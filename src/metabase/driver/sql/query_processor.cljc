@@ -8,8 +8,8 @@
         [metabase.lib.metadata.protocols :as lib.metadata.protocols]
         [metabase.query-processor.util.persisted-cache :as qp.persisted]
         [metabase.util.date-2 :as u.date]
-        [potemkin :as p]
         [toucan2.pipeline :as t2.pipeline]))
+   [clojure.math :as math]
    [clojure.string :as str]
    [honey.sql :as sql]
    [honey.sql.helpers :as sql.helpers]
@@ -33,30 +33,18 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
+   [metabase.util.namespaces :as shared.ns]
    [metabase.util.performance :as perf :refer [empty? every? get-in mapv not-empty select-keys some]])
   #?(:clj
      (:import
-      (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime)
-      (java.util UUID))))
+      (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime))))
 
 #?(:clj (set! *warn-on-reflection* true))
 
-#?(:clj
-   (p/import-vars
-    [sql.qp.format
-     format-honeysql
-     quote-style])
-
-   ;; ClojureScript has no `import-vars`. A second var for the same multimethod serves: a method that is added through
-   ;; either var is a method of the one multimethod.
-   :cljs
-   (do
-     (def format-honeysql
-       "See [[metabase.driver.sql.query-processor.format/format-honeysql]]."
-       sql.qp.format/format-honeysql)
-     (def quote-style
-       "See [[metabase.driver.sql.query-processor.format/quote-style]]."
-       sql.qp.format/quote-style)))
+(shared.ns/import-fns
+ [sql.qp.format
+  format-honeysql
+  quote-style])
 
 (def source-query-alias
   "Alias to use for source queries, e.g.:
@@ -76,7 +64,7 @@
   "Single forward pass keeping track of what state we are currently in.
    Returns the index of the last top-level semicolon and the state at the end of the string."
   [^String sql]
-  (let [n #?(:clj (.length sql) :cljs (.-length sql))]
+  (let [n (count sql)]
     (loop [i 0, state :normal, cut nil]
       (if (>= i n)
         {:cut cut, :state state}
@@ -84,8 +72,7 @@
               next (when (< (inc i) n) (.charAt sql (inc i)))]
           (case state
             :normal        (cond
-                             #?(:clj  (Character/isWhitespace c)
-                                :cljs (re-matches #"\s" c)) (recur (inc i) :normal cut)
+                             (str/blank? (str c))            (recur (inc i) :normal cut)
                              (= c \;)                        (recur (inc i) :normal (or cut i))
                              (and (= c \-) (= next \-))      (recur (+ i 2) :line-comment cut)
                              (and (= c \/) (= next \*))      (recur (+ i 2) :block-comment cut)
@@ -146,12 +133,12 @@
   [sql params]
   (when-not (string? sql)
     (throw (ex-info (tru "Expected native source query to be a string, got: {0}"
-                         #?(:clj (.getCanonicalName (class sql)) :cljs (pr-str (type sql))))
+                         (pr-str (type sql)))
                     {:type  qp.error-type/invalid-query
                      :query sql})))
   (when-not ((some-fn nil? sequential?) params)
     (throw (ex-info (tru "Expected native source query parameters to be sequential, got: {0}"
-                         #?(:clj (.getCanonicalName (class params)) :cljs (pr-str (type params))))
+                         (pr-str (type params)))
                     {:type  qp.error-type/invalid-query
                      :query params})))
   {::sql-source-query [sql params]})
@@ -164,7 +151,7 @@
   "Wrap number `n` in `:inline` when targeting Honey SQL 2."
   {:added "0.46.0"}
   [n]
-  {:pre [#?(:clj (number? n) :cljs (h2x/inline-number? n))]}
+  {:pre [(h2x/inline-number? n)]}
   [:inline n])
 
 (defn inline?
@@ -185,8 +172,7 @@
       ;; in ClojureScript a floating-point literal that this namespace makes is an `h2x/InlineFloat`; the callers
       ;; of this function want the number in it
       (inline? unwrapped)
-      #?(:clj  (second unwrapped)
-         :cljs (h2x/inline-float-value (second unwrapped)))
+      (h2x/inline-float-value (second unwrapped))
 
       :else
       nil)))
@@ -225,16 +211,15 @@
       (->integer driver h2x-expr)
 
       (float? inline)
-      (h2x/with-database-type-info (inline-num (Math/round #?(:clj ^Double inline :cljs inline))) (integer-dbtype driver))
+      (h2x/with-database-type-info (inline-num (math/round inline)) (integer-dbtype driver))
 
       (integer? inline)
       (h2x/with-database-type-info (inline-num inline) (integer-dbtype driver))
 
       (string? inline)
-      (h2x/with-database-type-info (inline-num #?(:clj  (Long/parseLong inline)
-                                                  :cljs (or (h2x/parse-integer inline true)
-                                                            (throw (ex-info (str "Cannot convert " (pr-str inline) " to integer.")
-                                                                            {:value inline})))))
+      (h2x/with-database-type-info (inline-num (or (h2x/parse-integer inline true)
+                                                   (throw (ex-info (str "Cannot convert " (pr-str inline) " to integer.")
+                                                                   {:value inline}))))
                                    (integer-dbtype driver))
 
       :else
@@ -278,12 +263,10 @@
       (h2x/with-database-type-info (inline-num (h2x/inline-float inline)) (float-dbtype driver))
 
       (string? inline)
-      (h2x/with-database-type-info (inline-num #?(:clj  (Double/parseDouble inline)
-                                                  :cljs (let [n (parse-double inline)]
-                                                          (when-not n
-                                                            (throw (ex-info (str "Cannot convert " (pr-str inline) " to float.")
-                                                                            {:value inline})))
-                                                          (h2x/inline-float n))))
+      (h2x/with-database-type-info (inline-num (h2x/inline-float
+                                                (or (parse-double inline)
+                                                    (throw (ex-info (str "Cannot convert " (pr-str inline) " to float.")
+                                                                    {:value inline})))))
                                    (float-dbtype driver))
 
       :else
@@ -323,14 +306,14 @@
        (vector :round)
        (h2x/maybe-cast (integer-dbtype driver))))
 
-(defmulti #?(:clj ^clojure.lang.MultiFn inline-value :cljs inline-value)
+(defmulti inline-value
   "Return an inline value (as a raw SQL string) for an object `x`, e.g.
 
     (inline-value :postgres (java-time.api/offset-date-time))
     ;; => \"timestamp with time zone '2024-07-01 23:35:18.407 +00:00'\""
   {:added "0.51.0", :arglists '(^String [driver x])}
   (fn [driver x]
-    [(driver/dispatch-on-initialized-driver driver) #?(:clj (class x) :cljs (type x))])
+    [(driver/dispatch-on-initialized-driver driver) (type x)])
   :hierarchy #'driver/hierarchy)
 
 (defn- sqlize-value [x]
@@ -554,7 +537,7 @@
     (truncate-fn expr) => truncated-expr"
   [driver      :- :keyword
    truncate-fn :- ifn?
-   expr        :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]]
+   expr        :- ::h2x/honeysql-form]
   (let [offset (driver.common/start-of-week-offset driver)]
     (if (not= offset 0)
       (add-interval-honeysql-form driver
@@ -574,16 +557,16 @@
   adjusts as needed to match `start-of-week` by the [[driver.common/start-of-week-offset]], which comes
   from [[driver/db-start-of-week]]."
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]]
+    day-of-week-honeysql-expr :- ::h2x/honeysql-form]
    (adjust-day-of-week driver day-of-week-honeysql-expr (driver.common/start-of-week-offset driver)))
 
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]
+    day-of-week-honeysql-expr :- ::h2x/honeysql-form
     offset                    :- :int]
    (adjust-day-of-week driver day-of-week-honeysql-expr offset h2x/mod))
 
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]
+    day-of-week-honeysql-expr :- ::h2x/honeysql-form
     offset :- :int
     mod-fn :- ifn?]
    (cond
@@ -677,8 +660,8 @@
 #?(:clj
    (doseq [[klass {method :sqlize}] (:impls honey.sql.protocols/InlineValue)
            :when (not= klass Object)]
-     (.addMethod inline-value [:sql klass] (fn [_driver x]
-                                             (method x)))))
+     (.addMethod ^clojure.lang.MultiFn inline-value [:sql klass] (fn [_driver x]
+                                                                   (method x)))))
 
 #?(:clj
    (defmethod inline-value :default
@@ -695,7 +678,6 @@
                 (some-> object class .getCanonicalName)
                 `honey.sql.protocols/sqlize)
      (honey.sql.protocols/sqlize object))
-
    ;; A ClojureScript protocol cannot list the types that implement it, so there is no method for each of them as on
    ;; the JVM. This hands every value with no method of its own to the protocol, which is what those methods do.
    :cljs
@@ -771,8 +753,8 @@
   ;; not i18n'ed because this is meant to be developer-facing.
   (throw
    (ex-info (lib.util/format "%s called on something already compiled to Honey SQL, or something unknown. See %s for more info."
-                    `->honeysql
-                    `throw-double-compilation-error)
+                             `->honeysql
+                             `throw-double-compilation-error)
             {:driver driver
              :expr   x
              :type   qp.error-type/driver})))
@@ -784,9 +766,9 @@
     (throw-double-compilation-error driver x))
   ;; user-facing only so it doesn't need to be i18n'ed
   (throw (ex-info (lib.util/format "Don't know how to compile %s to Honey SQL: implement %s for %s"
-                          (pr-str x)
-                          `->honeysql
-                          (pr-str [driver (driver-api/dispatch-by-clause-name-or-class x)]))
+                                   (pr-str x)
+                                   `->honeysql
+                                   (pr-str [driver (driver-api/dispatch-by-clause-name-or-class x)]))
                   {:driver driver
                    :expr   x
                    :type   qp.error-type/driver})))
@@ -823,16 +805,11 @@
       ;; When we are dealing with a uuid type we should try to convert to a real UUID
       ;; If that fails,, we will add a fallback cast to "text"
       :type/UUID (cond
-                   #?(:clj  (instance? UUID value)
-                      :cljs (uuid? value))  value
-                   (= "" value)           nil ; support is-empty/non-empty checks
-                   (string? value)        #?(:clj  (try
-                                                     (UUID/fromString value)
-                                                     (catch IllegalArgumentException _
-                                                       (h2x/with-type-info value {:database-type "varchar"})))
-                                             :cljs (or (parse-uuid value)
-                                                       (h2x/with-type-info value {:database-type "varchar"})))
-                   :else                  value)
+                   (uuid? value)   value
+                   (= "" value)    nil ; support is-empty/non-empty checks
+                   (string? value) (or (parse-uuid value)
+                                       (h2x/with-type-info value {:database-type "varchar"}))
+                   :else           value)
       (->honeysql driver value))))
 
 (defn- literal-text-value?
@@ -898,7 +875,8 @@
             :Coercion/UNIXMilliSeconds->DateTime :milliseconds
             :Coercion/UNIXSeconds->DateTime      :seconds}
            coercion-type)
-      (throw (#?(:clj Exception. :cljs js/Error.) (tru "No magnitude known for {0}" coercion-type)))))
+      (throw (ex-info (tru "No magnitude known for {0}" coercion-type)
+                      {:coercion-type coercion-type}))))
 
 (defn cast-field-if-needed
   "Wrap a `field-identifier` in appropriate HoneySQL expressions if it refers to a UNIX timestamp Field."
@@ -1835,9 +1813,9 @@
    {:keys [case-sensitive] :or {case-sensitive true} :as _options}
    :- [:merge :metabase.lib.schema.common/options :metabase.lib.schema.filter/string-filter-options]]
   (if (= :value type)
-    ;; the value is not a string when the column is not a text column. The JVM's `clojure.string/replace` takes the
-    ;; text of any value, and ClojureScript's takes only a string
-    (->> (update arg 2 #(cond-> (str pre (escape-like-pattern driver #?(:clj % :cljs (cond-> % (some? %) str))) post)
+    ;; the value is not a string when the column is not a text column, and ClojureScript's `clojure.string/replace`
+    ;; takes only a string
+    (->> (update arg 2 #(cond-> (str pre (escape-like-pattern driver (cond-> % (some? %) str)) post)
                           (not case-sensitive) u/lower-case-en))
          (->honeysql driver)
          (transform-literal-like-pattern-honeysql driver))
@@ -1864,7 +1842,7 @@
   [:or
    :metabase.lib.schema.expression/expression
    uuid?
-   [:tuple [:= ::compiled] [:maybe [:or :keyword :string number? :boolean sequential? inst? #?@(:clj [[:fn #(instance? java.time.temporal.Temporal %)]])]]]
+   [:tuple [:= ::compiled] ::h2x/honeysql-form]
    [:and
     vector?
     [:cat
@@ -2172,7 +2150,7 @@
   [inner-query]
   ;; sort first by any known top-level clauses according to the `top-level-application-clause-order` defined above,
   ;; then sort any unknown clauses by name.
-  (sort-by (fn [clause] [(get top-level-clause-application-order clause #?(:clj Integer/MAX_VALUE :cljs js/Number.MAX_SAFE_INTEGER)) clause])
+  (sort-by (fn [clause] [(get top-level-clause-application-order clause ##Inf) clause])
            (keys inner-query)))
 
 (defn- default-select [driver {[from] :from, :as _honeysql-form}]
@@ -2547,29 +2525,24 @@
                                   {:create-table-as [target-id]
                                    :raw sql-query}))
           sql-params]))
-
      (defmethod driver/compile-insert :sql
        [driver {:keys [query output-table]}]
        (let [{sql-query :query sql-params :params} query]
          [(first (format-honeysql driver
                                   {:insert-into [(keyword output-table) {:raw sql-query}]}))
           sql-params]))
-
      (defmethod driver/temp-table-name :sql
        [_driver]
        (str "mb_test_" (str/replace (str (random-uuid)) "-" "")))
-
      (defmethod driver/compile-create-temp-table :sql
        [driver {:keys [table query]}]
        (let [{sql-query :query sql-params :params} query]
          [(first (format-honeysql driver [:raw ["CREATE TEMPORARY TABLE " [:inline (keyword table)] " AS " sql-query]]))
           sql-params]))
-
      (defmethod driver/compile-drop-temp-table :sql
        [driver table]
        [(first (format-honeysql driver [:raw ["DROP TABLE IF EXISTS " [:inline (keyword table)]]]))
         []])
-
      (defmethod driver/compile-drop-table :sql
        [driver table]
        (format-honeysql driver {:drop-table [:if-exists (keyword table)]}))))

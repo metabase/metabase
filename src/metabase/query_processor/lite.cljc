@@ -10,7 +10,6 @@
   [[metabase.query-processor.error-type/unsupported-feature]]."
   (:refer-clojure :exclude [compile])
   (:require
-   [clojure.set :as set]
    [medley.core :as m]
    [metabase.driver :as driver]
    [metabase.lib.computed :as lib.computed]
@@ -19,19 +18,8 @@
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.walk :as lib.walk]
    [metabase.query-processor.error-type :as qp.error-type]
-   [metabase.query-processor.middleware.add-implicit-clauses :as qp.add-implicit-clauses]
-   [metabase.query-processor.middleware.add-implicit-joins :as qp.add-implicit-joins]
-   [metabase.query-processor.middleware.auto-parse-filter-values :as auto-parse-filter-values]
-   [metabase.query-processor.middleware.check-features :as check-features]
-   [metabase.query-processor.middleware.desugar :as desugar]
-   [metabase.query-processor.middleware.drop-fields-in-summaries :as drop-fields-in-summaries]
-   [metabase.query-processor.middleware.expand-aggregations :as expand-aggregations]
-   [metabase.query-processor.middleware.limit :as limit]
-   [metabase.query-processor.middleware.normalize-query :as normalize]
-   [metabase.query-processor.middleware.resolve-joins :as resolve-joins]
-   [metabase.query-processor.middleware.resolve-source-table :as qp.resolve-source-table]
    [metabase.query-processor.middleware.validate :as validate]
-   [metabase.query-processor.middleware.wrap-value-literals :as qp.wrap-value-literals]
+   [metabase.query-processor.preprocess.middleware :as qp.preprocess.middleware]
    ;; the SQL compiler reads the metadata provider from the store
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.util.i18n :as i18n]
@@ -171,8 +159,9 @@
   query)
 
 (def ^:private middleware
-  "The preprocessing middleware, in the order it runs. Each one is a function from a query to a query. The order is
-  the order of the same middleware in [[metabase.query-processor.preprocess]].
+  "The preprocessing middleware, in the order it runs. Each one is a function from a query to a query. It is
+  [[qp.preprocess.middleware/portable-middleware]], the part of the regular list that ClojureScript has, with
+  [[check-supported]] after the query is validated.
 
   What the regular list has and this one does not:
 
@@ -195,23 +184,12 @@
   - Not converted to `.cljc` yet: `update-binning-strategy` and `nest-for-pivot`, and [[check-supported]] rejects a
     query that needs them; and `rewrite-cumulative-aggregations`, which does nothing for a driver with window
     functions."
-  [#'normalize/normalize-preprocessing-middleware
-   #'validate/validate-query
-   #'check-supported
-   #'drop-fields-in-summaries/drop-fields-in-summaries
-   #'expand-aggregations/expand-aggregations
-   #'qp.resolve-source-table/resolve-source-tables
-   ;; the regular list has this twice in a row here, with sandboxing in between
-   #'qp.add-implicit-clauses/add-implicit-clauses
-   #'resolve-joins/resolve-joins
-   #'desugar/desugar
-   #'qp.add-implicit-joins/add-implicit-joins
-   #'resolve-joins/resolve-joins
-   #'qp.add-implicit-clauses/add-implicit-clauses
-   #'qp.wrap-value-literals/wrap-value-literals
-   #'auto-parse-filter-values/auto-parse-filter-values
-   #'limit/add-default-limit
-   #'check-features/check-features])
+  (into []
+        (mapcat (fn [middleware-fn]
+                  (if (= middleware-fn #'validate/validate-query)
+                    [middleware-fn #'check-supported]
+                    [middleware-fn])))
+        qp.preprocess.middleware/portable-middleware))
 
 (mu/defn do-with-setup
   "Call `thunk` with what preprocessing and compiling `query` read from dynamic variables: the driver of the database
@@ -252,9 +230,7 @@
   "Compile `preprocessed-query` to a native query for the driver of its database. Call it inside [[do-with-setup]]."
   [preprocessed-query :- ::lib.schema/query]
   (try
-    (if (lib/native-only-query? preprocessed-query)
-      (set/rename-keys (lib/query-stage preprocessed-query -1) {:native :query})
-      (driver/mbql->native driver/*driver* preprocessed-query))
+    (driver/mbql->native driver/*driver* preprocessed-query)
     (catch #?(:clj Throwable :cljs :default) e
       (throw (ex-info (i18n/tru "Error compiling query: {0}" (ex-message e))
                       (merge {:type qp.error-type/driver}

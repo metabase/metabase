@@ -17,55 +17,28 @@
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.query-processor.util.nest-query :as nest-query]
    [metabase.query-processor.util.transformations.nest-breakouts :as qp.util.transformations.nest-breakouts]
-   [metabase.util.honey-sql-2 :as h2x]))
+   [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.namespaces :as shared.ns]))
 
-(def ^{:arglists '([])} initialized?
-  "See [[metabase.query-processor.store/initialized?]]."
-  qp.store/initialized?)
-
-(def ^{:arglists '([])} metadata-provider
-  "See [[metabase.query-processor.store/metadata-provider]]."
-  qp.store/metadata-provider)
-
-(def ^{:arglists '([metadata-providerable])} database
-  "See [[metabase.lib.metadata/database]]."
-  lib.metadata/database)
-
-(def ^{:arglists '([metadata-providerable table-id])} table
-  "See [[metabase.lib.metadata/table]]."
-  lib.metadata/table)
-
-(def ^{:arglists '([metadata-providerable field-id])} field
-  "See [[metabase.lib.metadata/field]]."
-  lib.metadata/field)
-
-(def datetime-interval-units
-  "See [[metabase.lib.schema.temporal-bucketing/datetime-interval-units]]."
-  lib.schema.temporal-bucketing/datetime-interval-units)
-
-(def ^{:arglists '([query] [query options])} add-alias-info
-  "See [[metabase.query-processor.util.add-alias-info/add-alias-info]]."
-  add/add-alias-info)
-
-(def ^{:arglists '([query])} nest-expressions
-  "See [[metabase.query-processor.util.nest-query/nest-expressions]]."
-  nest-query/nest-expressions)
-
-(def ^{:arglists '([breakouts] [breakouts default-index])} finest-temporal-breakout-index
-  "See [[metabase.query-processor.util.transformations.nest-breakouts/finest-temporal-breakout-index]]."
-  qp.util.transformations.nest-breakouts/finest-temporal-breakout-index)
-
-(def ^{:arglists '([query])} nest-breakouts-in-stages-with-window-aggregation
-  "See [[metabase.query-processor.util.transformations.nest-breakouts/nest-breakouts-in-stages-with-window-aggregation]]."
-  qp.util.transformations.nest-breakouts/nest-breakouts-in-stages-with-window-aggregation)
-
-(def ^{:arglists '([query])} nest-pivot-joins
-  "See [[metabase.query-processor.util.transformations.nest-breakouts/nest-pivot-joins]]."
-  qp.util.transformations.nest-breakouts/nest-pivot-joins)
-
-(def ^{:arglists '([query])} nest-single-row-aggregation
-  "See [[metabase.query-processor.util.transformations.nest-breakouts/nest-single-row-aggregation]]."
-  qp.util.transformations.nest-breakouts/nest-single-row-aggregation)
+(shared.ns/import-fns
+ [add
+  add-alias-info]
+ [lib.metadata
+  database
+  field
+  table]
+ [lib.schema.temporal-bucketing
+  datetime-interval-units]
+ [nest-query
+  nest-expressions]
+ [qp.store
+  initialized?
+  metadata-provider]
+ [qp.util.transformations.nest-breakouts
+  finest-temporal-breakout-index
+  nest-breakouts-in-stages-with-window-aggregation
+  nest-pivot-joins
+  nest-single-row-aggregation])
 
 (defn mbql-clause?
   "True if `x` is an MBQL clause (a sequence with a keyword as its first arg)."

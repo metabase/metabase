@@ -6,7 +6,8 @@
                     {:type qp.error-type/invalid-parameter}))"
   #?(:cljs (:require-macros [metabase.query-processor.error-type :refer [deferror]]))
   (:require
-   #?(:clj [metabase.util :as u])
+   #?(:clj [net.cgrand.macrovich :as macros])
+   [metabase.util :as u]
    [metabase.util.performance :as perf]))
 
 (def ^:private hierarchy
@@ -29,13 +30,16 @@
      {:style/indent 1}
      [error-name docstring & {:keys [parent show-in-embeds?]}]
      {:pre [(some? parent)]}
-     (if (:ns &env)
+     (macros/case
        ;; ClojureScript has no `alter-var-root`
+       :cljs
        `(do
           (def ~error-name ~docstring ~(keyword error-name))
           (set! hierarchy (derive hierarchy ~(keyword error-name) ~(keyword parent)))
           ~(when show-in-embeds?
              `(set! hierarchy (derive hierarchy ~(keyword error-name) :show-in-embeds?))))
+
+       :clj
        `(do
           (def ~error-name ~docstring ~(keyword error-name))
           (alter-var-root #'hierarchy derive ~(keyword error-name) ~(keyword parent))
@@ -80,8 +84,7 @@
   original exception, so the type is usually not on the outermost one."
   [e]
   (boolean (perf/some #(= (:type (ex-data %)) missing-required-parameter)
-                      #?(:clj  (u/full-exception-chain e)
-                         :cljs (take-while some? (iterate ex-cause e))))))
+                      (u/full-exception-chain e))))
 
 (deferror multiple-conflicting-parameter-values
   "The query is parameterized, and multiple filters provided conflicting values."
