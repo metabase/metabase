@@ -246,7 +246,7 @@
    :synced-filter-clause   transforms.db/synced-transform-tags-clause
    :built-in-filter-clause transforms.db/built-in-transform-tags-clause
    :ensure-built-ins       ensure-built-in-transform-tags!
-   :pulled-opts            (constantly {:transforms-synced? true})})
+   :after-pull-synced-opts (constantly {:transforms-synced? true})})
 
 (defmethod eid-translation/spec :model/TransformTag [_model]
   {:names [:transform-tag]})

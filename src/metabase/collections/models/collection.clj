@@ -3286,16 +3286,16 @@
 
 (defmethod remote-sync/spec :model/Collection
   [_model]
-  {:synced-items         collections.db/synced-collection-items
-   :synced-filter-clause (fn [alias opts]
-                           (collections.db/synced-collections-clause (vec (sort library-collection-types))
-                                                                     (vec (sort (remote-synced-namespaces opts)))
-                                                                     alias
-                                                                     opts))
-   :ensure-built-ins     ensure-trash-collection!
-   :pulled-opts          (fn [entity-ids]
-                           (when (some #{library-entity-id} entity-ids)
-                             {:library-synced? true}))})
+  {:synced-items           collections.db/synced-collection-items
+   :synced-filter-clause   (fn [alias opts]
+                             (collections.db/synced-collections-clause (vec (sort library-collection-types))
+                                                                       (vec (sort (remote-synced-namespaces opts)))
+                                                                       alias
+                                                                       opts))
+   :ensure-built-ins       ensure-trash-collection!
+   :after-pull-synced-opts (fn [entity-ids]
+                             (when (some #{library-entity-id} entity-ids)
+                               {:library-synced? true}))})
 
 (defmethod search/spec :model/Collection
   [_model]

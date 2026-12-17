@@ -25,13 +25,13 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
-(defn pulled-opts
+(defn after-pull-synced-opts
   "The `::metabase.remote-sync.schema/synced-filter-opts` that a pull loading the entities with the keys `loaded`, each
   `[model ref]`, turns on, as a map."
   [loaded]
   (into {}
         (keep (fn [[model ks]]
-                (when-let [model-opts (:pulled-opts (remote-sync.spec/spec model))]
+                (when-let [model-opts (:after-pull-synced-opts (remote-sync.spec/spec model))]
                   (model-opts (map second ks)))))
         (group-by first loaded)))
 

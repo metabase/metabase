@@ -16,10 +16,10 @@
  [remote-sync.spec
   spec]
  [remote-sync.synced
+  after-pull-synced-opts
   current-worktree-read-only?
   exported-models
   library-synced?
-  pulled-opts
   synced-changes?
   synced-content-official?
   synced-models

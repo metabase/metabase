@@ -10,8 +10,8 @@
   model's table, so aliased, selecting the rows it syncs, all of them by default; and `:built-in-filter-clause`, the
   same for the rows every instance has with the same entity id, which synced content can depend on without syncing
   them, none by default; `:ensure-built-ins`, a fn of no arguments creating those of the built-in rows, which the
-  main app's migrations create, that the remote sync worktree this thread works in lacks; and `:pulled-opts`, a fn
-  of the refs in the keys of the entities of the model that a pull loads, at least one, returning those of the
-  `::metabase.remote-sync.schema/synced-filter-opts` that they turn on, as a map, or nil."
+  main app's migrations create, that the remote sync worktree this thread works in lacks; and
+  `:after-pull-synced-opts`, a fn of the refs in the keys of the entities of the model that a pull loads, at least
+  one, returning those of the `::metabase.remote-sync.schema/synced-filter-opts` that they turn on, as a map, or nil."
   {:arglists '([model])}
   identity)

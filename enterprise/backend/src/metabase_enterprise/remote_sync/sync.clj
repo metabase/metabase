@@ -178,7 +178,7 @@
   and transforms start to sync when the pull brings them, transforms unless an environment variable sets
   `git-sync-transforms`."
   [opts loaded]
-  (let [{:keys [library-synced? transforms-synced?]} (remote-sync/pulled-opts loaded)]
+  (let [{:keys [library-synced? transforms-synced?]} (remote-sync/after-pull-synced-opts loaded)]
     (cond-> opts
       library-synced?
       (assoc :library-synced? true)

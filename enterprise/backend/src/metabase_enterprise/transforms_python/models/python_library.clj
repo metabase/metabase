@@ -191,8 +191,8 @@
 
 (defmethod remote-sync/spec :model/PythonLibrary
   [_model]
-  {:name                 :path
-   :synced-items         transforms-python.db/synced-python-library-items
-   :synced-filter-clause transforms-python.db/synced-python-libraries-clause
-   :ensure-built-ins     ensure-default-python-library!
-   :pulled-opts          (constantly {:transforms-synced? true})})
+  {:name                   :path
+   :synced-items           transforms-python.db/synced-python-library-items
+   :synced-filter-clause   transforms-python.db/synced-python-libraries-clause
+   :ensure-built-ins       ensure-default-python-library!
+   :after-pull-synced-opts (constantly {:transforms-synced? true})})
