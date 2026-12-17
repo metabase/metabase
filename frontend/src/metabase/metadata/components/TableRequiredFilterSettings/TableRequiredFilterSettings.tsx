@@ -42,9 +42,9 @@ interface Props {
   table: Table;
   disabled?: boolean;
   /**
-   * `rows`: a label and an input per row, styled by the caller.
-   * `stacked`: each input under its label and description, with the default
-   * value under the required field.
+   * `rows` leaves the layout to the classes the caller passes. `stacked` puts
+   * a label and a description above each input, and the default value, with
+   * no label, under the required field.
    */
   layout?: "rows" | "stacked";
   /** Applied to each row. */
