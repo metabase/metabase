@@ -125,11 +125,6 @@
   (mdb/update-grouped! :model/Dashboard updates)
   nil)
 
-(mu/defn pulse-ids-for-dashboards
-  "The ids of the Pulses of the Dashboards with `dashboard-ids`."
-  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
-  (mdb/select-batched #(t2/select-pks-vec :model/Pulse :dashboard_id [:in %]) dashboard-ids))
-
 (mu/defn dashboard-tabs-for-dashboards
   "The DashboardTabs of the Dashboards with `dashboard-ids`, in dashboard then position order."
   [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
@@ -544,16 +539,6 @@
    card-ids :- [:maybe [:sequential ms/PositiveInt]]]
   {:document-card-ids (mdb/select-batched #(t2/select-pks-vec :model/Card :id [:in %] :document_id [:<> nil]) card-ids)
    :tab-dashboard-ids (mdb/select-batched-map #(t2/select-pk->fn :dashboard_id :model/DashboardTab :id [:in %]) tab-ids)})
-
-(mu/defn pulse-cards-in-tabs
-  "The PulseCards of the DashboardCards on the DashboardTabs with `tab-ids`, which the delete of the tabs deletes with
-  them."
-  [tab-ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select :model/PulseCard
-                                  :dashboard_card_id [:in ^:allow-subquery {:select [:id]
-                                                                            :from   [(t2/table-name :model/DashboardCard)]
-                                                                            :where  [:in :dashboard_tab_id %]}])
-                      tab-ids))
 
 (mu/defn delete-dashboard-tabs!
   "Delete the DashboardTabs with `tab-ids`, returning the number deleted."

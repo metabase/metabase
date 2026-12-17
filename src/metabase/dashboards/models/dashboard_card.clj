@@ -19,7 +19,6 @@
    [metabase.notification.models :as notification.models]
    [metabase.parameters.core :as parameters]
    [metabase.parameters.schema :as parameters.schema]
-   [metabase.pulse.models.pulse :as pulse]
    [metabase.queries.models.card :as card]
    [metabase.queries.schema :as queries.schema]
    [metabase.remote-sync.core :as remote-sync]
@@ -540,15 +539,14 @@
            (partition-all app-db/create-partition-size rows)))))
 
 (defn- delete-dashboard-card-batch!
-  "Delete the DashboardCards with `ids`, one batch of a call, with their PulseCards, NotificationDashboardCards and
+  "Delete the DashboardCards with `ids`, one batch of a call, with their NotificationDashboardCards and
   DashboardCardSeries."
   [ids]
-  (pulse/delete-pulse-cards-for-dashcards! ids)
   (notification.models/delete-notification-dashboard-cards-for-dashcards! ids)
   (dashboards.db/delete-dashcards! ids))
 
 (mu/defn delete-dashboard-cards! :- :nil
-  "Delete the DashboardCards with `dashboard-card-ids` in one transaction, with their PulseCards and DashboardCardSeries."
+  "Delete the DashboardCards with `dashboard-card-ids` in one transaction, with their DashboardCardSeries."
   [dashboard-card-ids :- [:sequential ::lib.schema.id/dashcard]]
   (t2/with-transaction [_conn]
     (run! (comp delete-dashboard-card-batch! vec) (partition-all app-db/delete-partition-size dashboard-card-ids)))
