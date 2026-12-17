@@ -3,6 +3,7 @@
   additional logic, so the rest of the module only touches `toucan2.core` for hydration."
   (:require
    [metabase.app-db.core :as app-db]
+   [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.queries.card-schema :as queries.card-schema]
    [metabase.util :as u]
@@ -65,9 +66,12 @@
              :archived false))
 
 (mu/defn unarchived-card-ids-for-table
-  "The ids of the unarchived Cards of the Table with `table-id`."
+  "The ids of the unarchived Cards of the Table with `table-id`, leaving out sandbox questions."
   [table-id :- ::lib.schema.id/table]
-  (t2/select-pks-vec :model/Card :table_id table-id :archived false))
+  (t2/select-pks-vec :model/Card {:where [:and
+                                          [:= :table_id table-id]
+                                          [:= :archived false]
+                                          (collections/not-sandbox-question-clause :collection_id)]}))
 
 (mu/defn table
   "The Table with `table-id`, or nil."

@@ -1,0 +1,34 @@
+## Usage analytics lists no sandbox question: v_content v8 leaves out the cards of the Collection of sandbox questions
+## and that Collection.
+
+databaseChangeLog:
+  - changeSet:
+      id: do0fve
+      author: johnswanson
+      comment: Usage analytics; leave sandbox questions and their Collection out of the content view (v8)
+      changes:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/content/v8/postgres-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/content/v8/mysql-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/content/v8/h2-content.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sqlFile:
+            dbms: postgresql
+            path: ../instance_analytics_views/content/v7/postgres-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../instance_analytics_views/content/v7/mysql-content.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: h2
+            path: ../instance_analytics_views/content/v7/h2-content.sql
+            relativeToChangelogFile: true

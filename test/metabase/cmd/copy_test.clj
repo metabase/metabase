@@ -196,6 +196,8 @@
   "Known exceptions to foreign-key coverage."
   ;; OSS cannot create tenants and does not copy them, so only EE-created dumps are affected.
   #{{:child_table "core_user", :parent_table "tenant"}
+    ;; Similarly, OSS cannot create sandboxes
+    {:child_table "report_card", :parent_table "sandboxes"}
     ;; Sessions aren't copied and the LoginHistory copy spec clears `login_history.session_id`.
     {:child_table "login_history", :parent_table "core_session"}
     ;; AI usage logs aren't copied and the MetabotLlmCall copy spec clears `metabot_llm_call.usage_log_id`.

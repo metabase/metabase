@@ -1053,13 +1053,16 @@
        [:= :perms_collection.namespace [:literal "transforms"]])]))
 
 (defn- collection-level-clause
-  "A HoneySQL clause holding when `user` has `permission-level` on the Collection aliased `perms_collection`."
+  "A HoneySQL clause holding when `user` has `permission-level` on the Collection aliased `perms_collection`. Only a
+  superuser has any on the Collection of sandbox questions, whatever rows the groups hold."
   [{:keys [user-id is-superuser?] :as user} permission-level]
   (if is-superuser?
     every-row-clause
-    [:or
-     (own-collection-clause user)
-     (collection-rows-clause user-id permission-level)]))
+    [:and
+     [:or [:= :perms_collection.namespace nil] [:not= :perms_collection.namespace [:literal "sandbox-questions"]]]
+     [:or
+      (own-collection-clause user)
+      (collection-rows-clause user-id permission-level)]]))
 
 (defn- collection-rank-case
   "A HoneySQL CASE giving, for the Collection aliased `perms_collection`, 2 when the user of `user` writes it, 1 when they only

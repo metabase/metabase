@@ -122,6 +122,26 @@
                 (is (some (partial re-find #"Invalid input.*:template-tags") messages))
                 (is (not (ours? messages)))))))))))
 
+(deftest import-cannot-create-a-sandbox-question-test
+  (testing "an import refuses a Card in the Collection of sandbox questions, which every app DB has"
+    (let [extracted (atom nil)]
+      (mt/with-empty-h2-app-db!
+        (let [db   (ts/create! :model/Database :name "my-db")
+              card (ts/create! :model/Card
+                               :name          "Native"
+                               :dataset_query {:database (:id db) :type :native :native {:query "SELECT 1"}})]
+          (reset! extracted {:db   (ts/extract-one "Database" (:id db))
+                             :card (ts/extract-one "Card" (:id card))})))
+      (let [{:keys [db card]} @extracted]
+        (testing "control: the card loads outside it"
+          (mt/with-empty-h2-app-db!
+            (is (serdes.load/load-metabase! (ts/ingestion-in-memory [db card])))))
+        (mt/with-empty-h2-app-db!
+          (is (some (partial re-find #"An import cannot create a sandbox question")
+                    (load-failure-messages! (ts/ingestion-in-memory
+                                             [db (assoc card :collection_id "sandboxquestionscolln")]))))
+          (is (not (t2/exists? :model/Card :name "Native"))))))))
+
 (deftest import-checks-non-query-columns-against-schema-test
   (testing "the entity check refuses an invalid column that is no query, and the import validates the query columns itself"
     (let [extracted (atom nil)]
@@ -199,18 +219,19 @@
         (testing "loading into an empty database succeeds"
           (ts/with-db dest-db
             (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
-            ;; the trash is serialized and loaded, so restrict to nil type
-            (let [colls (t2/select :model/Collection :type nil)]
+            ;; leave out the trash and the Collection of sandbox questions, which every app DB has
+            (let [colls (t2/select :model/Collection :type nil :namespace nil)]
               (is (= 1 (count colls)))
               (is (= "Basic Collection" (:name (first colls))))
               (is (= eid1               (:entity_id (first colls)))))))
         (testing "loading again into the same database does not duplicate"
           (ts/with-db dest-db
             (serdes.load/load-metabase! (ts/ingestion-in-memory @serialized))
-            (let [colls (t2/select :model/Collection :type nil)]
+            (let [colls (t2/select :model/Collection :type nil :namespace nil)]
               (is (= 1 (count colls)))
               (is (= "Basic Collection" (:name (first colls))))
-              (is (= eid1               (:entity_id (first colls)))))))))))
+              (is (= eid1               (:entity_id (first colls)))))
+            (is (= 1 (t2/count :model/Collection :namespace "sandbox-questions")))))))))
 
 (deftest user-settings-round-trip-test
   (testing "Table settings, Field settings and Dimensions round-trip as entities of their own"
@@ -612,7 +633,7 @@
               (is (some? child-dest))
               (is (some? grandchild-dest))
               (is (not= (:id parent-dest) (:id @parent)) "should have different primary keys")
-              (is (= 4 (t2/count :model/Collection :type nil)))
+              (is (= 4 (t2/count :model/Collection :type nil :namespace nil)))
               (is (= "/"
                      (:location parent-dest)))
               (is (= (format "/%d/" (:id parent-dest))

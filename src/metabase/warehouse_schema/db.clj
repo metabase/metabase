@@ -6,6 +6,7 @@
    [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.app-db.core :as app-db]
+   [metabase.collections.core :as collections]
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -912,7 +913,8 @@
   columns only: no `:query_description`, which the Card computes per row from the metric's query."
   [table-ids :- [:set ::lib.schema.id/table]]
   (app-db/select-batched #(t2/select [:model/Card :*] :table_id [:in %] :archived false :type :metric
-                                     {:order-by [[:name :asc]]})
+                                     {:where    (collections/not-sandbox-question-clause :collection_id)
+                                      :order-by [[:name :asc]]})
                          table-ids))
 
 (mu/defn transforms-by-target-table-id

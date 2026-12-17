@@ -8,9 +8,10 @@
 (set! *warn-on-reflection* true)
 
 (deftest partitioned-reads-match-whole-reads-test
-  (mt/with-temp [:model/Card          {c1 :id} {}
-                 :model/Card          {c2 :id} {}
-                 :model/Card          {c3 :id} {}
+  (mt/with-temp [:model/Collection    {coll :id} {}
+                 :model/Card          {c1 :id} {:collection_id coll}
+                 :model/Card          {c2 :id} {:collection_id coll}
+                 :model/Card          {c3 :id} {:collection_id coll}
                  :model/Card          {c4 :id} {}
                  :model/Card          {c5 :id} {}
                  :model/Dashboard     {d1 :id} {}

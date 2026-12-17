@@ -393,6 +393,7 @@
                  :public_uuid_prefix
                  :query_type
                  :result_metadata
+                 :sandbox_id
                  :source_card_id
                  :table_id
                  :type

@@ -5,6 +5,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.ddl.interface :as ddl.i]
    [metabase.driver.util :as driver.u]
@@ -175,6 +176,7 @@
   (premium-features/assert-has-feature :cache-granular-controls (tru "Granular cache controls"))
   (api/let-404 [{:keys [database_id] :as card} (model-persistence.db/card card-id)]
     (api/write-check card)
+    (collections/check-not-sandbox-questions [card-id])
     (let [database (model-persistence.db/database database_id)]
       (api/write-check database)
       (when-not (driver.u/supports? (:engine database) :persist-models database)

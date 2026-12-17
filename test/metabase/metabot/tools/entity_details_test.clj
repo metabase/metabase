@@ -1,6 +1,7 @@
 (ns metabase.metabot.tools.entity-details-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.metabot.tools.entity-details-test]}}}}}}
   (:require
+   [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
@@ -923,6 +924,55 @@
             (is (= question-eid (:source_card_portable_entity_id metric)))
             (is (not-any? #(contains? metric %)
                           [:base_table_id :base_table_name :base_table_portable_fk]))))))))
+
+(defn- orders-query []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :orders)))))
+
+(deftest table-and-card-details-omit-unreadable-metrics-test
+  (testing "the metrics listed for a table or a card are only those whose card the user can read"
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Collection {hidden-coll :id}  {}
+                     :model/Collection {visible-coll :id} {}
+                     :model/Card {question-id :id} {:name          "Orders question"
+                                                    :collection_id visible-coll
+                                                    :dataset_query (orders-query)}
+                     :model/Card {hidden-id :id}  {:name          "Hidden table metric"
+                                                   :type          :metric
+                                                   :collection_id hidden-coll
+                                                   :dataset_query (lib/aggregate (orders-query) (lib/count))}
+                     :model/Card {visible-id :id} {:name          "Visible table metric"
+                                                   :type          :metric
+                                                   :collection_id visible-coll
+                                                   :dataset_query (lib/aggregate (orders-query) (lib/count))}
+                     :model/Card {hidden-card-metric-id :id}
+                     {:name          "Hidden card metric"
+                      :type          :metric
+                      :collection_id hidden-coll
+                      :dataset_query (let [mp (mt/metadata-provider)]
+                                       (lib/aggregate (lib/query mp (lib.metadata/card mp question-id)) (lib/count)))}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) visible-coll)
+        (mt/with-current-user (mt/user->id :rasta)
+          (let [table-metric-ids (->> (entity-details/get-table-details {:entity-type   :table
+                                                                         :entity-id     (mt/id :orders)
+                                                                         :with-metrics? true})
+                                      :structured-output :metrics (map :id) set)
+                card-metric-ids  (->> (entity-details/get-table-details {:entity-type   :question
+                                                                         :entity-id     question-id
+                                                                         :with-metrics? true})
+                                      :structured-output :metrics (map :id) set)]
+            (testing "a table lists its readable metric and not the unreadable one"
+              (is (contains? table-metric-ids visible-id))
+              (is (not (contains? table-metric-ids hidden-id))))
+            (testing "a card does not list an unreadable metric built on it"
+              (is (not (contains? card-metric-ids hidden-card-metric-id))))))
+        (testing "an admin is listed both"
+          (mt/with-current-user (mt/user->id :crowberto)
+            (is (set/subset? #{hidden-id visible-id}
+                             (->> (entity-details/get-table-details {:entity-type   :table
+                                                                     :entity-id     (mt/id :orders)
+                                                                     :with-metrics? true})
+                                  :structured-output :metrics (map :id) set)))))))))
 
 (deftest metric-details-on-native-source-question-test
   (testing "A metric on a native question reports the source card and its columns"

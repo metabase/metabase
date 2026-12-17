@@ -66,6 +66,7 @@
  [metabase.queries.models.card
   current-card-schema-version
   model?
+  sandbox-question?
   native-audit-db-query?
   sole-dashboard-id
   starting-card-schema-version

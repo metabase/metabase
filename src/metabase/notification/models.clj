@@ -11,6 +11,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.change-log.core :as change-log]
    [metabase.channel.models.channel :as models.channel]
+   [metabase.collections.models.collection :as collection]
    [metabase.events.core :as events]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -1070,6 +1071,7 @@
     (check-template-maps handlers))
   (t2/with-transaction [_conn]
     (check-new-notifications rows)
+    (collection/check-not-sandbox-questions (keep #(get-in % [:payload :card_id]) rows))
     (let [instances (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
       (when (seq instances)
         (events/publish-event! :event/notification-row-create (events/create-event instances)))
@@ -1233,6 +1235,7 @@
                                    (some-> (notification.db/notification notification-id) hydrate-notification))
          new-notification      changes]
      (validate-email-handlers! (:handlers new-notification))
+     (collection/check-not-sandbox-questions [(get-in new-notification [:payload :card_id])])
      (when existing-notification
        (t2/with-transaction [_conn]
          (let [notification-before (notification.db/notification notification-id)

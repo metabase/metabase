@@ -4,6 +4,7 @@
   (:require
    [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.model-persistence.schema :as model-persistence.schema]
    [metabase.tracing.core :as tracing]
@@ -245,12 +246,13 @@
           :state_change_at [:now]}}))
 
 (mu/defn unpersisted-models-for-database
-  "The model Cards of the Database with `database-id` that have no PersistedInfo."
+  "The model Cards of the Database with `database-id` that have no PersistedInfo and are not sandbox questions."
   [database-id :- ::lib.schema.id/database]
   (t2/select :model/Card
              {:where [:and
                       [:= :database_id database-id]
                       [:= :type "model"]
+                      (collections/not-sandbox-question-clause :collection_id)
                       [:not [:exists ^:allow-subquery
                              {:select [1]
                               :from [(t2/table-name :model/PersistedInfo)]
