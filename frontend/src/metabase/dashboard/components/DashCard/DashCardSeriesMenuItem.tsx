@@ -1,4 +1,4 @@
-import { type MouseEvent, useState } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 
 import { Link, useInRouterContext } from "metabase/router";
 import { Menu } from "metabase/ui";
@@ -8,12 +8,14 @@ const HREF_PLACEHOLDER = "#";
 
 type DashCardSeriesMenuItemProps = {
   name: string;
+  icon?: ReactNode;
   getHref?: () => string | undefined;
   onOpen: () => void;
 };
 
 export const DashCardSeriesMenuItem = ({
   name,
+  icon,
   getHref,
   onOpen,
 }: DashCardSeriesMenuItemProps) => {
@@ -21,7 +23,11 @@ export const DashCardSeriesMenuItem = ({
   const isInRouter = useInRouterContext();
 
   if (!getHref || !isInRouter) {
-    return <Menu.Item onClick={onOpen}>{name}</Menu.Item>;
+    return (
+      <Menu.Item leftSection={icon} onClick={onOpen}>
+        {name}
+      </Menu.Item>
+    );
   }
 
   const handleUpdateHref = () => {
@@ -38,6 +44,7 @@ export const DashCardSeriesMenuItem = ({
   return (
     <Menu.Item
       component={Link}
+      leftSection={icon}
       to={href ?? HREF_PLACEHOLDER}
       onClick={handleClick}
       onFocus={handleUpdateHref}

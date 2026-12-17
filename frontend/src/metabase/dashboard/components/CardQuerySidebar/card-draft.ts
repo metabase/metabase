@@ -39,6 +39,9 @@ import {
  * from different tables. A series with no column for a grouping stays off the chart.
  */
 
+/** A saved question that a series was copied from. */
+export type OriginQuestion = { id: CardId; name: string };
+
 /** A series built here: a metric, a measure or a new aggregation on a table. */
 export type BuiltSeries = {
   kind: "built";
@@ -55,6 +58,8 @@ export type BuiltSeries = {
    * card id (a saved metric). The series shows that card's color until it is applied.
    */
   restoredFromCardId?: CardId;
+  /** The saved question that the series was copied from, if it was and isn't edited since */
+  originQuestion?: OriginQuestion;
 };
 
 /** A saved question shown as it is. The card can't change what it measures or groups by. */

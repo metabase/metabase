@@ -6,6 +6,7 @@ import {
   type BuiltSeries,
   type CardDraft,
   type DimensionType,
+  type OriginQuestion,
   type TimeRange,
   type TimeUnit,
   addBreakout,
@@ -57,6 +58,8 @@ export type QuestionParts = {
 export function readQuestionParts(
   question: Question,
   fallbackName: string,
+  /** The saved question, for the series to remember where they come from */
+  originQuestion?: OriginQuestion,
 ): QuestionParts | null {
   if (Lib.queryDisplayInfo(question.query()).isNative) {
     return null;
@@ -65,6 +68,7 @@ export function readQuestionParts(
     fallbackName,
     getSeriesId: () => createDraftId("series"),
     getCardId: () => generateAdhocCardId(),
+    originQuestion,
   });
   const [first] = read.series;
   if (first == null) {

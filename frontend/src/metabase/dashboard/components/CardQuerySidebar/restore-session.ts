@@ -13,6 +13,7 @@ import {
   type BuiltSeries,
   type CardDraft,
   DEFAULT_VIEW,
+  type OriginQuestion,
   type SeriesDraft,
   type SplitDraft,
   type TimeRange,
@@ -244,6 +245,7 @@ export function readQuestionSeries(
     getSeriesId,
     getCardId,
     restoredFromCardId,
+    originQuestion,
   }: {
     fallbackName: string;
     /** For a saved metric: it becomes a series that uses the metric */
@@ -252,6 +254,8 @@ export function readQuestionSeries(
     getCardId: (valueIndex: number) => CardId;
     /** The dashboard card's question that the first series stands for, when it gets a new id */
     restoredFromCardId?: CardId;
+    /** The saved question that the series are copied from */
+    originQuestion?: OriginQuestion;
   },
 ): QuestionSeries {
   const rangeFilter = findRangeFilter(question.query(), STAGE_INDEX);
@@ -304,6 +308,7 @@ export function readQuestionSeries(
       ...(valueIndex === 0 && restoredFromCardId != null
         ? { restoredFromCardId }
         : {}),
+      ...(originQuestion != null ? { originQuestion } : {}),
     }),
   );
   return { series, columns, unit, range: rangeFilter?.range };
@@ -348,6 +353,8 @@ export function restoreCardDraft(
    * series is broken out by, and not groupings of the card.
    */
   splitCounts: readonly number[] = [],
+  /** Per card, by position: the saved question it was copied from */
+  originQuestions: readonly (OriginQuestion | null)[] = [],
 ): CardDraft {
   const series: SeriesDraft[] = [];
   const breakouts: BreakoutDraft[] = [];
@@ -376,6 +383,11 @@ export function restoreCardDraft(
       getCardId: (valueIndex) =>
         valueIndex === 0 && keepsId ? card.id : generateAdhocCardId(),
       restoredFromCardId: keepsId ? undefined : card.id,
+      originQuestion:
+        // the panel wrote the counts: it made the questions, whatever `dashboard_id` says
+        isMetric || isAdhocCard(card) || splitCounts.length > 0
+          ? (originQuestions[cardIndex] ?? undefined)
+          : { id: card.id, name: card.name },
     });
     // a saved metric runs grouped by its default dimension, whatever its own query groups by
     const [metricSeries] = read.series;

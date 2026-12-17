@@ -34,6 +34,7 @@ import type {
   SeriesSettings,
   TableId,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 import {
   addDashCardToDashboard,
@@ -68,6 +69,7 @@ import {
   type BuiltSeries,
   type CardDraft,
   EMPTY_DRAFT,
+  type OriginQuestion,
   type SeriesDraft,
   addMetricSeries,
   addQuestionSeries,
@@ -262,6 +264,28 @@ export function getSplitCounts(
 }
 
 /**
+ * The setting, on the dashboard card, that says for each of its questions, by position, which
+ * saved question it was copied from. `null` for one that wasn't.
+ */
+export const ORIGIN_QUESTIONS_SETTING = "prototype.origin_questions";
+
+/** The setting's value on a dashboard card, by the position of its questions. */
+export function getOriginQuestions(
+  settings: DashboardCard["visualization_settings"],
+): (OriginQuestion | null)[] {
+  const origins: unknown = settings?.[ORIGIN_QUESTIONS_SETTING];
+  return Array.isArray(origins)
+    ? origins.map((origin: unknown) =>
+        isObject(origin) &&
+        typeof origin.id === "number" &&
+        typeof origin.name === "string"
+          ? { id: origin.id, name: origin.name }
+          : null,
+      )
+    : [];
+}
+
+/**
  * PROTOTYPE (Version D): the setting, on the dashboard card, that says its panel is in "advanced
  * mode": the notebook. Without it the panel is in "simple mode".
  */
@@ -285,7 +309,11 @@ export const switchToNotebookMode =
     }
   };
 
-type DraftCard = { card: Card; splitCount: number };
+type DraftCard = {
+  card: Card;
+  splitCount: number;
+  originQuestion?: OriginQuestion;
+};
 
 /**
  * The x-axis and the split of a series' chart, in the order of its query's groupings: the card's
@@ -352,6 +380,7 @@ function getDraftCards(
           {
             card: toCard(series, withPickedDisplay(question, previousCard)),
             splitCount: getSeriesSplits(draft.splits, series.id).length,
+            originQuestion: series.originQuestion,
           },
         ];
   });
@@ -367,6 +396,46 @@ function getDraftCards(
           splitCount: 0,
         },
       ];
+}
+
+/**
+ * PROTOTYPE (Version D): the setting, on the dashboard card, with the title it keeps from the
+ * question it started as. It tells that title from one typed by hand.
+ */
+export const ORIGINAL_TITLE_SETTING = "prototype.original_title";
+
+/**
+ * The title settings of a card after its data changes. It keeps the title of the saved question it
+ * starts with, for as long as that is its first series: otherwise it would be named after the first
+ * thing the question calculates. A title typed by hand always stays.
+ */
+export function getTitleSettings(
+  previous: DashboardCard,
+  firstSeries: SeriesDraft | undefined,
+): DashboardCard["visualization_settings"] {
+  const settings = previous.visualization_settings ?? {};
+  const title: unknown = settings["card.title"];
+  const originalTitle: unknown = settings[ORIGINAL_TITLE_SETTING];
+  if (typeof title === "string" && title !== originalTitle) {
+    return { "card.title": title };
+  }
+  if (firstSeries?.kind !== "built") {
+    return {};
+  }
+  const previousCard = isQuestionDashCard(previous) ? previous.card : null;
+  const isSameSeries =
+    previousCard != null &&
+    (firstSeries.cardId === previousCard.id ||
+      firstSeries.restoredFromCardId === previousCard.id);
+  // the panel hasn't changed the card yet: it is still the question as it was saved
+  const isSavedQuestion =
+    previousCard?.type === "question" && settings[SPLIT_COUNTS_SETTING] == null;
+  const keptTitle = isSavedQuestion ? previousCard.name : originalTitle;
+  const nextTitle =
+    firstSeries.originQuestion?.name ?? (isSameSeries ? keptTitle : null);
+  return typeof nextTitle === "string"
+    ? { "card.title": nextTitle, [ORIGINAL_TITLE_SETTING]: nextTitle }
+    : {};
 }
 
 /** Shows a card's series and groupings on its dashboard card, and runs their queries. */
@@ -412,6 +481,12 @@ export const applyCardDraft =
             : { ...mapping, card_id: newCardId };
         })
       : [];
+    const keepsTitle =
+      getPrototypeSetting(PROTOTYPE_VERSION) === "vd" &&
+      !isStandaloneCard(dashcardId);
+    const firstSeries = draft.series.find(
+      (draftSeries) => draftSeries.cardId === card.id,
+    );
     writeDashCard(dispatch, dashcardId, {
       card,
       card_id: card.id,
@@ -420,11 +495,19 @@ export const applyCardDraft =
         // A card that the visualizer combined becomes a card of this
         // panel: without its visualizer settings, it shows these series
         ...(wasQuestionCard
-          ? _.omit(previous.visualization_settings, "visualization")
+          ? _.omit(
+              previous.visualization_settings,
+              "visualization",
+              ...(keepsTitle ? ["card.title", ORIGINAL_TITLE_SETTING] : []),
+            )
           : _.pick(previous.visualization_settings ?? {}, CARD_MODE_SETTING)),
+        ...(keepsTitle ? getTitleSettings(previous, firstSeries) : {}),
         [LINKED_CARD_IDS_SETTING]: linkedCardIds,
         [SPLIT_COUNTS_SETTING]: draftCards.map(
           (draftCard) => draftCard.splitCount,
+        ),
+        [ORIGIN_QUESTIONS_SETTING]: draftCards.map(
+          (draftCard) => draftCard.originQuestion ?? null,
         ),
       },
       parameter_mappings: parameterMappings,
@@ -534,6 +617,7 @@ function addQuestion(draft: CardDraft, card: Card, getState: GetState) {
         fallbackName: card.name,
         getSeriesId: () => createDraftId("series"),
         getCardId: () => generateAdhocCardId(),
+        originQuestion: { id: card.id, name: card.name },
       });
   if (read == null || read.series.some((series) => series.value == null)) {
     const linked: SeriesDraft = {
@@ -643,6 +727,7 @@ function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
       Array.isArray(linkedCardIds) ? linkedCardIds : [],
       selectQuestionFromCardBuilder(getState()),
       getSplitCounts(dashcard.visualization_settings),
+      getOriginQuestions(dashcard.visualization_settings),
     )
   );
 }
@@ -674,7 +759,10 @@ export const addQuestionPartToDashboard =
       return;
     }
     const question = selectQuestionFromCardBuilder(getState())(source.card);
-    const parts = readQuestionParts(question, source.card.name);
+    const parts = readQuestionParts(question, source.card.name, {
+      id: source.card.id,
+      name: source.card.name,
+    });
     const draft =
       dashcardId == null ? EMPTY_DRAFT : getDashCardDraft(dashcardId, getState);
     if (parts == null || draft == null) {
