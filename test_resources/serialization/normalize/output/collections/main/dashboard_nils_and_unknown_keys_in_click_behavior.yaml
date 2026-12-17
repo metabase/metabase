@@ -1,0 +1,45 @@
+name: Dashboard every key
+entity_id: denormalized_00000004
+creator_id: user@example.com
+parameters: []
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters: []
+  parameter_mappings: []
+  series: []
+  visualization_settings: {}
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  series: []
+  visualization_settings:
+    click_behavior:
+      card_id: null
+      database: null
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  series: []
+  visualization_settings:
+    click_behavior:
+      linkTextTemplate: null
+      objectDetailDashCardId: null
+      parameterMapping:
+        text: null
+        text_17:
+          source:
+            dimension:
+              unexpected: true
+tabs: []
+width: fixed

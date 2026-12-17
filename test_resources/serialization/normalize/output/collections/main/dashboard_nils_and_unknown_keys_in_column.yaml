@@ -1,0 +1,154 @@
+name: Dashboard every key
+entity_id: denormalized_00000001
+creator_id: user@example.com
+parameters: []
+serdes/meta:
+- model: Dashboard
+dashcards:
+- row: 0
+  col: 1
+  size_x: 2
+  size_y: 2
+  inline_parameters: []
+  parameter_mappings: []
+  series: []
+  visualization_settings:
+    click_behavior:
+      actionType: null
+      linkType: null
+      parameterMapping: null
+      tableId: null
+      type: null
+      unexpected: true
+    column_settings: {}
+    link:
+      card_id: null
+      database: null
+      field: null
+      source-table: null
+      unexpected: true
+    pivot.show_row_totals: null
+    pivot_table.collapsed_rows: null
+    pivot_table.column_split: null
+    scalar.segments: null
+- row: 4
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings: []
+  series: []
+  visualization_settings:
+    link:
+      entity:
+        id: null
+        unexpected: true
+- row: 44
+  col: 0
+  size_x: 1
+  size_y: 1
+  inline_parameters: []
+  parameter_mappings:
+  - parameter_id: text
+    target:
+    - variable
+    - - field
+      - - Fixture Database
+        - PUBLIC
+        - ORDERS
+        - ID
+      - binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+        default:
+        - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+        lib/original-binning:
+          bin-width: 1
+          max-value: 1
+          min-value: 1
+          num-bins: 1
+          strategy: bin-width
+  series: []
+  visualization_settings:
+    click_behavior:
+      parameterMapping:
+        text:
+          source:
+            dimension:
+            - dimension
+            - - field
+              - Field
+              - unexpected: true
+            - unexpected: true
+    column_settings:
+      '["name","COLUMN_0"]':
+        duration_unit: null
+        unexpected: true
+      '["name","COLUMN_2"]':
+        card_id: null
+        database: null
+        field: null
+        source-table: null
+      '["name","field"]':
+        click_behavior: null
+        number_style: null
+      '["ref",["aggregation",0]]':
+        currency_style: null
+      '["ref",["expression","Expression 1"]]':
+        duration_precision: null
+        text_align: null
+        time_enabled: null
+      '["ref",["field","Field",{"base-type":"type/Integer","temporal-unit":"day"}]]':
+        currency_in_header: null
+        currency_position: null
+        date_abbreviate: null
+        decimals: null
+        duration_style: null
+        pivot_table.column_show_totals: null
+        pivot_table.column_sort_order: null
+        scale: null
+        show_mini_bar: null
+        text_wrapping: null
+      '["ref",["field",["Fixture Database","PUBLIC","ORDERS","ID"],null]]':
+        column_title: null
+        currency: null
+        date_separator: null
+        date_style: null
+        link_text: null
+        link_url: null
+        number_separators: null
+        prefix: null
+    scalar.segments:
+    - {}
+    table.column_formatting:
+    - value:
+        card_id: null
+        database: null
+        field: null
+        source-table: null
+        unexpected: true
+    table.columns:
+    - enabled: null
+      fieldRef: null
+      name: null
+    - fieldRef:
+        card_id: null
+        database: null
+        field: null
+        source-table: null
+        unexpected: true
+    - card_id: null
+      database: null
+      field: null
+      source-table: null
+    table.pivot_column: null
+tabs: []
+width: fixed
