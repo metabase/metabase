@@ -6,6 +6,7 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
+   [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.stats :as remote-sync.stats]
@@ -338,7 +339,7 @@
    :expectations [{:type "empty" :name "no other rows" :sql "SELECT * FROM {{output}} WHERE ID <> 1"}]})
 
 (deftest read-only-card-test-writes-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-model-cleanup [:model/CardTest]
       (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
                      :model/Collection unsynced {:name "Unsynced" :location "/"}
@@ -377,7 +378,7 @@
                        :model/CardTest   _t       {:card_id (:id gone) :name "Test of deleted card"}
                        :model/CardTest   t-moved  {:card_id (:id moved) :name "Test of moved card"}]
           (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export"
-                                                        {:branch "main" :message "Push"})]
+                                                        {:message "Push"})]
             (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
           (card-test/update-card-tests! [{:id (:id t) :description "changed"}])
           (t2/delete! :model/Card :id (:id gone))
@@ -408,7 +409,7 @@
   "Pushes the synced content through the API and waits for the push to end."
   []
   (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export"
-                                                {:branch "main" :message "Push"})]
+                                                {:message "Push"})]
     (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id)))))
 
 (defn- dirty-list-call-count

@@ -106,7 +106,9 @@
   delete-oldest-rows!
   increment-counts!
   insert-returning-instances!
+  quartz-table
   query
+  reducible-quartz-trigger-job-data
   select-batched
   select-batched-by-keys
   select-batched-map
@@ -114,6 +116,7 @@
   select-batched-set
   select-or-insert!
   select-partitions
+  set-quartz-trigger-error-state!
   streaming-reducible
   streaming-reducible-query
   sum-batched
@@ -124,6 +127,14 @@
   query-canceled-exception?]
  [liquibase
   changelog-by-id])
+
+(defn app-db-reachable?
+  "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."
+  []
+  (try
+    (boolean (can-connect-to-data-source? (data-source)))
+    (catch Exception _
+      false)))
 
 ;; TODO -- consider whether we can just do this automatically when `getConnection` is called on
 ;; the application DB (or its data source)

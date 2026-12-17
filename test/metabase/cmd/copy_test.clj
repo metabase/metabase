@@ -18,11 +18,11 @@
 
 (deftest ^:parallel transform-testing-tables-are-ee-only-test
   (let [entities (set copy/entities)]
-    (doseq [model [:model/TransformTest :model/CardTest :model/SegmentTest :model/DataTestRun :model/TestSuite
-                   :model/TestSuiteMember :model/TestSuiteRun]]
+    (doseq [model [:model/TransformTest :model/CardTest :model/SegmentTest :model/ActionTest :model/MeasureTest
+                   :model/DataTestRun :model/TestFixture :model/TestSuite :model/TestSuiteMember :model/TestSuiteRun]]
       (is (= config/ee-available? (contains? entities model))))
-    (is (not-any? entities [:transform_test :card_test :segment_test :data_test_run :test_suite :test_suite_member
-                            :test_suite_run]))))
+    (is (not-any? entities [:transform_test :card_test :segment_test :action_test :measure_test :data_test_run
+                            :test_fixture :test_suite :test_suite_member :test_suite_run]))))
 
 (deftest ^:parallel sql-for-selecting-instances-from-source-db-test
   (is (= "SELECT * FROM metabase_field ORDER BY id ASC"

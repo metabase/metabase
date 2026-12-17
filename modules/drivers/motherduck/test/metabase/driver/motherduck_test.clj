@@ -15,6 +15,7 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
    [metabase.driver.sql.util :as sql.u]
    [metabase.driver.util :as driver.u]
    [metabase.lib.convert :as lib.convert]
@@ -41,6 +42,7 @@
    (java.sql Connection PreparedStatement ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZoneId ZonedDateTime)
    (metabase.driver.motherduck ResetDatabaseConnectionTester)
+   (org.postgresql.core BaseConnection)
    (org.postgresql.util PSQLException PSQLState)))
 
 (set! *warn-on-reflection* true)
@@ -98,30 +100,31 @@
 
 ;; DuckDB's regexp_extract returns the whole match and '' on no match. regexExtract must return the first
 ;; capturing group, like Postgres substring(x FROM pattern), and NULL on no match.
-(deftest regex-match-first-semantics-test
+(deftest ^:parallel regex-match-first-semantics-test
   (mt/test-driver :motherduck
     (let [mp         (mt/metadata-provider)
           venue-name (lib.metadata/field mp (mt/id :venues :name))
-          extract    (fn [pattern]
-                       (let [query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
-                                       (lib/expression "extracted" (lib/regex-match-first venue-name pattern))
-                                       (lib/filter (lib/= venue-name "Red Medicine")))]
-                         (->> (lib/with-fields query [(lib/expression-ref query "extracted")])
-                              qp/process-query
-                              mt/rows)))]
-      (are [pattern expected] (= [[expected]] (extract pattern))
-        "^Red (\\w+)$"     "Medicine"     ; capturing group, not the whole match
-        "^Red \\w+$"       "Red Medicine" ; no group: the whole match
-        "^(?:Red) (\\w+)$" "Medicine"     ; non-capturing groups don't count
-        "(?P<w>Med\\w+)"   "Medicine"     ; RE2 named group
-        "^(?P<first_word>\\w+) Medicine$" "Red" ; a name Java rejects
-        "^Blue"            nil))))        ; no match: NULL, not ''
+          cases      [["capture"       "^Red (\\w+)$"                    "Medicine"]
+                      ["whole_match"   "^Red \\w+$"                      "Red Medicine"]
+                      ["non_capturing" "^(?:Red) (\\w+)$"                "Medicine"]
+                      ["named"         "(?P<w>Med\\w+)"                  "Medicine"]
+                      ["re2_name"      "^(?P<first_word>\\w+) Medicine$" "Red"]
+                      ["no_match"      "^Blue"                           nil]]
+          query      (reduce (fn [q [alias pattern]]
+                               (lib/expression q alias (lib/regex-match-first venue-name pattern)))
+                             (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                             cases)
+          result     (-> query
+                         (lib/filter (lib/= venue-name "Red Medicine"))
+                         (lib/with-fields (mapv #(lib/expression-ref query (first %)) cases))
+                         qp/process-query)]
+      (is (= [(mapv last cases)] (mt/rows result))))))
 
 ;; The inherited Postgres methods derive these units by dividing, and DuckDB's `/` returns a DOUBLE. The shared
 ;; datetime-diff tests read results through `int`, which hides fractions, so check for whole numbers here. Each
 ;; expected value would round the other way, so a cast that rounds instead of truncating fails too. QUE-1072 tracks
 ;; tightening the shared tests, which would make this one redundant.
-(deftest datetime-diff-whole-units-test
+(deftest ^:parallel datetime-diff-whole-units-test
   (mt/test-driver :motherduck
     (let [mp    (mt/metadata-provider)
           units [:quarter :week :hour :minute]
@@ -509,7 +512,7 @@
     "FATAL: something else"
     "Something else."))
 
-(deftest live-connection-errors-test
+(deftest ^:parallel live-connection-errors-test
   (mt/test-driver :motherduck
     (let [details (tx/dbdef->connection-details :motherduck :server nil)
           error   (fn [details]
@@ -526,7 +529,7 @@
         (is (= :database-name-incorrect
                (error (assoc details :dbname "no_such_database_que_1021"))))))))
 
-(deftest live-connection-test
+(deftest ^:parallel live-connection-test
   (mt/test-driver :motherduck
     (testing "can open an SSL connection to the live MotherDuck pg endpoint and query it"
       ;; The same details the test data loader uses; this throws if MB_MOTHERDUCK_TEST_TOKEN is not set.
@@ -543,7 +546,7 @@
           (is (= [{:db (:dbname details)}]
                  (jdbc/query spec ["SELECT current_database() AS db"]))))))))
 
-(deftest connection-attaches-only-its-own-database-test
+(deftest ^:parallel connection-attaches-only-its-own-database-test
   (mt/test-driver :motherduck
     (testing "a new connection attaches only its own database, not every database in the account"
       (let [details (:details (mt/db))]
@@ -634,7 +637,7 @@
           (is (= ConnectionTester/CONNECTION_IS_OKAY (run (mock-connection "db" executed {}))))
           (is (= ["USE \"db\""] @executed)))))))
 
-(deftest pool-uses-reset-database-connection-tester-test
+(deftest ^:parallel pool-uses-reset-database-connection-tester-test
   (mt/test-driver :motherduck
     (testing "the pool tests every checkout with the tester, in tests as in production"
       (is (=? {"connectionTesterClassName" (.getName ResetDatabaseConnectionTester)
@@ -727,6 +730,35 @@
                          (lib/breakout (lib/with-temporal-bucket ts :month))
                          run))))))))))
 
+;; pgjdbc looks up a result column's type in pg_type when it doesn't know the OID, and from 42.7.15 the endpoint
+;; can't run that lookup. The driver registers the endpoint's types instead, so every one must be known without it.
+;; When the endpoint gains a type, this fails on the lookup; add the type to `endpoint-types`.
+(deftest pgjdbc-knows-every-endpoint-type-test
+  (mt/test-driver :motherduck
+    (sql-jdbc.execute/do-with-connection-with-options
+     :motherduck (mt/id) nil
+     (fn [^Connection conn]
+       (let [type-info      (.getTypeInfo ^BaseConnection (.unwrap conn BaseConnection))
+             endpoint-names (with-open [stmt (.createStatement conn)
+                                        rs   (.executeQuery stmt "SELECT oid, typname FROM pg_catalog.pg_type")]
+                              (into {}
+                                    (map (juxt :oid :typname))
+                                    (jdbc/result-set-seq rs)))]
+         (is (< 60 (count endpoint-names)))
+         (is (= endpoint-names
+                (into {}
+                      (for [oid (keys endpoint-names)]
+                        [oid (.getPGType type-info (int oid))])))))))))
+
+(deftest read-endpoint-only-types-test
+  (mt/test-driver :motherduck
+    (testing "results with types that pgjdbc doesn't know read without its type lookup"
+      (is (= [["1 days" "{'a': 1}" "[[1, 2], [3]]"]]
+             (mt/rows
+              (qp/process-query
+               (mt/native-query
+                {:query "SELECT INTERVAL 1 DAY AS i, {'a': 1} AS s, [[1, 2], [3]] AS n"}))))))))
+
 (defn- execute-statements! [& statements]
   (with-pooled-connection
     (fn [^Connection conn]
@@ -760,6 +792,24 @@
                      (driver/describe-fields :motherduck
                                              (lib.metadata/database (mt/metadata-provider))
                                              :table-names ["both_pk" "diff_pk" "only_b_pk"]))))))))
+
+(deftest describe-table-reads-only-the-current-database-test
+  (mt/test-driver :motherduck
+    (mt/dataset pk-leak-b
+      (execute-statements! "CREATE OR REPLACE TABLE diff_pk (id INTEGER, v INTEGER PRIMARY KEY, extra VARCHAR)"))
+    (mt/dataset pk-leak-a
+      (execute-statements! "CREATE OR REPLACE TABLE diff_pk (id INTEGER PRIMARY KEY, v INTEGER)"
+                           "COMMENT ON COLUMN diff_pk.v IS 'from this database'")
+      (let [table (driver/describe-table :motherduck
+                                         (lib.metadata/database (mt/metadata-provider))
+                                         {:name "diff_pk" :schema "main"})]
+        (is (= {:name "diff_pk" :schema "main"}
+               (select-keys table [:name :schema])))
+        (is (= [["id" 0 :type/Integer true  nil]
+                ["v"  1 :type/Integer nil   "from this database"]]
+               (->> (:fields table)
+                    (sort-by :database-position)
+                    (map (juxt :name :database-position :base-type :pk? :field-comment)))))))))
 
 (def ^:private estimated-row-counts
   (mt/dataset-definition
@@ -819,7 +869,7 @@
 ;;; |                                MotherDuck copies of Postgres-only tests                                        |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(deftest native-query-static-analysis-test
+(deftest ^:parallel native-query-static-analysis-test
   (mt/test-driver :motherduck
     ;; `:dependencies/native`. SQLGlot parses with the DuckDB dialect, so DuckDB-only syntax, here FROM-first and
     ;; `* EXCLUDE`, must still resolve; unqualified names resolve against the `main` schema.
@@ -850,14 +900,14 @@
 ;; MotherDuck inherits this behaviour from `:postgres`, but these tests need different SQL, setup or expectations
 ;; here, so they're copies of tests in `metabase.driver.postgres-test` rather than shared with it.
 
-(deftest default-schema-test
+(deftest ^:parallel default-schema-test
   (mt/test-driver :motherduck
     ;; Unlike Postgres, `currentSchema` can't be set in the additional options: the endpoint refuses the startup
     ;; option with "FATAL: option is not allowed: search_path".
     (is (= "main"
            (driver.sql/default-schema :motherduck (lib.metadata/database (mt/metadata-provider)))))))
 
-(deftest schema-exists?-test
+(deftest ^:parallel schema-exists?-test
   (mt/test-driver :motherduck
     (testing "a schema of the connected database"
       (is (true? (driver/schema-exists? :motherduck (mt/id) "main"))))
@@ -1036,7 +1086,7 @@
       (is (= trivial-json-nested-fields
              (describe-trivial-json-table! "describe-json-funky-names-test" "AAAH_#" "dESCribe_json_table_%"))))))
 
-(deftest query-canceled?-test
+(deftest ^:parallel query-canceled?-test
   (mt/test-driver :motherduck
     (testing "Recognizes timeout exceptions"
       ;; DuckDB has no pg_sleep; counting 10^11 rows takes far longer than the timeout
@@ -1290,3 +1340,7 @@
                   (driver/prettify-native-form
                    :motherduck
                    (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q))))))))))))
+
+(deftest ^:parallel discrete-percentile-test
+  (testing "MotherDuck declares :percentile-aggregations/discrete and compiles the same SQL as Postgres"
+    (sql.qp-test-util/test-percentile-sql {:engine :motherduck} sql.qp-test-util/standard-percentile-sql)))

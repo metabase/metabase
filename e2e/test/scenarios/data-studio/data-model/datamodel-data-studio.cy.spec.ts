@@ -896,12 +896,12 @@ type TableLookup = {
 };
 
 function selectOwnerByName(ownerLabel: string) {
-  cy.findByRole("textbox", { name: "Owner" }).click();
+  cy.findByRole("combobox", { name: "Owner" }).click();
   H.popover().contains(ownerLabel).click();
 }
 
 function selectOwnerByEmail(email: string) {
-  cy.findByRole("textbox", { name: "Owner" }).clear().type(email);
+  cy.findByRole("combobox", { name: "Owner" }).clear().type(email);
   H.popover().contains(email).click();
 }
 

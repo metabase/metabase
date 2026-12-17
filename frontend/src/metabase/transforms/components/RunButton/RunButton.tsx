@@ -33,6 +33,7 @@ type RunButtonProps = {
   run: Pick<TransformRun, "status"> | null | undefined;
   isDisabled?: boolean;
   isLoading?: boolean;
+  isMetered?: boolean;
   allowCancellation?: boolean;
   size?: ButtonProps["size"];
   onRun: () => void;
@@ -46,6 +47,7 @@ export const RunButton = forwardRef(function RunButton(
     run,
     isDisabled: isExternallyDisabled = false,
     isLoading = false,
+    isMetered = true,
     allowCancellation = false,
     size = "md",
     onRun,
@@ -54,7 +56,7 @@ export const RunButton = forwardRef(function RunButton(
   }: RunButtonProps,
   ref: Ref<HTMLButtonElement>,
 ) {
-  const isMeterLocked = useSetting("transforms-meter-locked");
+  const isMeterLocked = useSetting("transforms-meter-locked") && isMetered;
   const [isRecent, setIsRecent] = useState(false);
   const { label, color, leftSection, isDisabled } = getRunButtonInfo({
     run,

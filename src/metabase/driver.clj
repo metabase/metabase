@@ -336,11 +336,11 @@
   explicitly so their complete connection behavior remains auditable, including hosts from connection URIs and fixed
   or derived vendor endpoints.
 
-  Returning an empty collection says these details name nowhere at all, which lets the connection through unchecked --
-  so return it only when that is true, as it is for a file-backed database. It is not true of details that merely
-  leave the host out: a client substitutes a default of its own, which is why the `:sql-jdbc` implementation reads the
-  connection string it builds rather than the details alone. When the hosts cannot be worked out, throw; Metabase
-  turns that into a refusal."
+  Returning an empty collection says these details name nowhere at all. Under a network policy other than `allow-all`
+  that is a refusal, unless the driver is `:h2` or `:sqlite` or derives from one of them. Details that merely leave
+  the host out still name somewhere: a client substitutes a default of its own, which is why the `:sql-jdbc`
+  implementation reads the connection string it builds rather than the details alone. When the hosts cannot be worked
+  out, throw; Metabase turns that into a refusal."
   {:added "0.58.23" :arglists '([driver details])}
   dispatch-on-initialized-driver-safe-keys
   :hierarchy #'hierarchy)
@@ -897,6 +897,11 @@
     ;;
     ;; Does the driver support percentile calculations (including median)
     :percentile-aggregations
+    ;;
+    ;; Does the driver support discrete percentiles, i.e. `:percentile` and `:median` clauses with the option
+    ;; `:percentile-type :discrete`, which return an actual value from the column instead of interpolating?
+    ;; Requires `:percentile-aggregations`.
+    :percentile-aggregations/discrete
     ;;
     ;; Does the driver support date extraction functions? (i.e get year component of a datetime column)
     ;; DEFAULTS TO TRUE
@@ -2259,7 +2264,10 @@
 
    Either:
    (1) role is null, corresponding to the privileges of the DB connection's current user
-   (2) role is not null, corresponding to the privileges of the role"
+   (2) role is not null, corresponding to the privileges of the role
+
+   An implementation may honor the option `:timeout-seconds`, the longest that each statement it sends may run; the
+   Postgres, SQL Server and Oracle implementations do."
   {:added "0.48.0", :arglists '([driver database & args])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)

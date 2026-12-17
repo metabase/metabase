@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.collections.core :as collections]
    [metabase.database-routing.core :as database-routing]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -33,6 +34,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
+   [metabase.warehouse-schema-rest.natural-keys :as natural-keys]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.models.table-user-settings :as schema.table-user-settings]
@@ -110,7 +112,9 @@
             :owner-email                owner-email
             :orphan-only?               orphan-only
             :published-only?            published-only
-            :check-unused?              (and unused-only (premium-features/has-feature? :dependencies))
+            ;; an edge from a saved test does not make a Table used
+            :use-types                  (when (and unused-only (premium-features/has-feature? :dependencies))
+                                          (vec (sort (dependencies/use-types :table))))
             :include-transform-targets? include-transform-targets})
           tables
       (apply t2/hydrate tables hydrations)
@@ -122,9 +126,39 @@
       (schema.table/present-tables tables)
       (mapv (fn [table db] (assoc table :db db)) tables (database/add-json-access (map :db tables))))))
 
+(def ^:private GetTableQuery
+  "The query params of `GET /api/table/:id`, which `GET /api/table/by-name` takes too."
+  [:map {:closed true}
+   [:include_editable_data_model {:optional true} [:maybe :boolean]]])
+
+(defn- fetch-table
+  "The Table with `id`, as `GET /api/table/:id` returns it."
+  [id {:keys [include_editable_data_model]}]
+  (let [api-perm-check-fn (if include_editable_data_model
+                            schema.table/check-data-model-perms
+                            api/read-check)]
+    (-> (api/check-404 (warehouse-schema-rest.db/table id))
+        api-perm-check-fn
+        (t2/hydrate :db :pk_field :collection)
+        schema.table/present-table)))
+
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
+(api.macros/defendpoint :get "/by-name"
+  ;; partial schema only
+  :- [:map {:closed false}
+      [:data_authority ::data-authority-read]]
+  "Get the Table named by `db`, its Database's name, `schema`, its schema, left out or empty for none, and `table`, its
+  name, as `GET /api/table/:id` does, taking its query params too. These are the names serialization and remote sync
+  name a Table by. A name names only a Table the user can read; when several share it, the one of the oldest Database
+  with the name."
+  {:scope api-scope/data-app}
+  [_route-params
+   query-params :- (into GetTableQuery natural-keys/table-entries)]
+  (fetch-table (natural-keys/table-id query-params false) query-params))
+
+;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
+;; of the REST API
 (api.macros/defendpoint :get "/:id"
   ;; partial schema only
   :- [:map {:closed false}
@@ -133,16 +167,8 @@
   {:scope api-scope/data-app}
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
-   {:keys [include_editable_data_model]}
-   :- [:map {:closed true}
-       [:include_editable_data_model {:optional true} [:maybe :boolean]]]]
-  (let [api-perm-check-fn (if include_editable_data_model
-                            schema.table/check-data-model-perms
-                            api/read-check)]
-    (-> (api/check-404 (warehouse-schema-rest.db/table id))
-        api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
-        schema.table/present-table)))
+   query-params :- GetTableQuery]
+  (fetch-table id query-params))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -258,6 +284,18 @@
    _query-params
    body :- TableUpdateBodySingle]
   (first (update-tables! [id] body)))
+
+;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
+;; use our API + we will need it when we make auto-TypeScript-signature generation happen
+;;
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
+(api.macros/defendpoint :put "/by-name"
+  "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`.
+  A 409 refuses a name that several Tables the user can read share."
+  [_route-params
+   query-params :- natural-keys/TableQuery
+   body :- TableUpdateBodySingle]
+  (first (update-tables! [(natural-keys/table-id query-params true)] body)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -488,6 +526,7 @@
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
     (if-let [ex (try
+                  (driver.u/check-not-stub database)
                   (binding [driver.settings/*allow-testing-h2-connections* true
                             driver.settings/*allow-testing-sqlite-connections* true]
                     (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))

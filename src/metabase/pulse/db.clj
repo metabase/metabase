@@ -1,4 +1,4 @@
-(ns metabase.pulse.db
+(ns ^{:instrument/args true} metabase.pulse.db
   "Application database queries for the pulse module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
@@ -33,12 +33,8 @@
   "The queries of the Cards with `card-ids`, by Card id."
   [card-ids :- [:set ::lib.schema.id/card]]
   ;; Written out by hand rather than using `metabase.queries.core/card-query-info`: `queries` already uses
-  ;; `pulse`, so requiring it back would add a module cycle for one query. Keep in sync with
-  ;; `metabase.queries.card-schema/schema-upgrade-triggers`.
-  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query
-                                                [:model/Card :id :dataset_query :card_schema :type :entity_id
-                                                 :result_metadata :dimensions :dimension_mappings]
-                                                :id [:in %])
+  ;; `pulse`, so requiring it back would add a module cycle for one query.
+  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query [:model/Card :id :dataset_query] :id [:in %])
                              card-ids))
 
 (mu/defn dashboard
@@ -539,24 +535,24 @@
   (app-db/select-batched-map #(t2/select-pk->fn (fn [user] (dissoc user :id)) [:model/User :id :first_name :last_name :email] :id [:in %])
                              user-ids))
 
-(defn pulses-with-ids
+(mu/defn pulses-with-ids
   "The Pulses whose ids are in `pulse-ids`, archived or not."
-  [pulse-ids]
+  [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
   (app-db/select-batched #(t2/select :model/Pulse :id [:in %]) pulse-ids))
 
-(defn dashboard-parameters
+(mu/defn dashboard-parameters
   "The id and parameters of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one [:model/Dashboard :id :parameters] :id dashboard-id))
 
-(defn dashboard-name-description-creator
+(mu/defn dashboard-name-description-creator
   "The name, description, and creator id of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one [:model/Dashboard :name :description :creator_id] :id dashboard-id))
 
-(defn unarchived-pulses-for-dashboard
+(mu/defn unarchived-pulses-for-dashboard
   "The unarchived Pulses of the Dashboard with `dashboard-id`, in id order."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select :model/Pulse :dashboard_id dashboard-id :archived false {:order-by [[:id :asc]]}))
 
 (mu/defn collection-pulse-items :- [:maybe :map]
@@ -585,6 +581,24 @@
   "The IDs of the PulseChannels of the Channels with `channel-ids`."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec :model/PulseChannel :channel_id [:in %]) channel-ids))
+
+(mu/defn dashboard-subscription-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of dashboard subscriptions with an enabled PulseChannel that sends to the Channel with `channel-id`:
+  unarchived Pulses without an alert condition whose Dashboard is not archived."
+  [channel-id :- ms/PositiveInt]
+  (t2/count :model/Pulse {:from      [[(t2/table-name :model/Pulse) :p]]
+                          :left-join [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
+                          ;; the migration to notifications left the Pulses of legacy alerts unarchived
+                          :where     [:and
+                                      [:= :p.alert_condition nil]
+                                      [:= :p.archived false]
+                                      [:or [:= :p.dashboard_id nil] [:= :d.archived false]]
+                                      ;; not a join, which counts a Pulse once per PulseChannel on the Channel
+                                      [:in :p.id ^:allow-subquery {:select [:pulse_id]
+                                                                   :from   [(t2/table-name :model/PulseChannel)]
+                                                                   :where  [:and
+                                                                            [:= :channel_id channel-id]
+                                                                            [:= :enabled true]]}]]}))
 
 (mu/defn positioned-pulses-in-collections :- [:sequential [:map {:closed true}
                                                            [:id                  ms/PositiveInt]

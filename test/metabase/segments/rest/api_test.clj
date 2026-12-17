@@ -23,7 +23,7 @@
 
 (defn- segment-response [segment]
   (-> (into {} segment)
-      (dissoc :id :table_id)
+      (dissoc :id :table_id :table)
       (update :creator #(into {} %))
       (update :entity_id some?)
       (update :created_at some?)
@@ -94,37 +94,39 @@
 (deftest create-segment-test
   (doseq [[format-name definition-fn] {"MBQL4" (partial mbql4-segment-definition (mt/id :users))
                                        "MBQL5" (partial mbql5-segment-definition (mt/id :users))}]
-    (testing format-name
-      (is (= {:name                    "A Segment"
-              :description             "I did it!"
-              :show_in_getting_started false
-              :caveats                 nil
-              :points_of_interest      nil
-              :creator_id              (mt/user->id :crowberto)
-              :creator                 (user-details (mt/fetch-user :crowberto))
-              :entity_id               true
-              :created_at              true
-              :updated_at              true
-              :archived                false
-              :definition true}
-             (-> (mt/user-http-request :crowberto :post 200 "segment"
-                                       {:name                    "A Segment"
-                                        :description             "I did it!"
-                                        :show_in_getting_started false
-                                        :caveats                 nil
-                                        :points_of_interest      nil
-                                        :definition              (definition-fn (mt/id :users :id) 20)})
-                 segment-response))))))
+    (mt/with-model-cleanup [:model/Segment]
+      (testing format-name
+        (is (= {:name                    "A Segment"
+                :description             "I did it!"
+                :show_in_getting_started false
+                :caveats                 nil
+                :points_of_interest      nil
+                :creator_id              (mt/user->id :crowberto)
+                :creator                 (user-details (mt/fetch-user :crowberto))
+                :entity_id               true
+                :created_at              true
+                :updated_at              true
+                :archived                false
+                :definition true}
+               (-> (mt/user-http-request :crowberto :post 200 "segment"
+                                         {:name                    "A Segment"
+                                          :description             "I did it!"
+                                          :show_in_getting_started false
+                                          :caveats                 nil
+                                          :points_of_interest      nil
+                                          :definition              (definition-fn (mt/id :users :id) 20)})
+                   segment-response)))))))
 
 (deftest create-segment-derives-table-id-test
   (testing "POST /api/segment derives table_id from the definition"
     (doseq [[format-name definition-fn] {"MBQL4" (partial mbql4-segment-definition (mt/id :users))
                                          "MBQL5" (partial mbql5-segment-definition (mt/id :users))}]
-      (testing format-name
-        (is (=? {:table_id (mt/id :users)}
-                (mt/user-http-request :crowberto :post 200 "segment"
-                                      {:name       "A Segment"
-                                       :definition (definition-fn (mt/id :users :id) 20)})))))))
+      (mt/with-model-cleanup [:model/Segment]
+        (testing format-name
+          (is (=? {:table_id (mt/id :users)}
+                  (mt/user-http-request :crowberto :post 200 "segment"
+                                        {:name       "A Segment"
+                                         :definition (definition-fn (mt/id :users :id) 20)}))))))))
 
 ;; ## PUT /api/segment
 
@@ -400,3 +402,27 @@
                (-> (mt/user-http-request :crowberto :get 200 (format "segment/%s/related" segment-id))
                    keys
                    set)))))))
+
+(deftest segment-entity-id-test
+  (testing "GET, PUT and DELETE /api/segment/:id accept an entity id"
+    (mt/with-temp [:model/Segment {segment-id :id entity-id :entity_id} {:name "Entity id segment"}]
+      (testing "GET"
+        (is (=? {:id segment-id :name "Entity id segment"}
+                (mt/user-http-request :crowberto :get 200 (str "segment/" entity-id)))))
+      (testing "PUT"
+        (is (=? {:id segment-id :name "Renamed by entity id"}
+                (mt/user-http-request :crowberto :put 200 (str "segment/" entity-id)
+                                      {:name "Renamed by entity id" :revision_message "rename"}))))
+      (testing "an unknown entity id is a 404"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "segment/aaaaaaaaaaaaaaaaaaaaa"))))
+      (testing "DELETE"
+        (mt/user-http-request :crowberto :delete 204 (str "segment/" entity-id) :revision_message "delete")
+        (is (:archived (t2/select-one :model/Segment :id segment-id)))))))
+
+(deftest fetch-segment-table-test
+  (testing "GET /api/segment/:id includes the Table of the Segment, with what its address needs"
+    (mt/with-temp [:model/Segment {segment-id :id table-id :table_id} {}]
+      (let [{:keys [db_id schema name]} (t2/select-one :model/Table :id table-id)]
+        (is (=? {:table {:id table-id :db_id db_id :schema schema :name name}}
+                (mt/user-http-request :crowberto :get 200 (str "segment/" segment-id))))))))

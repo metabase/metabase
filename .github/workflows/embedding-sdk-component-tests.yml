@@ -2,6 +2,12 @@ name: Embedding SDK Component Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 env:
   DISPLAY: "" # https://github.com/cypress-io/cypress/issues/4034
@@ -16,9 +22,18 @@ env:
   QUARANTINE_FAILURES_FILE: ${{ github.workspace }}/target/quarantine-failures.jsonl
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: embedding-sdk-component-tests.yml
+      map: ${{ inputs.runner-map }}
+
   sdk-component-tests:
     name: "SDK component tests (React ${{ matrix.react-version }})"
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests'] }}
     timeout-minutes: 45
     strategy:
       matrix:
@@ -233,8 +248,8 @@ jobs:
   # N - 1 is a target of a pull request, or a literal previous commit when this job is run on push in a branch.
   sdk-component-tests-backward-compatibility:
     name: "SDK component tests (Backward compatibility)"
-    needs: [decide-target-ref]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [decide-target-ref, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-component-tests - sdk-component-tests-backward-compatibility'] }}
     timeout-minutes: 45
     env:
       MB_RUN_MODE: "e2e"

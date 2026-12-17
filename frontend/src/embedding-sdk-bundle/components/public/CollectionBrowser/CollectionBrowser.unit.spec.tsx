@@ -163,6 +163,44 @@ describe("CollectionBrowser", () => {
     expect(
       fetchMock.callHistory.calls("glob:*/api/collection/undefined*"),
     ).toHaveLength(0);
+    expect(
+      await screen.findByText(ROOT_TEST_COLLECTION.name),
+    ).toBeInTheDocument();
+  });
+
+  it("should keep the breadcrumbs while the next collection is loading", async () => {
+    const nestedCollection = createMockCollection({
+      id: NESTED_COLLECTION_ID,
+      name: NESTED_COLLECTION_NAME,
+      effective_ancestors: [ROOT_TEST_COLLECTION],
+    });
+    const response = defer<Collection>();
+    fetchMock.get(
+      `path:/api/collection/${NESTED_COLLECTION_ID}`,
+      () => response.promise,
+    );
+    setupCollectionItemsEndpoint({
+      collection: nestedCollection,
+      collectionItems: [createMockCollectionItem({ name: "Nested item" })],
+    });
+    await setup({
+      collectionItems: [
+        createMockCollectionItem({
+          id: NESTED_COLLECTION_ID,
+          model: "collection",
+          name: NESTED_COLLECTION_NAME,
+        }),
+      ],
+    });
+
+    await userEvent.click(await screen.findByText(NESTED_COLLECTION_NAME));
+    expect(await screen.findByText("Nested item")).toBeInTheDocument();
+    expect(screen.getByText(ROOT_TEST_COLLECTION.name)).toBeInTheDocument();
+    expect(screen.queryByText(NESTED_COLLECTION_NAME)).not.toBeInTheDocument();
+
+    response.resolve(nestedCollection);
+    expect(await screen.findByText(NESTED_COLLECTION_NAME)).toBeInTheDocument();
+    expect(screen.getByText(ROOT_TEST_COLLECTION.name)).toBeInTheDocument();
   });
 
   it("should allow to hide certain columns", async () => {

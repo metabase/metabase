@@ -470,7 +470,9 @@ const TargetName = ({ policy, policyTable, target }: TargetNameProps) => {
 
             const query = question.query();
             const stageIndex = -1;
-            const columns = Lib.visibleColumns(query, stageIndex);
+            const columns = Lib.filterableColumns(query, stageIndex, {
+              includeSensitiveFields: true,
+            });
             const [index] = Lib.findColumnIndexesFromLegacyRefs(
               query,
               stageIndex,

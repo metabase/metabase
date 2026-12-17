@@ -116,7 +116,7 @@ export function SummaryWellInput({
 
   const comboboxRef = useLatest(combobox);
   useEffect(() => {
-    if (!combobox.dropdownOpened || searchText.length === 0) {
+    if (!combobox.dropdownOpened || searchText.length === 0 || isGenerating) {
       return;
     }
     if (isGenerateOptionBlocked) {
@@ -131,6 +131,7 @@ export function SummaryWellInput({
     searchText,
     isGenerateOptionShown,
     isGenerateOptionBlocked,
+    isGenerating,
   ]);
 
   const handleGenerate = async () => {
@@ -140,6 +141,7 @@ export function SummaryWellInput({
     setGenerateState({ status: "loading" });
     const result = await formulaGenerator.generateBasedOnPrompt(wellId, prompt);
     if (result.status === "cancelled") {
+      setGenerateState({ status: "idle" });
       return;
     }
     if (result.status === "error") {

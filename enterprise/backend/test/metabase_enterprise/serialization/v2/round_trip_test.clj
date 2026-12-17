@@ -43,7 +43,8 @@
   (:import
    (java.io File)
    (java.nio.file Files Path StandardCopyOption)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.util Arrays)))
 
 (set! *warn-on-reflection* true)
 
@@ -58,6 +59,9 @@
     ;; instance-specific build version, no longer serialized (GHY-4013). Legacy baseline fixtures still
     ;; carry it, which exercises that such exports still import cleanly now that it's skipped.
     :metabase_version
+    ;; Card schema version, no longer serialized since the column was renamed for a downgrade; legacy baseline
+    ;; fixtures still carry it, which exercises that such exports still import
+    :card_schema
     ;; sync state, no longer serialized; legacy baseline fixtures still carry it
     :dbms_version
     :initial_sync_status
@@ -89,12 +93,16 @@
     diff))
 
 (defn compare-files
-  "Test for differences between two YAML files. Ignores some keys and some key ordering."
-  [file1 file2]
-  (->> (data/diff (read-yaml file1)
-                  (read-yaml file2))
-       (take 2)
-       non-empty-diff))
+  "Test for differences between two YAML files. Ignores some keys and some key ordering. A resource file beside an
+  entity's YAML, such as a plugin's bundle, must match byte for byte."
+  [^File file1 ^File file2]
+  (if (str/ends-with? (.getName file1) ".yaml")
+    (->> (data/diff (read-yaml file1)
+                    (read-yaml file2))
+         (take 2)
+         non-empty-diff)
+    (when-not (Arrays/equals (Files/readAllBytes (.toPath file1)) (Files/readAllBytes (.toPath file2)))
+      [:resource-file-differs])))
 
 (defn load-extract!
   "Perform a round-trip of loading an existing serialization, then serializing it again."
@@ -133,13 +141,17 @@
   metabase-enterprise.serialization.v2.osi-ai-context-test. The models below stay out of the baseline until
   @metabase/representations publishes a schema for them, as the baseline is validated against that package, which
   refuses a model it does not know:
+  - ActionTest: metabase-enterprise.data-testing.action-serialization-test;
   - TransformTest: transform-test-round-trip-test and transform-test-expectations-round-trip-test, in
     metabase-enterprise.serialization.v2.e2e-test;
   - CardTest: the card-test round-trip tests, in metabase-enterprise.serialization.v2.e2e-test;
   - SegmentTest: segment-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
+  - MeasureTest: measure-test-round-trip-test, in metabase-enterprise.serialization.v2.e2e-test;
   - DataApp: metabase-enterprise.data-apps.serialization-test;
-  - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test."
-  #{:model/CardTest :model/DataApp :model/OsiAiContext :model/SegmentTest :model/TestSuite :model/TransformTest})
+  - TestSuite: the push and pull tests of metabase-enterprise.data-testing.suite-remote-sync-test;
+  - TestFixture: the round-trip, push and pull tests of metabase-enterprise.data-testing.fixture-serialization-test."
+  #{:model/ActionTest :model/CardTest :model/DataApp :model/MeasureTest :model/OsiAiContext :model/SegmentTest
+    :model/TestFixture :model/TestSuite :model/TransformTest})
 
 (defn add-to-baseline!
   "Use this within v2.extract-test where relevant to add their fixtures to the baseline."

@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
+   [metabase-enterprise.test :as met]
    [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -71,7 +72,7 @@
 
 (deftest crud-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (card)
                      :model/Card {other-id :id} (card)]
         (let [created (mt/user-http-request :crowberto :post 200 "ee/card-test" (assoc (body card-id) :description "abc"))
@@ -87,8 +88,13 @@
                        :inputs       [{:format "rows" :rows [{:id 1 :name "abc"}]}]
                        :expectations expectations}
                       created)))
-            (testing "GET returns the test with its newest run"
-              (is (= (assoc created :last_run nil) (mt/user-http-request :crowberto :get 200 path))))
+            (testing "POST of another test of the card with the name is refused with a 400 naming the test"
+              (is (= {:message    (format "This card already has a test named \"My test\", with id %d." (:id created))
+                      :error-code "card-test.duplicate-name"}
+                     (mt/user-http-request :crowberto :post 400 "ee/card-test" (body card-id)))))
+            (testing "GET returns the test with its newest run and whether the user may run it"
+              (is (= (assoc created :last_run nil :database_refusal nil :can_run true)
+                     (mt/user-http-request :crowberto :get 200 path))))
             (testing "GET / filters by card"
               (is (= [(:id created)]
                      (map :id (mt/user-http-request :crowberto :get 200 "ee/card-test" :card-id card-id))))
@@ -104,8 +110,42 @@
             (finally
               (t2/delete! :model/CardTest :id (:id created)))))))))
 
-(deftest unsaved-run-endpoint-does-not-exist-test
+(deftest put-of-a-name-another-test-of-the-card-has-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Card     {card-id :id}            (card)
+                   :model/CardTest {a :id}                  {:card_id card-id :name "A"}
+                   :model/CardTest {b :id b-eid :entity_id} {:card_id card-id :name "B"}]
+      (let [refused {:message    (format "This card already has a test named \"A\", with id %d." a)
+                     :error-code "card-test.duplicate-name"}]
+        (testing "a rename onto the name of another test of the card is refused, by id and by entity id"
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b) {:name "A"})))
+          (is (= refused (mt/user-http-request :crowberto :put 400 (str "ee/card-test/" b-eid) {:name "A"}))))
+        (testing "and the refused requests renamed nothing"
+          (is (= "B" (t2/select-one-fn :name :model/CardTest :id b))))
+        (testing "control: a rename onto a free name is saved"
+          (is (=? {:id b :name "C"} (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" b) {:name "C"})))
+          (is (= "C" (t2/select-one-fn :name :model/CardTest :id b))))))))
+
+(deftest put-that-moves-a-test-onto-a-card-with-a-test-of-its-name-is-refused-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features #{:transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id}  (card)
+                     :model/Card     {other-id :id} (card)
+                     :model/CardTest {a :id}        {:card_id other-id :name "A" :inputs inputs :expectations expectations}
+                     :model/CardTest {b :id}        {:card_id card-id :name "A" :inputs inputs :expectations expectations}]
+        (let [path (str "ee/card-test/" b)]
+          (testing "a move onto a card that has a test of the name is refused"
+            (is (= {:message    (format "This card already has a test named \"A\", with id %d." a)
+                    :error-code "card-test.duplicate-name"}
+                   (mt/user-http-request :crowberto :put 400 path {:card_id other-id}))))
+          (testing "and the test stays on its card"
+            (is (= card-id (t2/select-one-fn :card_id :model/CardTest :id b))))
+          (testing "control: the same move with a free name is saved"
+            (is (=? {:card_id other-id :name "B"}
+                    (mt/user-http-request :crowberto :put 200 path {:card_id other-id :name "B"})))))))))
+
+(deftest unsaved-run-endpoint-does-not-exist-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card {card-id :id} (card)]
       (testing "a card test runs only as a saved test"
         (mt/user-http-request :crowberto :post 404 "ee/card-test/run"
@@ -113,7 +153,7 @@
 
 (deftest a-test-of-a-missing-card-is-refused-as-forbidden-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} (card)
                      :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
         (let [missing-id (inc (t2/select-one-fn :max-id [:model/Card [[:max :id] :max-id]]))]
@@ -124,7 +164,7 @@
             (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" test-id) {:card_id card-id})))))))
 
 (deftest card-test-of-card-with-no-query-is-forbidden-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {})
                    :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
       (let [tests #(t2/select :model/CardTest :card_id card-id)
@@ -143,7 +183,7 @@
             (is (= before (tests)))))))))
 
 (deftest archived-card-with-no-query-refusals-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {} :archived true)
                    :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
       (let [path  (str "ee/card-test/" test-id)
@@ -162,7 +202,7 @@
 
 (deftest card-test-of-audit-database-card-is-forbidden-test
   (audit-test/with-audit-db-restoration!
-    (mt/with-premium-features #{:audit-app :transforms-testing}
+    (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
       (let [mp     (lib-be/application-database-metadata-provider audit/audit-db-id)
             view   (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
             query  (lib/query mp (lib.metadata/table mp (:id view)))
@@ -184,7 +224,7 @@
 (deftest card-test-update-on-or-onto-audit-database-card-is-forbidden-test
   (mt/test-driver :postgres
     (audit-test/with-audit-db-restoration!
-      (mt/with-premium-features #{:audit-app :transforms-testing}
+      (data-testing.test-util/with-test-features #{:audit-app :transforms-testing}
         (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
               view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
               audit-query  (lib/query mp (lib.metadata/table mp (:id view)))
@@ -211,7 +251,7 @@
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} (card)
                      :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
         (testing "POST refuses a test missing an input, under the card-test error prefix"
@@ -228,7 +268,7 @@
 
 (deftest a-test-whose-expectation-names-one-table-under-two-catalogs-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (card)]
         (let [post! (fn [status test-name sql]
                       (mt/user-http-request :crowberto :post status "ee/card-test"
@@ -253,7 +293,7 @@
 
 (deftest now-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [mp (mt/metadata-provider)]
         ;; The query reads only the columns `inputs` declares.
         (mt/with-temp [:model/Card {mbql-id :id}   {:dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
@@ -295,7 +335,7 @@
 
 (deftest run-saved-test-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       ;; A run counts as the test's run only if it started after the test was created. The with-temp default for
       ;; `created_at` is the JVM's clock and the run's start time is the app DB's, so the test is dated in the past.
       (mt/with-temp [:model/Card     {card-id :id} (card)
@@ -323,7 +363,7 @@
               (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))
 
 (deftest run-history-of-card-tests-test
-  (mt/with-premium-features #{:transforms-testing}
+  (data-testing.test-util/with-test-features #{:transforms-testing}
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection  {coll-id :id} {}
                      :model/Card        {card-id :id} (card coll-id)
@@ -336,7 +376,7 @@
           (mt/user-http-request :rasta :get 403 "ee/data-test-run" :test-type "card" :test-id test-id))))))
 
 (deftest list-needs-data-studio-access-test
-  (mt/with-premium-features data-testing.test-util/data-analyst-features
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
     (mt/with-non-admin-groups-no-root-collection-perms
       (mt/with-temp [:model/Collection {coll-id :id}        {}
                      :model/Collection {hidden-coll-id :id} {}
@@ -356,7 +396,7 @@
 
 (deftest permissions-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-temp [:model/Collection {coll-id :id} {}
@@ -391,9 +431,134 @@
                 (finally
                   (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))
 
+(def ^:private can-run-flags (partial data-testing.test-util/can-run-flags :card))
+
+(defn- fixture-input
+  [fixture-eid]
+  [{:table {:schema "public" :name "people"} :format "fixture" :fixture_id fixture-eid}])
+
+(defn- people-fixture
+  [fixture-name]
+  {:name fixture-name :columns (data-testing.test-util/id+name) :fixture_rows [{"id" 1 "name" "abc"}]})
+
+(defn- do-with-a-card-a-data-analyst-may-read!
+  [card-of create-queries f]
+  (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (perms.tu/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {card-id :id} (card-of coll-id)
+                       :model/CardTest   {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}
+                       :model/CardTest   _             {:card_id card-id :inputs inputs :expectations expectations}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (mt/with-model-cleanup [:model/DataTestRun]
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                {:perms/view-data      :unrestricted
+                 :perms/create-queries create-queries}
+                (f {:coll-id coll-id :card-id card-id :test-id test-id})))))))))
+
+(deftest can-run-is-true-for-a-user-who-may-run-the-card-and-write-native-queries-test
+  (mt/test-driver :postgres
+    (do-with-a-card-a-data-analyst-may-read!
+     card
+     :query-builder-and-native
+     (fn [{:keys [card-id test-id]}]
+       (testing "true, and the run is accepted"
+         (is (= {:get true :list true} (can-run-flags :lucky card-id test-id)))
+         (mt/user-http-request :lucky :post 200 (str "ee/card-test/" test-id "/run")))
+       (testing "every listed test carries the flag"
+         (is (= [true true]
+                (map :can_run (mt/user-http-request :lucky :get 200 "ee/card-test" :card-id card-id)))))))))
+
+(deftest can-run-is-false-for-a-card-whose-query-reads-a-card-the-user-cannot-read-test
+  (mt/test-driver :postgres
+    (do-with-a-card-a-data-analyst-may-read!
+     card
+     :query-builder-and-native
+     (fn [{:keys [coll-id card-id test-id]}]
+       (mt/with-temp [:model/Collection {hidden-coll-id :id} {}
+                      :model/Card       {hidden-id :id}      (card hidden-coll-id)]
+         (let [tag   (str "#" hidden-id "-people")
+               query (-> (lib/native-query (mt/metadata-provider) (str "SELECT * FROM {{" tag "}}"))
+                         (lib/with-template-tags {tag {:type         :card
+                                                       :name         tag
+                                                       :display-name tag
+                                                       :id           (str (random-uuid))
+                                                       :card-id      hidden-id}}))]
+           (mt/with-temp [:model/Card     {outer-id :id}      {:name          "Outer"
+                                                               :collection_id coll-id
+                                                               :dataset_query query}
+                          :model/CardTest {outer-test-id :id} {:card_id      outer-id
+                                                               :inputs       inputs
+                                                               :expectations expectations}]
+             (testing "control: the test of the card that reads no other card: true"
+               (is (= {:get true :list true} (can-run-flags :lucky card-id test-id))))
+             (testing "false, and the run is refused"
+               (is (= {:get false :list false} (can-run-flags :lucky outer-id outer-test-id)))
+               (mt/user-http-request :lucky :post 403 (str "ee/card-test/" outer-test-id "/run"))))))))))
+
+(deftest can-run-is-false-for-a-user-who-may-not-write-native-queries-on-the-database-of-the-card-test
+  (mt/test-driver :postgres
+    (do-with-a-card-a-data-analyst-may-read!
+     mbql-card
+     :query-builder
+     (fn [{:keys [card-id test-id]}]
+       (testing "premise: the user may run the card's own query"
+         (is (= "completed" (:status (mt/user-http-request :lucky :post 202 (str "card/" card-id "/query"))))))
+       (testing "false, and the run is refused"
+         (is (= {:get false :list false} (can-run-flags :lucky card-id test-id)))
+         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run")))))
+    (testing "control: with native queries on that database: true"
+      (do-with-a-card-a-data-analyst-may-read!
+       mbql-card
+       :query-builder-and-native
+       (fn [{:keys [card-id test-id]}]
+         (is (= {:get true :list true} (can-run-flags :lucky card-id test-id))))))))
+
+(deftest can-run-of-a-batch-is-answered-for-each-test-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features #{:transforms-testing}
+      (mt/with-temp [:model/Card        {card-id :id}                           (card)
+                     :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
+                     :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
+                     :model/CardTest    rows-test                               {:card_id      card-id
+                                                                                 :inputs       inputs
+                                                                                 :expectations expectations}
+                     :model/CardTest    fixture-test                            {:card_id      card-id
+                                                                                 :inputs       (fixture-input kept-eid)
+                                                                                 :expectations expectations}
+                     :model/CardTest    removed-test                            {:card_id      card-id
+                                                                                 :inputs       (fixture-input removed-eid)
+                                                                                 :expectations expectations}]
+        (t2/delete! :model/TestFixture :id removed-id)
+        (let [can-run (fn [user card-tests]
+                        (mt/with-test-user user
+                          (mapv :can_run (t2/hydrate card-tests :can_run))))]
+          (testing "an admin may run every test but the one whose fixture is missing, in either order"
+            (is (= [true true false] (can-run :crowberto [rows-test fixture-test removed-test])))
+            (is (= [false true true] (can-run :crowberto [removed-test fixture-test rows-test]))))
+          (testing "a user who may not read fixtures may run only the test whose inputs are rows, in either order"
+            (is (= [true false false] (can-run :rasta [rows-test fixture-test removed-test])))
+            (is (= [false false true] (can-run :rasta [removed-test fixture-test rows-test])))))))))
+
+(deftest list-endpoint-statements-do-not-grow-with-the-tests-of-a-card-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Card        {one-test-card-id :id}    (card)
+                     :model/Card        {three-tests-card-id :id} (card)
+                     :model/TestFixture {eid-1 :entity_id}        (people-fixture "people 1")
+                     :model/TestFixture {eid-2 :entity_id}        (people-fixture "people 2")
+                     :model/TestFixture {eid-3 :entity_id}        (people-fixture "people 3")
+                     :model/CardTest    _                         {:card_id one-test-card-id :inputs (fixture-input eid-1)}
+                     :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-1)}
+                     :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-2)}
+                     :model/CardTest    _                         {:card_id three-tests-card-id :inputs (fixture-input eid-3)}]
+        (data-testing.test-util/check-list-statements-do-not-grow! :card one-test-card-id three-tests-card-id)))))
+
 (deftest card-run-endpoint-needs-native-queries-on-mbql-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-temp [:model/Collection {coll-id :id} {}
@@ -424,7 +589,7 @@
 
 (deftest tests-of-a-card-referencing-an-unreadable-card-are-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-non-admin-groups-no-root-collection-perms
         (perms.tu/with-no-data-perms-for-all-users!
           (mt/with-temp [:model/Collection {coll-id :id}        {}
@@ -467,7 +632,7 @@
 
 (deftest a-test-whose-input-lacks-a-column-the-card-reads-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (card)]
         (testing "create refuses an input lacking a column the card's query reads, naming it, and saves nothing"
           (is (=? {:error-code "card-test.missing-input-columns"
@@ -494,7 +659,7 @@
   (mt/test-driver :postgres
     ;; Pins the documented exception: the check reads metadata that leaves hidden tables out. Turns red when the check
     ;; covers them.
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (card)]
         (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:data_layer :hidden}
           (testing "an input for a table that Metabase hides, lacking a column the card reads, is saved"
@@ -507,7 +672,7 @@
 
 (deftest the-database-s-case-rule-decides-whether-a-declared-column-name-matches-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (card)]
         (let [upper-case [(assoc (first inputs)
                                  :columns [{:name "ID" :cast_type "INTEGER"} {:name "NAME" :cast_type "VARCHAR"}]
@@ -527,7 +692,7 @@
 
 (deftest tests-of-an-archived-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id}   (card)
                      :model/Card     {active-id :id} (card)
                      :model/CardTest {test-id :id}   {:card_id      card-id
@@ -580,9 +745,134 @@
               (when (seq @run-ids)
                 (t2/delete! :model/DataTestRun :id [:in @run-ids])))))))))
 
+(deftest can-run-is-false-for-a-test-of-an-archived-card-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features #{:transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id} (card)
+                     :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
+        (let [path    (str "ee/card-test/" test-id)
+              can-run #(can-run-flags :crowberto card-id test-id)]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing "before the card is archived: true, and the run is accepted"
+              (is (= {:get true :list true} (can-run)))
+              (mt/user-http-request :crowberto :post 200 (str path "/run")))
+            (t2/update! :model/Card :id card-id {:archived true})
+            (testing "after the card is archived: the run is refused, and can_run is false"
+              (is (=? {:error-code "card-test.archived-subject"}
+                      (mt/user-http-request :crowberto :post 422 (str path "/run"))))
+              (is (= {:get false :list false} (can-run))))))))))
+
+(deftest can-run-is-false-when-the-user-may-not-read-a-fixture-input-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features #{:transforms-testing}
+      (mt/with-temp [:model/Card        {card-id :id}            (card)
+                     :model/TestFixture {fixture-eid :entity_id} (people-fixture "people")
+                     :model/CardTest    {rows-test-id :id}       {:card_id      card-id
+                                                                  :inputs       inputs
+                                                                  :expectations expectations}
+                     :model/CardTest    {fixture-test-id :id}    {:card_id      card-id
+                                                                  :inputs       (fixture-input fixture-eid)
+                                                                  :expectations expectations}]
+        (let [can-run (fn [user test-id]
+                        (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))
+              run     (fn [user status test-id]
+                        (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing (str "a user without Data Studio access runs a test whose inputs are rows: true, "
+                          "and the run is accepted")
+              (is (true? (can-run :rasta rows-test-id)))
+              (run :rasta 200 rows-test-id))
+            (testing "an admin runs the test whose input names a fixture: true, and the run is accepted"
+              (is (true? (can-run :crowberto fixture-test-id)))
+              (run :crowberto 200 fixture-test-id))
+            (testing (str "a user without Data Studio access may not read test fixtures: "
+                          "the run is refused, and can_run is false")
+              (is (=? {:error-code "card-test.unreadable-fixture"}
+                      (run :rasta 403 fixture-test-id)))
+              (is (false? (can-run :rasta fixture-test-id))))))))))
+
+(deftest can-run-is-true-for-a-data-analyst-on-a-test-whose-input-names-a-fixture-test
+  (mt/test-driver :postgres
+    (do-with-a-card-a-data-analyst-may-read!
+     card
+     :query-builder-and-native
+     (fn [{:keys [card-id test-id]}]
+       (mt/with-temp [:model/TestFixture {fixture-eid :entity_id} (people-fixture "people")
+                      :model/CardTest    {fixture-test-id :id}    {:card_id      card-id
+                                                                   :inputs       (fixture-input fixture-eid)
+                                                                   :expectations expectations}]
+         (let [get-can-run (fn [user test-id]
+                             (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))]
+           (testing "control: a user who is neither admin nor data analyst may run the test whose inputs are rows"
+             (is (true? (get-can-run :rasta test-id))))
+           (testing "an admin: true"
+             (is (= {:get true :list true} (can-run-flags :crowberto card-id fixture-test-id))))
+           (testing "a data analyst: true, and the run is accepted"
+             (is (= {:get true :list true} (can-run-flags :lucky card-id fixture-test-id)))
+             (mt/user-http-request :lucky :post 200 (str "ee/card-test/" fixture-test-id "/run")))
+           (testing (str "a user who is neither, with the same data and collection permissions: false, and the run "
+                         "is refused; the list refuses that user, who cannot enter Data Studio")
+             (is (false? (get-can-run :rasta fixture-test-id)))
+             (is (=? {:error-code "card-test.unreadable-fixture"}
+                     (mt/user-http-request :rasta :post 403 (str "ee/card-test/" fixture-test-id "/run"))))
+             (mt/user-http-request :rasta :get 403 "ee/card-test" :card-id card-id))))))))
+
+(deftest can-run-is-false-on-a-router-for-every-user-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features #{:transforms-testing :database-routing}
+      (mt/with-temp [:model/DatabaseRouter _             {:database_id (mt/id) :user_attribute "db_name"}
+                     :model/Card           {card-id :id} (card)
+                     :model/CardTest       {test-id :id} {:card_id      card-id
+                                                          :inputs       inputs
+                                                          :expectations expectations}]
+        (let [can-run (fn [user]
+                        (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))
+              run     (fn [user status]
+                        (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (testing "a user whom routing gives a connection: false, and the run is refused for routing"
+              (doseq [[user attributes] [[:rasta {"db_name" "__METABASE_ROUTER__"}]
+                                         [:crowberto {}]]]
+                (testing user
+                  (met/with-user-attributes! user attributes
+                    (is (false? (can-run user)))
+                    (is (=? {:error-code "card-test.routing-database"} (run user 422)))))))
+            (testing "a user whom routing gives no connection: false, and the run is refused as forbidden"
+              (doseq [[user attributes] [[:rasta {}]
+                                         [:rasta {"db_name" "no such destination"}]
+                                         [:crowberto {"db_name" "no such destination"}]]]
+                (testing [user attributes]
+                  (met/with-user-attributes! user attributes
+                    (is (false? (can-run user)))
+                    (run user 403)))))
+            (testing "no run is recorded"
+              (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id))))))))))
+
+(deftest can-run-is-false-for-a-test-whose-fixture-is-missing-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-test-features #{:transforms-testing}
+      (mt/with-temp [:model/Card        {card-id :id}                           (card)
+                     :model/TestFixture {kept-eid :entity_id}                   (people-fixture "kept people")
+                     :model/TestFixture {removed-id :id removed-eid :entity_id} (people-fixture "removed people")
+                     :model/CardTest    {kept-test-id :id}                      {:card_id      card-id
+                                                                                 :inputs       (fixture-input kept-eid)
+                                                                                 :expectations expectations}
+                     :model/CardTest    {removed-test-id :id}                   {:card_id      card-id
+                                                                                 :inputs       (fixture-input removed-eid)
+                                                                                 :expectations expectations}]
+        (t2/delete! :model/TestFixture :id removed-id)
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (testing "control: a test whose fixture exists: true, and the run is accepted"
+            (is (= {:get true :list true} (can-run-flags :crowberto card-id kept-test-id)))
+            (mt/user-http-request :crowberto :post 200 (str "ee/card-test/" kept-test-id "/run")))
+          (testing "a test whose input names a fixture that no longer exists: the run is refused, and can_run is false"
+            (is (=? {:error-code "card-test.missing-fixture"}
+                    (mt/user-http-request :crowberto :post 400 (str "ee/card-test/" removed-test-id "/run"))))
+            (is (= {:get false :list false} (can-run-flags :crowberto card-id removed-test-id)))))))))
+
 (deftest a-revert-cannot-move-a-test-onto-an-archived-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {archived-id :id} (card)
                      :model/Card {active-id :id}   (card)]
         (let [test-id     (:id (mt/user-http-request :crowberto :post 200 "ee/card-test" (body archived-id)))
@@ -609,7 +899,7 @@
 
 (deftest a-revert-to-a-state-that-an-edit-would-refuse-is-refused-card-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {subject-id :id} (card)]
         ;; Created through the model, which does not validate, so that its creation revision has no inputs. A revision is
         ;; recorded only under a current user.
@@ -645,7 +935,7 @@
                                                               "SELECT id, name, email FROM public.people")})
                 (testing "premise: an edit of the inputs is refused"
                   (is (=? {:error-code "card-test.missing-input-columns"}
-                          (mt/user-http-request :crowberto :put 400 path {:inputs inputs}))))
+                          (mt/user-http-request :crowberto :put 400 path {:inputs (data-testing.test-util/changed-inputs inputs)}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "card-test" :id test-id :revision_id revision-id})
                 (is (= "No inputs" (t2/select-one-fn :name :model/CardTest :id test-id)))))
@@ -654,7 +944,7 @@
 
 (deftest a-test-with-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (let [call        "CALL data_test_no_such_procedure()"
             native-card (fn [sql]
                           (assoc (card) :dataset_query (lib/native-query (mt/metadata-provider) sql)))
@@ -715,7 +1005,7 @@
 
 (deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (data-testing.test-util/do-with-counted-procedure!
        (fn [called?]
          (let [call      "CALL data_test_counted_procedure()"
@@ -766,3 +1056,22 @@
                      (is (false? (called?))))
                    (finally
                      (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))))
+
+(deftest card-test-entity-id-test
+  (data-testing.test-util/with-test-features #{:transforms-testing}
+    (testing "GET, PUT and DELETE /api/ee/card-test/:id accept an entity id"
+      (mt/with-temp [:model/Card     {card-id :id}                       {}
+                     :model/CardTest {test-id :id entity-id :entity_id} {:card_id card-id :name "Entity id test"}]
+        (testing "GET"
+          (is (=? {:id test-id :name "Entity id test"}
+                  (mt/user-http-request :crowberto :get 200 (str "ee/card-test/" entity-id)))))
+        (testing "PUT"
+          (is (=? {:id test-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "ee/card-test/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE"
+          (mt/user-http-request :crowberto :delete 204 (str "ee/card-test/" entity-id))
+          (is (not (t2/exists? :model/CardTest :id test-id))))))))

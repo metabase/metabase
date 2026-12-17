@@ -25,9 +25,9 @@
 (set! *warn-on-reflection* true)
 
 (defn- drivers-that-write
-  "The test drivers that run tests and actions. Data tests refuse H2."
+  "The test drivers that run tests and actions."
   []
-  (disj (mt/normal-drivers-with-feature :transforms/testing :actions) :h2))
+  (mt/normal-drivers-with-feature :transforms/testing :actions))
 
 (defn- people-rows
   "An input standing in for the people table with two people, 1 and 2, each named `paid`."
@@ -50,10 +50,13 @@
   runs, `subject-plan` returns the write `sql` with `params`, on the Database with `database-id`, for any subject."
   [database-id sql params f]
   (let [asked (atom [])]
-    (with-redefs [data-testing.subject/subject-plan (fn [_subject-type _subject definition]
-                                                      (swap! asked conj (:parameters definition))
-                                                      (write-plan database-id sql params))]
-      (f #(deref asked)))))
+    (data-testing.test-util/do-with-writable-connection!
+     database-id
+     (fn []
+       (with-redefs [data-testing.subject/subject-plan (fn [_subject-type _subject definition]
+                                                         (swap! asked conj (:parameters definition))
+                                                         (write-plan database-id sql params))]
+         (f #(deref asked)))))))
 
 (defn- people-card
   "The columns of a card whose query reads the people table. A write plan takes the place of its query."
@@ -103,7 +106,7 @@
   [sql params]
   (data-testing.test-util/refusal #(run-write! sql params [(people-rows)] [(reading refunded-only-1)])))
 
-(deftest write-plan-is-a-subject-plan-test
+(deftest ^:parallel write-plan-is-a-subject-plan-test
   (mt/test-drivers (drivers-that-write)
     (let [plan (write-plan (mt/id) (refund-1) ["refunded" 1])]
       (testing "the plan these tests use in place of a subject's passes the write branch of the subject-plan schema"
@@ -418,8 +421,8 @@
    (fn [card _asked]
      (data-testing.test-util/refusal
       #(mt/with-test-user :crowberto
-         (data-testing.runner/validate-test :card card {:inputs       [(people-rows)]
-                                                        :expectations [(reading refunded-only-1)]}))))))
+         (data-testing.test-util/validate-test! :card card {:inputs       [(people-rows)]
+                                                            :expectations [(reading refunded-only-1)]}))))))
 
 (deftest write-is-not-checked-by-the-parser-test
   (mt/test-drivers (drivers-that-write)
@@ -461,8 +464,8 @@
                       (fn [card _asked]
                         [(data-testing.test-util/refusal
                           #(mt/with-test-user :crowberto
-                             (data-testing.runner/validate-test :card card {:inputs       inputs
-                                                                            :expectations expectations}))
+                             (data-testing.test-util/validate-test! :card card {:inputs       inputs
+                                                                                :expectations expectations}))
                           :statements)
                          (mt/with-dynamic-fn-redefs [data-testing.executor/execute! (fn [driver conn query]
                                                                                       (swap! executed conj (:query query))
@@ -509,8 +512,8 @@
                (is (=? (unreadable word)
                        (data-testing.test-util/refusal
                         #(mt/with-test-user :crowberto
-                           (data-testing.runner/validate-test :card card {:inputs       []
-                                                                          :expectations [reads-no-table]}))
+                           (data-testing.test-util/validate-test! :card card {:inputs       []
+                                                                              :expectations [reads-no-table]}))
                         :statements))))))))
       (testing "with an input, the statement is refused for itself, not for the input it does not read"
         (is (=? [(unreadable "CALL") (unreadable "CALL")]
@@ -536,7 +539,7 @@
            (is (not= ::data-testing.errors/unreadable-statement
                      (:error-type (data-testing.test-util/refusal
                                    #(mt/with-test-user :crowberto
-                                      (data-testing.runner/validate-test
+                                      (data-testing.test-util/validate-test!
                                        :card card
                                        {:inputs       [(people-rows)]
                                         :expectations [(reading {:type :empty :name "no one is left" :sql "SELECT * FROM %s"})]}))))))))))))
@@ -587,7 +590,7 @@
      (fn [card asked]
        (testing "validating a test asks the subject for its plan with the test's parameter values"
          (is (nil? (mt/with-test-user :crowberto
-                     (data-testing.runner/validate-test
+                     (data-testing.test-util/validate-test!
                       :card card
                       {:inputs       [(people-rows)]
                        :expectations [(reading refunded-only-1)]
@@ -680,7 +683,7 @@
 
 (deftest suite-run-of-a-writing-test-test
   (mt/test-drivers (drivers-that-write)
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card      {card-id :id}         (people-card)
                      :model/CardTest  {pass-id  :id
                                        pass-eid :entity_id} {:card_id      card-id
@@ -707,7 +710,7 @@
 
 (deftest revert-of-a-writing-test-is-validated-test
   (mt/test-drivers (drivers-that-write)
-    (mt/with-premium-features #{:transforms-testing}
+    (data-testing.test-util/with-test-features #{:transforms-testing}
       (mt/with-temp [:model/Card {card-id :id} (people-card)]
         (do-with-write-plan!
          (mt/id) (refund-1) ["refunded" 1]

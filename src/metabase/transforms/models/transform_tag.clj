@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
@@ -232,6 +233,7 @@
 (defmethod serialization/spec :model/TransformTag [_]
   {:schema        ::transforms.schema/external-transform-tag
    :copy          [:entity_id :built_in_type]
+   :built-in-refs (set (vals built-in-entity-ids))
    :transform     {:name transforms.serialization/string-transform}
    :insert!       #(create-transform-tags! % {:writer :import})
    :update!       #(do (update-transform-tags! % {:writer :import}) %)
@@ -244,3 +246,6 @@
    :synced-filter-clause   transforms.db/synced-transform-tags-clause
    :built-in-filter-clause transforms.db/built-in-transform-tags-clause
    :ensure-built-ins       ensure-built-in-transform-tags!})
+
+(defmethod eid-translation/spec :model/TransformTag [_model]
+  {:names [:transform-tag]})

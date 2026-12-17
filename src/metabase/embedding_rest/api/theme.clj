@@ -19,7 +19,7 @@
 (mr/def ::EmbeddingTheme
   [:map
    [:id        ms/PositiveInt]
-   [:entity_id ms/NonBlankString]
+   [:entity_id ms/NanoIdString]
    [:name      ms/NonBlankString]
    [:settings ::embedding.schema/embedding-theme.settings]
    [:is_default :boolean]
