@@ -28,7 +28,8 @@
    :download_jar_urls mi/transform-json
    :notification_deliveries mi/transform-json
    ;; EDN because HoneySQL treats keywords as identifiers and strings as values.
-   :matching_query    mi/transform-edn})
+   :matching_query    mi/transform-edn
+   :matching_queries  mi/transform-edn})
 
 (t2/define-before-insert :model/SecurityAdvisory
   [advisory]

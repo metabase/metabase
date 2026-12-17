@@ -235,39 +235,46 @@
   {"engine_version" engine-version
    "query"          (update-vals query pr-str)})
 
+(defn- versioned-entry-stored-raw
+  "How an entry the instance's engine does not run is stored: its query values left as EDN strings."
+  [engine-version query]
+  {:engine_version engine-version
+   :query          (update-vals query pr-str)})
+
 (def ^:private v3-entry
   "An entry for a future engine whose query has a shape this instance's schema refuses."
   {"engine_version" 3
    "query"          {"sql" ["SELECT 1"] "params" {"nested" true}}})
 
-(defn- stored-matching-query!
+(defn- stored-queries!
   "Sync an advisory with `matching_query` set to `legacy-query` and `matching_queries` to `entries` (left out when
-  `::absent`), and return the matching query stored for it."
+  `::absent`), and return its stored `matching_query` and `matching_queries`."
   [advisory-id entries]
   (sync-json-advisories! [(cond-> (make-json-advisory advisory-id "matching_query" (update-vals legacy-query pr-str))
                             (not= entries ::absent) (assoc "matching_queries" entries))])
-  (:matching_query (t2/select-one :model/SecurityAdvisory :advisory_id advisory-id)))
+  (t2/select-one [:model/SecurityAdvisory :matching_query :matching_queries] :advisory_id advisory-id))
 
 (deftest fetch-versioned-matching-queries-test
   (mt/with-model-cleanup [:model/SecurityAdvisory]
-    (testing "the v2 entry is stored, over the v1 entry and the legacy query"
-      (is (= query-v2
-             (stored-matching-query! "SC-VQ-001" [(versioned-entry 1 v1-query) (versioned-entry 2 query-v2)])))
-      (is (= query-v2
-             (stored-matching-query! "SC-VQ-002" [(versioned-entry 2 query-v2) (versioned-entry 1 v1-query)]))))
-    (testing "a v1 entry alone is stored over the legacy query"
-      (is (= v1-query (stored-matching-query! "SC-VQ-003" [(versioned-entry 1 v1-query)]))))
-    (testing "an entry for a newer engine is ignored, even with a query shape this instance refuses"
-      (is (= legacy-query (stored-matching-query! "SC-VQ-004" [v3-entry])))
-      (is (= query-v2 (stored-matching-query! "SC-VQ-005" [(versioned-entry 2 query-v2) v3-entry]))))
-    (testing "a chosen entry with a null query is stored as no query, over the legacy query"
-      (is (nil? (stored-matching-query! "SC-VQ-009" [(versioned-entry 1 v1-query) {"engine_version" 2 "query" nil}]))))
-    (testing "without matching_queries, or with none in it, matching_query is stored"
-      (doseq [[advisory-id entries] [["SC-VQ-006" ::absent] ["SC-VQ-007" nil] ["SC-VQ-008" []]]]
+    (testing "every entry is stored, parsed, and matching_query keeps the legacy query"
+      (is (= {:matching_query   legacy-query
+              :matching_queries [{:engine_version 1 :query v1-query} {:engine_version 2 :query query-v2}]}
+             (into {} (stored-queries! "SC-VQ-001" [(versioned-entry 1 v1-query) (versioned-entry 2 query-v2)])))))
+    (testing "an entry for a newer engine is stored as served, even with a query shape this instance refuses"
+      (is (= {:matching_query   legacy-query
+              :matching_queries [{:engine_version 2 :query query-v2}
+                                 {:engine_version 3 :query {:sql ["SELECT 1"] :params {:nested true}}}]}
+             (into {} (stored-queries! "SC-VQ-002" [(versioned-entry 2 query-v2) v3-entry])))))
+    (testing "an entry with a null query is stored with a null query"
+      (is (= [{:engine_version 2 :query nil}]
+             (:matching_queries (stored-queries! "SC-VQ-003" [{"engine_version" 2 "query" nil}])))))
+    (testing "without matching_queries, or with none in it, only matching_query is stored"
+      (doseq [[advisory-id entries] [["SC-VQ-004" ::absent] ["SC-VQ-005" nil] ["SC-VQ-006" []]]]
         (testing (pr-str entries)
-          (is (= legacy-query (stored-matching-query! advisory-id entries))))))))
+          (is (= {:matching_query legacy-query :matching_queries nil}
+                 (into {} (stored-queries! advisory-id entries)))))))))
 
-(deftest fetch-rejects-invalid-chosen-matching-query-test
+(deftest fetch-rejects-invalid-supported-matching-query-test
   (doseq [[label query-edn] [["insert" "{:insert-into :core_user :values [{:email \"x\"}]}"]
                              ["raw"    "{:select [1] :where [:= [:effective_setting \"site-name\"] [:raw \"1\"]]}"]]]
     (testing label
@@ -280,8 +287,8 @@
                                                                                                  "query" {"default" query-edn}}])])))
           (is (nil? (t2/select-one :model/SecurityAdvisory :advisory_id advisory-id))))))))
 
-(deftest fetch-rejects-chosen-entry-of-wrong-shape-test
-  (testing "the chosen entry's query must have the matching_query shape"
+(deftest fetch-rejects-supported-entry-of-wrong-shape-test
+  (testing "the query of an entry this instance runs must have the matching_query shape"
     (mt/with-model-cleanup [:model/SecurityAdvisory]
       (is (thrown? Exception
                    (sync-json-advisories! [(make-json-advisory "SC-VQ-SHAPE"
@@ -302,6 +309,35 @@
               (is (false? (matching/execute-matching-query! legacy-query)))
               (matching/evaluate-advisory! advisory)
               (is (= :active (:match_status (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))))))
+
+(deftest fetch-stores-newer-entry-unchecked-test
+  (testing "an entry for a newer engine whose query this instance would refuse does not fail the sync"
+    (mt/with-model-cleanup [:model/SecurityAdvisory]
+      (sync-json-advisories! [(make-json-advisory "SC-VQ-NEWER"
+                                                  "matching_query"   {"default" "{:select [1]}"}
+                                                  "matching_queries" [{"engine_version" 3
+                                                                       "query" {"default" "{:insert-into :core_user}"}}])])
+      (is (= [{:engine_version 3 :query {:default "{:insert-into :core_user}"}}]
+             (t2/select-one-fn :matching_queries :model/SecurityAdvisory :advisory_id "SC-VQ-NEWER"))))))
+
+(deftest upgraded-engine-picks-stored-entry-without-refetch-test
+  (testing "an advisory fetched while the engine was at version 1 runs its v2 entry once the engine is at version 2"
+    (mt/with-model-cleanup [:model/SecurityAdvisory]
+      (mt/with-temporary-raw-setting-values [sc-fetch-boolean-setting nil]
+        (mt/with-temp-env-var-value! [mb-sc-fetch-boolean-setting "true"]
+          (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
+            (with-redefs [matching/engine-version 1]
+              (sync-json-advisories! [(make-json-advisory "SC-VQ-UPGRADE"
+                                                          "matching_query"   (update-vals legacy-query pr-str)
+                                                          "matching_queries" [(versioned-entry 2 query-v2)])])
+              (let [advisory (t2/select-one :model/SecurityAdvisory :advisory_id "SC-VQ-UPGRADE")]
+                (is (= [(versioned-entry-stored-raw 2 query-v2)] (:matching_queries advisory)))
+                (testing "control: at version 1 the legacy query runs, and misses the env var"
+                  (matching/evaluate-advisory! advisory)
+                  (is (= :not_affected (t2/select-one-fn :match_status :model/SecurityAdvisory :id (:id advisory)))))))
+            (with-redefs [http/get (fn [& _] (throw (ex-info "no refetch expected" {})))]
+              (matching/evaluate-advisory! (t2/select-one :model/SecurityAdvisory :advisory_id "SC-VQ-UPGRADE"))
+              (is (= :active (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id "SC-VQ-UPGRADE"))))))))))
 
 (deftest sync-advisories-handles-fetch-error-test
   (testing "network error is rethrown so the sync is reported as failed"

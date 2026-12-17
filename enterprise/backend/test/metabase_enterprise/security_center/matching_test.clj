@@ -458,6 +458,56 @@
                  :last_evaluated_at some?}
                 (t2/select-one :model/SecurityAdvisory :id (:id advisory))))))))
 
+;;; matching_queries: the entry is picked when the advisory is evaluated.
+
+(def ^:private matches-query {:select [1]})
+
+(def ^:private misses-query {:select [1] :where [:= 1 2]})
+
+(defn- versioned-match-status!
+  "The match status of an in-range advisory whose `matching_query` misses and whose `matching_queries` are `entries`."
+  [entries]
+  (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
+    (mt/with-temp [:model/SecurityAdvisory advisory
+                   {:advisory_id       "SC-MATCH-VQ"
+                    :severity          "high"
+                    :title             "Test"
+                    :description       "Test"
+                    :remediation       "Upgrade"
+                    :affected_versions [{:min "0.1.0" :fixed "1.999.0"}]
+                    :matching_query    {:default misses-query}
+                    :matching_queries  entries
+                    :match_status      "unknown"
+                    :published_at      #t "2026-03-24T00:00:00Z"
+                    :updated_at        #t "2026-03-24T00:00:00Z"}]
+      (matching/evaluate-advisory! advisory)
+      (t2/select-one-fn :match_status :model/SecurityAdvisory :id (:id advisory)))))
+
+(deftest evaluate-advisory!-matching-queries-test
+  (testing "the entry with the highest engine version this code runs is picked over matching_query"
+    (is (= :active (versioned-match-status! [{:engine_version 1 :query {:default misses-query}}
+                                            {:engine_version 2 :query {:default matches-query}}])))
+    (testing "control: with the engine at version 1, the v1 entry is picked"
+      (with-redefs [matching/engine-version 1]
+        (is (= :not_affected (versioned-match-status! [{:engine_version 1 :query {:default misses-query}}
+                                                      {:engine_version 2 :query {:default matches-query}}]))))))
+  (testing "an entry stored as EDN strings is read when picked"
+    (is (= :active (versioned-match-status! [{:engine_version 2 :query {:default (pr-str matches-query)}}]))))
+  (testing "with only an entry for a newer engine, matching_query runs"
+    (is (= :not_affected (versioned-match-status! [{:engine_version 3 :query {:default (pr-str matches-query)}}]))))
+  (testing "without entries, matching_query runs"
+    (is (= :not_affected (versioned-match-status! nil))))
+  (testing "a picked entry with a null query affects every instance"
+    (is (= :active (versioned-match-status! [{:engine_version 2 :query nil}]))))
+  (testing "a picked entry with an invalid query is an error"
+    (doseq [query [{:default "{:insert-into :core_user :values [{:email \"x\"}]}"}
+                   {:default "{:select [1] :where [:= 1 [:raw \"1\"]]}"}
+                   {:default "not edn {"}
+                   {:sql ["SELECT 1"]}
+                   ["SELECT 1"]]]
+      (testing (pr-str query)
+        (is (= :error (versioned-match-status! [{:engine_version 2 :query query}])))))))
+
 ;; Out-of-range: current instance version is not covered by [0.0.1, 0.0.2).
 (deftest evaluate-advisory!-out-of-range-test
   (with-redefs [config/mb-version-info {:tag "v1.55.0"}]

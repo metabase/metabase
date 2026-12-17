@@ -2,8 +2,6 @@
   "Fetch security advisories from the MetaStore and upsert into the appdb."
   (:require
    [clj-http.client :as http]
-   [clojure.edn :as edn]
-   [clojure.set :as set]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
    [metabase-enterprise.security-center.matching :as matching]
@@ -37,8 +35,8 @@
   [:map-of ::driver :string])
 
 (mr/def ::versioned-matching-query
-  "A matching query for a matching-engine version. The query is checked only for the entry chosen, since a newer engine
-  may take queries of another shape. A null query affects every instance, as a null `matching_query` does."
+  "A matching query for a matching-engine version. The query is checked only for versions this instance runs, since a
+  newer engine may take queries of another shape. A null query affects every instance, as a null `matching_query` does."
   [:map
    [:engine_version [:int {:min 1}]]
    [:query [:maybe :any]]])
@@ -74,44 +72,20 @@
           t/instant
           t/format))
 
-(defn- validate-select-query
-  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select, no mutation keys and no :raw)."
-  [query driver-key]
-  (when-not (map? query)
-    (throw (ex-info "Matching query must be a map" {:driver driver-key :query query})))
-  (when-not (contains? query :select)
-    (throw (ex-info "Matching query must contain :select" {:driver driver-key :query query})))
-  (let [mutation-keys #{:insert-into :update :delete :delete-from :truncate :drop-table :alter-table :create-table}
-        found         (set/intersection mutation-keys (set (keys query)))]
-    (when (seq found)
-      (throw (ex-info "Matching query must be SELECT-only, found mutation keys" {:driver driver-key :keys found}))))
-  ;; `:raw` text is copied into the SQL as is, so it could carry a second statement.
-  (when (some #(and (ident? %) (= "raw" (name %))) (tree-seq coll? seq query))
-    (throw (ex-info "Matching query must not contain :raw" {:driver driver-key})))
-  query)
-
-(defn- parse-matching-query
-  "Parse each EDN string value in a matching_query map into Clojure data, validating each is a SELECT query."
-  [matching-query]
-  (when matching-query
-    (reduce-kv (fn [m driver-key edn-str]
-                 (assoc m driver-key (validate-select-query (edn/read-string edn-str) driver-key)))
-               {}
-               matching-query)))
-
-(defn- chosen-matching-query
-  "The query of the `matching_queries` entry with the highest engine version this instance runs, else
-  `matching_query`."
-  [{:keys [matching_queries matching_query]}]
-  (if-let [entry (some->> matching_queries
-                          (filter #(<= (:engine_version %) matching/engine-version))
-                          not-empty
-                          (apply max-key :engine_version))]
-    (mu/validate-throw [:maybe ::matching-query] (:query entry))
-    matching_query))
+(defn- parse-matching-queries
+  "The advisory's `matching_queries` entries, with the query of each entry this instance can run read and checked as
+  `matching_query` is. The queries of newer engine versions are kept as their EDN strings, unchecked."
+  [matching-queries]
+  (some->> matching-queries
+           (mapv (fn [{:keys [engine_version query] :as entry}]
+                   (if (<= engine_version matching/engine-version)
+                     (assoc entry :query (matching/parse-matching-query
+                                          (mu/validate-throw [:maybe ::matching-query] query)))
+                     entry)))
+           not-empty))
 
 (defn- parse-advisory
-  "Parse the chosen matching query's EDN strings, convert temporal strings, and rename :id to :advisory_id."
+  "Parse matching query EDN strings, convert temporal strings, and rename :id to :advisory_id."
   [advisory]
   {:advisory_id       (:id advisory)
    :title             (:title advisory)
@@ -121,7 +95,8 @@
    :remediation       (:remediation advisory)
    :affected_versions (:affected_versions advisory)
    :download_jar_urls (:download_jar_urls advisory)
-   :matching_query    (parse-matching-query (chosen-matching-query advisory))
+   :matching_query    (matching/parse-matching-query (:matching_query advisory))
+   :matching_queries  (parse-matching-queries (:matching_queries advisory))
    :published_at      (t/offset-date-time (:published_at advisory))
    :updated_at        (t/offset-date-time (:updated_at advisory))})
 

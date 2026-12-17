@@ -57,6 +57,14 @@
   "The `:matching_query` column of a SecurityAdvisory, decoded."
   ::matching-query)
 
+(mr/def ::security-advisory.matching-queries
+  "The `:matching_queries` column of a SecurityAdvisory, decoded: the advisory's matching queries, each with the
+  matching-engine version it needs, keyed by driver. A query for a version newer than the code that fetched it is
+  stored unchecked."
+  [:maybe [:sequential [:map
+                        [:engine_version :int]
+                        [:query [:maybe :map]]]]])
+
 (mr/def ::notification-deliveries
   "The `:notification_deliveries` column of a SecurityAdvisory, decoded: per channel whose last notification failed,
   the fingerprint of the channel settings it was sent with."
@@ -72,6 +80,7 @@
    :remediation             :string
    :affected_versions       ::affected-versions
    :matching_query          ::security-advisory.matching-query
+   :matching_queries        ::security-advisory.matching-queries
    :published_at            ms/TemporalInstant
    :fetched_at              ms/TemporalInstant
    :match_status            [:or :keyword :string]
@@ -90,7 +99,7 @@
    properties
    {:required [:id]
     :optional [:advisory_id :severity :title :description :advisory_url :remediation :affected_versions
-               :matching_query :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by
+               :matching_query :matching_queries :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by
                :acknowledged_at :last_notified_at :updated_at :download_jar_urls :notification_deliveries]}))
 
 (mr/def ::security-advisory.update
@@ -98,7 +107,7 @@
   (mu/map-of
    properties
    {:optional [:advisory_id :severity :title :description :advisory_url :remediation :affected_versions
-               :matching_query :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by
+               :matching_query :matching_queries :published_at :fetched_at :match_status :last_evaluated_at :acknowledged_by
                :acknowledged_at :last_notified_at :updated_at :download_jar_urls :notification_deliveries]}))
 
 ;;; Health checks

@@ -2,6 +2,9 @@
   "Advisory matching engine. Evaluates HoneySQL queries against the appdb
    and combines with version checks to determine match status."
   (:require
+   [clojure.edn :as edn]
+   [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.walk :as walk]
    [honey.sql :as sql]
    [metabase-enterprise.security-center.db :as security-center.db]
@@ -34,6 +37,47 @@
 (def engine-version
   "The newest matching-engine version this code runs: 1 is the original engine, 2 adds `[:effective_setting \"key\"]`."
   2)
+
+(defn- validate-select-query
+  "Validate that a parsed HoneySQL map is a SELECT-only query (has :select, no mutation keys and no :raw)."
+  [query driver-key]
+  (when-not (map? query)
+    (throw (ex-info "Matching query must be a map" {:driver driver-key :query query})))
+  (when-not (contains? query :select)
+    (throw (ex-info "Matching query must contain :select" {:driver driver-key :query query})))
+  (let [mutation-keys #{:insert-into :update :delete :delete-from :truncate :drop-table :alter-table :create-table}
+        found         (set/intersection mutation-keys (set (keys query)))]
+    (when (seq found)
+      (throw (ex-info "Matching query must be SELECT-only, found mutation keys" {:driver driver-key :keys found}))))
+  ;; `:raw` text is copied into the SQL as is, so it could carry a second statement.
+  (when (some #(and (ident? %) (= "raw" (name %))) (tree-seq coll? seq query))
+    (throw (ex-info "Matching query must not contain :raw" {:driver driver-key})))
+  query)
+
+(defn parse-matching-query
+  "`matching-query`, a map of driver -> HoneySQL query or its EDN string, with each query read and checked to be a
+  SELECT query. nil stays nil."
+  [matching-query]
+  (when matching-query
+    (when-not (map? matching-query)
+      (throw (ex-info "Matching query must be a map of driver to query" {:query matching-query})))
+    (mu/validate-throw ::schema/matching-query
+                       (reduce-kv (fn [m driver-key query]
+                                    (assoc m driver-key (validate-select-query (cond-> query (string? query) edn/read-string)
+                                                                               driver-key)))
+                                  {}
+                                  matching-query))))
+
+(defn- chosen-matching-query
+  "The query of the `matching_queries` entry with the highest engine version this code runs, read and checked, else
+  `matching_query`."
+  [{:keys [matching_queries matching_query]}]
+  (if-let [entry (some->> matching_queries
+                          (filter #(<= (:engine_version %) engine-version))
+                          not-empty
+                          (apply max-key :engine_version))]
+    (parse-matching-query (:query entry))
+    matching_query))
 
 (defn- effective-setting-value
   "The effective value of the setting named `setting-name` (env var, DB row or default, through its getter, never
@@ -109,6 +153,18 @@
         (log/warnf "No matching query for dialect %s or default" (name (mdb/db-type)))
         :error))))
 
+(defn- advisory-query-result
+  "Run the advisory's chosen matching query, see [[execute-matching-query!]]; :error if that query is invalid."
+  [advisory]
+  (let [query (try
+                (chosen-matching-query advisory)
+                (catch Throwable e
+                  (log/warnf "Invalid matching query: %s" (ex-message e))
+                  ::invalid))]
+    (if (= ::invalid query)
+      :error
+      (execute-matching-query! query))))
+
 ;;; ------------------------------------------- Advisory Evaluation ------------------------------------------------
 
 (mu/defn evaluate-advisory :- ::schema/match-status
@@ -155,7 +211,7 @@
    (let [in-range? (version/affected-by-version? instance-version (:affected_versions advisory))
          currently-unaffected (#{:resolved :not_affected} (:match_status advisory))]
      (when (or in-range? (not currently-unaffected))
-       (let [match-status (evaluate-advisory in-range? (execute-matching-query! (:matching_query advisory)))
+       (let [match-status (evaluate-advisory in-range? (advisory-query-result advisory))
              reactivated? (and (version/impacting-statuses match-status)
                                currently-unaffected
                                (some? (:acknowledged_at advisory)))]
