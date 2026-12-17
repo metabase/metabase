@@ -818,8 +818,10 @@ describe("scenarios - setup guide", () => {
       H.main().findByRole("button", { name: "Next" }).click();
       cy.wait("@updatePermissionsGraph");
 
-      cy.log("navigate to create tenants step");
-      H.main().findByRole("listitem", { name: "Create tenants" }).click();
+      cy.log("the stepper advances to the create tenants step");
+      H.main()
+        .findByRole("listitem", { name: "Create tenants" })
+        .should("have.attr", "aria-current", "step");
 
       cy.log("should show dynamic description with the selected column name");
       H.main()
