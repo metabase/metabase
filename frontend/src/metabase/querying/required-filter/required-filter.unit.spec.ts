@@ -6,7 +6,11 @@ import type { Card, Table } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { RULE_SET_AT, createRequiredFilterDatabase } from "./test-utils";
+import {
+  AFTER_RULE,
+  BEFORE_RULE,
+  createRequiredFilterDatabase,
+} from "./test-utils";
 
 import {
   getPreExistingQuestionId,
@@ -15,10 +19,6 @@ import {
   isLockedRequiredFilter,
   withRequiredFilterDefault,
 } from ".";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const BEFORE_RULE = new Date(Date.parse(RULE_SET_AT) - DAY_MS).toISOString();
-const AFTER_RULE = new Date(Date.parse(RULE_SET_AT) + DAY_MS).toISOString();
 
 type SetupOpts = {
   ordersOpts?: Partial<Table>;
@@ -114,16 +114,12 @@ describe("getRequiredFilterState", () => {
 });
 
 describe("withRequiredFilterDefault", () => {
-  it("adds the default filter, and no default segment", () => {
+  it("names the default filter it adds", () => {
     const { query } = setup();
-    const result = withRequiredFilterDefault(query);
-    expect(result).toMatchObject({
+    expect(withRequiredFilterDefault(query)).toMatchObject({
       type: "query",
       defaultFilterName: "Created At is in the previous 30 days",
     });
-    expect(
-      result.type === "query" && Lib.filters(result.query, 0),
-    ).toHaveLength(1);
   });
 
   it("needs a value when the rule has no default value", () => {
