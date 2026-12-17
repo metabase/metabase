@@ -70,24 +70,33 @@ export const ExpressionStep = ({
     updateQuery(Lib.swapClauses(query, stageIndex, sourceClause, targetClause));
   };
 
-  // Lib merges an empty first stage into the next one, which moves the clauses of this step
-  const hasEditedClause = (nextQuery: Lib.Query) =>
-    Lib.stageCount(nextQuery) === Lib.stageCount(query) &&
-    Lib.expressions(nextQuery, stageIndex).some(stepEditor.isEdited);
+  // Lib merges an empty first stage into the next one, which moves each later stage and
+  // its step one index down
+  const movesStep = (nextQuery: Lib.Query) =>
+    stageIndex > 0 && Lib.stageCount(nextQuery) < Lib.stageCount(query);
+
+  const removesEditedClause = (nextQuery: Lib.Query) =>
+    editor?.target.type === "edit" &&
+    !Lib.expressions(nextQuery, stageIndex).some(stepEditor.isEdited);
 
   const handleRemove = (clause: Lib.ExpressionClause) => {
     const nextQuery = Lib.removeClause(query, stageIndex, clause);
-    const removesEditedClause =
-      editor?.target.type === "edit" && !hasEditedClause(nextQuery);
+    const closesEditor =
+      expressions.length === 1 ||
+      movesStep(nextQuery) ||
+      removesEditedClause(nextQuery);
     stepEditor.removeClause(
       clause,
       () => {
         updateQuery(nextQuery);
         (addButtonRef.current ?? draftPillRef.current)?.focus();
       },
-      { closesEditor: expressions.length === 1 || removesEditedClause },
+      { closesEditor },
     );
   };
+
+  // cancels a delayed click, which would replace the action that the discard prompt confirms
+  const canOpen = !readOnly && !isDiscardPending;
 
   const getRename = (
     clause: Lib.ExpressionClause,
@@ -130,7 +139,7 @@ export const ExpressionStep = ({
                   readOnly={readOnly}
                   rename={readOnly ? undefined : getRename(clause, displayName)}
                   onOpen={
-                    readOnly ? undefined : () => stepEditor.openClause(clause)
+                    canOpen ? () => stepEditor.openClause(clause) : undefined
                   }
                   onRemove={readOnly ? undefined : () => handleRemove(clause)}
                 />
