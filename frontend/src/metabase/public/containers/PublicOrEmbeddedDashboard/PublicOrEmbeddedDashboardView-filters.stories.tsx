@@ -11,7 +11,10 @@ import {
   createMockState,
 } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
-import { createWaitForResizeToStopDecorator } from "__support__/storybook";
+import {
+  createMockDateDecorator,
+  createWaitForResizeToStopDecorator,
+} from "__support__/storybook";
 import { getNextId } from "__support__/utils";
 import { NumberColumn, StringColumn } from "__support__/visualizations";
 import { DASHBOARD_DISPLAY_ACTIONS } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/constants";
@@ -701,8 +704,13 @@ export const LightThemeDateFilterQuarterYear = {
   },
 };
 
+// Mantine focuses the current year after switching to the year level, so freeze "now" to keep
+// the focus ring on the same cell. Mid-year at noon UTC keeps the year the same in every timezone.
+const WithMockDate = createMockDateDecorator("2025-06-15T12:00:00.000Z");
+
 export const LightThemeDateFilterQuarterYearDropdown = {
   render: Template,
+  decorators: [WithMockDate],
 
   args: createDefaultArgs({
     parameterType: "date_quarter_year",
@@ -721,10 +729,6 @@ export const LightThemeDateFilterQuarterYearDropdown = {
     const popover = getLastPopover();
     await userEvent.click(popover.getByText("2024"));
     popover.getByRole("button", { name: "2023" }).classList.add("pseudo-hover");
-    // Mantine v9 focuses the current year after the level change, so the focus ring moves yearly
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
   },
 };
 
@@ -744,6 +748,7 @@ export const DarkThemeDateFilterQuarterYear = {
 
 export const DarkThemeDateFilterQuarterYearDropdown = {
   render: Template,
+  decorators: [WithMockDate],
 
   args: createDefaultArgs({
     theme: "night",
