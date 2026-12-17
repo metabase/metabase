@@ -655,7 +655,11 @@ describe("scenarios > admin > datamodel", () => {
       H.tooltip().should("be.visible").and("have.text", "Field values");
 
       cy.log("button labels should reappear when they can fit again");
-      cy.viewport(1200, 800);
+      cy.viewport(1440, 800);
+      TableSection.getRequiredFilterButton().should(
+        "have.text",
+        "Required filter",
+      );
       TableSection.getSyncOptionsButton().should("have.text", "Sync options");
       TableSection.getSortButton().should("have.text", "Sorting").click();
       TableSection.getSortDoneButton().should("have.text", "Done").click();
