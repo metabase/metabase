@@ -83,7 +83,6 @@ export const SEGMENTS_PROVIDER = createMetadataProvider({
 export const COHORTS_DATABASE_FEATURES: DatabaseFeature[] = [
   ...COMMON_DATABASE_FEATURES,
   "expressions/datetime",
-  "now",
   "row-generators",
   "stage-ctes",
   "window-functions",

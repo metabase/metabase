@@ -334,11 +334,10 @@
     (lib/fresh-uuids bound)))
 
 (defn- observed-until
-  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]], but not one
-  after now: the last moment a Cohorts analysis observes. A period that hasn't begun can't be observed yet."
+  "The last moment of the date range with the bounds `range-bounds`, from [[date-range-bounds]]: the last moment a
+  Cohorts analysis observes, unless its data ends earlier."
   [{:keys [end]}]
-  (let [last-moment #(lib/+ (range-moment end) (lib/interval -1 :second))]
-    (lib/case [[(lib/> (last-moment) (lib/now)) (lib/now)]] (last-moment))))
+  (lib/+ (range-moment end) (lib/interval -1 :second)))
 
 (def ^:private max-offsets
   "How many periods of each granularity after it a Cohorts analysis can observe a cohort: 100 years of them."
@@ -382,46 +381,52 @@
 
 (defn- cohort-people
   "A row per person of `activity`, from [[cohort-activity]], who has a cohort, with the columns person, `cohort`,
-  `max_offset` and, when `or-later?`, `return_offset`, in that order. `max_offset` is how many periods of
-  `granularity` the end is after the person's cohort: the last offset they can be observed at. The end is
-  [[observed-until]] of `range-bounds`, from [[date-range-bounds]], or without them, the last period of
-  all. `return_offset` is how many periods their last return is after their cohort, or nil when they never came back."
-  [activity range-bounds or-later? granularity]
+  `max_offset` and, when `activity` has `last_return`, `return_offset`, in that order. `max_offset` is how many
+  periods of `granularity` the end is after the person's cohort: the last offset they can be observed at. The end is
+  the earlier of [[observed-until]] of `range-bounds`, from [[date-range-bounds]], and the `last` period of all, of
+  those there are: `range-bounds` can be nil, and `activity` can be without `last`. `return_offset` is how many periods
+  their last return is after their cohort, or nil when they never came back."
+  [activity range-bounds granularity]
   (let [{:keys [person cohort last-period last-return]} (activity-columns activity)
         ;; The columns are the same in every row of a person.
         people (-> (member-activity activity)
                    (lib/aggregate (named (lib/min cohort) "cohort"))
-                   (cond-> (not range-bounds)
+                   (cond-> last-period
                      (lib/aggregate (named (lib/max last-period) "last")))
-                   (cond-> or-later?
+                   (cond-> last-return
                      (lib/aggregate (named (lib/max last-return) "last_return")))
                    (lib/breakout person)
                    lib/append-stage)
         [person cohort & more] (lib/returned-columns people)
-        end (if range-bounds
-              (observed-until range-bounds)
-              (first more))
-        last-return (when or-later? (last more))
+        {person-last "last", person-last-return "last_return"} (m/index-by :name more)
+        ;; Functions, because each use of an offset needs refs of its own.
+        end-offsets (cond-> []
+                      range-bounds (conj #(periods-between cohort (observed-until range-bounds) granularity))
+                      person-last  (conj #(periods-between cohort person-last granularity)))
+        max-offset  (let [[to-until to-last] end-offsets]
+                      (if to-last
+                        (lib/case [[(lib/< (to-until) (to-last)) (to-until)]] (to-last))
+                        (to-until)))
         query (-> people
-                  (lib/expression "max_offset" (periods-between cohort end granularity))
-                  (cond-> or-later?
-                    (lib/expression "return_offset" (periods-between cohort last-return granularity))))]
+                  (lib/expression "max_offset" max-offset)
+                  (cond-> person-last-return
+                    (lib/expression "return_offset" (periods-between cohort person-last-return granularity))))]
     (lib/with-fields query (cond-> [person cohort (lib/expression-ref query "max_offset")]
-                             or-later? (conj (lib/expression-ref query "return_offset"))))))
+                             person-last-return (conj (lib/expression-ref query "return_offset"))))))
 
 (defn- activity-offsets
   "A row per person of `activity`, from [[cohort-activity]], who has a cohort, and period they did something in, with
-  the columns person, `offset`, `events`, `cohort` and, when `or-later?`, `last_returned`, in that order. `offset` is
-  how many periods of `granularity` the period is after the person's cohort, and `last_returned` is 1 in the period
-  of their last return, else 0."
-  [activity or-later? granularity]
+  the columns person, `offset`, `events`, `cohort` and, when `activity` has `last_return`, `last_returned`, in that
+  order. `offset` is how many periods of `granularity` the period is after the person's cohort, and `last_returned`
+  is 1 in the period of their last return, else 0."
+  [activity granularity]
   (let [{:keys [person period events cohort last-return]} (activity-columns activity)
         query (-> (member-activity activity)
                   (lib/expression "offset" (periods-between cohort period granularity))
-                  (cond-> or-later?
+                  (cond-> last-return
                     (lib/expression "last_returned" (lib/case [[(lib/= period last-return) 1]] 0))))]
     (lib/with-fields query (cond-> [person (lib/expression-ref query "offset") events cohort]
-                             or-later? (conj (lib/expression-ref query "last_returned"))))))
+                             last-return (conj (lib/expression-ref query "last_returned"))))))
 
 (defn- cohort-actors
   "A row per person and offset they can be observed at, with the columns `offset`, `cohort`, `events`, `returned` and
@@ -429,9 +434,9 @@
   `returned` is 1 when they came back then by the return rule, else 0.
 
   `offsets` is from [[cohort-offsets]], `people` from [[cohort-people]] and `offset-activity` from
-  [[activity-offsets]]. With `or-later?`, a person came back at every offset up to their last return. Without it,
-  only at the offsets they did a return event at."
-  [offsets people offset-activity or-later?]
+  [[activity-offsets]]. When `people` has `return_offset`, a person came back at every offset up to their last
+  return. Without it, only at the offsets they did a return event at."
+  [offsets people offset-activity]
   (let [actors (lib/append-stage offsets)
         [offset] (lib/returned-columns actors)
         [person cohort max-offset return-offset] (joined-columns people "people")
@@ -439,7 +444,7 @@
         ;; ClickHouse gives the columns of a row that a left join doesn't match their default value, not NULL, so
         ;; nothing here tests a column of the activity for NULL: its `events` are 0 either way.
         events #(lib/coalesce activity-events 0)
-        returned? (if or-later?
+        returned? (if return-offset
                     ;; `return_offset` comes from the inner join, so it is NULL only when the person never came back.
                     (lib/>= return-offset offset)
                     (lib/> (events) 0))]
@@ -483,17 +488,17 @@
 
 (defn- cohort-returns
   "A row per cohort and offset of `offset-activity`, from [[activity-offsets]], with the columns `cohort`, `offset`,
-  `returners`, `events` and, when `or-later?`, `last_returners`, in that order: how many people of the cohort did a
-  return event that many periods after it, how many return events they did, and how many of them did their last one
-  then."
-  [offset-activity or-later?]
+  `returners`, `events` and, when `offset-activity` has `last_returned`, `last_returners`, in that order: how many
+  people of the cohort did a return event that many periods after it, how many return events they did, and how many
+  of them did their last one then."
+  [offset-activity]
   (let [returns (lib/append-stage offset-activity)
         [_person offset events cohort last-returned] (lib/returned-columns returns)]
     (-> returns
         ;; Not `count-where`, whose SQL sums 1s and 0.0s, so the count would come back as a decimal.
         (lib/aggregate (named (lib/sum (lib/case [[(lib/> events 0) 1]] 0)) "returners"))
         (lib/aggregate (named (lib/sum events) "events"))
-        (cond-> or-later? (lib/aggregate (named (lib/sum last-returned) "last_returners")))
+        (cond-> last-returned (lib/aggregate (named (lib/sum last-returned) "last_returners")))
         (lib/breakout cohort)
         (lib/breakout offset))))
 
@@ -501,14 +506,15 @@
   "A row per cohort and offset of `grid`, from [[cohort-grid]], with the columns `cohort`, `offset`, `cohort_size`,
   `retained` and `avg_events`: how many people can be observed at the offset, how many of them came back by the return
   rule, and the events per person who did a return event at that very offset. `returns` is from [[cohort-returns]].
+  When it has `last_returners`, a person came back at every offset up to their last return.
 
   Each table here has a row per cohort, not per person."
-  [grid returns or-later? granularity]
+  [grid returns granularity]
   (let [[offset cohort] (lib/returned-columns grid)
         [returns-cohort returns-offset returners events last-returners] (joined-columns returns "returns")
         ;; ClickHouse gives the columns of a row that a left join doesn't match their default value, not NULL, so
         ;; the counts are 0 for an offset nobody came back at either way.
-        retained (if or-later?
+        retained (if last-returners
                    ;; The people whose last return is at this offset or a later one.
                    (lib/window (lib/sum (lib/coalesce last-returners 0))
                                {:partition-by [(lib/ref cohort)]
@@ -542,7 +548,7 @@
         (lib/remove-field -1 returned))))
 
 (def ^:private features-by-kind
-  {:cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime :now]})
+  {:cohorts [:stage-ctes :row-generators :window-functions :expressions/datetime]})
 
 (defn required-features
   "The database features an analysis of `kind` needs. A database that lacks one of them can't run it."
@@ -561,6 +567,7 @@
     start                :cohorts.start
     return               :cohorts.return
     return-rule          :cohorts.return-rule
+    show-empty-periods?  :cohorts.show-empty-periods
     person-column-key    :columns.person
     timestamp-column-key :columns.timestamp}]
   (check-cohorts-features base-query)
@@ -575,21 +582,22 @@
         range-bounds    (some->> date-range (date-range-bounds base-query))
         ;; The people, the returns and, for a range without bounds, the bounds all read the activity, a CTE, so a
         ;; database that keeps a CTE reads the events once, and one that reads it again at each use, two or three
-        ;; times.
-        activity        (as-cte (cohort-activity base-query person-column period {:start     start
-                                                                                  :return    return
-                                                                                  :or-later? or-later?
-                                                                                  :last?     (not range-bounds)})
+        ;; times. Without bounds, the cohorts are observed up to the last period of all. With them, also, unless the
+        ;; empty periods after it are shown: in real data, a stretch with no events at all means that the data stops.
+        activity        (as-cte (cohort-activity base-query person-column period
+                                                 {:start     start
+                                                  :return    return
+                                                  :or-later? or-later?
+                                                  :last?     (not (and range-bounds show-empty-periods?))})
                                 "activity")
         offsets         (if range-bounds
                           (range-offsets activity range-bounds granularity)
                           (cohort-offsets (cohort-bounds activity) granularity))
-        people          (cohort-people activity range-bounds or-later? granularity)
-        offset-activity (activity-offsets activity or-later? granularity)]
+        people          (cohort-people activity range-bounds granularity)
+        offset-activity (activity-offsets activity granularity)]
     (if drill
       ;; Only the drill needs a row per person, and only for one cell.
-      (cohort-drill->mbql (cohort-actors offsets people offset-activity or-later?) drill)
+      (cohort-drill->mbql (cohort-actors offsets people offset-activity) drill)
       (cohort-cells (cohort-grid offsets (cohort-sizes people))
-                    (cohort-returns offset-activity or-later?)
-                    or-later?
+                    (cohort-returns offset-activity)
                     granularity))))
