@@ -1,3 +1,6 @@
+actions:
+- action_id: missing_0000000000330
+  position: 0
 allowed_hosts:
 - https://example.com
 collection: missing_0000000000310

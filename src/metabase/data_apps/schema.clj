@@ -95,7 +95,7 @@
    bytes?
    [:fn {:error/message "must be less than 10 MiB"} #(<= (alength ^bytes %) max-bundle-bytes)]])
 
-(def ^:private properties
+(def ^:private data-app-properties
   "The schema of each property of a DataApp, with the keys that hydration and serialization add."
   {:id                     ms/PositiveInt
    :entity_id              ms/NanoIdString
@@ -114,12 +114,13 @@
    :serdes/meta            ::models.schema/external-meta
    :collection             ::lib.schema.id/collection
    :path                   ::bundle-path
-   :serdes/resources       [:map-of :string [:maybe :string]]})
+   :serdes/resources       [:map-of :string [:maybe :string]]
+   :actions                [:sequential {:default []} [:ref ::external-data-app-action]]})
 
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
   (mu/map-of
-   properties
+   data-app-properties
    {:required         [:id]
     :optional         [:entity_id :bundle :bundle_hash :enabled :created_at :updated_at :resource_collection_id]
     :optional-not-nil [:slug :name :allowed_hosts :bundle_path :description :version]}))
@@ -136,8 +137,8 @@
    [:preview ::data-app-preview]])
 
 (def ^:private unnormalized-properties
-  "The [[properties]] as a caller gives them, before the hooks of the model normalize them."
-  (assoc properties
+  "The [[data-app-properties]] as a caller gives them, before the hooks of the model normalize them."
+  (assoc data-app-properties
          :slug          :string
          :name          :string
          :allowed_hosts [:sequential :string]
@@ -165,10 +166,46 @@
 
 (mr/def ::external-data-app
   "A DataApp as serialization writes it, with portable references in place of ids, its bundle path under the key of its
-  manifest, and its bundle as a resource file."
+  manifest, its bundle as a resource file, and the actions it opts in to."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    properties
-    {:required         [:entity_id :slug :name :path :version :allowed_hosts]
+    data-app-properties
+    {:required         [:entity_id :slug :name :path :version :allowed_hosts :actions]
      :optional         [:serdes/meta :collection]
      :optional-not-nil [:description :serdes/resources]})])
+
+(def ^:private data-app-action-properties
+  "The schema of each property of a DataAppAction, with the keys that serialization adds."
+  {:id          ms/PositiveInt
+   :data_app_id ms/PositiveInt
+   :action_id   ::lib.schema.id/action
+   :position    ms/IntGreaterThanOrEqualToZero
+   :serdes/meta ::models.schema/external-meta})
+
+(mr/def ::data-app-action
+  "A DataAppAction as selected from the app DB: an action of the data actions namespace that a data app may run."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:id]
+    :optional [:data_app_id :action_id :position]}))
+
+(mr/def ::data-app-action.create
+  "What creating a DataAppAction takes: its DataApp, its Action and its position."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:data_app_id :action_id :position]}))
+
+(mr/def ::data-app-action.update
+  "What an update of a DataAppAction takes: its `:id` and its new position."
+  (mu/map-of
+   data-app-action-properties
+   {:required [:id]
+    :optional [:position]}))
+
+(mr/def ::external-data-app-action
+  "A DataAppAction as serialization writes it in its data app, with a portable reference in place of the id."
+  [:schema {:registry lib.schema.id/external-registry}
+   (mu/map-of
+    data-app-action-properties
+    {:required [:action_id :position]
+     :optional [:serdes/meta]})])

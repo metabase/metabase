@@ -1,3 +1,5 @@
+actions:
+- unexpected: true
 allowed_hosts:
 - unexpected: true
 serdes/meta:

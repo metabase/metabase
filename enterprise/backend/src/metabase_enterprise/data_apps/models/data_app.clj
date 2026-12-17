@@ -199,6 +199,14 @@
             [[:model/Collection collection-entity-id]]))
         entities))
 
+(defn- export-dependencies
+  "The Actions that each of the `data-apps` opts in to."
+  [data-apps]
+  (let [app-id->action-ids (data-apps.db/opted-in-action-ids (mapv :id data-apps))]
+    (mapv (fn [{:keys [id]}]
+            (into #{} (map #(vector :model/Action %)) (app-id->action-ids id)))
+          data-apps)))
+
 (defenterprise data-app-collection-ids
   "The resource collections of the data apps, which hold the copies an app runs."
   :feature :none
@@ -359,12 +367,14 @@
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}
+   :children            {:actions :model/DataAppAction}
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!
    :storage-paths       storage-paths
    :resource-paths      resource-paths
-   :import-dependencies import-dependencies})
+   :import-dependencies import-dependencies
+   :export-dependencies export-dependencies})
 
 (defmethod remote-sync/spec :model/DataApp
   [_model]
@@ -389,4 +399,5 @@
    :hydrate      data-apps.dependencies/hydrate
    :dependencies data-apps.dependencies/dependencies
 
-   :dependency-columns #{:resource_collection_id}})
+   :dependency-columns  #{:resource_collection_id}
+   :written-with-parts? true})

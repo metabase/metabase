@@ -34,6 +34,7 @@
    [metabase.native-query-snippets.models.native-query-snippet :as snippet]
    [metabase.queries.models.card :as card]
    [metabase.segments.models.segment :as segment]
+   [metabase.serialization.core :as serialization]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -1395,6 +1396,24 @@
                  (deps.test/synchronously-run-dependency-job!)
                  (is (empty? (data-app-deps app-id)))
                  (is (not (t2/exists? :model/DependencyStatus :entity_type :data-app :entity_id app-id))))))))))))
+
+(deftest ^:synchronized data-app-depends-on-opted-in-actions-test
+  (deps.test/run-with-dependencies-setup!
+   (fn [_mp]
+     (mt/with-temp [:model/Collection     {own-collection-id :id} {:namespace :data-apps}
+                    :model/DataApp        {app-id :id} {:slug "birds" :resource_collection_id own-collection-id}
+                    :model/Action         {action-id :id} {:type :implicit :name "Update venue"}
+                    :model/ImplicitAction _ {:action_id action-id :kind "row/update" :table_id (mt/id :venues)}]
+       (deps.test/synchronously-run-dependency-job!)
+       (is (= #{} (set (data-app-deps app-id))))
+       (testing "an import that changes only the list of actions has the dependencies computed again"
+         (let [entity (first (serialization/export-batch :model/DataApp [(t2/select-one :model/DataApp :id app-id)]))]
+           (serialization/load :model/DataApp
+                               [(assoc entity :actions [{:action_id (t2/select-one-fn :entity_id :model/Action :id action-id)
+                                                         :position  0}])]))
+         (assert-pending :data-app app-id)
+         (deps.test/synchronously-run-dependency-job!)
+         (is (= #{[:action action-id]} (data-app-deps app-id))))))))
 
 (deftest ^:synchronized data-app-given-a-collection-depends-on-its-cards-test
   (testing "an app that lost its collection, given one that already holds a card, depends on that card"

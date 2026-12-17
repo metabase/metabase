@@ -1,3 +1,4 @@
+actions: []
 allowed_hosts: []
 entity_id: denormalized_00000033
 name: Data app every key

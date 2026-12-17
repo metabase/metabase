@@ -110,6 +110,45 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Action :id :collection_id] :collection_id [:in %]) collection-ids))
 
+(mu/defn opted-in-action-ids :- [:map-of ms/PositiveInt [:set ::lib.schema.id/action]]
+  "The ids of the Actions that each of the DataApps with `data-app-ids` opts in to, by DataApp id."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (u/group-by :data_app_id :action_id conj #{}
+              (mdb/select-batched #(t2/select [:model/DataAppAction :data_app_id :action_id] :data_app_id [:in %])
+                                  data-app-ids)))
+
+(mu/defn opted-in-action? :- :boolean
+  "Whether the DataApp with `data-app-id` opts in to the Action with `action-id`."
+  [data-app-id :- ms/PositiveInt
+   action-id   :- ::lib.schema.id/action]
+  (t2/exists? :model/DataAppAction :data_app_id data-app-id :action_id action-id))
+
+(mu/defn delete-opted-in-actions!
+  "Delete the DataAppActions with `ids`."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/DataAppAction :id [:in %]) ids))
+
+(mu/defn actions-with-collections :- [:sequential [:map
+                                                   [:id                   ::lib.schema.id/action]
+                                                   [:name                 :string]
+                                                   [:archived             :boolean]
+                                                   [:model_id             [:maybe ::lib.schema.id/card]]
+                                                   [:collection_id        [:maybe ::lib.schema.id/collection]]
+                                                   [:collection_name      [:maybe :string]]
+                                                   [:collection_namespace [:maybe :string]]]]
+  "The Actions with `action-ids`, each with the name and the namespace of its Collection, if any."
+  [action-ids :- [:sequential ::lib.schema.id/action]]
+  (mdb/select-batched #(t2/select :model/Action
+                                  {:select    [:action.id :action.name :action.archived :action.model_id
+                                               :action.collection_id
+                                               [:collection.name :collection_name]
+                                               [:collection.namespace :collection_namespace]]
+                                   :from      [[(t2/table-name :model/Action) :action]]
+                                   :left-join [[(t2/table-name :model/Collection) :collection]
+                                               [:= :collection.id :action.collection_id]]
+                                   :where     [:in :action.id %]})
+                      action-ids))
+
 (mu/defn resource-collection
   "The resource collection with `collection-id`, or nil."
   [collection-id :- ::lib.schema.id/collection]
