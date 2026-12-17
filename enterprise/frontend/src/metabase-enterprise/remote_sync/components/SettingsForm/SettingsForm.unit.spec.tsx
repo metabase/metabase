@@ -79,6 +79,13 @@ const MARKETING = createMockCollectionItem({
   name: "Marketing",
   model: "collection",
 });
+const LIBRARY = createMockCollectionItem({
+  id: 10,
+  name: "Library",
+  model: "collection",
+  type: "library",
+  is_remote_synced: false,
+});
 const SALES = createMockCollectionItem({
   id: 30,
   name: "Sales",
@@ -360,6 +367,7 @@ describe("SettingsForm", () => {
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
       "git-sync-mark-official": true,
+      "git-sync-transforms": false,
       collections: { [MARKETING.id]: true },
     });
     expect(
@@ -794,6 +802,23 @@ describe("SettingsForm", () => {
     const body = await getSettingsRequestBody();
     expect(body.collections).toEqual({
       [SYNCABLE_TENANT_COLLECTION.id]: true,
+    });
+  });
+
+  it("syncs Library and transforms when asked", async () => {
+    setup({
+      isEnabled: true,
+      collections: [LIBRARY, MARKETING],
+    });
+
+    await userEvent.click(await screen.findByLabelText("Library"));
+    await userEvent.click(screen.getByLabelText("Transforms"));
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    const body = await getSettingsRequestBody();
+    expect(body).toMatchObject({
+      "git-sync-transforms": true,
+      collections: { [LIBRARY.id]: true },
     });
   });
 

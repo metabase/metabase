@@ -721,7 +721,6 @@ export type UserSettings = {
   "show-updated-permission-modal": boolean;
   "show-updated-permission-banner": boolean;
   "trial-banner-dismissal-timestamp"?: string | null;
-  "dismissed-git-sync-migration-banner"?: boolean;
   // The persisted subset of the embed setup wizard's
   // `SdkIframeEmbedSetupSettings` state.
   "sdk-iframe-embed-setup-settings"?: {
@@ -804,9 +803,8 @@ export interface EnterpriseSettings extends Settings {
   "git-sync-auto-import"?: boolean | null;
   "git-sync-branch-read-only"?: boolean | null;
   "git-sync-mark-official"?: boolean | null;
+  "git-sync-transforms"?: boolean | null;
   "git-sync-auto-import-rate"?: number | null;
-  "git-sync-original-type"?: RemoteSyncType | null;
-  "git-sync-original-auto-import"?: boolean | null;
   "login-page-illustration"?: IllustrationSettingValue;
   "login-page-illustration-custom"?: string;
   "landing-page-illustration"?: IllustrationSettingValue;

@@ -4911,10 +4911,12 @@
                     :model/Glossary
                     :model/Measure
                     :model/NativeQuerySnippet
+                    :model/PythonLibrary
                     :model/Segment
                     :model/TableUserSettings
                     :model/Timeline
                     :model/Transform
+                    :model/TransformTag
                     :model/User}
    :model-exports #{:model/RemoteSyncTask}}
 
@@ -5231,7 +5233,8 @@
            transforms.base
            util
            util.config}
-   :model-imports #{:model/Database :model/Field :model/Table}}
+   :model-imports #{:model/Database :model/Field :model/Table}
+   :model-exports #{:model/PythonLibrary}}
 
   enterprise/upload
   {:team "UX West"

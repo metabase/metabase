@@ -5010,36 +5010,6 @@
               (is (nil? (t2/select-one-fn :transform_test_id :transform_test_run :id kept-run))))
             (is (nil? (t2/select-one :transform_test_run :id card-run)))))))))
 
-(deftest sync-library-collection-test
-  (doseq [[label settings synced?] [["read-write instance syncing a repository syncs the Library"
-                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
-                                     true]
-                                    ["read-only instance leaves the Library"
-                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-                                     false]
-                                    ["instance without remote sync leaves the Library"
-                                     {"remote-sync-type" "read-write"}
-                                     false]]]
-    (testing (str "tlmp7c: " label)
-      (impl/test-migrations ["tlmp7c" "tlmp7c"] [migrate!]
-        (doseq [[k v] settings]
-          (t2/insert! :setting {:key k :value v}))
-        (let [insert!    (fn [location entity-id]
-                           (t2/insert-returning-pk! :collection {:name       (mt/random-name)
-                                                                 :slug       "c"
-                                                                 :location   location
-                                                                 :entity_id  entity-id
-                                                                 :created_at [:now]}))
-              library-id (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-                             (insert! "/" "librarylibrarylibrary"))
-              child-id   (insert! (format "/%d/" library-id) (u/generate-nano-id))
-              other-id   (insert! "/" (u/generate-nano-id))
-              synced?*   #(t2/select-one-fn :is_remote_synced :collection :id %)]
-          (migrate!)
-          (is (= synced? (synced?* library-id)))
-          (is (= synced? (synced?* child-id)))
-          (is (false? (synced?* other-id))))))))
-
 (deftest card-test-table-test
   (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"
     (impl/test-migrations ["t1jz0k" "c65vs3"] [migrate!]
@@ -6203,51 +6173,6 @@
         (migrate! :down 64)
         (is (some? (:recipient_external (subscription))))
         (is (some? (:recipient_external (alert))))))))
-
-(defn- library-collection-id!
-  "The id of the Library collection, inserted when the database has none."
-  []
-  (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-      (t2/insert-returning-pk! :collection {:name       "Library"
-                                            :slug       "library"
-                                            :location   "/"
-                                            :entity_id  "librarylibrarylibrary"
-                                            :created_at [:now]})))
-
-(defn- insert-snippet!
-  "Inserts a snippet and the user who created it."
-  []
-  (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
-                                                     :last_name     "User"
-                                                     :email         "user@example.com"
-                                                     :entity_id     "remotesynctestuser000"
-                                                     :date_joined   [:now]
-                                                     :password      "password"
-                                                     :password_salt "salt"})]
-    (t2/insert! :native_query_snippet {:name       "Snippet"
-                                       :content    "1 = 1"
-                                       :creator_id user-id
-                                       :entity_id  "remotesynctestsnippet"
-                                       :created_at [:now]
-                                       :updated_at [:now]})))
-
-(deftest retired-remote-sync-auto-import-test
-  (impl/test-migrations "zecel9" [migrate!]
-    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
-    (insert-snippet!)
-    (migrate!)
-    (is (= "true" (t2/select-one-fn :value :setting :key "remote-sync-auto-import")))))
-
-(deftest retired-remote-sync-auto-import-before-rename-test
-  (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
-    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
-    (insert-snippet!)
-    (migrate!)
-    (is (= {"git-sync-auto-import" "true"}
-           (t2/select-fn->fn :key :value :setting
-                             :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
 
 (deftest collapsed-migration-checksums-rollback-test
   (impl/test-migrations "csmr6k" [migrate!]

@@ -32,6 +32,20 @@
   []
   false)
 
+(defenterprise library-synced?
+  "Whether the Library syncs, and with it snippets, the glossary and the actions that belong to no model, which it does
+  without the `:remote-sync` feature. It reads the app DB, so call it once for a list of rows."
+  metabase-enterprise.remote-sync.settings
+  []
+  true)
+
+(defenterprise transforms-synced?
+  "Whether transforms sync, and with them their folders, tags and tests, and Python libraries, which they do without the
+  `:remote-sync` feature."
+  metabase-enterprise.remote-sync.settings
+  []
+  true)
+
 (defenterprise synced-content-official?
   "Whether synced content is the official content, in place of Official collections and verified content.
   Without the `:remote-sync` feature it is false."

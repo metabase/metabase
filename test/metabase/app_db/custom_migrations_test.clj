@@ -3160,7 +3160,7 @@
 
 (def ^:private remote-sync-and-git-sync-setting-keys
   ["remote-sync-url" "remote-sync-type" "remote-sync-branch" "remote-sync-token" "remote-sync-git-timeout-seconds"
-   "git-sync-url" "git-sync-type" "git-sync-branch" "git-sync-token" "git-sync-timeout-seconds"
+   "remote-sync-transforms" "git-sync-transforms" "git-sync-url" "git-sync-type" "git-sync-branch" "git-sync-token" "git-sync-timeout-seconds"
    "git-sync-mark-official"])
 
 (defn- remote-sync-and-git-sync-setting-rows
@@ -3194,17 +3194,20 @@
                                :value          "https://example.com/repo.git"
                                :value_with_aad "https://example.com/repo.git"}
                               {:key "remote-sync-git-timeout-seconds" :value "7" :value_with_aad "7"}
+                              {:key "remote-sync-transforms" :value "true" :value_with_aad "true"}
                               {:key "remote-sync-branch" :value "main"}
                               {:key "git-sync-branch" :value "stale" :value_with_aad "stale"}])
         (migrate!)
         (is (= {"git-sync-url"             ["https://example.com/repo.git" "https://example.com/repo.git"]
                 "git-sync-timeout-seconds" ["7" "7"]
+                "git-sync-transforms"      ["true" "true"]
                 "git-sync-branch"          ["main" nil]}
                (remote-sync-and-git-sync-setting-rows)))
         (testing "and a rollback moves them back"
           (migrate! :down 64)
           (is (= {"remote-sync-url"                 ["https://example.com/repo.git" "https://example.com/repo.git"]
                   "remote-sync-git-timeout-seconds" ["7" "7"]
+                  "remote-sync-transforms"          ["true" "true"]
                   "remote-sync-branch"              ["main" nil]}
                  (remote-sync-and-git-sync-setting-rows))))))))
 
@@ -3499,38 +3502,3 @@
                                               :updated_at          [:now]})
               (migrate!)
               (is (nil? (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))))
-
-(deftest make-git-sync-read-write-over-unsynced-content-test
-  (doseq [[env-type changed]
-          [[nil {"git-sync-type"                 "read-write"
-                 "git-sync-branch-read-only"     "true"
-                 "git-sync-original-type"        "read-only"
-                 "git-sync-original-auto-import" "true"}]
-           ["read-only" {"git-sync-type"                 "read-only"
-                         "git-sync-original-auto-import" "true"}]
-           ["read-write" {"git-sync-type"        "read-only"
-                          "git-sync-auto-import" "true"}]]]
-    (testing (str "dx32ga : unsynced Library content on a read-only instance, with MB_REMOTE_SYNC_TYPE " (pr-str env-type))
-      (impl/test-migrations ["dx32ga" "tes70v"] [migrate!]
-        (let [before      {"remote-sync-url"         git-sync-url
-                           "remote-sync-type"        "read-only"
-                           "remote-sync-auto-import" "true"}
-              settings    #(t2/select-fn->fn :key :value :setting {:where [:like :key "%-sync-%"]})
-              collection! #(t2/insert-returning-pk! :collection {:name       "Library"
-                                                                 :slug       "library"
-                                                                 :type       "library"
-                                                                 :entity_id  %1
-                                                                 :location   %2
-                                                                 :created_at [:now]})
-              library-id  (collection! "librarylibrarylibrary" "/")
-              ids         [library-id (collection! (u/generate-nano-id) (format "/%d/" library-id))]
-              synced      #(t2/select-fn-set :is_remote_synced :collection :id [:in ids])]
-          (t2/insert! :setting (for [[k v] before] {:key k, :value v, :value_with_aad v}))
-          (mt/with-temp-env-var-value! [mb-remote-sync-type env-type]
-            (migrate!))
-          (is (= (merge {"git-sync-url" git-sync-url, "git-sync-library" "false"} changed)
-                 (settings)))
-          (is (= #{true} (synced)))
-          (migrate! :down 64)
-          (is (= before (settings)))
-          (is (= #{false} (synced))))))))

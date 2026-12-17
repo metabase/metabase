@@ -9,8 +9,11 @@
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
+   [metabase.collections.core :as collections]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
+   [metabase.settings.core :as setting]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]))
 
@@ -19,7 +22,8 @@
 (mu/defn has-synced-content? :- :boolean
   "Whether the app DB holds any content in the scope of a Git sync pull."
   []
-  (boolean (some remote-sync.db/synced-rows-exist? (remote-sync/synced-models))))
+  (let [opts (deps.remote-sync-object/synced-filter-opts)]
+    (boolean (some #(remote-sync.db/synced-rows-exist? % opts) (remote-sync/synced-models)))))
 
 (defn- fetch-tip!
   "Fetches `repo` and returns the version at the tip of `branch`, throwing when the branch is gone."
@@ -170,6 +174,19 @@
   [repo branch base-version options]
   (retry-when-changed #(push-once! repo branch base-version options)))
 
+(defn- opts-after-pull
+  "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library
+  starts to sync with its Collection, and transforms when the pull brings any, unless an environment variable sets
+  `git-sync-transforms`."
+  [opts loaded]
+  (cond-> opts
+    (some #{[:model/Collection collections/library-entity-id]} loaded)
+    (assoc :library-synced? true)
+
+    (and (some (comp #{:model/Transform :model/TransformTag :model/PythonLibrary} first) loaded)
+         (not= :env (setting/get-raw-value-source :git-sync-transforms)))
+    (assoc :transforms-synced? true)))
+
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of
   [[pull!]], reading the documents even when `tip` is `base-version`."
@@ -184,10 +201,18 @@
                                       (content/load-documents repo merged (filter changed? (keys merged)))
                                       changed?
                                       #(and (or (contains? ours %) (contains? base %))
-                                            (not (contains? merged %)))))]
+                                            (not (contains? merged %)))))
+        opts                       (deps.remote-sync-object/synced-filter-opts)
+        new-opts                   (opts-after-pull opts (filter #(contains? merged %) (changed-keys ours merged)))]
     (cond
       (seq conflicts)
       (conflict repo conflicts ours theirs)
+
+      (and force?
+           (not= opts new-opts)
+           (some #(not (or (contains? ours %) (contains? theirs %))) (content/synced-keys new-opts)))
+      {:status  :error
+       :message (tru "The repository has a Library or transforms that don''t sync here yet, and pulling them would delete Library content or transforms that are only on this instance. Switch to read-write, sync the Library and transforms, and push them first.")}
 
       (seq missing)
       {:status  :error
@@ -196,6 +221,8 @@
       :else
       (do (report 0.5)
           (let [changed (apply! repo ours merged)]
+            (when (and (:transforms-synced? new-opts) (not (:transforms-synced? opts)))
+              (remote-sync.settings/git-sync-transforms! true))
             {:status  :success
              :version tip
              :outcome (if (pos? changed) {:kind "pulled" :count changed} {:kind "pull-skipped"})})))))

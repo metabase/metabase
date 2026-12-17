@@ -18,10 +18,12 @@
  [remote-sync.synced
   current-worktree-read-only?
   exported-models
+  library-synced?
   synced-changes?
   synced-content-official?
   synced-models
-  synced-name]
+  synced-name
+  transforms-synced?]
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!

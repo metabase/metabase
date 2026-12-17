@@ -239,7 +239,7 @@
   ([instance]
    (transform-deletable? instance nil nil))
   ([instance models-cache db-perms]
-   (and (not (remote-sync/current-worktree-read-only?))
+   (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
         (transform-writable? instance models-cache db-perms))))
 
 (defn- unsynced-change-writable?
@@ -260,7 +260,7 @@
   ;; Inline can-write? logic since instance is a plain map without model metadata.
   ;; can-write? requires: synced content not read-only here, can-read? and user-has-transforms-permission-for-database?
   ;; can-read? requires: is-superuser? OR (entitled-data-analyst? AND source-tables-readable?)
-  (and (not (remote-sync/current-worktree-read-only?))
+  (and (not (and (remote-sync/current-worktree-read-only?) (remote-sync/transforms-synced?)))
        (transforms.u/check-feature-enabled (transforms.u/->definition instance))
        (or api/*is-superuser?*
            (let [source-db-id (or (:source_database_id instance) (transforms-base.i/source-db-id instance))]
@@ -800,7 +800,8 @@
 
 (defmethod remote-sync/spec :model/Transform
   [_model]
-  {:synced-items transforms.db/synced-transform-items})
+  {:synced-items         transforms.db/synced-transform-items
+   :synced-filter-clause transforms.db/synced-transforms-clause})
 
 (defmethod revisions/spec :model/Transform [_model]
   {:track     revision-columns

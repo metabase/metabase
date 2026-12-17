@@ -1,44 +1,16 @@
-import { useField } from "formik";
+import type { ReactNode } from "react";
 
-import { Input, Stack, Switch, Text } from "metabase/ui";
-import type { CollectionItem, RegularCollectionId } from "metabase-types/api";
+import { Input, Stack } from "metabase/ui";
 
 type CollectionListProps = {
   title: string;
-  description?: string;
-  emptyMessage: string;
-  collections: CollectionItem[];
+  children: ReactNode;
 };
 
-export function CollectionList({
-  title,
-  description,
-  emptyMessage,
-  collections,
-}: CollectionListProps) {
-  const [{ value }, , { setValue }] =
-    useField<Record<RegularCollectionId, boolean>>("collectionIds");
-
+export function CollectionList({ title, children }: CollectionListProps) {
   return (
-    <Input.Wrapper label={title} description={description} labelElement="div">
-      <Stack gap="sm">
-        {collections.length === 0 && (
-          <Text c="text-secondary">{emptyMessage}</Text>
-        )}
-        {collections.map((collection) => (
-          <Switch
-            key={collection.id}
-            label={collection.name}
-            checked={value[collection.id] ?? false}
-            onChange={(event) =>
-              setValue({
-                ...value,
-                [collection.id]: event.currentTarget.checked,
-              })
-            }
-          />
-        ))}
-      </Stack>
+    <Input.Wrapper label={title} labelElement="div">
+      <Stack gap="sm">{children}</Stack>
     </Input.Wrapper>
   );
 }

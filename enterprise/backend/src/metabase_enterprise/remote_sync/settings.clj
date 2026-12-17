@@ -84,39 +84,6 @@
   :export? false
   :can-read-from-env? true)
 
-(defsetting git-sync-original-type
-  (deferred-tru "The git integration type from before the upgrade to v66 made this instance read-write, which a rollback of that upgrade restores. Changing the type clears it.")
-  :deprecated-name :remote-sync-original-type
-  :type :keyword
-  :visibility :admin
-  :export? false
-  :encryption :no
-  :default nil
-  :can-read-from-env? false
-  :audit :never
-  :doc false)
-
-(defsetting git-sync-original-auto-import
-  (deferred-tru "Whether a read-only instance pulled changes on a schedule before the upgrade to v66 turned that off, which a rollback of that upgrade restores. Changing the type or the schedule clears it.")
-  :deprecated-name :remote-sync-original-auto-import
-  :type :boolean
-  :visibility :admin
-  :export? false
-  :encryption :no
-  :default nil
-  :can-read-from-env? false
-  :audit :never
-  :doc false)
-
-(defsetting dismissed-git-sync-migration-banner
-  (deferred-tru "Was the banner about the git integration settings that the upgrade to v66 changed dismissed?")
-  :user-local :only
-  :visibility :authenticated
-  :type :boolean
-  :default false
-  :export? false
-  :doc false)
-
 (defsetting git-sync-type
   (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.")
   :feature :remote-sync
@@ -139,9 +106,6 @@
                             (throw (ex-info (tru "The git integration type must be read-only or read-write.")
                                             {:value new-value
                                              :options (seq valid-types)})))]
-              (when (not= value (setting/get-value-of-type :keyword :git-sync-type))
-                (git-sync-original-type! nil)
-                (git-sync-original-auto-import! nil))
               (setting/set-value-of-type! :keyword :git-sync-type value)))
   :can-read-from-env? true)
 
@@ -166,6 +130,29 @@
   :default true
   :audit :getter)
 
+(defsetting git-sync-transforms
+  (deferred-tru "Whether git integration syncs transforms, with their folders, tags and tests, and Python libraries.")
+  :feature :remote-sync
+  :deprecated-name :remote-sync-transforms
+  :type :boolean
+  :visibility :admin
+  :export? false
+  :encryption :no
+  :default false
+  :audit :getter)
+
+(defenterprise library-synced?
+  "Whether there is a Library and its Collection is remote-synced."
+  :feature :remote-sync
+  []
+  (boolean (:is_remote_synced (collections/library-collection))))
+
+(defenterprise transforms-synced?
+  "Whether `git-sync-transforms` is on."
+  :feature :remote-sync
+  []
+  (git-sync-transforms))
+
 (defsetting git-sync-auto-import
   (deferred-tru "Whether a read-only instance pulls changes from the repository on a schedule.")
   :feature :remote-sync
@@ -174,12 +161,7 @@
   :visibility :authenticated
   :export? false
   :encryption :no
-  :default false
-  :setter (fn [new-value]
-            (let [value (cond-> new-value (string? new-value) setting/string->boolean)]
-              (when (not= (boolean value) (setting/get-value-of-type :boolean :git-sync-auto-import))
-                (git-sync-original-auto-import! nil))
-              (setting/set-value-of-type! :boolean :git-sync-auto-import value))))
+  :default false)
 
 (defsetting git-sync-auto-import-rate
   (deferred-tru "How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.")
@@ -287,7 +269,7 @@
         (keep (fn [k]
                 (when-let [deprecated-name (:deprecated-name (setting/resolve-setting k))]
                   [deprecated-name k])))
-        setting-keys))
+        (conj setting-keys :git-sync-transforms)))
 
 (defn- check-no-worktrees-for-read-only
   "Throws a 400 when `settings` make an instance whose git integration is on read-only while it has worktrees, which a
@@ -326,26 +308,30 @@
         (when (and (setting/get :git-sync-url) (str/blank? (setting/get :git-sync-branch)))
           (setting/set! :git-sync-branch default-branch))))))
 
-(defn set-synced-collections!
+(defn set-synced-content!
   "Syncs the top-level collections whose id `collections` maps to true, and their descendants, and stops syncing those
-  it maps to false, refusing to stop syncing the Library and a change after which synced content depends on content
-  that isn't synced."
-  [collections]
-  (when (seq collections)
-    (when (current-worktree-read-only?)
-      (throw (ex-info (tru "You can''t change which collections sync while synced content is read-only here.") {:status-code 400})))
-    (t2/with-transaction [_conn]
-      (let [id->collection (m/index-by :id (remote-sync.db/collections (vec (keys collections))))]
-        (doseq [[id synced?] collections
-                :let [collection (id->collection id)]]
-          (when-not (and collection (= "/" (:location collection)) (nil? (:personal_owner_id collection)))
-            (throw (ex-info (tru "Only top-level collections that are not personal can be synced.")
-                            {:status-code 400 :collection-id id})))
-          (when (and (not synced?) (= collections/library-collection-type (:type collection)))
-            (throw (ex-info (tru "The Library always syncs.") {:status-code 400 :collection-id id}))))
-        (doseq [synced? [true false]]
-          (collections/set-remote-synced! (keep (fn [[id v]] (when (= synced? v) (id->collection id))) collections)
-                                          synced?)))
-      (when-let [dependencies (seq (remote-sync.dependencies/unsynced-dependencies))]
-        (throw (ex-info (tru "Synced content uses content that isn''t synced.")
-                        {:status-code 400 :unsynced-dependencies dependencies}))))))
+  it maps to false; syncs transforms or stops syncing them as `transforms?` says, unless it is nil or an environment
+  variable sets `git-sync-transforms`. Refuses a change after which synced content depends on content that isn't
+  synced."
+  [collections transforms?]
+  (let [set-transforms? (and (some? transforms?)
+                             (not= transforms? (git-sync-transforms))
+                             (not= :env (setting/get-raw-value-source :git-sync-transforms)))]
+    (when (or (seq collections) set-transforms?)
+      (when (current-worktree-read-only?)
+        (throw (ex-info (tru "You can''t change which collections sync while synced content is read-only here.") {:status-code 400})))
+      (t2/with-transaction [_conn]
+        (when set-transforms?
+          (git-sync-transforms! transforms?))
+        (let [id->collection (m/index-by :id (remote-sync.db/collections (vec (keys collections))))]
+          (doseq [id   (keys collections)
+                  :let [collection (id->collection id)]]
+            (when-not (and collection (= "/" (:location collection)) (nil? (:personal_owner_id collection)))
+              (throw (ex-info (tru "Only top-level collections that are not personal can be synced.")
+                              {:status-code 400 :collection-id id}))))
+          (doseq [synced? [true false]]
+            (collections/set-remote-synced! (keep (fn [[id v]] (when (= synced? v) (id->collection id))) collections)
+                                            synced?)))
+        (when-let [dependencies (seq (remote-sync.dependencies/unsynced-dependencies))]
+          (throw (ex-info (tru "Synced content uses content that isn''t synced.")
+                          {:status-code 400 :unsynced-dependencies dependencies})))))))

@@ -16,7 +16,8 @@
                                     mb-remote-sync-auto-import         "true"
                                     mb-remote-sync-auto-import-rate    "7"
                                     mb-remote-sync-task-time-limit-ms  "1000"
-                                    mb-remote-sync-git-timeout-seconds "9"]
+                                    mb-remote-sync-git-timeout-seconds "9"
+                                    mb-remote-sync-transforms          "true"]
         (let [expected {:git-sync-enabled            true
                         :git-sync-url                "https://example.com/repo.git"
                         :git-sync-token              "github_pat_example"
@@ -26,7 +27,8 @@
                         :git-sync-auto-import        true
                         :git-sync-auto-import-rate   7
                         :git-sync-task-time-limit-ms 1000
-                        :git-sync-timeout-seconds    9}]
+                        :git-sync-timeout-seconds    9
+                        :git-sync-transforms         true}]
           (is (= expected (into {} (map (juxt identity setting/get)) (keys expected)))))))))
 
 (deftest setting-api-accepts-remote-sync-names-test
@@ -61,16 +63,3 @@
       (mt/with-premium-features #{}
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"feature :remote-sync is not available"
                               (setting/set! :git-sync-mark-official true)))))))
-
-(deftest changing-git-sync-settings-clears-original-settings-test
-  (mt/with-premium-features #{:remote-sync}
-    (doseq [[setting-key value originals] [[:git-sync-type :read-write [:read-only true]]
-                                           [:git-sync-type :read-only [nil nil]]
-                                           [:git-sync-auto-import true [:read-only nil]]]]
-      (testing (str "setting " setting-key " to " value)
-        (mt/with-temporary-raw-setting-values [git-sync-type                 "read-write"
-                                               git-sync-auto-import          nil
-                                               git-sync-original-type        "read-only"
-                                               git-sync-original-auto-import "true"]
-          (setting/set! setting-key value)
-          (is (= originals (map setting/get [:git-sync-original-type :git-sync-original-auto-import]))))))))

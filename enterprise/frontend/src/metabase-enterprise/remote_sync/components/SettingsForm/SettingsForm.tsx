@@ -70,6 +70,7 @@ import {
 const ROOT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {
   id: "root",
   models: ["collection"],
+  "include-library": true,
 };
 
 const TENANT_COLLECTIONS_REQUEST: ListCollectionItemsRequest = {

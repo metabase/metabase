@@ -2,7 +2,6 @@ import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { hasPremiumFeature } from "metabase-enterprise/settings";
 
 import { AppBarControls } from "./components/AppBarControls";
-import { MigrationBanner } from "./components/MigrationBanner";
 import { SettingsModal } from "./components/SettingsModal";
 import { SettingsNavItem } from "./components/SettingsNavItem";
 import { SettingsPage } from "./components/SettingsPage";
@@ -20,6 +19,5 @@ export function initializePlugin() {
     PLUGIN_REMOTE_SYNC.WorktreesNavItem = WorktreesNavItem;
     PLUGIN_REMOTE_SYNC.getDataStudioRoutes = getDataStudioRoutes;
     PLUGIN_REMOTE_SYNC.AppBarControls = AppBarControls;
-    PLUGIN_REMOTE_SYNC.MigrationBanner = MigrationBanner;
   }
 }

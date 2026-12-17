@@ -172,6 +172,8 @@ describe("Remote Sync", () => {
         .clear()
         .type(LOCAL_GIT_URL);
       cy.findByLabelText("Read-write").click();
+      cy.button("Advanced").click();
+      cy.findByLabelText("Transforms").click({ force: true });
       cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
 

@@ -41,7 +41,6 @@
    [toucan2.core :as t2]
    [toucan2.execute :as t2.execute])
   (:import
-   (java.sql Connection)
    (java.util Locale)
    (liquibase Scope)
    (liquibase.change Change)
@@ -2357,18 +2356,16 @@
 
 (def ^:private remote-sync-setting-renames
   "The keys of the git integration settings before they were renamed, each mapped to its key after."
-  {"remote-sync-branch"               "git-sync-branch"
-   "remote-sync-token"                "git-sync-token"
-   "remote-sync-url"                  "git-sync-url"
-   "remote-sync-type"                 "git-sync-type"
-   "remote-sync-branch-read-only"     "git-sync-branch-read-only"
-   "remote-sync-auto-import"          "git-sync-auto-import"
-   "remote-sync-auto-import-rate"     "git-sync-auto-import-rate"
-   "remote-sync-task-time-limit-ms"   "git-sync-task-time-limit-ms"
-   "remote-sync-git-timeout-seconds"  "git-sync-timeout-seconds"
-   "remote-sync-library"              "git-sync-library"
-   "remote-sync-original-type"        "git-sync-original-type"
-   "remote-sync-original-auto-import" "git-sync-original-auto-import"})
+  {"remote-sync-branch"              "git-sync-branch"
+   "remote-sync-token"               "git-sync-token"
+   "remote-sync-url"                 "git-sync-url"
+   "remote-sync-type"                "git-sync-type"
+   "remote-sync-branch-read-only"    "git-sync-branch-read-only"
+   "remote-sync-auto-import"         "git-sync-auto-import"
+   "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
+   "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
+   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"
+   "remote-sync-transforms"          "git-sync-transforms"})
 
 (defn- value-with-aad-for-key
   "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
@@ -2434,183 +2431,6 @@
                                                 (encryption/default-encryption-enabled?)
                                                 (encryption/encrypt {:aad (mdb.setting/setting-aad
                                                                            "git-sync-mark-official")}))}]})))
-
-(def ^:private library-collection-types
-  "The `collection.type` of the Library collection, of the collections Metabase creates in it, and of every collection
-  that users create in those."
-  ["library" "library-data" "library-metrics" "library-dashboards"])
-
-(def ^:private library-default-entity-ids
-  "The `entity_id` of the Library collection and of the collections Metabase creates in it."
-  ["librarylibrarylibrary" "librarylibrarydatadat" "librarylibrarymetrics" "librarylibrarydashbrd"])
-
-(def ^:private v65-git-sync-setting-old-keys
-  "The keys of the git integration settings, each mapped to its key before the rename."
-  (set/map-invert remote-sync-setting-renames))
-
-(defn- v65-git-sync-setting-stored-key
-  "The key to read and write the setting `setting-key` under: `setting-key` itself when it has a row, else its key
-  before the rename."
-  [setting-key]
-  (if (t2/exists? :setting :key setting-key)
-    setting-key
-    (get v65-git-sync-setting-old-keys setting-key setting-key)))
-
-(defn- v65-git-sync-setting-value
-  "The decrypted value of the setting `setting-key` in the application database, or nil."
-  [setting-key]
-  (some-> (t2/select-one-fn :value :setting :key (v65-git-sync-setting-stored-key setting-key))
-          encryption/maybe-decrypt-accepting-plaintext
-          not-empty))
-
-(defn- v65-save-git-sync-setting!
-  "Store `value` as the setting `setting-key`, or delete the setting when `value` is nil."
-  [setting-key value]
-  (let [stored-key (v65-git-sync-setting-stored-key setting-key)]
-    (t2/query {:delete-from :setting :where [:= :key stored-key]})
-    (when value
-      (t2/query {:insert-into :setting
-                 :values      [{:key            stored-key
-                                :value          value
-                                :value_with_aad (encryption/maybe-encrypt
-                                                 value
-                                                 {:aad (mdb.setting/setting-aad stored-key)})}]}))))
-
-(defn- v65-git-sync-setting-env
-  "The environment value of the setting `setting-key`, under its key or, when that variable is absent, its key before
-  the rename."
-  [setting-key]
-  (not-empty (some #(env/env (keyword (str "mb-" %)))
-                   [setting-key (get v65-git-sync-setting-old-keys setting-key setting-key)])))
-
-(defn- v65-git-sync-setting
-  "The value of the setting `setting-key`, from the environment or else from the application database."
-  [setting-key]
-  (or (v65-git-sync-setting-env setting-key)
-      (v65-git-sync-setting-value setting-key)))
-
-(defn- v65-column-exists?
-  "Whether `table`.`column` exists in the connection's catalog and schema."
-  [table column]
-  (t2/with-connection [^Connection conn]
-    (let [metadata (.getMetaData conn)
-          catalog  (.getCatalog conn)
-          schema   (.getSchema conn)]
-      (boolean (some (fn [[t c]]
-                       (with-open [rs (.getColumns metadata catalog schema t c)]
-                         (.next rs)))
-                     [[table column] [(upper-case-en table) (upper-case-en column)]])))))
-
-(defn- v65-in-library-collection?
-  "Whether `table` has a row whose `collection_id` is a collection of one of the `types`."
-  [table types]
-  (t2/exists? table {:join  [[:collection :library_collection]
-                             [:= :library_collection.id (keyword (str (name table) ".collection_id"))]]
-                     :where [:in :library_collection.type types]}))
-
-(defn- v65-library-synced?
-  "Whether the Library collection is remote-synced, which made v65 sync the content of the Library."
-  []
-  (t2/exists? :collection :entity_id "librarylibrarylibrary" :is_remote_synced true))
-
-(defn- v65-transforms-synced?
-  "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case."
-  []
-  (= "true" (some-> (v65-git-sync-setting "remote-sync-transforms") u/lower-case-en)))
-
-(defn- v65-library-content?
-  "Whether the application database holds content that v65 synced only with the Library."
-  []
-  (or (t2/exists? :collection {:where [:and
-                                       [:in :type library-collection-types]
-                                       [:not-in :entity_id library-default-entity-ids]]})
-      (t2/exists? :collection {:where [:in :namespace ["snippets" "data-actions"]]})
-      (some #(v65-in-library-collection? % library-collection-types)
-            [:report_card :report_dashboard :document :timeline])
-      (v65-in-library-collection? :metabase_table_user_settings ["library-data"])
-      (and (v65-column-exists? "metabase_table" "collection_id")
-           (v65-in-library-collection? :metabase_table ["library-data"]))
-      (t2/exists? :native_query_snippet)
-      (t2/exists? :action {:left-join [[:collection :action_collection]
-                                       [:= :action_collection.id :action.collection_id]]
-                           :where     [:and
-                                       [:= :action.model_id nil]
-                                       [:or
-                                        [:= :action.collection_id nil]
-                                        [:= :action_collection.namespace "data-actions"]]]})
-      (t2/exists? :glossary)))
-
-(defn- v65-transforms-content?
-  "Whether the application database holds transforms content that git integration syncs, leaving out the built-in
-  transform tags and the default Python library."
-  []
-  (or (t2/exists? :collection :namespace "transforms")
-      (t2/exists? :transform)
-      (t2/exists? :transform_test)
-      (t2/exists? :transform_tag :built_in_type nil)
-      (t2/exists? :python_library :is_default false)))
-
-(defn- content-v65-did-not-sync?
-  "Whether the application database holds Library or transforms content that v65 left out of the repository and that
-  git integration now syncs."
-  []
-  (or (and (not (v65-library-synced?)) (v65-library-content?))
-      (and (not (v65-transforms-synced?)) (v65-transforms-content?))))
-
-(defn- v65-make-git-sync-read-write!
-  "Make read-only git integration read-write, with a read-only synced branch, so synced content stays read-only in the
-  main app, and turn its auto-import off. Keeps the original value of each setting this changes, and leaves the settings
-  that an environment variable sets."
-  []
-  (let [original-type        (or (v65-git-sync-setting "git-sync-type") "read-only")
-        original-auto-import (some-> (v65-git-sync-setting "git-sync-auto-import") u/lower-case-en)]
-    (when (not= "read-write" original-type)
-      (when-not (v65-git-sync-setting-env "git-sync-type")
-        (v65-save-git-sync-setting! "git-sync-original-type" original-type)
-        (v65-save-git-sync-setting! "git-sync-type" "read-write")
-        (when-not (v65-git-sync-setting-env "git-sync-branch-read-only")
-          (v65-save-git-sync-setting! "git-sync-branch-read-only" "true")))
-      (when (and (= "true" original-auto-import)
-                 (not (v65-git-sync-setting-env "git-sync-auto-import")))
-        (v65-save-git-sync-setting! "git-sync-original-auto-import" original-auto-import)
-        (v65-save-git-sync-setting! "git-sync-auto-import" nil)))))
-
-(defn- v65-restore-git-sync-settings!
-  "Undo [[v65-make-git-sync-read-write!]], restoring only the settings whose original value is still kept."
-  []
-  (when-let [original-type (v65-git-sync-setting-value "git-sync-original-type")]
-    (v65-save-git-sync-setting! "git-sync-type" original-type)
-    (v65-save-git-sync-setting! "git-sync-original-type" nil)
-    (v65-save-git-sync-setting! "git-sync-branch-read-only" nil))
-  (when-let [original-auto-import (v65-git-sync-setting-value "git-sync-original-auto-import")]
-    (v65-save-git-sync-setting! "git-sync-auto-import" original-auto-import)
-    (v65-save-git-sync-setting! "git-sync-original-auto-import" nil)))
-
-(defn- v65-unsync-library!
-  "Mark the Library collection and every collection in it as not remote-synced."
-  []
-  (let [library-ids (map :id (t2/query {:select [:id]
-                                        :from   [:collection]
-                                        :where  [:= :entity_id "librarylibrarylibrary"]}))]
-    (t2/query {:update :collection
-               :set    {:is_remote_synced false}
-               :where  (into [:or
-                              [:in :type library-collection-types]
-                              [:= :entity_id "librarylibrarylibrary"]]
-                             (map (fn [id] [:like :location (str "/" id "/%")]))
-                             library-ids)})))
-
-(define-reversible-migration MakeGitSyncReadWriteOverUnsyncedContent
-  (do
-    (v65-save-git-sync-setting! "git-sync-library" (str (v65-library-synced?)))
-    (when (and (v65-git-sync-setting "git-sync-url")
-               (content-v65-did-not-sync?))
-      (v65-make-git-sync-read-write!)))
-  (do
-    (when (= "false" (v65-git-sync-setting-value "git-sync-library"))
-      (v65-unsync-library!))
-    (v65-save-git-sync-setting! "git-sync-library" nil)
-    (v65-restore-git-sync-settings!)))
 
 (define-migration ConvertMetricDimensionsToCuratedDimensions
   (curated-dimensions/migrate-up!))
