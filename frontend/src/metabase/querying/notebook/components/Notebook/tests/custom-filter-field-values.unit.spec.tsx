@@ -41,7 +41,7 @@ function setupCategoryValues() {
   setupFieldValuesEndpoint(
     createMockFieldValues({
       field_id: PRODUCTS.CATEGORY,
-      values: [["Doohickey"], ["Gadget"], ["Gizmo"], ["Widget"]],
+      values: [["Doohickey"], ["Gadget"], [null], ["Gizmo"], ["Widget"]],
     }),
   );
 }
@@ -94,6 +94,8 @@ describe("Notebook > custom filter editor > field values", () => {
       (_, index) => `Big Sandy ${index + 1}`,
     );
     setupFieldSearchValuesEndpoint(PEOPLE.CITY, PEOPLE.CITY, "Sa", [
+      // a database can match "Sa" ignoring accents
+      ["São Paulo"],
       ...containingCities.map((city): [string] => [city]),
       ["San Diego"],
       ["Santa Fe"],
@@ -108,7 +110,8 @@ describe("Notebook > custom filter editor > field values", () => {
     expect(await waitForCompletions()).toEqual([
       "San Diego",
       "Santa Fe",
-      ...containingCities.slice(0, 18),
+      "São Paulo",
+      ...containingCities.slice(0, 17),
     ]);
     expect(getRequestCount(searchPath)).toBe(1);
   });
@@ -135,18 +138,14 @@ describe("Notebook > custom filter editor > field values", () => {
     expect(await waitForCompletions()).toEqual(["Affiliate", "Facebook"]);
   });
 
-  it("should offer no values when they fail to load", async () => {
+  it("should keep the other suggestions when values fail to load", async () => {
     setup();
     setupUnauthorizedFieldValuesEndpoints(PRODUCTS.CATEGORY);
     await openNewCustomFilter();
 
-    await typeText('[Product → Category] = "');
+    await typeText("[Product → Category] = lo");
 
-    await waitFor(() =>
-      expect(getRequestCount(`/api/field/${PRODUCTS.CATEGORY}/values`)).toBe(1),
-    );
-    await waitFor(() =>
-      expect(completionStatus(getEditorView().state)).toBeNull(),
-    );
+    expect(await waitForCompletions()).toContain("lower");
+    expect(getRequestCount(`/api/field/${PRODUCTS.CATEGORY}/values`)).toBe(1);
   });
 });

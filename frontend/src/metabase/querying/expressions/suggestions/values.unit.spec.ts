@@ -201,14 +201,16 @@ describe("suggestColumnValues", () => {
   });
 
   it.each([
-    'in([Product → Category], "Gizmo", "|")',
-    'notIn([Product → Category], "|")',
-    'startsWith([Product → Category], "|")',
-    "contains([User → City], |)",
-    '[Total] > 1 and ([Product → Category] = "|")',
-  ])("should offer values in %s", async (doc) => {
-    const { getResult } = setup();
+    ['in([Product → Category], "Gizmo", "|")', "Product → Category", ""],
+    ['notIn([Product → Category], "Gi|")', "Product → Category", "Gi"],
+    ['startsWith([Product → Category], "|")', "Product → Category", ""],
+    ["contains([User → City], Sa|)", "User → City", "Sa"],
+    ['[Total] > 1 and ([User → Source] = "|")', "User → Source", ""],
+  ])("should offer values in %s", async (doc, column, search) => {
+    const { getResult, getRequests } = setup();
+
     expect(await getResult(doc)).not.toBeNull();
+    expect(getRequests()).toEqual([{ column, search }]);
   });
 
   it.each([

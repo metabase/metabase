@@ -193,7 +193,7 @@ function textColumnFinder(options: Options) {
   };
 }
 
-/** Some texts, like a single backslash before a letter, would read back as a different text. */
+/** Some texts, like `C:\temp` or a trailing backslash, would read back as a different text. */
 function canQuote(value: string, quote: StartDelimiter) {
   return unquoteString(quoteString(value, quote), quote) === value;
 }
@@ -280,7 +280,7 @@ function getStringPosition(
   return {
     columnName,
     from: token.start,
-    // an unclosed string runs to the end of the formula, and the text after the cursor must stay
+    // an unclosed string runs to the end of the line, and the text after the cursor must stay
     to: isClosed ? token.end : pos,
     search: unquoteString(source.slice(token.start, pos), quote),
     quote,
