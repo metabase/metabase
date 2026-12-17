@@ -209,6 +209,19 @@
   "The models whose entities break a cycle first: the keys a card loads without matter least."
   {:model/Card 0 :model/Document 1 :model/Dashboard 2})
 
+(defn- references
+  "For each of `entities`, entities of `model`, the keys of the entities it and its child entities depend on. A
+  malformed entity whose references can't be read has none, and fails on its own when it loads."
+  [model entities]
+  (try
+    (serialization.dependencies/import-dependencies-with-children model entities)
+    (catch Exception e
+      (if (next entities)
+        (into [] (mapcat #(references model [%])) entities)
+        (do
+          (log/warnf "Error reading the references of a %s: %s" (name model) (ex-message e))
+          [#{}])))))
+
 (defn- batch-references
   "The `[k {:all keys :stripped keys :children keys}]` of each `[k entity]` of `batch`, entities with their keys: the
   keys of the entities it and its child entities depend on, whole and without the keys that close its dependency
@@ -218,10 +231,9 @@
         :let [ks       (mapv first pairs)
               entities (mapv second pairs)
               strip    (circular-keys model)
-              all      (serialization.dependencies/import-dependencies-with-children model entities)
+              all      (references model entities)
               stripped (when strip
-                         (serialization.dependencies/import-dependencies-with-children
-                          model (mapv #(apply dissoc % strip) entities)))]
+                         (references model (mapv #(apply dissoc % strip) entities)))]
         [i k] (map-indexed vector ks)]
     [k {:all      (cond-> (nth all i) (not strip) (disj k))
         :stripped (when strip (disj (nth stripped i) k))

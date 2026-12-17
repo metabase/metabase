@@ -1,0 +1,9 @@
+name: ORDERS
+db_id: Fixture Database
+schema: PUBLIC
+active: true
+field_order: database
+serdes/meta:
+- model: Table
+data_authority: unconfigured
+data_layer: internal

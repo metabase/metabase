@@ -52,11 +52,12 @@
       (is (nil? (.validate validator
                            (.parse (JsonParser. (json-util/encode simple-query)))))))
     (testing "representation examples validate"
-      (let [examples-dir "serialization_baseline/collections/main/queries"]
-        (doseq [f (.listFiles (io/file (io/resource examples-dir)))]
-          (let [query (:dataset_query (yaml/parse-string (slurp f)))]
-            (is (nil? (.validate validator
-                                 (.parse (JsonParser. (json-util/encode query))))))))))))
+      (doseq [^java.io.File f (file-seq (io/file (io/resource "serialization/import_export/collections")))
+              :when (.isFile f)
+              :let  [query (:dataset_query (yaml/parse-string (slurp f)))]
+              :when (:lib/type query)]
+        (testing (.getName f)
+          (is (nil? (.validate validator (.parse (JsonParser. (json-util/encode query)))))))))))
 
 (defn- clause-validator ^Validator []
   (let [schema-map (js/make-schema)

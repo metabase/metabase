@@ -53,6 +53,7 @@ import Styles from "./MetabotChat.module.css";
 import { MetabotFeedbackModal } from "./MetabotFeedbackModal";
 import { MetabotReplyDuration } from "./MetabotReplyDuration";
 import { MetabotResponseLoader } from "./MetabotResponseLoader";
+import { hasMessageStatusRow } from "./status-row";
 
 const isUserVisibleDataPart = (part: MetabotDataPart): boolean =>
   match(part)
@@ -503,10 +504,10 @@ export const AgentMessage = ({
       onRefreshConversation={onRefreshConversation}
     />
   );
-  const needsStatusRow =
-    message.status.type !== "done" &&
-    message.status.type !== "streaming" &&
-    !(message.status.type === "in_progress" && visibleParts.length > 0);
+  const needsStatusRow = hasMessageStatusRow(
+    message.status,
+    visibleParts.length,
+  );
   // a reply that ends with a chain of thought gets its duration after it; a
   // reply that shows none of its work gets none, as when the turn failed
   // before its first step or after only hidden steps

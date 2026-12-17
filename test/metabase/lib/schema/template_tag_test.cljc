@@ -29,6 +29,13 @@
     ["field" 100 {"base-type" "type/Integer"}]
     [:field {:lib/uuid "eef18794-7d5f-409c-8017-00d306f9aec3"} 100]))
 
+(deftest ^:parallel normalize-dimension-to-external-field-id-test
+  (testing "the field reference of a serialized :dimension is kept"
+    (is (= {:type :dimension, :name "x", :display-name "X", :widget-type :number/=, :field-id ["db" "schema" "table" "field"]}
+           (lib/normalize ::lib.schema.template-tag/template-tag
+                          {:type :dimension, :name "x", :display-name "X", :widget-type :number/=
+                           :dimension ["field" {} ["db" "schema" "table" "field"]]})))))
+
 (deftest ^:parallel normalize-dimension-without-field-id-test
   (testing "a name-based :dimension ref has no field id to keep"
     (is (= {:type :dimension, :name "x", :display-name "X", :widget-type :number/=}

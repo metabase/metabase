@@ -1,0 +1,12 @@
+name: Collection instance analytics
+description: null
+entity_id: denormalized_00000031
+slug: null
+type: null
+parent_id: null
+personal_owner_id: null
+namespace: null
+authority_level: null
+serdes/meta:
+- model: Collection
+archived_directly: null

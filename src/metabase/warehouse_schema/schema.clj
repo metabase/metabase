@@ -21,7 +21,7 @@
   (when (and (map? dimension)
              (contains? dimension :type)
              (contains? dimension :human_readable_field_id)
-             (= "external" (some-> dimension-type name))
+             (contains? #{:external "external"} dimension-type)
              (nil? human_readable_field_id))
     (throw (ex-info (tru "Foreign key based remappings require a human readable field id") {:status-code 400})))
   dimension)
@@ -234,8 +234,8 @@
   neither empty nor one for each value."
   [{values :values, human-readable-values :human_readable_values, :as field-values}]
   (when (and (map? field-values)
-             (contains? field-values :values)
-             (contains? field-values :human_readable_values)
+             (sequential? values)
+             (sequential? human-readable-values)
              (seq human-readable-values)
              (not= (count human-readable-values) (count values)))
     (throw (ex-info (tru "If remapped values are specified, they must be specified for all field values")
@@ -254,6 +254,7 @@
    :type                  [:schema {:default :full} ::lib.schema.common/keyword]
    :hash_key              :string
    :last_used_at          ms/TemporalInstant
+   :last_scanned_at       ms/TemporalInstant
    :serdes/meta           ::models.schema/external-meta})
 
 (mr/def ::field-values
@@ -264,7 +265,7 @@
     field-values-properties
     {:required [:id]
      :optional [:created_at :updated_at :values :human_readable_values :field_id :has_more_values :type :hash_key
-                :last_used_at]})])
+                :last_used_at :last_scanned_at]})])
 
 (defn- value-pairs-agree?
   "Whether either every pair of `value-pairs` has a human-readable value or none does."
@@ -292,7 +293,7 @@
     field-values-properties
     {:required [:field_id]
      :optional [:created_at :updated_at :values :human_readable_values :has_more_values :type :hash_key
-                :last_used_at]})])
+                :last_used_at :last_scanned_at]})])
 
 (def ^:private table-user-settings-properties
   "The schema of each property of a TableUserSettings, with the keys that hydration and serialization add."

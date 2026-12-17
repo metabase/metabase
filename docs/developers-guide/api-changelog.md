@@ -30,6 +30,42 @@ summary: Breaking changes to the Metabase API, listed by release.
   with `401 Unauthorized` and `errors.password` "did not match, or password login is disabled". This change is
   backported to 0.58, 0.64, 0.65, and 0.66; see the per-version entries below.
 
+- The Agent API is removed. Every endpoint under `/api/agent`, `/api/agent/v1/*` and `/api/agent/v2/*`, returns
+  `404 Not Found`. Use the MCP server at `/api/metabase-mcp` instead. The settings `deprecated-agent-api-enabled?` and
+  `agent-api-enabled?` are removed: `GET /api/session/properties` no longer returns `deprecated-agent-api-enabled?`,
+  `GET` and `PUT /api/setting/:key` treat both keys as unknown settings, and the env vars
+  `MB_DEPRECATED_AGENT_API_ENABLED` and `MB_AGENT_API_ENABLED` have no effect.
+
+  A serialization export made by Metabase 66 lists `deprecated-agent-api-enabled?`, and one made by Metabase 65 lists
+  `agent-api-enabled?`. Its import stores the content and then fails with "Unknown setting". Remove the line from
+  `settings.yaml`, or import with `continue_on_error`.
+
+- The OAuth server no longer advertises the scopes of the Agent API endpoints, for example `agent:search` and
+  `agent:question:create`, in `scopes_supported`. No endpoint accepts these scopes. A client registration or token
+  from before 0.67 that holds one stays valid, and the scope gives no access.
+
+  `GET /oauth/authorize` now drops a requested scope that the client may not request, and continues with the other
+  scopes. Before, it returned `invalid_scope` for the whole request. So a client that still names an Agent API scope
+  next to an MCP scope reaches the consent page for the MCP scope. A request in which the client may request none of
+  the scopes still gets `invalid_scope`.
+
+  Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
+  `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
+  `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
+  `agent:collection:create`. The OAuth server treats them as any other scope that is not registered:
+
+  - `POST /oauth/register` now drops a scope that is not registered from `scope`, registers the client with the other
+    scopes, and returns the stored `scope` in the response. Before, it returned `invalid_client_metadata` for the
+    whole request. A `scope` in which no scope is registered still gets `invalid_client_metadata`.
+  - `GET /oauth/authorize` drops them, and returns `invalid_scope` when the request names no other scope.
+  - A refresh that names a `scope` drops them, and returns `invalid_scope` when it names no other scope. A refresh
+    without `scope` returns the scopes that the refresh token holds, as before.
+
+  The other four stay registered, because Metabot tools use them: `agent:search`, `agent:resource:read`,
+  `agent:question:create` and `agent:dashboard:create`. A client whose registration holds one of them can still be
+  granted it, and it gives no access. As before, when such a client sends no `resource` parameter and names one of them
+  together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
@@ -126,6 +162,20 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/ee/lint` now reports saved data tests that can no longer run as written, such as a test whose subject
   reads a column that the test's inputs do not declare. Each such test adds a result with the rule `test-refusal`,
   whose severity is `error`, so a report that passed before can now have `status` `failed`.
+
+- A Measure no longer stores its dimension list. `GET /api/measure/:id` computes `dimensions` and `dimension_mappings`
+  from the columns of the Measure's query on each request and does not write to the Measure:
+
+  - A dimension shows the display name and the types that its column has now. Before, these were copies made when the
+    list was stored.
+  - The `id` of a dimension stays the same from one request to the next, but a Measure whose list was stored by an
+    earlier release can get other ids than before.
+  - `include-orphaned` has no effect, since no dimension of a Measure is orphaned.
+  - The dimensions on tables that the user cannot query are left out, even when the user can view the data of those
+    tables.
+
+  `GET /api/measure/` no longer returns `dimensions` and `dimension_mappings`, and neither do the Measures of a Table
+  returned by other endpoints. Get them from `GET /api/measure/:id`.
 
 ## Metabase 0.66.2
 

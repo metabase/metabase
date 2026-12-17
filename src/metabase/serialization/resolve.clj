@@ -44,6 +44,21 @@
   (cond-> inputs
     (some? x) (update model (fnil conj #{}) x)))
 
+(defn- collector
+  "A visitor of [[walk-in-bulk]] that adds each input to `inputs`, a volatile map from model to set of inputs, and
+  returns it unresolved."
+  [inputs opts]
+  (with-meta (fn [model x] (vswap! inputs add-input model x) x)
+             {::collecting true ::options opts}))
+
+(defn walk-inputs
+  "The map from model to the set of every database id or reference of its rows that `walk`, a walk of [[walk-in-bulk]],
+  visits in `form`."
+  [walk form]
+  (let [inputs (volatile! {})]
+    (walk (collector inputs {}) form)
+    @inputs))
+
 (defn walk-in-bulk
   "Each of `forms` rewritten by `walk`, a fn of a visitor and a form that replaces every database id or reference `x`
   of a row of `model` in the form with what `(visit model x)` returns, with `opts` the options the walk reads with
@@ -55,8 +70,7 @@
    (walk-in-bulk forms {} walk resolve-inputs))
   ([forms opts walk resolve-inputs]
    (let [collected (volatile! {})
-         collect   (with-meta (fn [model x] (vswap! collected add-input model x) x)
-                              {::collecting true ::options opts})
+         collect   (collector collected opts)
          _         (run! #(try (walk collect %) (catch Exception _ nil)) forms)
          resolved  (volatile! (into {} (map (fn [[model xs]] [model (resolve-inputs model xs)])) @collected))
          tried     (volatile! @collected)

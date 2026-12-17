@@ -3,6 +3,7 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { canAccessDataModel, useUserKeyValue } from "metabase/current-user";
 import {
   PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
   PLUGIN_DEPENDENCIES,
   PLUGIN_LIBRARY,
   PLUGIN_REMOTE_SYNC,
@@ -120,6 +121,7 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           </Route>
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
+          {PLUGIN_DATA_TESTING.getDataStudioTestFixtureRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)

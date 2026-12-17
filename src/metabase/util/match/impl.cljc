@@ -84,14 +84,8 @@
     (not (walkable? form))
     nil
 
-    ;; Records may implement their own reduce (e.g. toucan2's IdentityQuery reduces over its rows), so go through
-    ;; their entries with `seq`, like `metabase.util.performance/walk` does.
-    (record? form)
-    (let [match-kv (match-kv-fn match-fn clause-parents)]
-      (reduce (fn [acc e] (match-kv acc (key e) (val e))) nil (seq form)))
-
     (map? form)
-    (reduce-kv (match-kv-fn match-fn clause-parents) nil form)
+    (perf/kv-reduce (match-kv-fn match-fn clause-parents) nil form)
 
     (sequential? form)
     (let [fst     (first form)
