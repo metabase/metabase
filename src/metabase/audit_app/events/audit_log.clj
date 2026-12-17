@@ -345,8 +345,6 @@
 (events/derive! :event/subscription-unsubscribe ::pulse-event)
 (events/derive! :event/subscription-unsubscribe-undo ::pulse-event)
 (events/derive! :event/alert-unsubscribe ::pulse-event)
-(events/derive! :event/subscription-send ::pulse-event)
-(events/derive! :event/alert-send ::pulse-event)
 
 (methodical/defmethod events/publish-event! ::pulse-event
   [topic {:keys [id object user-id model] :as _event}]
@@ -355,6 +353,18 @@
             :user-id  user-id
             :model    (or model :model/Pulse)
             :model-id (or id (:id object))}))
+
+(events/derive! ::notification-send-event ::event)
+(events/derive! :event/subscription-send ::notification-send-event)
+(events/derive! :event/alert-send ::notification-send-event)
+
+(methodical/defmethod events/publish-event! ::notification-send-event
+  [topic {:keys [id object user-id model] :as _event}]
+  (record! topic
+           {:details  object
+            :user-id  user-id
+            :model    (or model :model/Notification)
+            :model-id id}))
 
 (defn- notification-details
   "The details that the row of an event of a manual action stores of the fully hydrated Notification `notification`."

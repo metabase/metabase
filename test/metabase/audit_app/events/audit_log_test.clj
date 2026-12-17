@@ -238,21 +238,21 @@
                                                                      :filters    []}}))
         (is (= {:topic       :subscription-send
                 :user_id     (mt/user->id :lucky)
-                :model       "Pulse"
+                :model       "Notification"
                 :model_id    id
                 :details     {:recipients [[{:email "test"}]]
                               :filters    []}}
                (mt/latest-audit-log-entry "subscription-send" id)))))))
 
-(deftest subscription-send-event-model-test
-  (testing ":subscription-send records the :model of the event, :model/Pulse by default"
+(deftest notification-send-event-model-test
+  (testing ":subscription-send and :alert-send record :model/Notification when the event names no model"
     (mt/with-model-cleanup [:model/AuditLog]
       (mt/with-test-user :rasta
-        (events/publish-event! :event/subscription-send {:id      7
-                                                         :model   :model/Notification
-                                                         :user-id (mt/user->id :lucky)
-                                                         :object  {:recipients [] :filters []}}))
-      (is (= "Notification" (:model (mt/latest-audit-log-entry "subscription-send" 7)))))))
+        (doseq [topic [:event/subscription-send :event/alert-send]]
+          (events/publish-event! topic {:id      7
+                                        :user-id (mt/user->id :lucky)
+                                        :object  {:recipients [] :filters []}})
+          (is (= "Notification" (:model (mt/latest-audit-log-entry (name topic) 7)))))))))
 
 (deftest audit-log-resolves-pulse-and-notification-subscription-rows-test
   (testing "v_audit_log keys a pulse row as pulse_<id> and a Notification subscription row as notification_<id>"
