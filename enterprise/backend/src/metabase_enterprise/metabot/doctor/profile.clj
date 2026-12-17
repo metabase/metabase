@@ -2,6 +2,7 @@
   "The `:doctor` Metabot profile: it troubleshoots this instance for a superuser, from what its tools read, and it
   changes nothing."
   (:require
+   [metabase-enterprise.metabot.doctor.tools.docs :as doctor.tools.docs]
    [metabase-enterprise.metabot.doctor.tools.instance :as doctor.instance]
    [metabase-enterprise.metabot.doctor.tools.logs :as doctor.logs]
    [metabase-enterprise.metabot.doctor.tools.question :as doctor.question]
@@ -37,4 +38,6 @@
                           #'doctor.question/question-status-tool
                           #'doctor.logs/read-logs-tool
                           #'metabot.tools/read-resource-tool
-                          #'doctor-search-tool]})
+                          #'doctor-search-tool
+                          #'doctor.tools.docs/search-docs-tool
+                          #'doctor.tools.docs/read-doc-tool]})

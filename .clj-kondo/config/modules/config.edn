@@ -4698,6 +4698,7 @@
            api-scope
            app-db
            driver
+           global-system
            logger
            metabot
            premium-features

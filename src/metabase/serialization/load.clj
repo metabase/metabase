@@ -87,11 +87,17 @@
   [row local]
   (into {} (remove (fn [[k v]] (and (contains? local k) (same? v (get local k))))) row))
 
+(defn- update-columns
+  "The columns of `row`, deserialized from `entity`, that an import writes to the row it updates: all but `creator_id`,
+  as an import never changes the creator of a row, and those the entity loads without to break a cycle."
+  [row entity]
+  (apply dissoc row :creator_id (:serdes/stripped entity)))
+
 (defn- write!
-  "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the columns
-  of their `:row` that changed, but those their entity loads without to break a cycle, by the write functions of
-  `model` (see [[metabase.serialization.writes]]). Returns the items that were loaded, each with its `:instance` and
-  whether it was `:written?`, inserted or updated: an item its write function left out is not among them."
+  "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the
+  [[update-columns]] of their `:row` that changed, by the write functions of `model` (see
+  [[metabase.serialization.writes]]). Returns the items that were loaded, each with its `:instance` and whether it was
+  `:written?`, inserted or updated: an item its write function left out is not among them."
   [model items]
   (let [pk       (serialization.spec/primary-key model)
         new-idxs (into [] (keep-indexed (fn [i {:keys [local]}] (when-not local i))) items)
@@ -102,7 +108,7 @@
         updates  (into {}
                        (keep (fn [{:keys [row local entity]}]
                                (when local
-                                 (let [changed (changes (apply dissoc row (:serdes/stripped entity)) local)]
+                                 (let [changed (changes (update-columns row entity) local)]
                                    (when (seq changed)
                                      [(get local pk) changed])))))
                        items)
@@ -117,10 +123,10 @@
                                  (assoc item :instance (get inserted i) :written? true)
 
                                  (contains? updated (get local pk))
-                                 (assoc item :instance (merge local (apply dissoc row (:serdes/stripped entity))) :written? true)
+                                 (assoc item :instance (merge local (update-columns row entity)) :written? true)
 
                                  (not (contains? updates (get local pk)))
-                                 (assoc item :instance (merge local (apply dissoc row (:serdes/stripped entity)))))))
+                                 (assoc item :instance (merge local (update-columns row entity))))))
                 (filter :instance))
           items)))
 
