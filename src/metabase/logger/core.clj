@@ -158,30 +158,35 @@
   (count (take-while #(<= % max-chars) (rest (reductions + 0 (map count lines))))))
 
 (defn- cut-to-max-chars
-  "One vector of the lines `before` the innermost cause and the lines of the `innermost` cause, both vectors, cut to
-  [[max-exception-chars]] characters. It always keeps the first line of the innermost cause, which has its class and
-  the start of its message. When it cuts, it keeps the first lines of `before`, with at most half of the characters,
-  and the last lines of `innermost`, with the characters that are left. A line in each place where it cut lines tells
-  how many."
-  [before innermost]
-  (let [lines       (into before innermost)
-        total-chars (fn [lines] (transduce (map count) + lines))]
-    (if (<= (total-chars lines) max-exception-chars)
-      lines
-      (let [head       (subvec before 0 (count-within before (quot max-exception-chars 2)))
-            first-line (first innermost)
-            others     (subvec innermost 1)
-            tail-chars (- max-exception-chars (total-chars head) (count first-line))
-            tail-start (- (count others) (count-within (rseq others) tail-chars))
-            cut-line   (fn [cut]
-                         (when (pos? cut)
-                           [(str "\t... " cut " more lines cut")]))]
-        ;; a new vector: a vector made from a `subvec` keeps all the lines of its source in memory, also the cut ones
-        (into [] cat [head
-                      (cut-line (- (count before) (count head)))
-                      [first-line]
-                      (cut-line tail-start)
-                      (subvec others tail-start)])))))
+  "One vector of the lines of `blocks`, cut to [[max-exception-chars]] characters. Each block is a vector of lines: the
+  first block is the outer exception and the last block is the innermost cause. It always keeps the first line of each
+  block, which has the class of an exception and the start of its message. The innermost cause gets the characters that
+  are left first, then the outer exception, then the other blocks, from the one nearest to the innermost cause. The
+  innermost cause keeps its last lines, and each other block keeps its first lines. A line in each place where it cut
+  lines tells how many. These lines do not count against the limit."
+  [blocks]
+  (let [total-chars (fn [lines] (transduce (map count) + lines))
+        innermost   (dec (count blocks))
+        cut-line    (fn [cut]
+                      (when (pos? cut)
+                        [(str "\t... " cut " more lines cut")]))
+        cut-block   (fn [[result chars-left] i]
+                      (let [block      (blocks i)
+                            others     (subvec block 1)
+                            innermost? (= i innermost)
+                            kept-count (count-within (if innermost? (rseq others) others) chars-left)
+                            cut        (- (count others) kept-count)
+                            kept       (if innermost? (subvec others cut) (subvec others 0 kept-count))]
+                        [(assoc result i (if innermost?
+                                           (concat [(first block)] (cut-line cut) kept)
+                                           (concat [(first block)] kept (cut-line cut))))
+                         (- chars-left (total-chars kept))]))]
+    ;; a new vector: a vector made from a `subvec` keeps all the lines of its source in memory, also the cut ones
+    (into [] cat (if (<= (total-chars (eduction cat blocks)) max-exception-chars)
+                   blocks
+                   (first (reduce cut-block
+                                  [blocks (- max-exception-chars (total-chars (map first blocks)))]
+                                  (distinct (concat [innermost 0] (range (dec innermost) 0 -1)))))))))
 
 (defn exception-lines
   "The lines of the stack trace of `throwable` that a stored log event keeps, in the log buffer and in task history.
@@ -194,20 +199,21 @@
   [^Throwable throwable]
   (let [chain   (vec (ExceptionUtils/getThrowableList throwable))
         lines   (fn [i max-frames]
-                  (map #(u.str/elide % max-exception-line-length)
-                       (if (zero? i)
-                         (throwable-lines (chain i) nil nil max-frames)
-                         (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i)))
-                                          max-frames))))
+                  (mapv #(u.str/elide % max-exception-line-length)
+                        (if (zero? i)
+                          (throwable-lines (chain i) nil nil max-frames)
+                          (throwable-lines (chain i) "Caused by: " (.getStackTrace ^Throwable (chain (dec i)))
+                                           max-frames))))
         last-i  (dec (count chain))
         middles (range (max 1 (- last-i max-middle-causes)) last-i)
         cut     (- last-i 1 (count middles))
-        ;; no lines when the exception has no causes: then it is its own innermost cause
-        before  (when (pos? last-i)
-                  (concat (lines 0 max-outer-frames)
-                          (when (pos? cut) [(str "\t... " cut " more causes cut")])
-                          (mapcat #(lines % max-middle-frames) middles)))]
-    (cut-to-max-chars (vec before) (vec (lines last-i max-innermost-frames)))))
+        ;; an exception without causes is its own innermost cause
+        blocks  (cond-> []
+                  (pos? last-i) (conj (lines 0 max-outer-frames))
+                  (pos? cut)    (conj [(str "\t... " cut " more causes cut")])
+                  true          (into (map #(lines % max-middle-frames)) middles)
+                  true          (conj (lines last-i max-innermost-frames)))]
+    (cut-to-max-chars blocks)))
 
 (defn message-text
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to

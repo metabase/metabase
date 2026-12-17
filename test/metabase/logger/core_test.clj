@@ -185,17 +185,31 @@
       (is (some #(= "\t... 90 more causes cut" %) lines))
       (is (= (map #(str "cause " %) (range 8 -1 -1))
              (map #(re-find #"cause \d+" %) (rest heads))))))
-  (testing "it keeps at most 10000 characters of lines: the first lines and the innermost cause"
+  (testing "it keeps about 10000 characters of lines, and the first line of each exception that it keeps"
     (let [long-message (fn [i] (str/join "\n" (repeat 10 (str "cause " i " " (apply str (repeat 490 "x"))))))
           chain        (reduce (fn [cause i] (ex-info (long-message i) {} cause))
                                (ex-info (long-message 0) {})
                                (range 1 20))
           lines        (logger/exception-lines chain)]
-      (is (<= (reduce + (map count lines)) (+ 10000 30)))
-      (is (str/includes? (first lines) "cause 19 "))
-      (is (some #(str/includes? % "cause 0 ") lines))
-      (testing "it cuts the lines between them"
-        (is (not-any? #(str/includes? % "cause 5 ") lines)))))
+      ;; the lines that tell about a cut do not count: one for each of the 10 exceptions, and one for the cut causes
+      (is (<= (reduce + (map count lines)) (+ 10000 (* 11 30))))
+      (is (= (map #(str "cause " %) (cons 19 (range 8 -1 -1)))
+             (keep #(second (re-find #"ExceptionInfo: (cause \d+) " %)) lines)))
+      (is (some #(= "\t... 10 more causes cut" %) lines))
+      (testing "it cuts the other lines of the causes between"
+        (is (= 1 (count (filter #(str/includes? % "cause 5 ") lines)))))))
+  (testing "long messages of the outer exceptions do not remove a short cause near the innermost cause"
+    (let [long-message (fn [text] (str/join "\n" (repeat 10 (str text " " (apply str (repeat 600 "x"))))))
+          lines        (->> (caught "root error")
+                            (caught "Error running query for card 42")
+                            (caught (long-message "wrapper"))
+                            (caught (long-message "outer exception"))
+                            logger/exception-lines)]
+      (is (= ["outer exception" "wrapper" "Error running query for card 42" "root error"]
+             (keep #(second (re-find #"ExceptionInfo: (outer exception|wrapper|Error running query for card 42|root error)" %))
+                   lines)))
+      (is (= 20 (count (filter #(str/starts-with? % "\tat ")
+                               (drop-while #(not (str/includes? % "root error")) lines)))))))
   (testing "a long innermost cause keeps its first line, which has its class and the start of its message"
     (let [message   (fn [first-line] (str/join "\n" (cons first-line (repeat 9 (apply str (repeat 490 "x"))))))
           innermost (caught (message "ERRCODE-42P01"))
@@ -230,26 +244,30 @@
         (is (= 20 (count (filter #(str/starts-with? % "\tat ") lines))))))))
 
 (deftest ^:parallel cut-to-max-chars-test
-  ;; each line holds 1000 characters, so at most 10 lines stay, and at most 5 of them from before the innermost cause
-  (let [lines (fn [prefix n] (mapv #(format "%-1000s" (str prefix %)) (range n)))
-        cut   (fn [before-count innermost-count]
-                (mapv str/trim (#'logger/cut-to-max-chars (lines "b" before-count) (lines "i" innermost-count))))]
-    (are [before-count innermost-count expected] (= expected (cut before-count innermost-count))
+  ;; each line holds 1000 characters, so at most 10 lines stay; the exceptions have the names a, b, c and d
+  (let [blocks (fn [line-counts]
+                 (mapv (fn [block-name n] (mapv #(format "%-1000s" (str block-name %)) (range n)))
+                       ["a" "b" "c" "d"]
+                       line-counts))
+        cut    (fn [line-counts]
+                 (mapv str/trim (#'logger/cut-to-max-chars (blocks line-counts))))]
+    (are [line-counts expected] (= expected (cut line-counts))
       ;; all the lines fit
-      4  6  ["b0" "b1" "b2" "b3" "i0" "i1" "i2" "i3" "i4" "i5"]
-      ;; both parts are too long
-      7  8  ["b0" "b1" "b2" "b3" "b4" "... 2 more lines cut" "i0" "... 3 more lines cut" "i4" "i5" "i6" "i7"]
-      ;; only the innermost cause is too long: it gets the characters that the lines before it do not use
-      2  10 ["b0" "b1" "i0" "... 2 more lines cut" "i3" "i4" "i5" "i6" "i7" "i8" "i9"]
-      ;; only the lines before the innermost cause are too long
-      12 2  ["b0" "b1" "b2" "b3" "b4" "... 7 more lines cut" "i0" "i1"]
+      [4 6]     ["a0" "a1" "a2" "a3" "b0" "b1" "b2" "b3" "b4" "b5"]
+      ;; the innermost cause uses all the characters that the first lines do not use
+      [7 3 12]  ["a0" "... 6 more lines cut" "b0" "... 2 more lines cut"
+                 "c0" "... 4 more lines cut" "c5" "c6" "c7" "c8" "c9" "c10" "c11"]
+      ;; the outer exception comes after the innermost cause, and before the cause between
+      [7 3 4]   ["a0" "a1" "a2" "a3" "a4" "... 2 more lines cut" "b0" "... 2 more lines cut" "c0" "c1" "c2" "c3"]
+      ;; of the causes between, the one nearest to the innermost cause comes first
+      [3 3 3 3] ["a0" "a1" "a2" "b0" "... 2 more lines cut" "c0" "c1" "c2" "d0" "d1" "d2"]
       ;; the innermost cause has no frames and a message of one line
-      12 1  ["b0" "b1" "b2" "b3" "b4" "... 7 more lines cut" "i0"]
+      [12 1]    ["a0" "a1" "a2" "a3" "a4" "a5" "a6" "a7" "a8" "... 3 more lines cut" "b0"]
       ;; no causes
-      0  12 ["i0" "... 2 more lines cut" "i3" "i4" "i5" "i6" "i7" "i8" "i9" "i10" "i11"])
+      [12]      ["a0" "... 2 more lines cut" "a3" "a4" "a5" "a6" "a7" "a8" "a9" "a10" "a11"])
     (testing "the result is not a part of a longer vector, which would keep the cut lines in memory"
       (is (instance? clojure.lang.PersistentVector
-                     (#'logger/cut-to-max-chars (lines "b" 12) (lines "i" 12)))))))
+                     (#'logger/cut-to-max-chars (blocks [12 12])))))))
 
 (deftest ^:parallel buffer-with-test
   (let [entry  (fn [n chars] {:msg (apply str n (repeat (dec chars) "x"))})
