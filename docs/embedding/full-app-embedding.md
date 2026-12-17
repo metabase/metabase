@@ -76,13 +76,13 @@ To embed a specific Metabase dashboard, you'll want to use the dashboard's Entit
 src="https://metabase.yourcompany.com/dashboard/entity/[Entity ID]"
 ```
 
-To get a dashboard's Entity ID, visit the dashboard and click on the **info** button. In the **Overview** tab, copy the **Entity ID**. Then set your iframe's `src` attribute to:
+To get a dashboard's Entity ID, visit the dashboard and click on the **info** button. At the bottom of the info panel, click **Entity ID info**, and copy the dashboard's Entity ID. The **Entity ID info** section doesn't appear when Metabase is embedded in an iframe, so open your Metabase directly in a browser, not through your app, to copy the ID. Then set your iframe's `src` attribute to:
 
 ```
 src=https://metabase.yourcompany.com/dashboard/entity/Dc_7X8N7zf4iDK9Ps1M3b
 ```
 
-If your dashboard has more than one tab, select the tab you want people to land on and copy the Tab's ID. Add the tab's ID to the URL:
+If your dashboard has more than one tab, copy the ID of the tab you want people to land on. The **Entity ID info** section lists each tab's ID under the tab's name. Add the tab's ID to the URL:
 
 ```
 src=https://metabase.yourcompany.com/dashboard/entity/Dc_7X8N7zf4iDK9Ps1M3b?tab=YLNdEYtzuSMA0lqO7u3FD

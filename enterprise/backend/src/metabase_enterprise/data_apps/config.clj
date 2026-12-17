@@ -3,7 +3,6 @@
    under `data_apps/`; the columns' schemas are in
    [[metabase.data-apps.schema]]:
 
-     entity_id: <nano id>       # what later imports find the app by
      slug: sales                # the slug the app is served at
      name: Sales dashboard      # display name
      description: Pipeline …    # optional — one line on what the app does

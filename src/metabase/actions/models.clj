@@ -1,5 +1,6 @@
 (ns metabase.actions.models
   (:require
+   [malli.util :as mut]
    [medley.core :as m]
    [metabase.actions.actions :as actions]
    [metabase.actions.collection-items :as actions.collection-items]
@@ -751,15 +752,15 @@
   nil)
 
 (def ^:private detail-columns
-  "The columns of an Action's QueryAction or ImplicitAction that a row of the Action carries with it."
-  [:dataset_query :database_id :legacy_query :kind :table_id])
+  "The columns of the QueryAction or ImplicitAction that an Action row includes, by the type of the Action."
+  {:query    [:dataset_query :database_id :legacy_query]
+   :implicit [:kind :table_id]})
 
 (defn- details-row
   "The columns of the details of an Action of `action-type` with `action-id` that `row`, the Action's columns with its
   details, holds."
   [row action-id action-type]
-  (cond-> (assoc (select-keys row detail-columns) :action_id action-id)
-    (= :implicit action-type) (dissoc :database_id)))
+  (assoc (select-keys row (detail-columns action-type)) :action_id action-id))
 
 (defn- create-details!
   "Insert the QueryActions and the ImplicitActions of `details`, each `{:type :query or :implicit, :row details-row}`."
@@ -981,7 +982,7 @@
   "Checks and writes the Actions of `batch`, up to one partition of the call, and returns what the event needs."
   [batch opts]
   (let [stored   (actions.db/actions-by-ids (mapv :id batch))
-        details  (when (some #(seq (select-keys % detail-columns)) batch)
+        details  (when (some #(seq (select-keys % (mapcat val detail-columns))) batch)
                    (into {} (map (juxt :action_id identity))
                          (concat (actions.db/query-actions (mapv :id batch))
                                  (actions.db/implicit-actions (mapv :id batch)))))
@@ -1011,7 +1012,7 @@
   update event, a change of the details columns alone setting the update time of the Action and a change of its
   `:type` replacing its QueryAction or ImplicitAction."
   [id      :- ::actions.schema/id
-   changes :- ::actions.schema/action.changes
+   changes :- (mut/dissoc ::actions.schema/action.update :id)
    opts    :- :metabase.events.schema/write-opts]
   (update-actions! [(assoc changes :id id)] opts)
   nil)
@@ -1060,6 +1061,11 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (actions.db/action-ids-of-databases database-ids))
 
+(mu/defn model-implicit-action-ids-of-databases :- [:sequential ::lib.schema.id/action]
+  "The ids of the implicit Actions of the model Cards on one of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (actions.db/model-implicit-action-ids-of-databases database-ids))
+
 (defmethod database/delete-for-databases! :model/Action
   [_model databases]
   (delete-actions! (action-ids-of-databases (mapv :id databases))))
@@ -1094,6 +1100,7 @@
                          :visualization_settings serialization/visualization-settings-transform}
    :children            {:query    :model/QueryAction
                          :implicit :model/ImplicitAction}
+   :defaults            {:archived false, :archived_directly false}
    :storage-paths       actions.serialization/storage-paths
    :import-dependencies actions.serialization/import-dependencies
    :export-dependencies actions.serialization/export-dependencies

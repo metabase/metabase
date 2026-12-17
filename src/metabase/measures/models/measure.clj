@@ -18,7 +18,6 @@
    [metabase.measures.replacement :as measures.replacement]
    [metabase.measures.schema :as measures.schema]
    [metabase.measures.serialization :as measures.serialization]
-   [metabase.metrics.core :as metrics]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.query-permissions.core :as query-perms]
@@ -43,9 +42,7 @@
 (methodical/defmethod t2/model-for-automagic-hydration [:default :measure] [_original-model _k] :model/Measure)
 
 (t2/deftransforms :model/Measure
-  {:definition         lib-be/transform-query
-   :dimensions         metrics/transform-dimensions
-   :dimension_mappings metrics/transform-dimension-mappings})
+  {:definition lib-be/transform-query})
 
 (doto :model/Measure
   (derive :metabase/model)
@@ -59,6 +56,11 @@
   (:source-table (lib-be/query-first-stage definition)))
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
+
+(t2/define-after-select :model/Measure
+  [measure]
+  ;; Columns kept only for a downgrade to the previous major release, which renames them back.
+  (dissoc measure :dimensions_for_downgrade :dimension_mappings_for_downgrade))
 
 (t2/define-before-insert :model/Measure
   [{:keys [definition] :as measure}]
@@ -210,18 +212,6 @@
                                                                       (events/update-event id->stored updates
                                                                                            (assoc opts :objects id->updated)))))})))
 
-(mu/defn set-measure-dimensions!
-  "Set the dimensions and dimension mappings of the Measure with `id`, publishing its update event."
-  [id                 :- ::lib.schema.id/measure
-   dimensions         :- [:maybe [:sequential ::measures.schema/measure.dimension]]
-   dimension-mappings :- [:maybe [:sequential ::measures.schema/measure.dimension-mapping]]]
-  (t2/with-transaction [_conn]
-    (when-let [previous (measures.db/measure id)]
-      (measures.db/set-measure-dimensions! id dimensions dimension-mappings)
-      (events/publish-event! :event/measure-update
-                             (events/update-event {id previous}
-                                                  [{:id id :dimensions dimensions :dimension_mappings dimension-mappings}])))))
-
 (defenterprise delete-measure-tests-for-measures!
   "Delete the tests of the measures with `measure-ids`. No-op in OSS."
   metabase-enterprise.data-testing.models.measure-test
@@ -259,25 +249,6 @@
   [id _user-id snapshot]
   (update-measures! [(assoc snapshot :id id)] {:writer :revert}))
 
-;;; --------------------------------------------- Dimension persistence ----------------------------------------------
-
-(defmethod metrics/save-dimensions! :metadata/measure
-  [measure dimensions dimension-mappings]
-  (when-let [measure-id (:id measure)]
-    (set-measure-dimensions! measure-id dimensions dimension-mappings)))
-
-(defmethod metrics/save-all-dimensions! :metadata/measure
-  [_metadata-type changes]
-  (update-measures! (into []
-                          (keep (fn [[measure dimensions dimension-mappings]]
-                                  (when-let [measure-id (:id measure)]
-                                    {:id                 measure-id
-                                     :dimensions         dimensions
-                                     :dimension_mappings dimension-mappings
-                                     :updated_at         :updated_at})))
-                          changes)
-                    {:writer :sync}))
-
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Measure [_model]
@@ -286,9 +257,10 @@
 (defmethod serialization/spec :model/Measure [_]
   {:schema              ::measures.schema/external-measure
    :copy                [:name :archived :description :entity_id]
-   :skip                [:dimensions :dimension_mappings :table_id]
+   :skip                [:dimensions_for_downgrade :dimension_mappings_for_downgrade :table_id]
    :transform           {:creator_id serialization/user-transform
                          :definition measures.serialization/definition-transform}
+   :defaults            {:archived false}
    :import-dependencies measures.serialization/import-dependencies
    :storage-paths       measures.serialization/storage-paths
    :insert!             create-measures!
@@ -302,7 +274,7 @@
 
 (defmethod revisions/spec :model/Measure [_model]
   {:track        revision-columns
-   :skip         [:entity_id :creator_id :dimensions :dimension_mappings]
+   :skip         [:entity_id :creator_id :dimensions_for_downgrade :dimension_mappings_for_downgrade]
    :schema       ::measures.schema/measure.revision
    :same?        {:definition revisions/same-definition?}
    :revert!      revert-measure!
@@ -311,7 +283,7 @@
 (defmethod audit/spec :model/Measure [_model]
   {:track          []
    :track-redacted [:archived :creator_id :definition :description :name :table_id]
-   :skip           [:dimension_mappings :dimensions :entity_id]})
+   :skip           [:dimension_mappings_for_downgrade :dimensions_for_downgrade :entity_id]})
 
 (defmethod search/spec :model/Measure
   [_model]

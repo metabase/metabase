@@ -1,0 +1,14 @@
+columns:
+  unexpected: true
+creator_id:
+  unexpected: true
+entity_id:
+  unexpected: true
+format:
+  unexpected: true
+name:
+  unexpected: true
+rows:
+  unexpected: true
+serdes/meta:
+- model: TestFixture

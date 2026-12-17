@@ -340,8 +340,9 @@
                                                   :definition (measure-definition (lib/count))}))))))
 
 (deftest serialization-skips-computed-dimensions-test
-  (testing "the dimensions of a measure are recomputed whenever it is read, so serialization carries none"
-    (is (every? (set (:skip (serialization/spec :model/Measure))) [:dimensions :dimension_mappings]))))
+  (testing "the dimensions of a measure are computed whenever it is read, so serialization carries none"
+    (is (every? (set (:skip (serialization/spec :model/Measure)))
+                [:dimensions_for_downgrade :dimension_mappings_for_downgrade]))))
 
 (deftest update-measures-runs-fixed-statements-test
   (letfn [(archiving [n]
