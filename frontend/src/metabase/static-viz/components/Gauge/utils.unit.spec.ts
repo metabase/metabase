@@ -108,6 +108,26 @@ describe("Static gauge utils", () => {
         GAUGE_ARC_ANGLE * 2,
       );
     });
+
+    it("puts every value in the middle of a range with no width (metabase#86183)", () => {
+      expect(calculateRelativeValueAngle(0, 0, 0)).toEqual(GAUGE_ARC_ANGLE / 2);
+      expect(calculateRelativeValueAngle(-10, 5, 5)).toEqual(
+        GAUGE_ARC_ANGLE / 2,
+      );
+      expect(calculateRelativeValueAngle(10, 5, 5)).toEqual(
+        GAUGE_ARC_ANGLE / 2,
+      );
+    });
+
+    it("calculates angles on a range whose width exceeds the largest number (metabase#86183)", () => {
+      expect(calculateRelativeValueAngle(-1e308, -1e308, 1e308)).toEqual(0);
+      expect(calculateRelativeValueAngle(0, -1e308, 1e308)).toEqual(
+        GAUGE_ARC_ANGLE / 2,
+      );
+      expect(calculateRelativeValueAngle(1e308, -1e308, 1e308)).toEqual(
+        GAUGE_ARC_ANGLE,
+      );
+    });
   });
 
   describe("getCirclePositionInSvgCoordinate", () => {
