@@ -1,6 +1,7 @@
 (ns metabase-enterprise.metabot.doctor.tools.warehouse
   "The doctor tools that read the databases of this instance, the warehouses: `database_overview` for all of them, and
-  `database_status` and `check_database_connection` for one.
+  `database_status` and `check_database_connection` for one. A destination database of database routing is named
+  only by its id, because its name can be the value of a login attribute.
 
   Of the connection details, an output holds only those that [[connection-detail-keys]] names, which are not secret.
   It also holds the error text of failed tasks and connection tests as the driver writes it, which
@@ -142,7 +143,7 @@
   (str/join
    "\n"
    (concat
-    [(str "Database: " (doctor.common/label db) (when is_sample ", the Sample Database"))
+    [(str "Database: " (doctor.common/database-label db) (when is_sample ", the Sample Database"))
      (str "Engine: " (name engine))
      "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
@@ -249,8 +250,8 @@
     (let [db (database database_id)]
       (doctor.common/tool-output
        (if-let [error (connection-error db)]
-         (str "Metabase cannot connect to " (doctor.common/label db) ": " error)
-         (str "Metabase connects to " (doctor.common/label db) "."))))))
+         (str "Metabase cannot connect to " (doctor.common/database-label db) ": " error)
+         (str "Metabase connects to " (doctor.common/database-label db) "."))))))
 
 (def check-database-connection-tool
   "The `check_database_connection` tool."
@@ -273,7 +274,7 @@
   recent failed tasks."
   [{:keys [engine initial_sync_status metadata_sync_schedule is_sample is_stub] :as db}
    {:keys [last_sync_ended_at newest_failed_at] :as summary}]
-  (str "- " (doctor.common/label db) ", " (name engine)
+  (str "- " (doctor.common/database-label db) ", " (name engine)
        (when is_sample ", the Sample Database")
        (when is_stub ", placeholder connection details")
        ": initial sync " (or initial_sync_status "unknown")
