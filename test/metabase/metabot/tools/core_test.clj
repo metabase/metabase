@@ -6,7 +6,6 @@
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
-   [metabase.metabot.tools.recovery-hints :as recovery-hints]
    [metabase.util.malli.registry :as mr]))
 
 (set! *warn-on-reflection* true)
@@ -435,6 +434,5 @@
     (is (= {:message "Representations query has an invalid structure."
             :paths "stages[0].filters: invalid type"}
            (:data error)))
-    (is (= hint (recovery-hints/recovery-hint data)))
     (is (= (str "Representations query has an invalid structure.\n" hint)
            (tools.error/recoverable-text error #{})))))

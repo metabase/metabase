@@ -21,7 +21,6 @@
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.recoverable.pipeline :as pipeline]
-   [metabase.metabot.tools.recovery-hints :as v1-hints]
    [metabase.metabot.tools.resources :as resources]
    [metabase.test :as mt]))
 
@@ -117,17 +116,9 @@
     [code step]))
 
 (defn- v1-recovery-texts
-  "Every recovery sentence that Metabot or the Agent API can send for a pipeline error.
-
-  Metabot's are the steps that its pipeline declarations build, and the Agent API's are the hints that it appends."
+  "Every recovery sentence that Metabot can send for a pipeline error: the steps that its pipeline declarations build."
   []
-  (concat
-   (map (comp :text second) (v1-recovery-steps))
-   (for [code    (pipeline-codes)
-         payload pipeline-payloads
-         :let    [hint (v1-hints/recovery-hint (assoc payload :error code))]
-         :when   hint]
-     hint)))
+  (map (comp :text second) (v1-recovery-steps)))
 
 (defn- mcp-vocabulary
   "The part of `text` that only MCP v2's recovery text uses, or nil.
@@ -141,8 +132,8 @@
             (str/split (str/replace text #"metabase://[^\s`]*<numeric id>" "") #"(?<=\.)\s+"))))
 
 (deftest ^:parallel v1-recovery-text-keeps-to-v1-vocabulary-test
-  (testing "Metabot and the Agent API write portable FKs and entity_ids, so a recovery sentence that names
-           `browse_data` or `get_content` or asks for a numeric id would send their agent the wrong way"
+  (testing "Metabot writes portable FKs and entity_ids, so a recovery sentence that names `browse_data` or
+           `get_content` or asks for a numeric id would send its agent the wrong way"
     (doseq [text (v1-recovery-texts)]
       (is (nil? (mcp-vocabulary text)) text))))
 
@@ -156,19 +147,16 @@
           (str code " uses tools unavailable to Metabot: " (pr-str (set/difference uses tool-names)))))))
 
 (deftest ^:parallel payload-dependent-recovery-text-is-checked-test
-  (testing "the payloads reach the card and structural branches on both surfaces, so the vocabulary check
-           above reads their text"
+  (testing "the payloads reach the card and structural branches, so the vocabulary check above reads their text"
     (doseq [[code fragments] {:column-not-returned           ["metabase://model/12" "metabase://question/12"]
                               :unexportable-fk               ["metabase://model/12" "metabase://question/12"]
                               :ambiguous-fk                  ["metabase://model/12" "metabase://question/12"]
                               :invalid-representations-query ["stages[0].filters"]}
             :let [{:keys [build-fn]} (get (tools.error/recoverables) (keyword declaration-ns (name code)))
-                  metabot   (for [payload pipeline-payloads, step (:recovery (build-fn payload))] (:text step))
-                  agent-api (keep #(v1-hints/recovery-hint (assoc % :error code)) pipeline-payloads)]
-            [surface texts] {"Metabot" metabot, "the Agent API" agent-api}
+                  texts (for [payload pipeline-payloads, step (:recovery (build-fn payload))] (:text step))]
             fragment fragments]
       (is (some #(str/includes? % fragment) texts)
-          (str surface "'s text for " code " never mentions " fragment)))))
+          (str "Metabot's text for " code " never mentions " fragment)))))
 
 (deftest ^:parallel the-vocabulary-check-finds-only-mcp-advice-test
   (testing "MCP v2's own hints trip it, so the test above can't pass vacuously"
@@ -315,18 +303,6 @@
         (testing "a database name that names no database is an unknown table"
           (is (= ::pipeline/unknown-table (:code (construct-failure (by-user-name "Othr Database"))))))))))
 
-(deftest both-surfaces-name-the-same-ids-test
-  (testing "for every pipeline code, the Agent API hint names an id exactly when Metabot's payload carries it"
-    (mt/with-current-user (mt/user->id :crowberto)
-      (let [data {:table-id 424242 :source-table 424242 :database-id (mt/id)}]
-        (doseq [code  (pipeline-codes)
-                :let  [{:keys [table-id database-id]} (pipeline/payload code (ex-info "" (assoc data :error code)))
-                       hint (v1-hints/recovery-hint (assoc data :error code))]
-                :when hint]
-          (testing code
-            (is (= (some? table-id) (str/includes? hint "metabase://table/424242/")))
-            (is (= (some? database-id) (str/includes? hint (str "metabase://database/" (mt/id) "/"))))))))))
-
 (deftest ^:parallel structural-paths-payload-test
   (doseq [[paths expected-class] [["stages[0].filters: invalid type" :recoverable]
                                   [nil :unrecoverable]
@@ -397,8 +373,8 @@
     (is (str/includes? (text-for! #{"browse_data"}) "portable FK")
         "the dialect-specific, tool-free step reaches the numeric-id surface")))
 
-(deftest ^:parallel shared-recovery-codes-have-hints-on-both-surfaces-test
-  (testing "Metabot and MCP have hints for the shared recovery codes, which are also declared in the catalog"
+(deftest ^:parallel shared-recovery-codes-have-recovery-on-both-surfaces-test
+  (testing "MCP has hints for the shared recovery codes, and Metabot declares each of them in its catalog"
     (let [codes [:uri-in-source-table :unknown-table :unknown-table-id :ambiguous-table
                  :unknown-field :unknown-field-id :ambiguous-field :ambiguous-fk :no-fk-path
                  :unknown-card :unknown-card-id :unknown-measure :unknown-measure-id
@@ -407,13 +383,11 @@
                  :missing-source-in-first-stage]]
       (doseq [code codes]
         (testing code
-          (is (some? (v1-hints/recovery-hint {:error code :entity-type "table" :entity-id 1})))
           (is (some? (v2-hints/recovery-hint {:error code :entity-type "table" :entity-id 1})))))
       (testing "and so do the codes only a `source-card:` stage raises, given the card"
         (doseq [code [:column-not-returned :unexportable-fk]]
           (testing code
             (let [data {:error code :source-card 12 :source-card-type "model"}]
-              (is (some? (v1-hints/recovery-hint data)))
               (is (some? (v2-hints/recovery-hint data)))))))
       (testing "and every one of them is declared here"
         (is (= #{} (set/difference (set codes) (declared-codes))))))))
