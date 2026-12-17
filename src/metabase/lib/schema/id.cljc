@@ -46,6 +46,10 @@
   "Valid Card ID"
   pos-int?)
 
+(mr/def ::legacy-source-card
+  "A Card as the `:source-table` of a legacy query, as a `card__<id>` string"
+  [:re {:error/message "'card__<id>' string Table ID"} #"^card__[1-9]\d*$"])
+
 (mr/def ::segment
   "Valid legacy Segment ID"
   pos-int?)
@@ -224,6 +228,7 @@
    ::table                ::external-table
    ::field                ::external-field
    ::card                 ::external-card
+   ::legacy-source-card   ::external-card
    ::segment              ::external-segment
    ::measure              ::external-measure
    ::metric               ::external-metric

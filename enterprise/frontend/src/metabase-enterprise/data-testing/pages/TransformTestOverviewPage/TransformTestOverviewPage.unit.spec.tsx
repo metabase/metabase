@@ -51,7 +51,6 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: TransformTest;
-  canWrite?: boolean;
   hash?: string;
 };
 
@@ -61,7 +60,6 @@ function setup({
     transform_id: 1,
     name: "Refunded orders are excluded",
   }),
-  canWrite = true,
   hash = "",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -76,12 +74,7 @@ function setup({
       database: 1,
     },
   });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      transforms_permissions: canWrite ? "write" : "none",
-    }),
-  ]);
+  setupDatabasesEndpoints([createMockDatabase({ id: 1 })]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -224,12 +217,36 @@ describe("TransformTestOverviewPage", () => {
     });
   });
 
-  it("disables running for users who can't edit the transform", async () => {
-    setup({ canWrite: false });
+  it("disables running for users who can't run the test", async () => {
+    setup({
+      test: createMockTransformTest({ id: 2, transform_id: 1, can_run: false }),
+    });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("disables running when the database refuses every run, and says why", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        can_run: false,
+        database_refusal: {
+          message: "Data tests on this database require a writable connection.",
+          error_code: "transform-test.shared-write-login",
+          database_id: 1,
+        },
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+    expect(screen.getByTestId("data-test-database-refusal")).toHaveTextContent(
+      "Data tests on this database require a writable connection.",
+    );
   });
 
   it("shows the time the transform reads as the current time", async () => {

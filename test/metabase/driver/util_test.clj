@@ -24,7 +24,8 @@
    [metabase.util.snake-hating-map :as snake-hating-map])
   (:import
    (java.sql SQLException)
-   (javax.net.ssl SSLSocketFactory)))
+   (javax.net.ssl SSLSocketFactory)
+   (org.apache.logging.log4j ThreadContext)))
 
 (comment h2/keep-me)
 
@@ -1098,6 +1099,10 @@
     (testing (pr-str opts)
       (is (= {:status-code 400 :disallowed-key "testSetting" :message "Potentially dangerous keys in additional options"}
              (validation-error ::denylist-driver {:additional-options opts})))))
+  (doseq [flags [";testSetting=x" "?TEST_SETTING=x" "#hiveconf:test.setting=x"]]
+    (testing (pr-str flags)
+      (is (= {:status-code 400 :disallowed-key "testSetting" :message "Potentially dangerous keys in JDBC flags"}
+             (validation-error ::denylist-driver {:jdbc-flags flags})))))
   (doseq [k [:TEST_SETTING :test-setting "test%53etting" :teſtSetting]]
     (testing (pr-str k)
       (is (=? {:status-code 400 :message "Potentially dangerous keys in connection details"}
@@ -1106,7 +1111,8 @@
     (is (=? {:status-code 400 :detail :db}
             (validation-error ::denylist-driver {:db "a?testSetting=x"}))))
   (is (nil? (validation-error ::denylist-driver {:host "db.example.com" :port 5432 :db "d" :user "u" :password "p&q;r"
-                                                 :additional-options "harmless=1&other=2"}))))
+                                                 :additional-options "harmless=1&other=2"
+                                                 :jdbc-flags ";transportMode=binary"}))))
 
 (deftest ^:parallel validate-connection-parameters!-url-building-details-test
   (doseq [k   [:host :port :db :dbname :catalog :account]
@@ -1330,3 +1336,24 @@
                                   rand-nth boom
                                   shuffle  boom]
         (is (string? (driver.u/random-workspace-password)))))))
+
+(deftest can-connect-with-details?-log-context-test
+  (testing "the driver tests the connection on another thread, with the log context of the caller"
+    (let [seen (promise)]
+      (with-redefs [driver/can-connect? (fn [& _]
+                                          (deliver seen [(Thread/currentThread)
+                                                         (select-keys (ThreadContext/getImmutableContext)
+                                                                      ["mb-db-id" "mb-db-name"])])
+                                          true)]
+        (driver.u/with-database-log-context {:id 12345, :name "Toucans"}
+          (is (true? (driver.u/can-connect-with-details? :h2 {:db "mem:toucans"} :throw-exceptions)))))
+      (let [[thread context] (deref seen 0 nil)]
+        (is (not= (Thread/currentThread) thread))
+        (is (= {"mb-db-id" "12345", "mb-db-name" "Toucans"} context))))))
+
+(deftest ^:parallel with-database-log-context-argument-test
+  (testing "a database id in place of a database is an error, not an empty log context"
+    (is (thrown-with-msg? Exception #"Invalid input"
+                          (driver.u/with-database-log-context 5 :done))))
+  (testing "a database that does not exist adds nothing"
+    (is (= :done (driver.u/with-database-log-context nil :done)))))

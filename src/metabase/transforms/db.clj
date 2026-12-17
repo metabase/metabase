@@ -3,7 +3,6 @@
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."
   (:require
-   [java-time.api :as t]
    [malli.core :as mc]
    [malli.transform :as mtx]
    [malli.util :as mut]
@@ -19,7 +18,6 @@
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.transforms.schema :as transforms.schema]
    [metabase.util :as u]
-   [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -994,9 +992,7 @@
 (mu/defn app-db-now :- (ms/InstanceOfClass OffsetDateTime)
   "The current time according to the application database."
   []
-  (-> (t2/query-one {:select [[[:current-timestamp] :now]]})
-      :now
-      (u.date/with-time-zone-same-instant (t/zone-id))))
+  (mdb/current-timestamp))
 
 ;;; ----------------------------------------------- Other models -----------------------------------------------
 

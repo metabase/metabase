@@ -51,10 +51,6 @@
    {:error/message "an instance of the root Collection"}
    #'collection.root/is-root-collection?])
 
-(def ^:private ^:const collection-slug-max-length
-  "Maximum number of characters allowed in a Collection `slug`."
-  510)
-
 (def ^:constant trash-collection-type
   "The value of the `:type` field for the Trash collection that holds archived items."
   collections.schema/trash-collection-type)
@@ -674,7 +670,7 @@
   (when (str/blank? collection-name)
     (throw (ex-info (tru "Collection name cannot be blank!")
                     {:status-code 400, :errors {:name (tru "cannot be blank")}})))
-  (u/slugify collection-name {:max-length collection-slug-max-length}))
+  (collections.schema/slug collection-name))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Nested Collections: Location Paths                                       |
@@ -734,7 +730,7 @@
    [:slug                  {:optional true} :string]
    [:namespace             {:optional true} [:maybe [:or :keyword :string]]]
    [:authority_level       {:optional true} [:maybe [:or :keyword :string]]]
-   [:entity_id             {:optional true} :string]
+   [:entity_id             {:optional true} ms/NanoIdString]
    [:created_at            {:optional true} ms/TemporalInstant]
    [:type                  {:optional true} [:maybe [:or :keyword :string]]]
    [:is_sample             {:optional true} :boolean]
@@ -1649,10 +1645,17 @@
         (mi/can-write? (t2/hydrate new-parent :can_write))
         (can-write-collection-ids? (vec (collection-ids-for-moving collection new-parent))))))
 
+(defn- can-set-remote-synced?
+  "Whether the current user may set the `is_remote_synced` that `collection` has."
+  [collection]
+  (and (mi/superuser?) (remote-sync-writable? collection)))
+
 (defmethod mi/can-create? :model/Collection
-  [_model {:keys [parent_id location], collection-namespace :namespace}]
-  (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
-                                 {:root-namespace collection-namespace}))
+  [_model {:keys [parent_id location is_remote_synced], collection-namespace :namespace, :as collection}]
+  (and (can-write-collection-or-root? (or parent_id (some-> location location-path->parent-id))
+                                      {:root-namespace collection-namespace})
+       (or (not is_remote_synced)
+           (can-set-remote-synced? collection))))
 
 (def ^:private archivable-item-models
   "The models that follow the `archived` state of their Collection by `collection_id`, in the order their cascades run,
@@ -1690,6 +1693,9 @@
         (if-let [new-parent (move-target collection changes)]
           (can-move-to? collection new-parent)
           true)
+        (or (not (contains? changes :is_remote_synced))
+            (= (:is_remote_synced changes) (:is_remote_synced collection))
+            (can-set-remote-synced? (merge collection changes)))
         (archive-subtree-writable? collection changes)
         (archive-followers-updatable? collection changes))))
 
@@ -1991,7 +1997,7 @@
       (let [msg (tru "You cannot move a Collection to a different namespace once it has been created.")]
         (throw (ex-info msg {:status-code 400, :errors {:namespace msg}}))))
     (cond-> row
-      (:name changes) (assoc :slug (slugify (:name changes))))))
+      (or (:name changes) (nil? (:slug changes :unchanged))) (assoc :slug (slugify (:name row))))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defonce ^:dynamic ^{:doc "Whether to allow deleting Personal Collections. Normally we should *never* allow this, but
@@ -3288,10 +3294,8 @@
                    :created-at           true
                    ;; intentionally not tracked
                    :updated-at           false}
-    :search-terms [:name]
+    :search-terms [:name :description]
     :render-terms {:archived-directly          true
-                   ;; Why not make this a search term? I suspect it was just overlooked before.
-                   :description                true
                    :collection_authority_level :authority_level
                    :collection_name            :name
                    ;; `:location` is read by the toucan2 effective-location hydration when collection

@@ -237,6 +237,14 @@ describe("file-paths.yaml", () => {
     expect(matches("frontend_specs", "metaplow/sink.unit.spec.js")).toBe(true);
   });
 
+  it.each([
+    "e2e/support/ci_conductor.ts",
+    "e2e/support/ci_conductor.unit.spec.ts",
+    "e2e/coverage/manifest.unit.spec.js",
+  ])("runs the frontend unit tests when %s changes", (path) => {
+    expect(matches("frontend_specs", path)).toBe(true);
+  });
+
   // e2e-containers.unit.spec.ts asserts over these, and it runs in the ci-scripts suite.
   it.each([
     ".github/workflows/e2e-test.yml",
@@ -404,6 +412,46 @@ describe("file-paths.yaml", () => {
     ".github/actions/create-backport/create-backport-test.sh",
   ])("lints and tests %s", (file) => {
     expect(matches("ci_scripts", file)).toBe(true);
+  });
+
+  it.each([
+    "deps.edn",
+    "modules/drivers/deps.edn",
+    "modules/embedder/deps.edn",
+  ])("matches backend_deps when %s changes", (file) => {
+    expect(matches("backend_deps", file)).toBe(true);
+  });
+
+  it.each([
+    "src/metabase/api/card.clj",
+    "modules/drivers/oracle/deps.edn",
+    "bin/lint-migrations-file/deps.edn",
+  ])("does not match backend_deps when %s changes", (file) => {
+    expect(matches("backend_deps", file)).toBe(false);
+  });
+
+  it.each([
+    ["src/metabase/driver.clj", ["driver_all_versions"]],
+    ["src/metabase/driver/postgres.clj", ["driver_all_versions"]],
+    ["src/metabase/driver/sql_jdbc/execute.clj", ["driver_all_versions"]],
+    ["modules/drivers/oracle/deps.edn", ["driver_all_versions"]],
+    ["modules/drivers/hive-like/deps.edn", ["driver_all_versions"]],
+    ["test/metabase/driver/h2_test.clj", ["driver_all_versions"]],
+    [
+      "test/metabase/driver/postgres/workspace_test.clj",
+      ["driver_all_versions"],
+    ],
+    ["test/metabase/test/data/mysql.clj", ["driver_all_versions"]],
+    ["deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["modules/drivers/deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["modules/embedder/deps.edn", ["backend_deps", "driver_all_versions"]],
+    ["src/metabase/api/card.clj", []],
+    ["src/metabase/app_db/liquibase/mysql.clj", []],
+  ])("selects the DB version filters for %s", (file, expected) => {
+    const versionFilters = ["backend_deps", "driver_all_versions"];
+    expect(
+      versionFilters.filter((name) => name in filters && matches(name, file)),
+    ).toEqual(expected);
   });
 
   it("runs host-app tests, required builds, and CI-script tests when run-host-app-e2e action changes", () => {

@@ -2,6 +2,7 @@
   "Malli schemas for support access grant API request and response bodies."
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -58,26 +59,31 @@
   "A SupportAccessGrantLog as selected from the app DB: every column of `:support_access_grant_log`."
   ::support-access-grant-log.update)
 
+(def ^:private properties
+  "The schema of each property of a SupportAccessGrantLog."
+  {:id                    ms/PositiveInt
+   :user_id               ::lib.schema.id/user
+   :ticket_number         :string
+   :notes                 :string
+   :grant_start_timestamp ms/TemporalInstant
+   :grant_end_timestamp   ms/TemporalInstant
+   :revoked_at            ms/TemporalInstant
+   :revoked_by_user_id    ::lib.schema.id/user
+   :created_at            ms/TemporalInstant
+   :updated_at            ms/TemporalInstant})
+
 (mr/def ::support-access-grant-log.update
   "What an update of a SupportAccessGrantLog takes: its `:id` and every other column of `:support_access_grant_log`,
   all optional."
-  [:map {:closed true}
-   [:id                    ms/PositiveInt]
-   [:user_id               {:optional true} [:maybe ::lib.schema.id/user]]
-   [:ticket_number         {:optional true} [:maybe :string]]
-   [:notes                 {:optional true} [:maybe :string]]
-   [:grant_start_timestamp {:optional true} [:maybe ms/TemporalInstant]]
-   [:grant_end_timestamp   {:optional true} [:maybe ms/TemporalInstant]]
-   [:revoked_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:revoked_by_user_id    {:optional true} [:maybe ::lib.schema.id/user]]
-   [:created_at            {:optional true} [:maybe ms/TemporalInstant]]
-   [:updated_at            {:optional true} [:maybe ms/TemporalInstant]]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:user_id :ticket_number :notes :grant_start_timestamp :grant_end_timestamp :revoked_at
+               :revoked_by_user_id :created_at :updated_at]}))
 
 (mr/def ::support-access-grant-log.create
   "What creating a SupportAccessGrantLog takes: its creator, ticket number, notes, and the window it grants access for."
-  [:map {:closed true}
-   [:user_id               ::lib.schema.id/user]
-   [:ticket_number         [:maybe :string]]
-   [:notes                 [:maybe :string]]
-   [:grant_start_timestamp ms/TemporalInstant]
-   [:grant_end_timestamp   ms/TemporalInstant]])
+  (mu/map-of
+   properties
+   {:required [:user_id :grant_start_timestamp :grant_end_timestamp]
+    :optional [:ticket_number :notes]}))

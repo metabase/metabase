@@ -18,6 +18,7 @@
     to nil.
   - `:identity`, the columns whose values make the ref of a row, which finds the row an imported row updates,
     `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
+  - `:built-in-refs`, the set of the refs of the rows that every instance has, none by default.
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
     under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the
     children of a batch, it calls the `:update!` of the model once with the rows `{pk id}` of the parents whose
@@ -113,6 +114,7 @@
    [:update!             fn?]
    [:delete!             fn?]
    [:entity-ref          {:optional true} fn?]
+   [:built-in-refs       {:optional true} [:set :string]]
    [:rows-by-refs        {:optional true} fn?]
    [:rows-by-parent-pks  {:optional true} fn?]])
 
@@ -197,6 +199,11 @@
   "The ref of `entity`, an entity of `model`, by the `:entity-ref` of its spec, or by `default`, a fn of the entity."
   [model entity default]
   (call model :entity-ref default entity))
+
+(defn built-in-refs
+  "The refs of the rows of `model` that every instance has, by the `:built-in-refs` of its spec, none by default."
+  [model]
+  (:built-in-refs (spec model) #{}))
 
 (defn rows-by-refs
   "The map from each of `refs` to the row of `model` with that ref, with only `columns` unless nil, by the

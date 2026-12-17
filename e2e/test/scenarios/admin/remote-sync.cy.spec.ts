@@ -171,7 +171,7 @@ describe("Remote Sync", () => {
         .should("be.visible")
         .clear()
         .type(LOCAL_GIT_URL);
-      cy.findByLabelText("Use git-backed version control").click();
+      cy.findByLabelText("Read-write").click();
       cy.button("Set up git integration").click();
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
 
@@ -227,7 +227,7 @@ describe("Remote Sync", () => {
         cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL, {
           scrollBehavior: "center",
         });
-        cy.findByLabelText("Use git-backed version control").click();
+        cy.findByLabelText("Read-write").click();
         cy.button("Set up git integration").click();
       });
       cy.wait("@saveSettings").its("response.statusCode").should("eq", 200);
@@ -246,7 +246,7 @@ describe("Remote Sync", () => {
       cy.intercept("PUT", "/api/ee/remote-sync/settings").as("saveSettings");
       H.visitRemoteSyncSettings();
       cy.findByLabelText(/repository url/i).type(LOCAL_GIT_URL);
-      cy.findByLabelText("Publish from Git").click();
+      cy.findByLabelText("Read-only").click();
       cy.button("Set up git integration").click();
       cy.wait("@saveSettings");
       H.pollForTask({ taskName: "import" });
@@ -347,7 +347,10 @@ describe("Remote Sync", () => {
 
       visitDataStudioGlossary();
       cy.intercept("POST", "/api/glossary").as("createGlossaryTerm");
-      cy.findByRole("button", { name: /new term/i }).click();
+      // An empty glossary offers the button in its empty state too
+      cy.findAllByRole("button", { name: /new term/i })
+        .first()
+        .click();
       cy.findByPlaceholderText(/boat/i).type(GLOSSARY_TERM);
       cy.findByPlaceholderText(/a small vessel.*/i).type(
         `${GLOSSARY_DEFINITION}{enter}`,

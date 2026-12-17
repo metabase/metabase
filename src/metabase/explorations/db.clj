@@ -349,7 +349,19 @@
                                   :where  [:in :b.exploration_thread_id %]})
                       thread-ids))
 
+(mu/defn page-dimension-ids :- [:maybe [:set :string]]
+  "The dimension ids of the ExplorationPages of the Cards with `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-set #(t2/select-fn-set :dimension_id [:model/ExplorationPage :dimension_id] :card_id [:in %])
+                          card-ids))
+
 ;;; ------------------------------------------------- Queries -------------------------------------------------
+
+(mu/defn query-dimension-ids :- [:maybe [:set :string]]
+  "The dimension ids of the ExplorationQueries of the Cards with `card-ids`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched-set #(t2/select-fn-set :dimension_id [:model/ExplorationQuery :dimension_id] :card_id [:in %])
+                          card-ids))
 
 (mu/defn query
   "The ExplorationQuery with `query-id`, or nil."
@@ -719,7 +731,7 @@
 (mu/defn metric-cards-by-id
   "A map of ID to the planner columns of the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
-  (u/index-by :id (queries/cards-queries-info card-ids :include [:name :description :database_id])))
+  (u/index-by :id (queries/cards-queries-info card-ids :include [:name :description :database_id :curated_dimensions])))
 
 (mu/defn metric-card-ids
   "The `:id`s of the Cards visible to the current user as metrics, restricted to `metric-ids` when
@@ -738,8 +750,7 @@
 ;;; (which includes large blobs like `:result_metadata`, `:visualization_settings`, `:parameter_mappings`, etc.) so
 ;;; the response stays small and JSON encoding is fast.
 (def ^:private exploration-card-columns
-  [:id :name :description :collection_id :database_id :table_id :type :entity_id
-   :card_schema :dataset_query :result_metadata :dimensions :dimension_mappings])
+  [:id :name :description :collection_id :database_id :table_id :type :entity_id :dataset_query])
 
 (mu/defn metric-cards-for-explorations
   "The exploration-relevant columns of the metric Cards with `card-ids`."
