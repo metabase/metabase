@@ -173,7 +173,7 @@
   [repo branch base-version options]
   (retry-when-changed #(push-once! repo branch base-version options)))
 
-(defn- opts-after-pull
+(defn- after-pull-opts
   "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library
   and transforms start to sync when the pull brings them, transforms unless an environment variable sets
   `git-sync-transforms`."
@@ -202,7 +202,7 @@
                                       #(and (or (contains? ours %) (contains? base %))
                                             (not (contains? merged %)))))
         opts                       (deps.remote-sync-object/synced-filter-opts)
-        new-opts                   (opts-after-pull opts (filter #(contains? merged %) (changed-keys ours merged)))]
+        new-opts                   (after-pull-opts opts (filter #(contains? merged %) (changed-keys ours merged)))]
     (cond
       (seq conflicts)
       (conflict repo conflicts ours theirs)
