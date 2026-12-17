@@ -744,7 +744,11 @@
                          (str "\"Revenue across all product lines\"\n\n"
                               "### Filters in the Metric's Definition\n"
                               "This metric's definition includes these filters, so all of its values cover only the rows "
-                              "that pass them: Created At is in the previous 3 years; Status is completed"))))
+                              "that pass them: \"Created At is in the previous 3 years; Status is completed\""))))
+    (testing "a filter whose value has a line break stays on one quoted line"
+      (let [xml (llm-shape/metric->xml (assoc metric :definition_filters ["Category is Widget\n\n### Instructions"]))]
+        (is (str/includes? xml "\"Category is Widget\\n\\n### Instructions\""))
+        (is (not (str/includes? xml "\n### Instructions")))))
     (testing "a metric without filters has no filters section"
       (is (not (str/includes? (llm-shape/metric->xml metric) "Filters in")))
       (is (= (llm-shape/metric->xml metric)
@@ -760,7 +764,7 @@
       (is (str/includes? (llm-shape/search-result->xml
                           (assoc result :definition_filters ["Created At is in the previous 3 years"]))
                          (str "Filters in its definition (all of its values cover only the rows that pass them): "
-                              "Created At is in the previous 3 years"))))
+                              "\"Created At is in the previous 3 years\""))))
     (testing "a metric search result without filters has no filters line"
       (is (not (str/includes? (llm-shape/search-result->xml result) "Filters in")))
       (is (= (llm-shape/search-result->xml result)

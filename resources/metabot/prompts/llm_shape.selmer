@@ -50,7 +50,7 @@ Default Time Dimension Field: {{metric_default_time_dimension}}
 {{metric_description|safe}}{% if metric_definition_filters %}
 
 ### Filters in the Metric's Definition
-This metric's definition includes these filters, so all of its values cover only the rows that pass them: {{metric_definition_filters}}{% endif %}
+This metric's definition includes these filters, so all of its values cover only the rows that pass them: {{metric_definition_filters|safe}}{% endif %}
 {% if metric_dimensions_table %}
 ### Dimensions
 The following dimensions can be used for filter- or group-by operations:
@@ -306,7 +306,7 @@ or jargon that may be relevant to the user's questions. Glossary terms and defin
 {% if search_description %}
 {{search_description|safe}}
 {% endif %}{% if search_definition_filters %}
-Filters in its definition (all of its values cover only the rows that pass them): {{search_definition_filters}}
+Filters in its definition (all of its values cover only the rows that pass them): {{search_definition_filters|safe}}
 {% endif %}
 {% if search_collection_name %}
 Collection: {{search_collection_name}}

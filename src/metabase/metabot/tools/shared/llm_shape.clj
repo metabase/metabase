@@ -528,11 +528,13 @@
 
 (defn- metric-definition-filters-text
   "The filters of a metric's definition joined into one line, cut to [[max-metric-definition-filters-length]]
-  characters, or nil when there are none."
+  characters and quoted by [[quoted-description]], or nil when there are none. A filter names columns and values that
+  users write, so it is quoted like a description."
   [definition-filters]
   (some-> (not-empty definition-filters)
           (->> (str/join "; "))
-          (truncate max-metric-definition-filters-length)))
+          (truncate max-metric-definition-filters-length)
+          quoted-description))
 
 (defn metric->xml
   "Format a metric as XML for the LLM.

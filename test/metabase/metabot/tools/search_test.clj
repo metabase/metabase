@@ -1624,7 +1624,7 @@
             (is (= ["Total is greater than 100"] (:definition_filters metric-res)))
             (is (str/includes? (llm-shape/search-results->xml [metric-res])
                                (str "Filters in its definition (all of its values cover only the rows that pass "
-                                    "them): Total is greater than 100")))))))))
+                                    "them): \"Total is greater than 100\"")))))))))
 
 (deftest enrich-with-metric-sources-hides-definition-filters-of-unreadable-base-table-test
   (testing "a readable metric does not describe the filters of an unreadable base table"
