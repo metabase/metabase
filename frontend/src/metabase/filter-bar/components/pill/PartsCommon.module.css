@@ -55,6 +55,20 @@
   }
 }
 
+.parts[data-text] {
+  padding-right: 0;
+  border-right: none;
+}
+
+.parts[data-text] .input {
+  padding: 0;
+  border-radius: 0;
+  background-color: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
 .icon {
   color: var(--filter-bar-value-color, var(--mb-color-core-filter-strong));
 }

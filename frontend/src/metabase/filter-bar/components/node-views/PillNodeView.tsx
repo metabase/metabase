@@ -13,6 +13,7 @@ import {
   hasErrorDecoration,
   hasSelectionDecoration,
   isDraftNode,
+  isTextDraft,
 } from "../../editor";
 import {
   isExpressionPillContent,
@@ -35,10 +36,15 @@ export const PillNodeView = (props: NodeViewProps) => {
   };
 
   if (isDraftNode(node)) {
+    const isText = isTextDraft(node);
     return (
       <NodeViewWrapper as="span">
-        <PillFrame isEditing onRemove={handleRemove}>
-          <NodeViewContent<"span"> as="span" className={PartsS.parts} />
+        <PillFrame isEditing isText={isText} onRemove={handleRemove}>
+          <NodeViewContent<"span">
+            as="span"
+            className={PartsS.parts}
+            data-text={isText || undefined}
+          />
         </PillFrame>
       </NodeViewWrapper>
     );

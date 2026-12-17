@@ -18,6 +18,7 @@ import {
 } from "../../test-utils";
 import type { FilterColumn, FilterOperator } from "../../types";
 import { tokensToContent } from "../document";
+import { draftNode, inputContent } from "../nodes/nodes";
 
 import { handleNodeClick } from "./click";
 import {
@@ -25,7 +26,7 @@ import {
   insertPillDraft,
   placeDraftInput,
 } from "./layout";
-import { findPartStep, getInputs, readDraft } from "./read";
+import { findPartStep, getInputs, isTextDraft, readDraft } from "./read";
 import type { ColumnPart, OperatorPart } from "./types";
 
 const A = pill("A");
@@ -353,6 +354,67 @@ describe("draft", () => {
       editor.commands.setNodeSelection(0);
       expect(findDraft(editor)).toBeNull();
       expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+    });
+  });
+
+  describe("isTextDraft", () => {
+    // a pill being edited with typed text only: Backspace never gets here,
+    // since an empty draft of a pill is removed with it
+    const editAAsText = (editor: Editor) => {
+      const draft = draftNode(
+        editor.state.schema,
+        [inputContent(null, "x")],
+        A,
+      );
+      const transaction = editor.state.tr.replaceWith(0, 1, draft);
+      editor.view.dispatch(
+        transaction.setSelection(TextSelection.create(transaction.doc, 3)),
+      );
+    };
+
+    it.each([
+      {
+        name: "typed text",
+        create: () => createWithDraft([A], 1, "st").editor,
+        expected: true,
+      },
+      {
+        name: "a new filter with a column",
+        create: () => {
+          const { editor } = setup({ tokensByTree: [[]] });
+          insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
+          return editor;
+        },
+        expected: false,
+      },
+      {
+        name: "the column of a new filter, edited after ←",
+        create: () => {
+          const { editor } = setup({ tokensByTree: [[]] });
+          insertDraftWithColumn(editor, { from: 0, to: 0 }, COLUMN_PART);
+          press(editor, "ArrowLeft");
+          type(editor, "x");
+          return editor;
+        },
+        expected: false,
+      },
+      {
+        name: "a pill being edited",
+        create: () => setupPillDraft(LIST, ["a"]).editor,
+        expected: false,
+      },
+      {
+        name: "a pill being edited, with typed text only",
+        create: () => {
+          const { editor } = setup({ tokensByTree: [[A]] });
+          editAAsText(editor);
+          return editor;
+        },
+        expected: false,
+      },
+    ])("is $expected for $name", ({ create, expected }) => {
+      const editor = create();
+      expect(isTextDraft(getCaretDraft(editor).node)).toBe(expected);
     });
   });
 

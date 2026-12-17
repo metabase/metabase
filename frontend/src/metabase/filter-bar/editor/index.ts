@@ -10,7 +10,12 @@ export {
 } from "./document";
 export { exitDraftAtCaret } from "./draft/actions";
 export { handleNodeClick } from "./draft/click";
-export { findDraftAt, findDraftStartingAt, readDraft } from "./draft/read";
+export {
+  findDraftAt,
+  findDraftStartingAt,
+  isTextDraft,
+  readDraft,
+} from "./draft/read";
 export {
   hasFocusedValuePicker,
   returnToOperator,

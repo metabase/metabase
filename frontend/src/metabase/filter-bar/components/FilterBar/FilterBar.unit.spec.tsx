@@ -753,6 +753,24 @@ describe("FilterBar", () => {
       expect(getSelectedOption()).toHaveTextContent("is between");
     });
 
+    it("shows typed text as text until a column is picked", async () => {
+      await setup();
+      await focusBar();
+      await typeText("sub");
+      expect(within(getEditor()).getByText("sub")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Remove filter")).not.toBeInTheDocument();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(screen.getByLabelText("Remove filter")).toBeInTheDocument();
+    });
+
+    it("shows a pill being edited as a pill", async () => {
+      await setup({ value: [leaf(mockFilter("id", "=", "1"))] });
+      await editPill(0);
+      expect(screen.getByLabelText("Remove filter")).toBeInTheDocument();
+    });
+
     it("keeps the selected operator when the bar re-renders", async () => {
       const { rerender } = await setup();
       await focusBar();
