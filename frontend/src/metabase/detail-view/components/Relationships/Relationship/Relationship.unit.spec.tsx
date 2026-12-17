@@ -106,6 +106,12 @@ describe("Relationship", () => {
     expect(screen.getByRole("link")).toBeInTheDocument();
     await userEvent.click(screen.getByText("5"));
     expect(onClick).toHaveBeenCalled();
+  });
+
+  it("loads no related Table metadata when the related Table has no rule", async () => {
+    setup();
+    await waitForLoaderToBeRemoved();
+
     expect(
       fetchMock.callHistory
         .calls()
