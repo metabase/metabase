@@ -116,10 +116,10 @@
                 :entity_id       (-> notification :payload :dashboard_id)
                 :notification_id (:id notification)}
                (notification.send/notification->task-run-info stored))))
-      (testing "a pulse-built notification names it by its payload"
+      (testing "an unsaved notification names it by its payload"
         (is (= (-> notification :payload :dashboard_id)
                (:entity_id (notification.send/notification->task-run-info
-                            {:id 1 :payload_type :notification/dashboard :payload {:dashboard_id (-> notification :payload :dashboard_id)}}))))))))
+                            {:payload_type :notification/dashboard :payload {:dashboard_id (-> notification :payload :dashboard_id)}}))))))))
 
 (deftest send-notification-job-skips-archived-dashboard-test
   (testing "the job sends nothing while the dashboard is archived, and leaves the trigger so that restoring resumes it"

@@ -102,15 +102,19 @@
                ;; not `hydrate-notification`, whose output schema rejects a stored parameter without an id, which counts as broken
                (t2/hydrate notifications :creator :payload [:handlers :channel :template [:recipients :recipients-detail]])))))
 
+(defn- send-in-background!
+  "Call `f` on a background thread. Tests replace this to run `f` at once, where the notifications are scheduled."
+  [f]
+  (future-call f))
+
 (defn handle-broken-dashboard-notifications!
   "Archive every active dashboard notification on `dashboard-id` with a stored filter that no longer exists on the
   dashboard, and email its creator and the dashboard's creator as a broken subscription.
   Must run after the update. Takes the dashboard's `:resolved-params` from before it as `original-dashboard-params`.
-  Calls `send-in-background!` with a function that sends the emails once the surrounding transaction commits, or at
-  once outside one, so an update that rolls back sends none. A notification that fails is logged, not thrown, and the
-  others still go out.
+  Sends the emails on a background thread once the surrounding transaction commits, or at once outside one, so an
+  update that rolls back sends none. A notification that fails is logged, not thrown, and the others still go out.
   Returns, in id order, what [[archived-notification]] describes for each archived notification."
-  [dashboard-id original-dashboard-params send-in-background!]
+  [dashboard-id original-dashboard-params]
   (when (seq original-dashboard-params)
     (when-let [dashboard (notification.db/dashboard-for-broken-subscriptions dashboard-id)]
       (let [{:keys [resolved-params creator]} (t2/hydrate dashboard :resolved-params :creator)

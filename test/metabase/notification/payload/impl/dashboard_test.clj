@@ -33,8 +33,7 @@
 
 (defn- send-and-collect!
   "Send the stored `notification`, returning the set of addresses its emails went to. The notification is re-fetched and
-  hydrated first, as the scheduled send of a stored dashboard notification will (GDGT-3645): [[notification.send]] does
-  not hydrate `:notification/dashboard` itself, since pulse sends pass transient notifications."
+  hydrated first, as the scheduled send of a stored dashboard notification is."
   [notification]
   (let [result (atom nil)]
     (notification.tu/test-send-notification!
@@ -112,14 +111,14 @@
                      :model_id (:id notification)
                      :details  {:recipients some?}}
                     (mt/latest-audit-log-entry "subscription-send" (:id notification)))))
-          (testing "a pulse-built (plain map) notification keeps the Pulse model and the pulse id"
-            (let [pulse-id (+ 1000000 (:id notification))
-                  info     (-> (models.notification/hydrate-notification
-                                (t2/select-one :model/Notification :id (:id notification)))
-                               (assoc :id pulse-id))]
-              (notification.tu/test-send-notification! (into {} info) {:channel/email (constantly nil)})
-              (is (=? {:model "Pulse" :model_id pulse-id}
-                      (mt/latest-audit-log-entry "subscription-send" pulse-id))))))))))
+          (testing "an unsaved one is recorded under the Notification with no id"
+            (notification.tu/test-send-notification!
+             (dissoc (models.notification/hydrate-notification
+                      (t2/select-one :model/Notification :id (:id notification)))
+                     :id)
+             {:channel/email (constantly nil)})
+            (is (=? {:model "Notification" :model_id nil}
+                    (mt/latest-audit-log-entry "subscription-send")))))))))
 
 (defn- send-and-collect-emails!
   "Send the stored `notification` as [[send-and-collect!]] does, returning the emails of the send."

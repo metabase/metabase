@@ -3,15 +3,15 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojurewerkz.quartzite.jobs :as jobs]
+   [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.scheduler :as qs]
+   [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
-   [metabase.pulse.task.send-pulses :as task.send-pulses]
-   [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -21,15 +21,47 @@
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
+(set! *warn-on-reflection* true)
+
 (defn- sort-handlers
   [notiification]
   (update notiification :handler #(sort-by :channel_type %)))
+
+(def ^:private send-pulse-job-key
+  "metabase.task.send-pulses.send-pulse.job")
+
+(defn- add-send-pulse-job!
+  "Add a durable stand-in for the legacy SendPulse job, which held the triggers the migration deletes."
+  []
+  (task/add-job! (jobs/build
+                  (jobs/of-type (Class/forName "metabase.task.job_factory.NoOpJob"))
+                  (jobs/with-identity (jobs/key send-pulse-job-key))
+                  (jobs/store-durably))))
+
+(defn- add-send-pulse-trigger!
+  "Add the stand-in SendPulse trigger of the pulse `pulse-id` for the schedule of the channel `pc`, keyed as the legacy
+  scheduler keyed it. Channels of a pulse on the same schedule share one trigger."
+  [pulse-id pc]
+  (let [cron-str (u.cron/schedule-map->cron-string (select-keys pc u.cron/schedule-keys))
+        key      (triggers/key (format "metabase.task.send-pulse.trigger.%d.%s" pulse-id (str/replace cron-str " " "_")))]
+    (when-not (qs/get-trigger (task/scheduler) key)
+      (task/add-trigger! (triggers/build
+                          (triggers/with-identity key)
+                          (triggers/for-job send-pulse-job-key)
+                          (triggers/using-job-data {"pulse-id" pulse-id})
+                          (triggers/with-schedule (cron/cron-schedule cron-str)))))))
+
+(defn- send-pulse-triggers
+  "The stand-in SendPulse triggers of the pulse `pulse-id`."
+  [pulse-id]
+  (filter #(= pulse-id (get-in % [:data "pulse-id"]))
+          (:triggers (task/job-info send-pulse-job-key))))
 
 (defmacro with-test-setup!
   [& body]
   `(mt/with-model-cleanup [:model/Pulse :model/Notification]
      (mt/with-temp-scheduler!
-       (task/init! ::task.send-pulses/SendPulses)
+       (add-send-pulse-job!)
        ~@body)))
 
 (defn migrate-alert!
@@ -57,14 +89,27 @@
     (map #(merge timestamp-now %) x)
     (merge timestamp-now x)))
 
+(defn- insert-raw-channel!
+  "Insert a pulse channel without the model, so it can hold what the model refuses."
+  [pulse-id props]
+  (t2/insert-returning-pk! :pulse_channel
+                           (merge schedule-daily-6-am
+                                  timestamp-now
+                                  {:pulse_id     pulse-id
+                                   :channel_type "email"
+                                   :enabled      true
+                                   :entity_id    (u/generate-nano-id)}
+                                  props
+                                  {:details (encryption/maybe-encrypt (json/encode (:details props {})))})))
+
 (defn- create-pulse!
   [pulse pulse-cards pcs+recipients]
   (let [pulse-id (t2/insert-returning-pk! :pulse (assoc (add-timestamp pulse) :entity_id (u/generate-nano-id)))]
     (t2/insert! :pulse_card (map #(assoc % :pulse_id pulse-id :entity_id (u/generate-nano-id)) pulse-cards))
     (doseq [pcr pcs+recipients]
-      (let [pc-id (t2/insert-returning-pk! :model/PulseChannel (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp))
-            _     (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
-                   pulse-id (t2/select-one :model/PulseChannel :id pc-id) :add-pc-ids #{pc-id})]
+      (let [pc    (-> pcr (assoc :pulse_id pulse-id) (dissoc :recipients) add-timestamp)
+            pc-id (insert-raw-channel! pulse-id pc)]
+        (add-send-pulse-trigger! pulse-id pc)
         (when (seq (:recipients pcr))
           (t2/insert! :pulse_channel_recipient (map #(assoc % :pulse_channel_id pc-id) (:recipients pcr))))))
     pulse-id))
@@ -89,12 +134,12 @@
           (let [alert-id (create-alert! {} card-id [{:channel_type "email"
                                                      :recipients  [{:user_id (mt/user->id :rasta)}]}])
                 alert    (t2/select-one :model/Pulse :id alert-id)
-                alert-triggers (pulse-channel-test/send-pulse-triggers alert-id)
+                alert-triggers (send-pulse-triggers alert-id)
                 notification (first (migrate-alert! (task/scheduler) alert-id))]
             (testing "sanity check that there is a trigger for the alert to begin with"
               (is (= 1 (count alert-triggers)))
               (testing "after the migration it got deleted"
-                (is (zero? (count (pulse-channel-test/send-pulse-triggers alert-id))))))
+                (is (zero? (count (send-pulse-triggers alert-id))))))
             (is (=? {:payload_type :notification/card
                      :active       true
                      :creator_id   (mt/user->id :crowberto)
@@ -197,7 +242,7 @@
 ;;; ------------------------------------------- Dashboard subscriptions -------------------------------------------
 
 (defmacro ^:private with-subscriptions-setup!
-  "Run `body` with a temporary dashboard `dash-id` and card `card-id`, and a scheduler with the SendPulse job."
+  "Run `body` with a temporary dashboard `dash-id` and card `card-id`, and a scheduler with the stand-in SendPulse job."
   [[dash-id card-id] & body]
   `(with-test-setup!
      (mt/with-temp [:model/Dashboard {~dash-id :id} {}
@@ -323,19 +368,6 @@
                                                       :notification/sync? true))]
           (is (= 1 (count (:channel/email sent)))))))))
 
-(defn- insert-raw-channel!
-  "Insert a pulse channel without the model, so it can hold what the model refuses."
-  [pulse-id props]
-  (t2/insert-returning-pk! :pulse_channel
-                           (merge schedule-daily-6-am
-                                  timestamp-now
-                                  {:pulse_id     pulse-id
-                                   :channel_type "email"
-                                   :enabled      true
-                                   :entity_id    (u/generate-nano-id)}
-                                  props
-                                  {:details (encryption/maybe-encrypt (json/encode (:details props {})))})))
-
 (defn- email-channel
   [& {:as props}]
   (merge {:channel_type "email" :recipients [{:user_id (mt/user->id :rasta)}]} props))
@@ -376,11 +408,6 @@
                    (set (map (comp :cron_schedule first :subscriptions) (notifications-of pulse-id)))))
             (is (= 2 (count (notifications-of pulse-id))))))))))
 
-(defn- add-send-pulse-trigger!
-  [pulse-id pc-id]
-  (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
-   pulse-id (t2/select-one :model/PulseChannel :id pc-id) :add-pc-ids #{pc-id}))
-
 (deftest migrate-subscription-leftover-schedule-fields-test
   (testing "channels whose schedules differ only in fields their kind ignores share one notification"
     (doseq [[schedules cron] [[[{:schedule_hour 6}
@@ -395,13 +422,14 @@
         (with-subscriptions-setup! [dash-id card-id]
           (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [])]
             (doseq [schedule schedules]
-              (add-send-pulse-trigger! pulse-id (insert-raw-channel! pulse-id (assoc schedule :details {:emails ["a@metabase.com"]}))))
-            (is (= 1 (count (pulse-channel-test/send-pulse-triggers pulse-id))) "they send on one SendPulse trigger")
+              (insert-raw-channel! pulse-id (assoc schedule :details {:emails ["a@metabase.com"]}))
+              (add-send-pulse-trigger! pulse-id (merge schedule-daily-6-am schedule)))
+            (is (= 1 (count (send-pulse-triggers pulse-id))) "they send on one SendPulse trigger")
             (migrate!)
             (let [notifications (notifications-of pulse-id)]
               (is (= [[cron]] (map #(map :cron_schedule (:subscriptions %)) notifications)))
               (is (= [2] (map (comp count :handlers) notifications))))
-            (is (= 0 (count (pulse-channel-test/send-pulse-triggers pulse-id))))))))))
+            (is (= 0 (count (send-pulse-triggers pulse-id))))))))))
 
 (deftest migrate-subscription-single-schedule-test
   (testing "channels that share a schedule share a notification (control for the split)"
@@ -443,18 +471,16 @@
     (with-subscriptions-setup! [dash-id card-id]
       (let [pulse-id (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
             before   (pulse-rows pulse-id)]
-        (is (= 1 (count (pulse-channel-test/send-pulse-triggers pulse-id))) "there is a trigger to begin with")
+        (is (= 1 (count (send-pulse-triggers pulse-id))) "there is a trigger to begin with")
         (is (= :migrated (get (migrate!) pulse-id)))
         (let [rows (migrated-rows [pulse-id])]
           (is (= 1 (count (:notification_dashboard rows))))
-          (is (= 0 (count (pulse-channel-test/send-pulse-triggers pulse-id))) "the SendPulse trigger is gone")
+          (is (= 0 (count (send-pulse-triggers pulse-id))) "the SendPulse trigger is gone")
           (testing "and a trigger that came back is deleted again"
-            (task.send-pulses-trigger/update-send-pulse-trigger-if-needed!
-             pulse-id (t2/select-one :model/PulseChannel :pulse_id pulse-id)
-             :add-pc-ids #{(t2/select-one-pk :model/PulseChannel :pulse_id pulse-id)})
-            (is (= 1 (count (pulse-channel-test/send-pulse-triggers pulse-id))))
+            (add-send-pulse-trigger! pulse-id (t2/select-one :pulse_channel :pulse_id pulse-id))
+            (is (= 1 (count (send-pulse-triggers pulse-id))))
             (is (= :already-migrated (get (migrate!) pulse-id)))
-            (is (= 0 (count (pulse-channel-test/send-pulse-triggers pulse-id)))))
+            (is (= 0 (count (send-pulse-triggers pulse-id)))))
           (is (= rows (migrated-rows [pulse-id]))))
         (is (= before (pulse-rows pulse-id)))))))
 
@@ -464,9 +490,9 @@
       (let [migrated (create-subscription! dash-id {} [{:card_id card-id :position 0}] [(email-channel)])
             skipped  (create-subscription! dash-id {} [{:card_id card-id :position 0}]
                                            [(email-channel :recipients [])])]
-        (is (= [1 1] (map #(count (pulse-channel-test/send-pulse-triggers %)) [migrated skipped])))
+        (is (= [1 1] (map #(count (send-pulse-triggers %)) [migrated skipped])))
         (migrate!)
-        (is (= [0 1] (map #(count (pulse-channel-test/send-pulse-triggers %)) [migrated skipped])))))))
+        (is (= [0 1] (map #(count (send-pulse-triggers %)) [migrated skipped])))))))
 
 (deftest migrate-subscription-parameters-test
   (testing "parameter entries without an id are dropped, the rest migrate and hydrate"

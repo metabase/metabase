@@ -20,28 +20,21 @@
    [clojurewerkz.quartzite.scheduler :as qs]
    [clojurewerkz.quartzite.triggers :as triggers]
    [medley.core :as m]
-   [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.custom-migrations :as custom-migrations]
    [metabase.app-db.custom-migrations.util :as custom-migrations.util]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.schema-migrations-test.impl :as impl]
    [metabase.app-db.setting :as mdb.setting]
-   [metabase.app-db.test-util :as mdb.test-util]
    [metabase.driver :as driver]
-   [metabase.global-system.test-util :as global-system.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
    [metabase.permissions.models.permissions-group :as perms-group]
-   [metabase.pulse.models.pulse-channel-test :as pulse-channel-test]
-   [metabase.pulse.task.send-pulses :as task.send-pulses]
-   [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.settings.models.setting :as setting]
    [metabase.sync.task.sync-databases-test :as task.sync-databases-test]
    [metabase.task.core :as task]
-   [metabase.task.impl :as task.impl]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -1790,38 +1783,33 @@
 (deftest ^:mb/old-migrations-test ^:synchronized delete-send-pulse-job-on-migrate-down-test
   (impl/test-migrations ["v50.2024-04-25T01:04:06"] [migrate!]
     (migrate!)
-    (pulse-channel-test/with-send-pulse-setup!
-      ;; `with-send-pulse-setup!` binds an in-memory scheduler, but the InitSendPulseTriggers job runs on a Quartz
-      ;; thread, which does not inherit bindings, so install that scheduler as the root too
-      (global-system.tu/with-root (task.impl/scheduler-handle) (task.impl/scheduler)
-        (let [user-id  (:id (new-instance-with-default :core_user))
-              pulse-id (:id (new-instance-with-default :pulse {:creator_id user-id}))
-              pc       (new-instance-with-default :pulse_channel {:pulse_id pulse-id})]
-          ;; trigger this so we schedule a trigger for send-pulse
-          (task.send-pulses-trigger/update-send-pulse-trigger-if-needed! pulse-id pc :add-pc-ids #{(:id pc)})
+    (mt/with-temp-scheduler!
+      ;; test-migrations turns off the migrations' own temporary scheduler, so they get this one
+      (mt/with-dynamic-fn-redefs [custom-migrations.util/do-with-temp-schedule (fn [f] (f (task/scheduler)))]
+        (let [user-id     (:id (new-instance-with-default :core_user {:entity_id (u/generate-nano-id)}))
+              pulse-id    (:id (new-instance-with-default :pulse {:creator_id user-id :entity_id (u/generate-nano-id)}))
+              _           (new-instance-with-default :pulse_channel {:pulse_id pulse-id :entity_id (u/generate-nano-id)})
+              job-key     "metabase.task.send-pulses.send-pulse.job"
+              add-job!    (fn [k]
+                            (task/add-job! (jobs/build
+                                            (jobs/of-type (Class/forName "metabase.task.job_factory.NoOpJob"))
+                                            (jobs/with-identity (jobs/key k))
+                                            (jobs/store-durably))))]
+          ;; stand-ins for the legacy SendPulse and InitSendPulseTriggers jobs and a SendPulse trigger of the pulse
+          (add-job! job-key)
+          (add-job! "metabase.task.send-pulses.init-send-pulse-triggers.job")
+          (task/add-trigger! (triggers/build
+                              (triggers/with-identity (triggers/key (format "metabase.task.send-pulse.trigger.%d.0_0_15_*_*_?_*" pulse-id)))
+                              (triggers/for-job job-key)
+                              (triggers/with-schedule (cron/cron-schedule "0 0 15 * * ? *"))))
           (testing "sanity check that we have a send pulse trigger and 2 jobs"
-            (is (= 1 (count (pulse-channel-test/send-pulse-triggers pulse-id))))
+            (is (= 1 (count (:triggers (task/job-info job-key)))))
             (is (= #{"metabase.task.send-pulses.send-pulse.job"
                      "metabase.task.send-pulses.init-send-pulse-triggers.job"}
                    (scheduler-job-keys))))
           (testing "migrate down will remove init-send-pulse-triggers job, send-pulse job and send-pulse triggers"
             (migrate! :down 49)
-            (is (= #{} (scheduler-job-keys))))
-          (testing "the init-send-pulse-triggers job should be re-run after migrate up"
-            (migrate!)
-            ;; quartz triggers run on other threads, so install this test's app DB as the root for them to see
-            (mdb.test-util/with-application-db-as-root (mdb.connection/current-application-db)
-              ;; simulate starting MB after migrate up, which will trigger this function
-              (task/init! ::task.send-pulses/SendPulses)
-              ;; wait a bit for the InitSendPulseTriggers to run
-              (u/poll {:thunk #(pulse-channel-test/send-pulse-triggers pulse-id)
-                       :done? #(= 1 %)})
-              (testing "sanity check that we have a send pulse trigger and 2 jobs after restart"
-                (is (= #{(pulse-channel-test/pulse->trigger-info pulse-id pc [(:id pc)])}
-                       (pulse-channel-test/send-pulse-triggers pulse-id)))
-                (is (= #{"metabase.task.send-pulses.send-pulse.job"
-                         "metabase.task.send-pulses.init-send-pulse-triggers.job"}
-                       (scheduler-job-keys)))))))))))
+            (is (= #{} (scheduler-job-keys)))))))))
 
 (def ^:private area-bar-combo-cards-test-data
   {"stack display takes priority"

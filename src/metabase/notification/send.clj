@@ -175,16 +175,15 @@
   [notification-info]
   (case (:payload_type notification-info)
     (:notification/system-event :notification/testing :notification/card :notification/dashboard)
-    ;; Only a stored notification, loaded as a Toucan instance, is hydrated. [[metabase.pulse.send]] builds a
-    ;; self-contained dashboard notification as a plain map whose `:id` is the id of a pulse: hydrating it would
-    ;; load the handlers and recipients of the notification with that id.
+    ;; Stored and unsaved sends are Toucan instances and are hydrated. A plain map, like the one the EE security
+    ;; center sends, carries everything it needs and must not be hydrated.
     (cond-> notification-info
       (t2/instance? notification-info)
       models.notification/hydrate-notification)
     notification-info))
 
 (defn- inactive-handler?
-  "A handler without `:active` is active, as the handlers [[metabase.pulse.send]] builds have none."
+  "A handler without `:active` is active, as an unsaved notification's handlers may have none."
   [handler]
   (false? (:active handler)))
 
@@ -265,8 +264,8 @@
         (log/info "Sending")
         (analytics/inc! :metabase-notification/concurrent-tasks)
         ;; Guard against orphaned card and dashboard notifications whose payload record was cascade-deleted.
-        ;; Only applies to persisted notifications (with a non-nil :payload_id); Pulse-converted
-        ;; notifications pass through :payload instead and have no :payload_id.
+        ;; Only applies to stored notifications (with a non-nil :payload_id); unsaved notifications carry
+        ;; their :payload and have no :payload_id.
         (when-let [[exists? message] (when (:payload_id notification-info)
                                        (case payload_type
                                          :notification/card      [notification.db/notification-card-exists?
@@ -615,8 +614,7 @@
 (defn- create-notification-dispatcher
   "Create a thread pool for sending notifications.
   There can only be one notification with the same queue key in the queue. The queue key is
-  `:notification/queue-key` in the notification's metadata, else its `:id`. Each channel of a dashboard
-  subscription sets its own queue key, because all channels have the pulse id as `:id`.
+  `:notification/queue-key` in the notification's metadata, else its `:id`.
   - if a notification with the same queue key is already in the queue, then replace it
   (we keep the latest version because it likely contains the most up-to-date information
   such as: creator_id, active status, handlers info etc.)

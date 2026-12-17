@@ -501,6 +501,29 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/NotificationHandler :channel_id [:in %]) channel-ids))
 
+(mu/defn dashboard-notification-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of active dashboard Notifications with an active NotificationHandler that sends to the Channel with
+  `channel-id`, whose Dashboard is not archived."
+  [channel-id :- ms/PositiveInt]
+  (let [notification-col #(u/qualified-key (t2/table-name :model/Notification) %)]
+    (t2/count :model/Notification
+              {:where [:and
+                       [:= (notification-col :active) true]
+                       [:= (notification-col :payload_type) "notification/dashboard"]
+                       [:exists ^:allow-subquery {:select [1]
+                                                  :from   [[(t2/table-name :model/NotificationDashboard) :nd]]
+                                                  :join   [[(t2/table-name :model/Dashboard) :d] [:= :d.id :nd.dashboard_id]]
+                                                  :where  [:and
+                                                           [:= :nd.id (notification-col :payload_id)]
+                                                           [:= :d.archived false]]}]
+                       ;; not a join, which counts a Notification once per handler on the Channel
+                       [:exists ^:allow-subquery {:select [1]
+                                                  :from   [[(t2/table-name :model/NotificationHandler) :nh]]
+                                                  :where  [:and
+                                                           [:= :nh.notification_id (notification-col :id)]
+                                                           [:= :nh.channel_id channel-id]
+                                                           [:= :nh.active true]]}]]})))
+
 (mu/defn handler-notification-ids-for-email
   "The set of Notification IDs of the handlers whose recipients (joined to their user) have an exact, lower-cased
   `email` match, either directly (via the recipient's User) or among `raw-value-handler-ids` (handler IDs already

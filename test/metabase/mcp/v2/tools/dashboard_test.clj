@@ -19,6 +19,7 @@
    [metabase.mcp.v2.tools.dashboard :as tools.dashboard]
    [metabase.metabot.toolkit.dashboard-ops :as dashboard-ops]
    [metabase.metabot.toolkit.dashboard-write :as dashboard-write]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.test :as mt]
@@ -520,72 +521,62 @@
                                   :id     (:id dash)
                                   :ops    [{:op "remove_parameter", :parameter_id "gone"}]}))))
 
+(defn- gone-subscription
+  "The [[notification.tu/with-dashboard-notification]] props of a subscription to `dash` created by `creator`, with
+  the filter `gone` stored as `filter-name` and the `handlers`."
+  [dash creator filter-name handlers]
+  {:dashboard-id           (:id dash)
+   :notification-dashboard {:parameters [{:id "gone", :name filter-name, :value ["a"]}]}
+   :notification           {:creator_id (mt/user->id creator)}
+   :handlers               handlers})
+
 (deftest remove-parameter-reports-archived-subscriptions-test
   (mt/with-fake-inbox
-    (mt/with-temp [:model/Dashboard             dash             {:name       "Sales"
-                                                                  :parameters [gone-filter]}
-                   :model/Pulse                 {pulse-id :id}   {:dashboard_id (:id dash)
-                                                                  :creator_id   (mt/user->id :rasta)
-                                                                  ;; Saved before the filter was renamed "Gone".
-                                                                  :parameters   [{:id    "gone"
-                                                                                  :name  "Old name"
-                                                                                  :value ["a"]}]}
-                   :model/PulseChannel          {channel-id :id} {:channel_type :email
-                                                                  :pulse_id     pulse-id
-                                                                  :enabled      true}
-                   :model/PulseChannelRecipient _                {:pulse_channel_id channel-id
-                                                                  :user_id          (mt/user->id :crowberto)}]
-      (testing "removing a filter a subscription uses reports the subscription it archived, without its values"
-        (is (= [{:id              pulse-id
-                 :filters         [{:id "gone", :name "Gone"}]
-                 :already_broken  false
-                 :creator         "Rasta Toucan"
-                 :channels        ["email"]
-                 :recipient_count 1}]
-               (:archived_subscriptions (remove-gone-filter! :crowberto v2.tu/all-scopes dash))))))))
+    (mt/with-temp [:model/Dashboard dash {:name       "Sales"
+                                          :parameters [gone-filter]}]
+      ;; Saved before the filter was renamed "Gone".
+      (notification.tu/with-dashboard-notification
+        [{notification-id :id} (gone-subscription dash :rasta "Old name"
+                                                  [(notification.tu/email-handler [(mt/user->id :crowberto)])])]
+        (testing "removing a filter a subscription uses reports the subscription it archived, without its values"
+          (is (= [{:id              notification-id
+                   :filters         [{:id "gone", :name "Gone"}]
+                   :already_broken  false
+                   :creator         "Rasta Toucan"
+                   :channels        ["email"]
+                   :recipient_count 1}]
+                 (:archived_subscriptions (remove-gone-filter! :crowberto v2.tu/all-scopes dash)))))))))
 
 (deftest unreadable-archived-subscription-is-only-counted-test
   (testing "a subscription the caller can't read adds to the count and is left out of the list"
     (mt/with-fake-inbox
-      (mt/with-temp [:model/Dashboard    dash        {:name       "Sales"
-                                                      :parameters [gone-filter]}
-                     :model/Pulse        {own :id}   {:dashboard_id (:id dash)
-                                                      :creator_id   (mt/user->id :rasta)
-                                                      :parameters   [{:id "gone", :name "Gone", :value ["a"]}]}
-                     :model/Pulse        {other :id} {:dashboard_id (:id dash)
-                                                      :creator_id   (mt/user->id :crowberto)
-                                                      :parameters   [{:id "gone", :name "Gone", :value ["b"]}]}
-                     :model/PulseChannel _           {:channel_type :slack
-                                                      :pulse_id     other
-                                                      :details      {:channel "#private"}
-                                                      :enabled      true}]
-        (is (=? {:archived_subscriptions      [{:id own, :creator "Rasta Toucan"}]
-                 :archived_subscription_count 2}
-                (remove-gone-filter! :rasta v2.tu/all-scopes dash)))))))
+      (mt/with-temp [:model/Dashboard dash {:name       "Sales"
+                                            :parameters [gone-filter]}]
+        (notification.tu/with-dashboard-notification [{own :id} (gone-subscription dash :rasta "Gone" [])]
+          (notification.tu/with-dashboard-notification [_ (gone-subscription dash :crowberto "Gone" [(notification.tu/slack-handler)])]
+            (is (=? {:archived_subscriptions      [{:id own, :creator "Rasta Toucan"}]
+                     :archived_subscription_count 2}
+                    (remove-gone-filter! :rasta v2.tu/all-scopes dash)))))))))
 
 (deftest only-unreadable-archived-subscriptions-test
   (testing "when the caller can read none of the archived subscriptions, the result has only their count"
     (mt/with-fake-inbox
       (mt/with-temp [:model/Dashboard dash {:name       "Sales"
-                                            :parameters [gone-filter]}
-                     :model/Pulse     _    {:dashboard_id (:id dash)
-                                            :creator_id   (mt/user->id :crowberto)
-                                            :parameters   [{:id "gone", :name "Gone", :value ["a"]}]}]
-        (is (= {:archived_subscription_count 1}
-               (select-keys (remove-gone-filter! :rasta v2.tu/all-scopes dash)
-                            [:archived_subscription_count :archived_subscriptions])))))))
+                                            :parameters [gone-filter]}]
+        (notification.tu/with-dashboard-notification [_ (gone-subscription dash :crowberto "Gone" [])]
+          (is (= {:archived_subscription_count 1}
+                 (select-keys (remove-gone-filter! :rasta v2.tu/all-scopes dash)
+                              [:archived_subscription_count :archived_subscriptions]))))))))
 
 (deftest write-only-token-gets-archived-subscription-count-test
   (testing "a token that can't read the dashboard back learns how many subscriptions the save archived"
     (mt/with-fake-inbox
       (mt/with-temp [:model/Dashboard dash {:name       "Sales"
-                                            :parameters [gone-filter]}
-                     :model/Pulse     _    {:dashboard_id (:id dash)
-                                            :creator_id   (mt/user->id :rasta)
-                                            :parameters   [{:id "gone", :name "Gone", :value ["a"]}]}]
-        (is (= {:id (:id dash), :archived_subscription_count 1}
-               (select-keys (remove-gone-filter! :crowberto #{"agent:content:write"} dash)
-                            [:id :archived_subscription_count :archived_subscriptions])))))))
+                                            :parameters [gone-filter]}]
+        (notification.tu/with-dashboard-notification [_ (gone-subscription dash :rasta "Gone" [])]
+          (is (= {:id (:id dash), :archived_subscription_count 1}
+                 (select-keys (remove-gone-filter! :crowberto #{"agent:content:write"} dash)
+                              [:id :archived_subscription_count :archived_subscriptions]))))))))
 
 (deftest validate-only-reports-the-replacement-card-test
   (testing "a dry run of replace_card must name the NEW card: the projection prefers the hydrated `:card` over
