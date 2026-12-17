@@ -458,7 +458,13 @@
                (:contents (generate :crowberto 200 [(assoc (action "createCategory" "row/create")
                                                            :visualization_settings
                                                            {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
-               "    \"name\": { jsType: \"string\", required: false },\n"))))
+               "    \"name\": { jsType: \"string\", required: false },\n")))
+        (testing "on an update, a field with a default is required, since a run without it writes the default over the column"
+          (is (str/includes?
+               (:contents (generate :crowberto 200 [(assoc (action "updateCategory" "row/update")
+                                                           :visualization_settings
+                                                           {:fields {:name {:id "name" :defaultValue "Unnamed"}}})]))
+               "    \"name\": { jsType: \"string\", required: true },\n"))))
       (testing "an unknown kind is refused"
         (is (=? {:errors {:actions {:kind "Unsupported implicit action kind"}}}
                 (generate :crowberto 400 [(action "upsertCategory" "row/upsert")]))))
