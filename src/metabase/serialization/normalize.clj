@@ -18,12 +18,12 @@
       (throw e))))
 
 (defn- normalize-entity
-  "`entity`, an entity of `model`, decoded by the `:schema` of its spec, without what an export leaves out."
+  "`entity`, an entity of `model`, decoded by the `:schema` of its spec, as an export writes it."
   [model entity]
   (->> (serialization.entity/external-entity model entity)
        (decode-entity model)
        (serialization.entity/check-entity model)
-       (serialization.entity/without-defaults model)))
+       (serialization.entity/exported-form model)))
 
 (defn normalize-all
   "An eduction of the `[k entity]` of each of the entities with the `[model ref]` keys `ks`, which `read-batch` reads as

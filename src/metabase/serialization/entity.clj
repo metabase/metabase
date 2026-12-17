@@ -137,13 +137,15 @@
                            columns))]
     (vec (map-indexed exported rows))))
 
-(defn without-defaults
-  "`entity`, an entity of `model`, and its nested children without the keys that are nil or at their default, which an
-  export leaves out."
+(defn exported-form
+  "`entity`, an entity of `model`, and its nested children as an export writes them: without the keys that are nil or at
+  their default, and with an empty list for each key of children that it lacks, but those that are `:import-only?`."
   [model entity]
   (let [defaults (serialization.spec/defaults model)]
     (reduce-kv (fn [entity k child-model]
-                 (m/update-existing entity k (partial mapv (partial without-defaults child-model))))
+                 (if (or (contains? entity k) (not (:import-only? (serialization.spec/parent child-model))))
+                   (update entity k (partial mapv (partial exported-form child-model)))
+                   entity))
                (m/filter-kv (partial exported? defaults) entity)
                (serialization.spec/children model))))
 
