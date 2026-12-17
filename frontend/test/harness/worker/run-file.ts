@@ -35,7 +35,6 @@ import { environmentOptionsOf } from "./docblock.ts";
 import { currentWindow, replaceWindow } from "./dom.ts";
 import {
   clearCallHistory,
-  dropUnmatchedCalls,
   flushAndRemoveRoutes,
   removeRoutes,
 } from "./fetch-mock.ts";
@@ -544,7 +543,6 @@ async function runBeforeEachAndBody(
       await runHook(fn);
       await yieldMicrotaskTurns(MICROTASK_TURNS_AFTER_HOOK);
     }
-    tryTo(dropUnmatchedCalls);
     const body = test.fn ?? (() => {});
     await withDeadline(
       () => invokeTestFunction(body, "test"),

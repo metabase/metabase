@@ -19,19 +19,6 @@ export function clearCallHistory(): void {
 }
 
 /**
- * node:test puts more turns of the event loop between two tests than jest
- * does. A request that the previous test's cleanup scheduled lands in that
- * gap, before this test has any route, and is recorded as unmatched. It is
- * not this test's request.
- */
-export function dropUnmatchedCalls(): void {
-  const history = loadFetchMock().callHistory;
-  if (history.callLogs.some((callLog) => !callLog.route)) {
-    history.callLogs = history.callLogs.filter((callLog) => callLog.route);
-  }
-}
-
-/**
  * jest's own afterEach clears the routes, but it flushes first, and a
  * throwing flush would leave them for the next test to collide with.
  */
