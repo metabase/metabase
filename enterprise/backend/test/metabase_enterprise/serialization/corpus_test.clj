@@ -27,6 +27,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.spec :as serialization.spec]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.compress :as u.compress]
@@ -264,6 +265,10 @@
       (check-files output (round-trip-older! valid older)))
     (testing "files of older releases import the same once normalized"
       (check-files output (round-trip-older! valid (normalized older))))
+    (testing "settings this release retired are skipped, even one whose name normalizes to a live setting"
+      (is (nil? (do-in-empty-app-db
+                 (import-files! (merge valid older))
+                 (setting/get :site-url)))))
     (testing "a Database file with connection details is imported without their low-level keys"
       (is (=? {:details                     {:host "localhost" :port 5432 :dbname "older" :let-user-control-scheduling true}
                :metadata_sync_schedule      "0 10 * * * ? *"
