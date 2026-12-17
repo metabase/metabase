@@ -26,7 +26,7 @@ OSS (`src/metabase/`):
   - `api/` and `metabase.metabot.api` - `/api/metabot` routes.
 - `resources/metabot/prompts/` (Selmer system and tool prompts, SQL dialect notes) and `resources/metabot/skills/` (skill bodies as markdown).
 - `llm/` - provider connections and `/api/llm`. `metabase.llm.provider` (connection registry, `llm-providers` setting), `metabase.llm.settings`, `metabase.llm.context` (tables and cards a native query references), `metabase.llm.db`.
-- `agent_api/` - the `agent_api_call_log` model for Metabase CLI usage analytics. The Agent API itself was removed in 0.67.
+- `cli_usage/` - the `agent_api_call_log` model and the middleware that records Metabase CLI calls. The Agent API itself was removed in 0.67.
 - `mcp/` - MCP server at `/metabase-mcp` (and legacy `/mcp`). `metabase.mcp.transport` (JSON-RPC, sessions, auth, throttling), `metabase.mcp.v2.registry` (`deftool`, `tools/list`, `tools/call`), `mcp/v2/tools/` (one namespace per tool), `metabase.mcp.scope`, `metabase.mcp.db`.
 - `slackbot/` - Metabot in Slack, `/api/metabot/slack`. `metabase.slackbot.db`.
 - `ai_tracing/` - eval-time span capture (`metabase.ai-tracing.core`, `/api/eval-trace`). Separate from production tracing.
@@ -37,7 +37,7 @@ OSS (`src/metabase/`):
 Enterprise (`enterprise/backend/src/metabase_enterprise/`):
 - `metabot/` - `metabase-enterprise.metabot.permissions` (per-group permission resolution), `.provider` (managed AI add-on), group and instance limit models, `ai_usage_trimmer` task, `.db`.
 - `metabot_analytics/` - `/api/ee/metabot-analytics` (needs `:audit-app`), `.db`.
-- `mcp/`, `agent_api/` - EE usage logging (`mcp_tool_call_log`, `agent_api_call_log`), `.db` each.
+- `mcp/`, `cli_usage/` - EE usage logging (`mcp_tool_call_log`, `agent_api_call_log`), `.db` each.
 - `search/entity_retrieval/` - pgvector `library_entity_index` behind the `retrieve_library_entities` tool, `.db`.
 
 ## Invariants and landmines
@@ -47,7 +47,7 @@ Enterprise (`enterprise/backend/src/metabase_enterprise/`):
 - Tools that read or write agent memory must be in `state-dependent-tools` in `metabase.metabot.tools`. Otherwise `shared/*memory-atom*` is nil when they run and memory reads silently return nil.
 - Scope checks happen in the wrapper, not the tool. A denied scope returns a polite `:output` string, not an exception, so a "tool did nothing" report can be a scope miss. Check the log for "Scope check failed".
 - Metadata shown to the LLM must go through `metabase.metabot.metadata-perms`. Never build table or field context from raw app-DB reads.
-- Every client-reachable MBQL payload on the MCP paths must pass `metabase.mcp.query-guards`. These guards stop native SQL from slipping past MBQL-only scopes, and stop stale handles from keeping access the caller has lost. `+refuse-unscoped-native-sql` wraps `/api/dataset` for the same reason.
+- Every client-reachable MBQL payload on the MCP paths must pass `metabase.mcp.query-guards`. These guards stop native SQL from slipping past MBQL-only scopes, and stop stale handles from keeping access the caller has lost. `+refuse-unscoped-native-sql` wraps `/api/dataset` for the same reason. The native-SQL detection they share with Metabot is `metabase.agent-lib.native-sql`.
 - MCP `tools/list` filters by client extensions only. `tools/call` checks token scopes.
 - LLM calls return `IReduceInit`, not core.async channels. Compose with transducers and never realize the whole stream. Retries and token-usage reporting are transducers in `metabase.metabot.self`.
 - Tool-specific instructions live in skills (`metabase.metabot.skills`, `resources/metabot/skills/`), not in the system prompt. Keep the cached system-prompt prefix stable.
