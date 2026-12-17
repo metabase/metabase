@@ -243,3 +243,21 @@
       (let [mp    (provider)
             query (lib/filter (orders-query mp) (lib/> (field mp :orders :created-at) "1900-01-01"))]
         (is (= {:query query} (lib/apply-required-filter-default query)))))))
+
+(deftest ^:parallel required-filter-rule-test
+  (let [created-at-ref [:field {} (meta/id :orders :created-at)]]
+    (testing "the field, the filter of its default value and the segment"
+      (is (=? {:field          {:id (meta/id :orders :created-at)}
+               :default-filter [:time-interval {} created-at-ref -30 :day]
+               :segment        {:id segment-id}}
+              (lib/required-filter-rule (orders-query (provider))))))
+    (testing "no default value that fits the field: no filter"
+      (is (= #{:field :segment}
+             (set (keys (lib/required-filter-rule (orders-query (provider {:required-filter-default nil}))))))))
+    (testing "the rule is not in effect: the segment only"
+      (is (= #{:segment}
+             (set (keys (lib/required-filter-rule
+                         (orders-query (provider {} [{:id (meta/id :orders :created-at), :visibility-type :sensitive}]))))))))
+    (testing "the Table has no rule and no default segment"
+      (is (nil? (lib/required-filter-rule
+                 (orders-query (provider {:required-filter-field-id nil, :default-segment-id nil}))))))))

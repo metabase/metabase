@@ -7,6 +7,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
    [metabase.util.i18n :as i18n]
@@ -78,6 +79,28 @@
        offset_value
        (some-> offset_unit keyword)
        (when (some? include_current) {:include-current include_current})))))
+
+(mr/def ::rule
+  "The parts of a Table's rule that are in effect: the required field, the filter of its default value, and the default
+  segment."
+  [:map
+   [:field          {:optional true} ::lib.schema.metadata/column]
+   [:default-filter {:optional true} ::lib.schema.expression/boolean]
+   [:segment        {:optional true} ::lib.schema.metadata/segment]])
+
+(mu/defn required-filter-rule :- [:maybe ::rule]
+  "The rule that new queries on the Table that `query` starts from get: the required field while it is in effect, the
+  filter of its default value when there is one that fits the field, and the default segment. Returns nil when none of
+  them is in effect."
+  [query :- ::lib.schema/query]
+  (when-let [table (starting-table query)]
+    (let [field   (required-field query table)
+          clause  (when field (default-filter-clause {:table table, :field field}))
+          segment (some->> (:default-segment-id table) (lib.metadata/segment query))]
+      (perf/not-empty (cond-> {}
+                        field   (assoc :field field)
+                        clause  (assoc :default-filter clause)
+                        segment (assoc :segment segment))))))
 
 (mr/def ::defaults-result
   "The query with the defaults added, and the violation under `:needs-value` when the rule has no default value that
