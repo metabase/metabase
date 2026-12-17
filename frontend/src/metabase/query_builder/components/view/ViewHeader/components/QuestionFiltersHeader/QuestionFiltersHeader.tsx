@@ -1,8 +1,10 @@
 import { FilterPanel } from "metabase/querying/filters/components/FilterPanel";
+import { useSelector } from "metabase/redux";
 import type { QueryBuilderMode } from "metabase/redux/store";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
+import { getRequiredFilterState } from "../../../../../store/selectors";
 import ViewTitleHeaderS from "../../ViewTitleHeader.module.css";
 
 interface FilterHeaderProps {
@@ -17,6 +19,7 @@ export function QuestionFiltersHeader({
   updateQuestion,
 }: FilterHeaderProps) {
   const query = question.query();
+  const requiredFilter = useSelector(getRequiredFilterState);
 
   const handleChange = (query: Lib.Query) => {
     updateQuestion(question.setQuery(query), { run: true });
@@ -29,6 +32,7 @@ export function QuestionFiltersHeader({
   return (
     <FilterPanel
       query={query}
+      requiredFilter={requiredFilter}
       onChange={handleChange}
       className={ViewTitleHeaderS.FilterPanel}
     />

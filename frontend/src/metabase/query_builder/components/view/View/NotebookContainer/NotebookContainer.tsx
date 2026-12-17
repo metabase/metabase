@@ -14,7 +14,10 @@ import { setUIControls } from "metabase/redux/query-builder";
 import { Box, Flex, rem } from "metabase/ui";
 
 import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
-import { getUiControls } from "../../../../store/selectors";
+import {
+  getRequiredFilterState,
+  getUiControls,
+} from "../../../../store/selectors";
 import { canShowNativePreview } from "../../ViewHeader/utils";
 
 import { NotebookNativePreview } from "./NotebookNativePreview";
@@ -51,6 +54,7 @@ export const NotebookContainer = ({
 
   const { isShowingNotebookNativePreview, notebookNativePreviewSidebarWidth } =
     useSelector(getUiControls);
+  const requiredFilter = useSelector(getRequiredFilterState);
 
   const renderNativePreview =
     isShowingNotebookNativePreview &&
@@ -138,6 +142,7 @@ export const NotebookContainer = ({
             question={question.setType("question")}
             isDirty={isDirty}
             isRunnable={isRunnable}
+            requiredFilter={requiredFilter}
             isResultDirty={isResultDirty}
             reportTimezone={reportTimezone}
             readOnly={readOnly}

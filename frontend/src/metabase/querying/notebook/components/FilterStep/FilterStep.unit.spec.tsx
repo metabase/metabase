@@ -3,10 +3,16 @@ import { useState } from "react";
 
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { getRequiredFilterState } from "metabase/querying/required-filter";
+import { createNewRequiredFilterQuestion } from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
-import type { TableId, TestNamedExpressionSpec } from "metabase-types/api";
+import type {
+  Table,
+  TableId,
+  TestNamedExpressionSpec,
+} from "metabase-types/api";
 import {
   ORDERS,
   ORDERS_ID,
@@ -15,6 +21,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../test-utils";
+import { NotebookProvider } from "../Notebook/context";
 
 import { FilterStep } from "./FilterStep";
 
@@ -138,7 +145,101 @@ async function typeExpressionAndSubmit(formula: string, buttonName: RegExp) {
   await userEvent.click(button);
 }
 
+type RequiredFilterSetupOpts = {
+  ordersOpts?: Partial<Table>;
+  hasOwnFilter?: boolean;
+};
+
+function setupRequiredFilter({
+  ordersOpts,
+  hasOwnFilter = false,
+}: RequiredFilterSetupOpts = {}) {
+  const { question: defaultedQuestion } =
+    createNewRequiredFilterQuestion(ordersOpts);
+  const defaultedQuery = defaultedQuestion.query();
+  const createdAt = checkNotNull(
+    Lib.filterableColumns(defaultedQuery, 0).find(
+      (column) =>
+        Lib.displayInfo(defaultedQuery, 0, column).displayName === "Created At",
+    ),
+  );
+  const query = hasOwnFilter
+    ? Lib.filter(
+        defaultedQuery,
+        0,
+        Lib.relativeDateFilterClause({
+          column: createdAt,
+          value: -30,
+          unit: "day",
+          offsetValue: null,
+          offsetUnit: null,
+          options: {},
+        }),
+      )
+    : defaultedQuery;
+  const question = defaultedQuestion.setQuery(query);
+  const step = createMockNotebookStep({ type: "filter", query });
+
+  renderWithProviders(
+    <NotebookProvider requiredFilter={getRequiredFilterState(question, null)}>
+      <FilterStep
+        step={step}
+        stageIndex={step.stageIndex}
+        query={step.query}
+        color="core-filter"
+        isLastOpened={false}
+        reportTimezone="UTC"
+        updateQuery={jest.fn()}
+      />
+    </NotebookProvider>,
+  );
+}
+
+function getFilterPill(name: string) {
+  return checkNotNull(
+    screen.getByText(name).closest<HTMLElement>("[data-testid]"),
+  );
+}
+
 describe("FilterStep", () => {
+  describe("required filter", () => {
+    it("shows the default filter with no remove control, and the segment with one", () => {
+      setupRequiredFilter();
+      expect(
+        within(
+          getFilterPill("Created At is in the previous 30 days"),
+        ).queryByLabelText("close icon"),
+      ).not.toBeInTheDocument();
+      expect(
+        within(getFilterPill("Big orders")).getByLabelText("close icon"),
+      ).toBeInTheDocument();
+    });
+
+    it("asks for a value when the rule has no default value", async () => {
+      setupRequiredFilter({ ordersOpts: { required_filter_default: null } });
+      await userEvent.click(
+        screen.getByText("Add a filter on Created At (required)"),
+      );
+      expect(await screen.findByText("Created At")).toBeInTheDocument();
+    });
+
+    it("lets a filter on the field be removed on a Table with no rule", () => {
+      setupRequiredFilter({
+        ordersOpts: {
+          required_filter_field_id: null,
+          required_filter_default: null,
+          default_segment_id: null,
+        },
+        hasOwnFilter: true,
+      });
+      expect(
+        within(
+          getFilterPill("Created At is in the previous 30 days"),
+        ).getByLabelText("close icon"),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("should render without filters", () => {
     setup();
     expect(

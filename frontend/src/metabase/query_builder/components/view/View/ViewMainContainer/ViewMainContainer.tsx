@@ -2,6 +2,7 @@ import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
 import { useCallback, useMemo } from "react";
 import { useLatest } from "react-use";
+import { t } from "ttag";
 
 import { DebouncedFrame } from "metabase/common/components/DebouncedFrame";
 import CS from "metabase/css/core/index.css";
@@ -13,7 +14,8 @@ import { getQueryMode } from "metabase/querying/click-actions/lib/modes";
 import { QueryVisualization } from "metabase/querying/components/QueryVisualization";
 import type { SelectionRange } from "metabase/querying/editor/types";
 import { TimeseriesChrome } from "metabase/querying/filters/components/TimeseriesChrome";
-import { useDispatch } from "metabase/redux";
+import { getRequiredColumnName } from "metabase/querying/required-filter";
+import { useDispatch, useSelector } from "metabase/redux";
 import { editSummary, setUIControls } from "metabase/redux/query-builder";
 import type { QueryBuilderMode, QueryModalType } from "metabase/redux/store";
 import { Box } from "metabase/ui";
@@ -29,6 +31,7 @@ import type {
 
 import type { UpdateQuestionOpts } from "../../../../actions";
 import { useVisualizationResultQBProps } from "../../../../hooks";
+import { getRequiredFilterState } from "../../../../store/selectors";
 import { ObjectDetailSidesheet } from "../../../ObjectDetailSidesheet";
 import { useColumnFormulaBar } from "../../ColumnFormulaBar";
 import { ViewFooter } from "../../ViewFooter";
@@ -114,6 +117,12 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
   } = props;
 
   const visualizationResultProps = useVisualizationResultQBProps();
+  const requiredFilterViolation = useSelector(
+    getRequiredFilterState,
+  )?.violation;
+  const requiredColumnName =
+    requiredFilterViolation &&
+    getRequiredColumnName(question.query(), requiredFilterViolation);
 
   const { ref: mainRef, height: mainHeight } = useElementSize();
   const { ref: footerRef, height: footerHeight } = useElementSize();
@@ -222,6 +231,11 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
             !isDirty && <HasResultsAlertPrompt question={question} />
           }
           errorAction={<FixSqlQueryButton />}
+          emptyStateMessage={
+            requiredColumnName
+              ? t`Add a filter on ${requiredColumnName} to run this question`
+              : undefined
+          }
           editSummary={handleEditSummary}
           onUpdateQuestion={updateQuestion}
         />

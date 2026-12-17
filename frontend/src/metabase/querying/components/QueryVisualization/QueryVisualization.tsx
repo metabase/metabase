@@ -37,6 +37,7 @@ export function QueryVisualization(props: QueryVisualizationProps) {
     isDirtyStateShownForError,
     result,
     errorAction,
+    emptyStateMessage,
     maxTableRows = HARD_ROW_LIMIT,
     onOpenChartSettings,
   } = props;
@@ -115,7 +116,7 @@ export function QueryVisualization(props: QueryVisualizationProps) {
           />
         ) : !isRunning && !isDirtyStateShown ? (
           <VisualizationEmptyState>
-            {t`Here's where your results will appear`}
+            {emptyStateMessage ?? t`Here's where your results will appear`}
           </VisualizationEmptyState>
         ) : null}
       </Box>
