@@ -4,7 +4,7 @@ name: Select runners
 # in one request (POST /api/runner-select with `jobs`). The rules are edited at
 # ci-conductor's /settings/runners. ci-conductor gets each job's path: the file
 # names, without .yml, from the top workflow to the one the job is in, then the
-# job key, such as "run-tests / backend / be-tests". A workflow reached by two
+# job key, such as "run-tests - backend - be-tests". A workflow reached by two
 # paths, such as containerize-jar in release-auto, is asked about once, by its
 # shortest path, so its jobs get the same runner wherever it is called from.
 #
@@ -129,7 +129,7 @@ jobs:
               callee=${callee#./}
               [[ $callee == */select-runners.yml || " ${files[*]} " == *" $callee "* ]] && continue
               files+=("$callee")
-              paths+=("${paths[$i]} / $(basename "$callee" .yml)")
+              paths+=("${paths[$i]} - $(basename "$callee" .yml)")
             done
           done
           # The routed jobs in those files, "<workflow> - <job>" to the job's path.
@@ -139,7 +139,7 @@ jobs:
                     and (.value["runs-on"] | test("needs[.]runners[.]outputs[.]map|inputs[.]runner")))
                 | .key]' "${files[$i]}" \
                 | jq -c --arg workflow "$(basename "${files[$i]}" .yml)" --arg path "${paths[$i]}" \
-                  'map({("\($workflow) - \(.)"): "\($path) / \(.)"}) | add // {}' || exit 1
+                  'map({("\($workflow) - \(.)"): "\($path) - \(.)"}) | add // {}' || exit 1
             done | jq -sc 'add // {}') \
             || fail "Could not read the jobs from ${files[*]}"
           echo "Asking about ${#files[@]} workflow files: ${files[*]}"
