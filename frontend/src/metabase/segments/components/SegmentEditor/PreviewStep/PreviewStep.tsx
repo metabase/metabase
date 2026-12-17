@@ -70,14 +70,20 @@ function PreviewQuery({ query, stageIndex }: PreviewQueryProps) {
               <Text fw="bold">{t`${count} rows`}</Text>
             ))
             .otherwise(() => null)}
-          <Button
-            component={Link}
-            to={previewUrl}
-            target="_blank"
-            variant="filled"
-          >
-            {t`Preview`}
-          </Button>
+          {previewQuery.type === "needs-value" ? (
+            <Button variant="filled" disabled>
+              {t`Preview`}
+            </Button>
+          ) : (
+            <Button
+              component={Link}
+              to={previewUrl}
+              target="_blank"
+              variant="filled"
+            >
+              {t`Preview`}
+            </Button>
+          )}
         </Flex>
         {previewQuery.type === "query" &&
           previewQuery.defaultFilterName != null && (

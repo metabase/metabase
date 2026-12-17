@@ -66,6 +66,7 @@ describe("PreviewStep", () => {
 
     expect(await screen.findByText("7 rows")).toBeInTheDocument();
     expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Preview" })).toBeInTheDocument();
     expect(getCountQueryFilters()).toEqual([
       TOTAL_FILTER,
       [
@@ -78,10 +79,11 @@ describe("PreviewStep", () => {
     ]);
   });
 
-  it("shows that the table needs a filter and sends no query when the rule has no default value", () => {
+  it("shows that the table needs a filter, disables Preview and sends no query when the rule has no default value", () => {
     setup({ ordersOpts: { required_filter_default: null } });
 
     expect(screen.getByText("This table needs a filter")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
     expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
   });
 
