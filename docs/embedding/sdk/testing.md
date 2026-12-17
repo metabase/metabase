@@ -113,6 +113,8 @@ These functions return an object with made-up values. Pass an object to override
 
 The mock doesn't load your questions or dashboards, check permissions, or sign anyone in. To check those, test your app against a Metabase.
 
+In a [data app](../../data-apps/build.md#test-the-app), the mock gives `StaticQuestion` a card with an empty query. So a unit test can check the chart type and the visualization settings that your component passes, but not which question the chart shows. To check the question, use an end-to-end test.
+
 `MetabaseTestProvider` also can't mock what these hooks return:
 
 - `useMetabot` returns `null`.

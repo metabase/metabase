@@ -131,7 +131,7 @@ Your agent writes tests for the app while it builds the app, and runs them befor
 
 Tests can't tell you whether a number is right, so check the app's numbers yourself.
 
-If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app.
+If your agent built the app with a Metabase CLI earlier than 0.5.14, the app has no tests. Update the CLI, then ask your agent to add tests to the app. Your agent might also need to update the app's version of the modular embedding SDK, because older versions don't include the testing tools.
 
 To run the tests yourself, go to the app's directory, `data_apps/<slug>/`. The first time that you run the tests on a computer, install the app's packages, and the browser that the end-to-end tests use:
 
@@ -139,6 +139,8 @@ To run the tests yourself, go to the app's directory, `data_apps/<slug>/`. The f
 npm ci
 npx playwright install chromium
 ```
+
+If the end-to-end tests later fail with `Executable doesn't exist`, the app's version of Playwright changed and needs a newer browser. Run `npx playwright install chromium` again.
 
 The end-to-end tests start the preview if it isn't already running, so they need the preview's API key. Your agent deletes that key when it's done. To run the end-to-end tests after that, [create a key and put it in `.env.local`](#preview-the-app-on-your-computer) again.
 
@@ -151,6 +153,16 @@ npm run test:unit
 npm run test:e2e
 ```
 
+### Fix charts that fail after you reset or replace your development Metabase
+
+The preview and the end-to-end tests find tables, fields, and metrics by their IDs in your development Metabase. The app keeps these IDs in `src/metabase.schema.ts`. If you reset your development Metabase, or switch to another one, the IDs can change. Then charts fail in the preview and in the end-to-end tests, but the unit tests still pass.
+
+To update the IDs, ask your agent:
+
+```text
+Regenerate the schema of the orders-overview app from my development Metabase, then run the app's tests.
+```
+
 ### Run the tests in CI
 
 To check each change before you merge it, run the tests in your repository's CI, like GitHub Actions. Unit tests need only a [version of Node.js that data apps support](#requirements-for-data-apps). End-to-end tests also need to connect to a Metabase:
@@ -158,7 +170,7 @@ To check each change before you merge it, run the tests in your repository's CI,
 1. On your development Metabase, [create an API key](../people-and-groups/api-keys.md#create-an-api-key) in the **Administrators** group. Use a separate key for CI, because your agent deletes the preview's key when it's done.
 2. In your CI provider, save the key as a secret.
 3. In the CI job, set these environment variables:
-   - `DATA_APP_MB_URL`: The URL of the development Metabase that your agent built the app on. The job must be able to reach this URL. A different Metabase won't work, because the tests use your development Metabase's IDs for tables and fields.
+   - `DATA_APP_MB_URL`: The URL of the development Metabase that your agent built the app on. The job must be able to reach this URL. A different Metabase won't work, because the tests use your development Metabase's IDs for tables, fields, and metrics.
    - `DATA_APP_MB_API_KEY`: The API key, from the secret.
 
 4. Have the job run these commands in the app's directory:
