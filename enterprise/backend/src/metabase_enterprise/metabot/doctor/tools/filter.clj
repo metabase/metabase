@@ -121,7 +121,9 @@
              ", last used " (doctor.common/format-time last-used-at) ".")
 
         (nil? ineligible-reason)
-        "Stored values: none yet. A scan stores them."
+        (str "Stored values: none yet. Metabase stores them when a filter first asks for the list, or when an admin "
+             "clicks \"Re-scan field\" for this column. Scheduled scans, and re-scans of the table or the database, "
+             "skip a column that has no stored values.")
 
         :else
         (str "Stored values: none. A scan stores none, because " (not-listed-text field ineligible-reason) "."))]
@@ -222,10 +224,11 @@
        (when type (str ", " (u/qualified-name type))) ")"))
 
 (defn- source-text
-  "Where the values of `parameter` come from. An Input box (`input-box?`) offers no values, whatever its source."
-  [{:keys [values_source_type values_source_config]} input-box?]
-  (case (if input-box? ::input-box (some-> values_source_type keyword))
-    ::input-box  (str "none, the widget is an Input box"
+  "Where the values of `parameter` come from. A widget that offers no list (`no-list-widget`, as [[no-list-widget]]
+  gives it) offers no values, whatever the source."
+  [{:keys [values_source_type values_source_config]} no-list-widget]
+  (case (if no-list-widget ::no-list (some-> values_source_type keyword))
+    ::no-list    (str "none, the widget is " no-list-widget
                       (when values_source_type (str ", which does not use its values source " (name values_source_type))))
     nil          "from the connected columns"
     :static-list (str "from a fixed list of " (count (:values values_source_config)) " values")
@@ -277,12 +280,25 @@
          (str/join ", " (distinct (map (comp :id first) pairs))) ")")))
 
 (defn- input-box-widget?
-  "Whether the widget of `parameter` is an Input box. When its `values_query_type` is not set, the dashboard also makes
-  it an Input box when one of its mapping `pairs` connects it to a basic SQL variable."
+  "Whether the widget of `parameter`, of a type with no picker of its own, is an Input box. When its
+  `values_query_type` is not set, the dashboard also makes it an Input box when one of its mapping `pairs` connects it
+  to a basic SQL variable."
   [parameter pairs]
   (or (custom-values/input-box? parameter)
       (and (nil? (:values_query_type parameter))
            (boolean (some #(= :sql-variable (params/mapping-target-kind (:target (second %)))) pairs)))))
+
+(defn- no-list-widget
+  "The widget of `parameter`, with the mapping `pairs`, as text when it never offers a list of values, else nil."
+  [parameter pairs]
+  (let [parameter-type (some-> (:type parameter) keyword)]
+    ;; `ParameterDropdownWidget.tsx` also picks these widgets by type, before it looks at the values query type
+    (case (some-> parameter-type ((some-fn namespace name)))
+      "date"          "a date picker"
+      "temporal-unit" "a time grouping picker"
+      "boolean"       "a true or false picker"
+      (when (input-box-widget? parameter pairs)
+        "an Input box"))))
 
 (defn- overview-lines [dashboard parameters cards]
   (concat
@@ -290,7 +306,7 @@
          " filters, " (count cards) " cards with data")]
    (for [{:keys [id values_query_type] :as parameter} (take max-filters parameters)
          :let [{:keys [live stale]} (mappings-of cards id)]]
-     (str "- " (filter-label parameter) ": values " (source-text parameter (input-box-widget? parameter live))
+     (str "- " (filter-label parameter) ": values " (source-text parameter (no-list-widget parameter live))
           (when values_query_type (str ", values query type " (name values_query_type)))
           ", default " (default-text parameter)
           ", connected to " (count (connected-cards live)) " of " (count cards) " cards"
@@ -337,12 +353,12 @@
         {:keys [lines fields]} (connection-lines pairs)
         limiting     (keep #(u/find-first-map parameters [:id] %) filteringParameters)
         card-source? (= :card (some-> (:values_source_type parameter) keyword))
-        input-box?   (input-box-widget? parameter pairs)]
+        no-list      (no-list-widget parameter pairs)]
     (concat
      [(str "Dashboard: " (doctor.common/quoted (:name dashboard) (:id dashboard)))
       (str "Filter: " (filter-label parameter) (when slug (str ", slug " (doctor.common/one-line slug))))
       (str "Default: " (default-text parameter))
-      (str "Values: " (source-text parameter input-box?))
+      (str "Values: " (source-text parameter no-list))
       (str "Values query type: " (if-let [query-type (:values_query_type parameter)]
                                    (name query-type)
                                    "not set"))
@@ -358,13 +374,12 @@
      (when (< 1 (count fields))
        ["Note: The connected cards use different columns. A value of one column can be missing in the other."])
      (when (and (nil? (:values_source_type parameter))
-                (not input-box?)
+                (not no-list)
                 (not-every? #(= :list (:effective_has_field_values %)) fields))
        [(str "Note: With values from the connected columns, a filter shows a dropdown list only when every connected "
              "column has the Filtering \"A list of all values\".")])
-     (when (and card-source? (not input-box?))
-       [(str "Note: A person who cannot view the collection of the source question does not get its list. Check them "
-             "with permission_status.")]))))
+     (when (and card-source? (not no-list))
+       ["Note: A person who cannot view the collection of the source question does not get its list."]))))
 
 (defn- dashboard-status [dashboard-id selector]
   (let [dashboard  (tools/with-entity {:kind :dashboard :id dashboard-id}
