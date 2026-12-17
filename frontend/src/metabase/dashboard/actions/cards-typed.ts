@@ -8,6 +8,7 @@ import {
   NEW_CARD_SIZE,
   PROTOTYPE_VERSION,
   getPrototypeSetting,
+  isVersionCOrLater,
 } from "metabase/prototype";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import { createThunkAction } from "metabase/redux";
@@ -108,7 +109,7 @@ export const addDashCardToDashboard =
     const isDataCard =
       dashcardOverrides.card_id != null || display === "placeholder";
     const hasOneNewCardSize =
-      isDataCard && getPrototypeSetting(PROTOTYPE_VERSION) === "vc";
+      isDataCard && isVersionCOrLater(getPrototypeSetting(PROTOTYPE_VERSION));
     const defaultSize = display
       ? getRegisteredDefaultSize(display) || DEFAULT_CARD_SIZE
       : DEFAULT_CARD_SIZE;

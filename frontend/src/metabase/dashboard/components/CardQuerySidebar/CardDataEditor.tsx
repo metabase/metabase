@@ -11,6 +11,7 @@ import {
   PrototypeIcon,
   type PrototypeIconName,
   getPrototypeIconName,
+  isVersionCOrLater,
   usePrototypeSetting,
   useUsesAppIcons,
 } from "metabase/prototype";
@@ -169,7 +170,9 @@ export function CardDataEditor({
   const isVersionB = version !== "a";
   const isCompact = version === "c";
   // Version C (the final one): a card's series take no filters here, and aren't broken out
-  const isFinal = version === "vc";
+  const isFinal = isVersionCOrLater(version);
+  // Version D: a card has one grouping, so another can be added only when it has none
+  const canAddGrouping = version !== "vd" || draft.breakouts.length === 0;
   const filterCount = useSelector((state) => {
     const dashcard = getDashCardById(state, dashcardId);
     return dashcard != null && isQuestionDashCard(dashcard)
@@ -287,10 +290,12 @@ export function CardDataEditor({
                 {...props}
               />
             ))}
-            <AddGrouping
-              {...props}
-              label={isVersionB ? t`Add dimension` : undefined}
-            />
+            {canAddGrouping && (
+              <AddGrouping
+                {...props}
+                label={isVersionB ? t`Add dimension` : undefined}
+              />
+            )}
           </Box>
           {isVersionB && !isFinal && (
             <Box className={S.Section} data-testid="card-breakout-section">

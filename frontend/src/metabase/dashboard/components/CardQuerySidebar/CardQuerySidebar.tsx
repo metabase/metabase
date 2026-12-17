@@ -5,6 +5,7 @@ import { t } from "ttag";
 import {
   PROTOTYPE_VERSION,
   PrototypeIcon,
+  isVersionCOrLater,
   usePrototypeSetting,
 } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
@@ -41,6 +42,7 @@ import { type DashboardMode, useDashboardMode } from "../DashboardMode";
 
 import { CardDataEditor } from "./CardDataEditor";
 import { CardFilterSettings, CardFiltersTab } from "./CardFilters";
+import { CardNotebookPanel } from "./CardNotebookPanel";
 import { CardPanelMenu } from "./CardPanelMenu";
 import S from "./CardQuerySidebar.module.css";
 import { AxesSettings } from "./DisplayAxes";
@@ -51,7 +53,12 @@ import { NotebookPanel } from "./NotebookPanel";
 import { SeriesQueryEditor } from "./SeriesQueryEditor";
 import { SqlPanel } from "./SqlPanel";
 import { SqlQueryEditor } from "./SqlQueryEditor";
-import { applyCardDraft, editCardQuery } from "./actions";
+import {
+  applyCardDraft,
+  editCardQuery,
+  isInNotebookMode,
+  switchToNotebookMode,
+} from "./actions";
 import type { CardDraft } from "./card-draft";
 import { useStandaloneCard } from "./standalone-cards";
 import { isNativeDatasetQuery } from "./summarized-query";
@@ -196,7 +203,7 @@ function CardPanel({
       (isQuestionDashCard(dashcard) &&
         isNativeDatasetQuery(dashcard.card.dataset_query)));
   // Version C: the SQL editor as the app has it, laid out for the panel
-  if (isSqlCard && version === "vc") {
+  if (isSqlCard && isVersionCOrLater(version)) {
     return <SqlPanel dashcard={dashcard} isNew={startsWithNewSql} />;
   }
   if (isSqlCard) {
@@ -216,7 +223,7 @@ function CardPanel({
   }
 
   // Version C: the notebook with the top bar and the buttons of the SQL panel
-  if (isEditingQuery && version === "vc") {
+  if (isEditingQuery && isVersionCOrLater(version)) {
     return (
       <NotebookPanel
         key={queryEditor.seriesId ?? "new"}
@@ -225,6 +232,13 @@ function CardPanel({
         seriesId={queryEditor.seriesId}
         onExit={() => setQueryEditor(null)}
       />
+    );
+  }
+
+  // Version D: a card that was switched to its "advanced mode" has the notebook as its panel
+  if (version === "vd" && isInNotebookMode(dashcard)) {
+    return (
+      <CardNotebookPanel dashcard={dashcard} draft={draft} onClose={onClose} />
     );
   }
 
@@ -260,8 +274,17 @@ function CardPanel({
         )}
         {/* PROTOTYPE: Version C has the card's actions here. In the versions before it the
             button does nothing. The "Filters tab" design has no such button */}
-        {version === "vc" && <CardPanelMenu dashcard={dashcard} />}
-        {version !== "d" && version !== "vc" && (
+        {isVersionCOrLater(version) && (
+          <CardPanelMenu
+            dashcard={dashcard}
+            onEditInNotebook={
+              version === "vd"
+                ? () => dispatch(switchToNotebookMode(dashcard.id))
+                : undefined
+            }
+          />
+        )}
+        {version !== "d" && !isVersionCOrLater(version) && (
           <ActionIcon
             className={S.HeaderButton}
             variant="subtle"
@@ -293,15 +316,18 @@ function CardPanel({
             key={queryEditor.seriesId ?? "new"}
             dashcardId={dashcard.id}
             draft={draft}
-            seriesId={queryEditor.seriesId}
+            seriesIds={
+              queryEditor.seriesId == null ? [] : [queryEditor.seriesId]
+            }
           />
         ) : (
           <CardDataEditor
             dashcardId={dashcard.id}
             draft={draft}
             onChange={handleChange}
+            // Version D: "Edit in Notebook" in the "…" menu takes its place
             onEditQuery={
-              version !== "a"
+              version !== "a" && version !== "vd"
                 ? (seriesId) => setQueryEditor({ seriesId })
                 : undefined
             }

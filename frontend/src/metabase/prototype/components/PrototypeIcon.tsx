@@ -53,7 +53,7 @@ import penIcon from "metabase/prototype_img/icons/lucide-pen.svg?source";
 import { Icon } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
-import { PROTOTYPE_VERSION } from "../settings";
+import { PROTOTYPE_VERSION, isVersionCOrLater } from "../settings";
 import { usePrototypeSetting } from "../use-prototype-setting";
 
 const ICONS = {
@@ -176,7 +176,7 @@ const APP_ICONS: Record<PrototypeIconName, IconName> = {
 /** PROTOTYPE: Version C shows the app's icons everywhere, and none of the new ones. */
 export function useUsesAppIcons() {
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  return version === "vc";
+  return isVersionCOrLater(version);
 }
 
 // The app's icons that have another name among the new ones

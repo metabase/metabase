@@ -7,6 +7,7 @@ import {
   PROTOTYPE_VERSION,
   PrototypeIcon,
   getPrototypeIconName,
+  isVersionCOrLater,
   usePrototypeSetting,
   useUsesAppIcons,
 } from "metabase/prototype";
@@ -110,7 +111,7 @@ export function CardStyleBar({
   const barRef = useRef<HTMLDivElement>(null);
   const { isHovered, handleEnter, handleLeave } = useIsHovered(cardRef, barRef);
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
-  const isOnRight = version === "vc";
+  const isOnRight = isVersionCOrLater(version);
 
   return (
     <Popover

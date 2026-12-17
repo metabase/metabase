@@ -6,7 +6,11 @@ import {
   getDashboardComplete,
   getHasModelActionsEnabled,
 } from "metabase/dashboard/selectors";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  isVersionCOrLater,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import { Flex, Switch } from "metabase/ui";
 
@@ -35,7 +39,7 @@ export function EditToolbar() {
   return (
     <Flex
       align="center"
-      gap={mode === "build" && version !== "vc" ? "lg" : "xl"}
+      gap={mode === "build" && !isVersionCOrLater(version) ? "lg" : "xl"}
       data-testid="dashboard-edit-toolbar"
     >
       {mode === "build" ? <AddButtons /> : <FullWidthSwitch />}
@@ -51,10 +55,10 @@ function AddButtons() {
   const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
   // PROTOTYPE: Version C always has the action button, also when no database has actions enabled
   const hasActionButton =
-    canEdit && (version === "vc" || hasModelActionsEnabled);
+    canEdit && (isVersionCOrLater(version) || hasModelActionsEnabled);
   return (
     <Flex
-      className={version === "vc" ? S.PlainAddButtons : S.AddButtons}
+      className={isVersionCOrLater(version) ? S.PlainAddButtons : S.AddButtons}
       role="toolbar"
       aria-label={t`Add to dashboard`}
     >

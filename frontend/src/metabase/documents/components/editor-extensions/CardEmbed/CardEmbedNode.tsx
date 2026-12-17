@@ -25,7 +25,11 @@ import {
   // eslint-disable-next-line boundaries/element-types -- PROTOTYPE: the card panel lives with the dashboard; to ship this it moves to a module that documents may use
 } from "metabase/dashboard/components/CardQuerySidebar";
 import { useQuestionFromCardBuilder } from "metabase/metadata-store";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  isVersionCOrLater,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { prefetchGoalSourceResults } from "metabase/querying/goal-source-results";
 import { useDispatch, useSelector } from "metabase/redux";
 import { CommentsButton } from "metabase/rich_text_editing/tiptap/components/CommentsButton";
@@ -347,7 +351,7 @@ export const CardEmbedComponent = memo(
     const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
     const hasCardPanel =
       (prototypeVersion === "b" ||
-        prototypeVersion === "vc" ||
+        isVersionCOrLater(prototypeVersion) ||
         prototypeVersion === "d" ||
         prototypeVersion === "e") &&
       !isExternalDocument;

@@ -113,7 +113,7 @@ export function NotebookPanel({
             <SeriesQueryEditor
               dashcardId={dashcard.id}
               draft={draft}
-              seriesId={seriesId}
+              seriesIds={isNew ? [] : [seriesId]}
             />
           </Box>
           <Flex className={S.Footer}>

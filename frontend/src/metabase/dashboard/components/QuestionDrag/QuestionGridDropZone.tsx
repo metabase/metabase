@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   NEW_CARD_SIZE,
   PROTOTYPE_VERSION,
+  isVersionCOrLater,
   usePrototypeSetting,
 } from "metabase/prototype";
 import { useDispatch } from "metabase/redux";
@@ -172,7 +173,7 @@ export function QuestionGridDropZone({
   // one that the grid didn't have when the drop was made.
   const idsBeforeDropRef = useRef<Set<string> | null>(null);
   const expectNewCard = () => {
-    if (version === "vc") {
+    if (isVersionCOrLater(version)) {
       idsBeforeDropRef.current = new Set(layout.map((item) => item.i));
     }
   };
@@ -252,7 +253,7 @@ export function QuestionGridDropZone({
   };
 
   const getSize = (item: DraggedItem) =>
-    version === "vc" ? NEW_CARD_SIZE : getDroppedCardSize(item);
+    isVersionCOrLater(version) ? NEW_CARD_SIZE : getDroppedCardSize(item);
 
   const updateGhost = (event: DragMoveEvent) => {
     const item = getDraggedItem(event.active.data.current);
@@ -280,7 +281,7 @@ export function QuestionGridDropZone({
         return;
       }
       // Version C: the drop is applied at once, and the card then offers another grouping
-      if (version === "vc") {
+      if (isVersionCOrLater(version)) {
         setGroupingCardId(target.dashcardId);
       }
       if (item.kind === "question-part") {

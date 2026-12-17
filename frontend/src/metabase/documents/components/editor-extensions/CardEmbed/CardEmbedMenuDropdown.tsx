@@ -3,7 +3,11 @@ import { t } from "ttag";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { QuestionDownloadWidget } from "metabase/common/components/QuestionDownloadWidget";
 import { canDownloadResults } from "metabase/common/utils/dataset";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  isVersionCOrLater,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { Icon, Menu } from "metabase/ui";
 import { isWithinIframe } from "metabase/utils/iframe";
 import type Question from "metabase-lib/v1/Question";
@@ -74,7 +78,7 @@ export const CardEmbedMenuDropdown = ({
   const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
   const hasCardPanel =
     (prototypeVersion === "b" ||
-      prototypeVersion === "vc" ||
+      isVersionCOrLater(prototypeVersion) ||
       prototypeVersion === "d" ||
       prototypeVersion === "e") &&
     handleEditCard != null;

@@ -11,7 +11,11 @@ import {
   selectMetadataProvider,
   selectQuestionFromCardBuilder,
 } from "metabase/metadata-store";
-import { PROTOTYPE_VERSION, getPrototypeSetting } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  getPrototypeSetting,
+  isVersionCOrLater,
+} from "metabase/prototype";
 import { loadMetadataForCard } from "metabase/questions/actions";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import { fetchTableMetadata } from "metabase/redux/tables";
@@ -180,6 +184,13 @@ export const addEmptyCard =
     // run directly, to get the new card's id back
     const dashcardId = addPlaceholderCard()(dispatch, getState);
     if (dashcardId != null) {
+      // Version D: a card that starts in the notebook stays in it
+      if (
+        options.isNewQuery &&
+        getPrototypeSetting(PROTOTYPE_VERSION) === "vd"
+      ) {
+        dispatch(switchToNotebookMode(dashcardId));
+      }
       dispatch(editCardQuery(dashcardId, options));
     }
     return dashcardId;
@@ -250,6 +261,30 @@ export function getSplitCounts(
     : [];
 }
 
+/**
+ * PROTOTYPE (Version D): the setting, on the dashboard card, that says its panel is in "advanced
+ * mode": the notebook. Without it the panel is in "simple mode".
+ */
+const CARD_MODE_SETTING = "prototype.card_mode";
+const NOTEBOOK_MODE = "notebook";
+
+export const isInNotebookMode = (dashcard: DashboardCard) =>
+  dashcard.visualization_settings?.[CARD_MODE_SETTING] === NOTEBOOK_MODE;
+
+/** Switches a card's panel to the notebook. There is no way back to the "simple mode". */
+export const switchToNotebookMode =
+  (dashcardId: DashCardId) => (dispatch: Dispatch, getState: GetState) => {
+    const dashcard = readDashCard(getState, dashcardId);
+    if (dashcard != null) {
+      writeDashCard(dispatch, dashcardId, {
+        visualization_settings: {
+          ...dashcard.visualization_settings,
+          [CARD_MODE_SETTING]: NOTEBOOK_MODE,
+        },
+      });
+    }
+  };
+
 type DraftCard = { card: Card; splitCount: number };
 
 /**
@@ -280,7 +315,8 @@ function toCard(series: BuiltSeries, question: Question): EditedCard {
     id: series.cardId,
     // Version C: a query that measures nothing yet is titled as its panel is
     name:
-      series.value == null && getPrototypeSetting(PROTOTYPE_VERSION) === "vc"
+      series.value == null &&
+      isVersionCOrLater(getPrototypeSetting(PROTOTYPE_VERSION))
         ? t`New question`
         : getSeriesLabel(series),
     visualization_settings: {
@@ -385,7 +421,7 @@ export const applyCardDraft =
         // panel: without its visualizer settings, it shows these series
         ...(wasQuestionCard
           ? _.omit(previous.visualization_settings, "visualization")
-          : {}),
+          : _.pick(previous.visualization_settings ?? {}, CARD_MODE_SETTING)),
         [LINKED_CARD_IDS_SETTING]: linkedCardIds,
         [SPLIT_COUNTS_SETTING]: draftCards.map(
           (draftCard) => draftCard.splitCount,

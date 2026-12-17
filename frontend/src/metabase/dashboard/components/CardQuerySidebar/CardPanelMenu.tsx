@@ -22,9 +22,17 @@ import S from "./CardQuerySidebar.module.css";
 /**
  * PROTOTYPE (Version C): the "…" menu in the top bar of the card's panel, with the card's
  * actions: "Duplicate", "Add click behavior", "Add a filter" and "Delete". They follow the rules
- * of the same actions in the toolbar that a card shows on hover.
+ * of the same actions in the toolbar that a card shows on hover. In Version D, "Edit in Notebook"
+ * comes first, while the card is in "simple mode".
  */
-export function CardPanelMenu({ dashcard }: { dashcard: DashboardCard }) {
+export function CardPanelMenu({
+  dashcard,
+  onEditInNotebook,
+}: {
+  dashcard: DashboardCard;
+  /** Without it the menu has no "Edit in Notebook" */
+  onEditInNotebook?: () => void;
+}) {
   const dispatch = useDispatch();
   const question = useQuestionFromCard(
     isQuestionCard(dashcard.card) ? dashcard.card : undefined,
@@ -51,6 +59,14 @@ export function CardPanelMenu({ dashcard }: { dashcard: DashboardCard }) {
         </ActionIcon>
       </Menu.Target>
       <Menu.Dropdown miw="13rem" data-testid="card-panel-menu">
+        {onEditInNotebook != null && (
+          <Menu.Item
+            leftSection={<Icon name="notebook" />}
+            // a card with nothing on it yet has no query to edit
+            disabled={!isQuestion}
+            onClick={onEditInNotebook}
+          >{t`Edit in Notebook`}</Menu.Item>
+        )}
         <Menu.Item
           leftSection={<Icon name="copy" />}
           // a card with nothing on it yet has nothing to copy

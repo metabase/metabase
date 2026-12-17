@@ -27,7 +27,11 @@ import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import EmbedFrameS from "metabase/embedding/theme.module.css";
 import { useQuestionFromCard } from "metabase/metadata-store";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
+import {
+  PROTOTYPE_VERSION,
+  isVersionCOrLater,
+  usePrototypeSetting,
+} from "metabase/prototype";
 import { useDispatch, useSelector, useStore } from "metabase/redux";
 import type { StoreDashcard } from "metabase/redux/store";
 import type { VisualizerVizDefinitionWithColumns } from "metabase/redux/store/visualizer";
@@ -85,7 +89,7 @@ import type {
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
 
 /**
- * PROTOTYPE: whether a right-click on a card opens its menu, in "Build". Versions A and C have
+ * PROTOTYPE: whether a right-click on a card opens its menu, in "Build". Versions A, C and D have
  * the card's toolbar on hover instead.
  */
 function hasCardContextMenu({
@@ -97,7 +101,8 @@ function hasCardContextMenu({
   isEditingDashboardLayout: boolean;
   showsStyleBar: boolean;
 }) {
-  const hasHoverToolbar = prototypeVersion === "a" || prototypeVersion === "vc";
+  const hasHoverToolbar =
+    prototypeVersion === "a" || isVersionCOrLater(prototypeVersion);
   return isEditingDashboardLayout && !showsStyleBar && !hasHoverToolbar;
 }
 
