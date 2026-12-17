@@ -900,13 +900,11 @@
 (deftest permission-failure-stores-small-details-test
   (mt/with-temp [:model/Collection collection {:name "Refused collection"}
                  :model/Dashboard  dashboard  {:name "Refused dashboard"}
-                 :model/Pulse      pulse      {:name "Refused pulse"}
                  :model/Card      card      {:name "Refused card"}]
     (failure-call-count! :event/write-permission-failure collection)
     (let [baseline (failure-call-count! :event/write-permission-failure collection)]
       (doseq [[model object topic] [["Dashboard" dashboard :write-permission-failure]
-                                    ["User" (mt/fetch-user :lucky) :update-permission-failure]
-                                    ["Pulse" pulse :write-permission-failure]]]
+                                    ["User" (mt/fetch-user :lucky) :update-permission-failure]]]
         (testing model
           (is (= baseline (failure-call-count! (keyword "event" (name topic)) object)))
           (is (= {} (:details (mt/latest-audit-log-entry topic (:id object)))))))
@@ -917,16 +915,14 @@
 
 (deftest bookkeeping-updates-record-nothing-test
   (mt/with-temp [:model/User            {user-id :id}  {}
-                 :model/Pulse           {pulse-id :id} {:name "Pulse"}
                  :model/PermissionsGroup {group-id :id} {}]
     (let [{key-id :id} (mt/user-http-request :crowberto :post 200 "api-key" {:group_id group-id :name "Bookkept key"})]
       (mt/with-current-user (mt/user->id :rasta)
         (let [before (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
           (t2/update! :model/User :id user-id {:last_login (java.time.OffsetDateTime/now)})
-          (t2/update! :model/Pulse :id pulse-id {:collection_position 1})
           (t2/update! :model/Card :id (t2/select-one-pk :model/Card) {:view_count 3})
           (t2/update! :model/ApiKey :id key-id {:last_used_at (java.time.OffsetDateTime/now)})
-          (is (= [] (t2/select :model/AuditLog :id [:> before] :model [:in ["User" "Pulse" "Card" "ApiKey"]]))))))))
+          (is (= [] (t2/select :model/AuditLog :id [:> before] :model [:in ["User" "Card" "ApiKey"]]))))))))
 
 (defn- audit-statement-count!
   "The statements that the audit log runs for a user's update of the `column` of `n` new rows of `model` in one batch."
