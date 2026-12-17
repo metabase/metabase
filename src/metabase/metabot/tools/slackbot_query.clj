@@ -56,7 +56,8 @@
 
   (handle [_ {:keys [query title display]} _ctx]
     (let [structured (:structured-output (tools/with-pipeline-errors
-                                           (construct/execute-representations-query query {:preprocess-check? true})))
+                                           (construct/execute-representations-query query {:preprocess-check?        true
+                                                                                           :required-filter-default? true})))
           viz        (cond-> {:query (:query structured)
                               :link  (streaming/query->question-url (:query structured) display)}
                        title   (assoc :title title)

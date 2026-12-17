@@ -259,7 +259,8 @@
   [body]
   (-> (metabot-construct/execute-representations-query
        (:query body)
-       {:recovery-hint recovery-hints/recovery-hint})
+       {:recovery-hint            recovery-hints/recovery-hint
+        :required-filter-default? true})
       (get-in [:structured-output :query])))
 
 (defn- evaluate-external-query-for-execution
