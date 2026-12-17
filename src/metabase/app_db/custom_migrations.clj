@@ -2558,16 +2558,13 @@
 
 (defn- v65-make-git-sync-read-write!
   "Make git integration read-write, keeping the original value of each setting this changes. An instance that was
-  read-only also gets auto-import turned off, which only a read-only instance uses, and a read-only synced branch, so
-  synced content stays read-only in the main app."
+  read-only also gets auto-import turned off, which only a read-only instance uses."
   []
   (let [stored-type (or (v65-git-sync-setting-value "git-sync-type") "read-only")
         read-only?  (not= "read-write" (v65-git-sync-setting "git-sync-type"))]
     (when (not= "read-write" stored-type)
       (v65-save-git-sync-setting! "git-sync-original-type" stored-type)
-      (v65-save-git-sync-setting! "git-sync-type" "read-write")
-      (when read-only?
-        (v65-save-git-sync-setting! "git-sync-branch-read-only" "true")))
+      (v65-save-git-sync-setting! "git-sync-type" "read-write"))
     (when (and read-only?
                (= "true" (some-> (v65-git-sync-setting-value "git-sync-auto-import") u/lower-case-en)))
       (v65-save-git-sync-setting! "git-sync-original-auto-import" "true")
@@ -2578,8 +2575,7 @@
   []
   (when-let [original-type (v65-git-sync-setting-value "git-sync-original-type")]
     (v65-save-git-sync-setting! "git-sync-type" original-type)
-    (v65-save-git-sync-setting! "git-sync-original-type" nil)
-    (v65-save-git-sync-setting! "git-sync-branch-read-only" nil))
+    (v65-save-git-sync-setting! "git-sync-original-type" nil))
   (when-let [original-auto-import (v65-git-sync-setting-value "git-sync-original-auto-import")]
     (v65-save-git-sync-setting! "git-sync-auto-import" original-auto-import)
     (v65-save-git-sync-setting! "git-sync-original-auto-import" nil)))

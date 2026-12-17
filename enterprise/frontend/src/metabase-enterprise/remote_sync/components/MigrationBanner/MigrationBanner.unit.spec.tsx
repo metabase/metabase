@@ -29,15 +29,14 @@ function setup(settings: Partial<EnterpriseSettings>) {
 }
 
 describe("MigrationBanner", () => {
-  it("asks to turn off protection while main branch is protected", () => {
+  it("says what changed and asks to push", () => {
     setup({
       "git-sync-original-type": "read-only",
       "git-sync-original-auto-import": true,
-      "git-sync-branch-read-only": true,
     });
 
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "Git integration is now read-write, without automatic pulls, because some content isn't in your repository. Turn off main branch protection to push it.",
+      "Git integration is now read-write, without automatic pulls, because some content isn't in your repository. Push your changes to add it, then turn read-only and automatic pulls back on.",
     );
     expect(
       screen.getByRole("link", { name: "Git integration" }),
@@ -52,14 +51,14 @@ describe("MigrationBanner", () => {
     });
 
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "Git integration no longer pulls automatically because some content isn't in your repository. Switch to read-write to push it.",
+      "Git integration no longer pulls automatically because some content isn't in your repository. Push your changes to add it, then turn automatic pulls back on.",
     );
   });
 
   it("can be dismissed", async () => {
     setup({ "git-sync-original-type": "read-only" });
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "Git integration is now read-write because some content isn't in your repository. Push your changes to add it.",
+      "Git integration is now read-write because some content isn't in your repository. Push your changes to add it, then turn read-only back on.",
     );
 
     await userEvent.click(screen.getByLabelText("close icon"));

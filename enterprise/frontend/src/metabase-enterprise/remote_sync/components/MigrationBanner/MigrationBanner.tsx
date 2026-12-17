@@ -1,10 +1,8 @@
-import { match } from "ts-pattern";
 import { jt, t } from "ttag";
 
 import { Banner } from "metabase/common/components/Banner";
 import { Link } from "metabase/common/components/Link";
 import {
-  getCanPush,
   getIsDefaultWorktree,
   getIsRemoteSyncConfigured,
 } from "metabase/common/remote-sync/selectors";
@@ -16,11 +14,10 @@ import * as Urls from "metabase/urls";
 export function MigrationBanner() {
   const isConfigured = useSelector(getIsRemoteSyncConfigured);
   const isDefaultWorktree = useSelector(getIsDefaultWorktree);
-  const canPush = useSelector(getCanPush);
   const isFolder = useSetting("git-sync-mode") === "folder";
-  const isReadWrite = useSetting("git-sync-type") === "read-write";
+  const syncType = useSetting("git-sync-type");
   const isTypeChanged =
-    useSetting("git-sync-original-type") != null && isReadWrite;
+    useSetting("git-sync-original-type") != null && syncType === "read-write";
   const isAutoImportChanged =
     useSetting("git-sync-original-auto-import") != null;
   const [isDismissed, setIsDismissed] = useUserSetting(
@@ -45,8 +42,7 @@ export function MigrationBanner() {
       contentGroupProps={{ wrap: "nowrap" }}
       body={
         <Text lh="inherit">
-          {getChangeMessage(isTypeChanged, isAutoImportChanged)}{" "}
-          {getPushMessage(isReadWrite, canPush)}
+          {getMessage(isTypeChanged, isAutoImportChanged)}
         </Text>
       }
       closable
@@ -56,10 +52,7 @@ export function MigrationBanner() {
   );
 }
 
-function getChangeMessage(
-  isTypeChanged: boolean,
-  isAutoImportChanged: boolean,
-) {
+function getMessage(isTypeChanged: boolean, isAutoImportChanged: boolean) {
   const settingsLink = (
     <Anchor
       key="link"
@@ -74,21 +67,10 @@ function getChangeMessage(
   );
 
   if (isTypeChanged && isAutoImportChanged) {
-    return jt`${settingsLink} is now read-write, without automatic pulls, because some content isn't in your repository.`;
+    return jt`${settingsLink} is now read-write, without automatic pulls, because some content isn't in your repository. Push your changes to add it, then turn read-only and automatic pulls back on.`;
   }
   if (isTypeChanged) {
-    return jt`${settingsLink} is now read-write because some content isn't in your repository.`;
+    return jt`${settingsLink} is now read-write because some content isn't in your repository. Push your changes to add it, then turn read-only back on.`;
   }
-  return jt`${settingsLink} no longer pulls automatically because some content isn't in your repository.`;
-}
-
-function getPushMessage(isReadWrite: boolean, canPush: boolean) {
-  return match({ isReadWrite, canPush })
-    .with({ isReadWrite: false }, () => t`Switch to read-write to push it.`)
-    .with(
-      { canPush: false },
-      () => t`Turn off main branch protection to push it.`,
-    )
-    .with({ canPush: true }, () => t`Push your changes to add it.`)
-    .exhaustive();
+  return jt`${settingsLink} no longer pulls automatically because some content isn't in your repository. Push your changes to add it, then turn automatic pulls back on.`;
 }
