@@ -3438,8 +3438,9 @@
                 (is (= 101 (nid success))))
               (testing "failed send, notification_id nested under original-info"
                 (is (= 102 (nid failed))))
-              (testing "subscription run is attributed too"
-                (is (= 107 (nid subscript)))))
+              ;; v62 attributes subscription runs too, but h4vxe8 then clears their pulse ids
+              (testing "subscription run backfilled by v62 is cleared again by h4vxe8"
+                (is (nil? (nid subscript)))))
             (testing "not attributed"
               (testing "abandoned run with no task_history stays null"
                 (is (nil? (nid abandoned))))
