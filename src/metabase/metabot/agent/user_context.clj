@@ -119,12 +119,20 @@
     (str database_schema "." name)
     name))
 
+(defn- one-line-name
+  "`s` on one line that can't close the `<context>` element around it.
+  Line breaks and invisible characters become `\\uXXXX` escapes; anything else stays as written, since the model
+  copies table and column names into SQL."
+  [s]
+  (some-> s str llm-shape/escape-xml-content (quoting/escape-code-points quoting/invisible-code-point?)))
+
 (defn- format-simple-entity
+  "One entity from its name and description, which other users or the warehouse can write."
   [entity]
   (te/lines
-   (te/field (:type entity) (str (fully-qualified-name entity) " (ID: " (or (:id entity) "-") ")"))
-   (te/field "Description" (:description entity))
-   (te/field "Fields" (some->> (:fields entity) (map :name) (str/join ", ")))))
+   (te/field (:type entity) (str (one-line-name (fully-qualified-name entity)) " (ID: " (or (:id entity) "-") ")"))
+   (te/field "Description" (llm-shape/quoted-description (:description entity)))
+   (te/field "Fields" (some->> (:fields entity) (keep (comp one-line-name :name)) seq (str/join ", ")))))
 
 (defn- dispatch-format-entity [entity] (effective-context-type entity))
 (defmulti format-entity "Format an entity for LLM representation." {:arglists '([entity])} dispatch-format-entity)
