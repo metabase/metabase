@@ -13,7 +13,7 @@ import { act, renderHook } from "__support__/ui";
 
 import { useCompletions } from "./util";
 
-// past CodeMirror's 100 ms wait for slower sources and its 75 ms delay before keys move the selection
+// past CodeMirror's 100 ms wait before it shows the options of the sources that answered
 const SETTLE_MS = 250;
 
 function sleep(ms: number) {
@@ -30,29 +30,37 @@ describe("useCompletions", () => {
     const view = new EditorView({
       state: EditorState.create({
         extensions: [
-          autocompletion({ override: [answeredSource, loadingSource] }),
+          autocompletion({
+            override: [answeredSource, loadingSource],
+            interactionDelay: 0,
+          }),
         ],
       }),
       parent: document.body,
     });
-    await act(async () => {
-      startCompletion(view);
-      await sleep(SETTLE_MS);
-    });
-    expect(completionStatus(view.state)).toBe("pending");
+    try {
+      await act(async () => {
+        startCompletion(view);
+        await sleep(SETTLE_MS);
+      });
+      expect(completionStatus(view.state)).toBe("pending");
 
-    const { result, rerender } = renderHook(
-      ({ state }) => useCompletions(state),
-      { initialProps: { state: view.state } },
-    );
-    for (const isForward of [true, false]) {
-      moveCompletionSelection(isForward)(view);
-      rerender({ state: view.state });
-      expect(result.current.selectedOption).toBe(
-        selectedCompletionIndex(view.state),
+      const { result, rerender } = renderHook(
+        ({ state }) => useCompletions(state),
+        { initialProps: { state: view.state } },
       );
+      expect(result.current.selectedOption).toBe(0);
+      for (const [isForward, index] of [
+        [true, 1],
+        [false, 0],
+      ] as const) {
+        expect(moveCompletionSelection(isForward)(view)).toBe(true);
+        expect(selectedCompletionIndex(view.state)).toBe(index);
+        rerender({ state: view.state });
+        expect(result.current.selectedOption).toBe(index);
+      }
+    } finally {
+      view.destroy();
     }
-
-    view.destroy();
   });
 });
