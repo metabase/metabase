@@ -237,7 +237,27 @@
    {:request  "orders of more than 3 items with a discount", :table :orders, :columns ["Quantity" "Discount"]
     :answer   {:filters [{:column "c0" :operator ">" :values ["3"]}
                          {:column "c1" :operator "not-null" :values []}]}
-    :expected (fn [{:strs [Quantity Discount]}] [(lib/> Quantity 3) (lib/not-null Discount)])}])
+    :expected (fn [{:strs [Quantity Discount]}] [(lib/> Quantity 3) (lib/not-null Discount)])}
+   {:request  "people from Twitter or from Texas", :table :people, :columns ["Source" "State"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Twitter"]}
+                         {:column "c1" :operator "=" :values ["TX"]}]
+               :logic   "0 or 1"}
+    :expected (fn [{:strs [Source State]}] [(lib/or (lib/= Source "Twitter") (lib/= State "TX"))])}
+   {:request  "widgets under 30 or gizmos over 80", :table :products, :columns ["Category" "Price"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Widget"]}
+                         {:column "c1" :operator "<" :values ["30"]}
+                         {:column "c0" :operator "=" :values ["Gizmo"]}
+                         {:column "c1" :operator ">" :values ["80"]}]
+               :logic   "(0 and 1) or (2 and 3)"}
+    :expected (fn [{:strs [Category Price]}] [(lib/or (lib/and (lib/= Category "Widget") (lib/< Price 30))
+                                                      (lib/and (lib/= Category "Gizmo") (lib/> Price 80)))])}
+   {:request  "people from Twitter, or people from Google in Texas", :table :people, :columns ["Source" "State"]
+    :answer   {:filters [{:column "c0" :operator "=" :values ["Twitter"]}
+                         {:column "c0" :operator "=" :values ["Google"]}
+                         {:column "c1" :operator "=" :values ["TX"]}]
+               :logic   "0 or (1 and 2)"}
+    :expected (fn [{:strs [Source State]}] [(lib/or (lib/= Source "Twitter")
+                                                    (lib/and (lib/= Source "Google") (lib/= State "TX")))])}])
 
 (deftest ask-ai-use-cases-test
   (doseq [{:keys [request table columns answer expected]} use-cases]
@@ -246,7 +266,7 @@
             response (ask-ai! 200 table columns answer)
             by-name  (into {} (map (juxt identity #(stage-column query %))) columns)
             filtered (with-returned-filters query response)]
-        (is (= (count (:filters answer)) (count (:filters response))))
+        (is (= (count (expected by-name)) (count (:filters response))))
         (is (pos? (row-count filtered)))
         (is (= (row-count (reduce lib/filter query (expected by-name)))
                (row-count filtered)))))))
@@ -264,6 +284,11 @@
     (is (=? {:error-code "invalid_filters"
              :message    "Some of these filters could not be created with the columns of this question."}
             (ask-ai! 422 :products ["Price"] {:filters [{:column "c0" :operator "contains" :values ["3"]}]}))))
+  (testing "an answer whose logic leaves out a filter gets a 422, and its filters are not joined with and"
+    (is (=? {:error-code "invalid_filters"}
+            (ask-ai! 422 :products ["Price"] {:filters [{:column "c0" :operator "<" :values ["30"]}
+                                                        {:column "c0" :operator ">" :values ["80"]}]
+                                              :logic   "0"}))))
   (testing "an answer that does not match the answer schema gets the error of the model call"
     (is (=? {:error-code string?}
             (ask-ai! 502 :products ["Price"] {:filters [{:column "c0" :operator "<"}]})))))

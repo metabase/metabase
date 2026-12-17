@@ -18,9 +18,14 @@ Rules:
   joins these tables. A column name like \"Product → Category\" names the Category column of the Product table.
 - When many columns fit, pick the most direct one.
 - When the request names a table, like \"product price\", use the column of that table.
-- All the filters apply together: a row must match every filter.
+- All the filters apply together by default: a row must match every filter.
 - For alternatives on one column, like \"US or Canada\", use one filter with the `=` operator and many values. Do not
   make two filters on the same column for this.
+- For alternatives that one filter cannot express, set `logic`. It combines the filters by their index, starting at
+  0, with `and`, `or` and parentheses. `and` binds stronger than `or`. Use each filter index exactly once. Example:
+  \"open tickets or tickets from VIP customers\" is filter 0: Status = Open, filter 1: Tier = VIP, and the logic
+  `0 or 1`. \"Open tickets from the web or email channel\" needs no `or`: it is Status = Open and Channel = Web,
+  Email.
 - The operators take these values:
   - `is-empty`, `not-empty`, `is-null`, `not-null`, `true`, `false`: no values.
   - `between`: exactly 2 values, the start first.
@@ -42,13 +47,17 @@ Rules:
   "The Malli schema of the model's answer."
   [:map {:closed true}
    [:filters
-    {:description "The filters. A row must match all of them."}
+    {:description "The filters. A row must match all of them, unless `logic` combines them otherwise."}
     [:sequential
      [:map {:closed true}
       [:column {:description "The `key` of the column, like `c3`."} :string]
       [:operator {:description "One of the operators of that column."} :string]
       [:values {:description "The values, as strings. Empty for an operator that takes no values."}
        [:sequential :string]]]]]
+   [:logic
+    {:optional    true
+     :description "How the filters combine by index, like `0 or (1 and 2)`. Leave it out when they all apply."}
+    :string]
    ;; after the filters, so that the model builds them before it decides the status
    [:status
     {:description "`ok`, or `rejected` when the request is unclear or the columns can't express a part of it."}
