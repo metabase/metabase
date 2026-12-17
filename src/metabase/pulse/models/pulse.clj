@@ -27,7 +27,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.change-log.core :as change-log]
-   [metabase.collection-items.spec :as collection-items]
    [metabase.collections.models.collection :as collection]
    [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
@@ -38,7 +37,6 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.audit :as pulse.audit]
-   [metabase.pulse.collection-items :as pulse.collection-items]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
@@ -1004,11 +1002,6 @@
    :touch          :row
    :topics         {:create pulse.audit/create-topic
                     :update :subscription-update}})
-
-(defmethod collection-items/spec :model/Pulse [_model]
-  {"pulse" {:rank    2
-            :items   pulse.db/collection-pulse-items
-            :hydrate pulse.collection-items/hydrate}})
 
 (defmethod eid-translation/spec :model/Pulse [_model]
   {:names [:pulse]})
