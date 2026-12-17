@@ -85,31 +85,36 @@
   :can-read-from-env? true)
 
 (defsetting git-sync-original-type
-  "The sync type from before the upgrade to v66 made this instance read-write, which a rollback of that upgrade
-  restores. Changing `git-sync-type` clears it."
+  (deferred-tru "The git integration type from before the upgrade to v66 made this instance read-write, which a rollback of that upgrade restores. Changing the type clears it.")
   :deprecated-name :remote-sync-original-type
   :type :keyword
-  :visibility :internal
+  :visibility :admin
   :export? false
   :encryption :no
   :default nil
   :can-read-from-env? false
-  :include-in-list? false
   :audit :never
   :doc false)
 
 (defsetting git-sync-original-auto-import
-  "Whether auto-import was on before the upgrade to v66 made this instance read-write, which a rollback of that upgrade
-  restores. Changing `git-sync-type` or `git-sync-auto-import` clears it."
+  (deferred-tru "Whether a read-only instance pulled changes on a schedule before the upgrade to v66 turned that off, which a rollback of that upgrade restores. Changing the type or the schedule clears it.")
   :deprecated-name :remote-sync-original-auto-import
   :type :boolean
-  :visibility :internal
+  :visibility :admin
   :export? false
   :encryption :no
   :default nil
   :can-read-from-env? false
-  :include-in-list? false
   :audit :never
+  :doc false)
+
+(defsetting dismissed-git-sync-migration-banner
+  (deferred-tru "Was the banner about the git integration settings that the upgrade to v66 changed dismissed?")
+  :user-local :only
+  :visibility :authenticated
+  :type :boolean
+  :default false
+  :export? false
   :doc false)
 
 (defsetting git-sync-type

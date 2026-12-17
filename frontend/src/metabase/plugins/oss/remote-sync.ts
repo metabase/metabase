@@ -28,6 +28,7 @@ type PluginRemoteSync = {
   WorktreesNavItem: ComponentType<RemoteSyncWorktreesNavItemProps>;
   getDataStudioRoutes: () => ReactNode;
   AppBarControls: ComponentType;
+  MigrationBanner: ComponentType;
 };
 
 const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
@@ -39,6 +40,7 @@ const getDefaultPluginRemoteSync = (): PluginRemoteSync => ({
   WorktreesNavItem: PluginPlaceholder,
   getDataStudioRoutes: () => null,
   AppBarControls: PluginPlaceholder,
+  MigrationBanner: PluginPlaceholder,
 });
 
 export const PLUGIN_REMOTE_SYNC = definePluginSlot(getDefaultPluginRemoteSync);

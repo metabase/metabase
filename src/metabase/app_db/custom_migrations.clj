@@ -2557,18 +2557,20 @@
       (and (not (v65-transforms-synced?)) (v65-transforms-content?))))
 
 (defn- v65-make-git-sync-read-write!
-  "Make git integration read-write and reset its auto-import setting, keeping the original value of each. The synced
-  branch of an instance that was read-only becomes read-only, so synced content stays read-only in the main app."
+  "Make git integration read-write and turn its auto-import off, keeping the original value of each setting this
+  changes. The synced branch of an instance that was read-only becomes read-only, so synced content stays read-only in
+  the main app."
   []
-  (let [read-only? (not= "read-write" (v65-git-sync-setting "git-sync-type"))]
-    (v65-save-git-sync-setting! "git-sync-original-type"
-                                (or (v65-git-sync-setting-value "git-sync-type") "read-only"))
-    (v65-save-git-sync-setting! "git-sync-original-auto-import"
-                                (or (v65-git-sync-setting-value "git-sync-auto-import") "false"))
-    (v65-save-git-sync-setting! "git-sync-type" "read-write")
-    (v65-save-git-sync-setting! "git-sync-auto-import" nil)
-    (when read-only?
-      (v65-save-git-sync-setting! "git-sync-branch-read-only" "true"))))
+  (let [stored-type (or (v65-git-sync-setting-value "git-sync-type") "read-only")
+        read-only?  (not= "read-write" (v65-git-sync-setting "git-sync-type"))]
+    (when (not= "read-write" stored-type)
+      (v65-save-git-sync-setting! "git-sync-original-type" stored-type)
+      (v65-save-git-sync-setting! "git-sync-type" "read-write")
+      (when read-only?
+        (v65-save-git-sync-setting! "git-sync-branch-read-only" "true")))
+    (when (= "true" (some-> (v65-git-sync-setting-value "git-sync-auto-import") u/lower-case-en))
+      (v65-save-git-sync-setting! "git-sync-original-auto-import" "true")
+      (v65-save-git-sync-setting! "git-sync-auto-import" nil))))
 
 (defn- v65-restore-git-sync-settings!
   "Undo [[v65-make-git-sync-read-write!]], restoring only the settings whose original value is still kept."

@@ -1,6 +1,6 @@
 import { getUserIsAdmin } from "metabase/current-user";
 import { dayjs } from "metabase/dayjs";
-import { PLUGIN_SECURITY_CENTER } from "metabase/plugins";
+import { PLUGIN_REMOTE_SYNC, PLUGIN_SECURITY_CENTER } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useSetting, useUserSetting } from "metabase/settings";
 import { isWithinIframe } from "metabase/utils/iframe";
@@ -87,15 +87,14 @@ export const AppBanner = () => {
     return <PaymentBanner tokenStatus={tokenStatus} />;
   }
 
-  if (PLUGIN_SECURITY_CENTER.isEnabled) {
-    const { SecurityCenterBanner } = PLUGIN_SECURITY_CENTER;
-    return <SecurityCenterBanner />;
-  }
-
-  if (isDevMode) {
-    return <DevModeBanner />;
-  }
-
-  // Do not render to admins if the specific conditions haven't been met
-  return null;
+  return (
+    <>
+      {PLUGIN_SECURITY_CENTER.isEnabled ? (
+        <PLUGIN_SECURITY_CENTER.SecurityCenterBanner />
+      ) : (
+        isDevMode && <DevModeBanner />
+      )}
+      <PLUGIN_REMOTE_SYNC.MigrationBanner />
+    </>
+  );
 };
