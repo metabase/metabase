@@ -9,16 +9,9 @@ import {
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 
-import { act, renderHook } from "__support__/ui";
+import { act, renderHook, waitFor } from "__support__/ui";
 
 import { useCompletions } from "./util";
-
-// past CodeMirror's 100 ms wait before it shows the options of the sources that answered
-const SETTLE_MS = 250;
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 describe("useCompletions", () => {
   it("should follow the selection while a slower source is still loading", async () => {
@@ -39,10 +32,11 @@ describe("useCompletions", () => {
       parent: document.body,
     });
     try {
-      await act(async () => {
+      act(() => {
         startCompletion(view);
-        await sleep(SETTLE_MS);
       });
+      // CodeMirror shows the options of the sources that answered after a short wait
+      await waitFor(() => expect(selectedCompletionIndex(view.state)).toBe(0));
       expect(completionStatus(view.state)).toBe("pending");
 
       const { result, rerender } = renderHook(
