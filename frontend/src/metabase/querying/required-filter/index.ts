@@ -55,3 +55,51 @@ export function getRequiredColumnName(
 ): string {
   return Lib.displayInfo(query, 0, violation.column).displayName;
 }
+
+export type TableQueryWithRequiredFilter =
+  | {
+      type: "query";
+      query: Lib.Query;
+      /** The display name of the default filter that was added, or null when none was added. */
+      defaultFilterName: string | null;
+    }
+  | {
+      type: "needs-value";
+      /** The query as given, with no required filter. */
+      query: Lib.Query;
+      violation: Lib.RequiredFilterViolation;
+    };
+
+/**
+ * Adds the required filter with its default value to `query`, a query a surface builds on a Table, and never the
+ * default segment. Returns "needs-value" when the rule has no default value: the surface then sends no query.
+ */
+export function withRequiredFilterDefault(
+  query: Lib.Query,
+): TableQueryWithRequiredFilter {
+  const { query: defaulted, needsValue } =
+    Lib.applyRequiredFilterDefault(query);
+  if (needsValue) {
+    return { type: "needs-value", query, violation: needsValue };
+  }
+  // Lib returns the query it was given when it adds no filter.
+  if (defaulted === query) {
+    return { type: "query", query, defaultFilterName: null };
+  }
+  const defaultFilter = Lib.filters(defaulted, 0).find((filter) =>
+    Lib.isRequiredFilterClause(defaulted, 0, filter),
+  );
+  return {
+    type: "query",
+    query: defaulted,
+    defaultFilterName: defaultFilter
+      ? Lib.displayInfo(defaulted, 0, defaultFilter).displayName
+      : null,
+  };
+}
+
+export {
+  RequiredFilterEmptyState,
+  getRequiredFilterMessage,
+} from "./components/RequiredFilterEmptyState";
+export { DefaultFilterNote } from "./components/DefaultFilterNote";

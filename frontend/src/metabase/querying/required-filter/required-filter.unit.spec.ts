@@ -12,6 +12,7 @@ import {
   getRequiredColumnName,
   getRequiredFilterState,
   isLockedRequiredFilter,
+  withRequiredFilterDefault,
 } from ".";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -108,5 +109,44 @@ describe("getRequiredFilterState", () => {
       },
     });
     expect(getRequiredFilterState(newQuestion, null).violation).toBeNull();
+  });
+});
+
+describe("withRequiredFilterDefault", () => {
+  it("adds the default filter, and no default segment", () => {
+    const { query } = setup();
+    const result = withRequiredFilterDefault(query);
+    expect(result).toMatchObject({
+      type: "query",
+      defaultFilterName: "Created At is in the previous 30 days",
+    });
+    expect(
+      result.type === "query" && Lib.filters(result.query, 0),
+    ).toHaveLength(1);
+  });
+
+  it("needs a value when the rule has no default value", () => {
+    const { query } = setup({ ordersOpts: { required_filter_default: null } });
+    const result = withRequiredFilterDefault(query);
+    expect(result).toMatchObject({ type: "needs-value", query });
+    expect(
+      result.type === "needs-value" &&
+        getRequiredColumnName(query, result.violation),
+    ).toBe("Created At");
+  });
+
+  it("returns the query as given on a Table with no rule", () => {
+    const { query } = setup({
+      ordersOpts: {
+        required_filter_field_id: null,
+        required_filter_default: null,
+        required_filter_set_at: null,
+      },
+    });
+    expect(withRequiredFilterDefault(query)).toEqual({
+      type: "query",
+      query,
+      defaultFilterName: null,
+    });
   });
 });
