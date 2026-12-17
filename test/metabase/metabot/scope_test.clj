@@ -148,7 +148,7 @@
   (testing "returns nil for unregistered scope"
     (is (nil? (api-scope/scope-description "agent:nonexistent:scope")))))
 
-(deftest ^:parallel removed-agent-api-scopes-test
+(deftest ^:parallel retired-scopes-test
   (testing "A scope that only an endpoint of the removed Agent API declared is not registered"
     (doseq [scope ["agent:query" "agent:query:construct" "agent:query:execute" "agent:sql:construct"
                    "agent:sql:execute" "agent:question:update" "agent:question:execute" "agent:metric:create"
