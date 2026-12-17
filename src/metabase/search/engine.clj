@@ -174,20 +174,18 @@
         (warn-once! value (format "Ignoring unknown search engine: %s" value))))))
 
 (defn- configured-engine []
-  ;; The raw setting value, not the public getter: [[settings/search-engine]] resolves its default via
-  ;; [[default-engine]], so reading it here would recurse.
-  (validated-engine (settings/configured-search-engine)))
+  ;; The public getter resolves its default via [[default-engine]], so reading it here would recurse.
+  (when-let [raw (settings/configured-search-engine)]
+    (or (validated-engine raw) :unknown)))
 
 (defn supported-engines
-  "List the search engines that are supported, in order of usage preference.
-   The configured engine comes first, if it is supported."
-  []
-  (let [configured        (configured-engine)
-        potential-engines (cond->> default-engine-precedence
-                            configured (cons configured))]
-    ;; Drop engines that are not yet registered: the search-engine setting can be read before
-    ;; metabase.search.init loads the engine implementations, and supported-engine? throws on unknown engines.
-    (distinct (filter supported-engine? (filter known-engine? potential-engines)))))
+  "List the supported engines in preference order, starting with the configured engine if supported."
+  ([] (supported-engines (configured-engine)))
+  ([configured]
+   ;; Settings can be read before metabase.search.init registers the engine implementations.
+   (let [candidates (cond->> default-engine-precedence
+                      (and configured (not= :unknown configured)) (cons configured))]
+     (filter supported-engine? (filter known-engine? (distinct candidates))))))
 
 (defn additional-engines
   "The supported engines force-enabled by [[settings/additional-search-engines]]."
@@ -206,16 +204,23 @@
   :hierarchy #'search.hierarchy/hierarchy)
 
 (defn default-engine
-  "The engine that serves requests with no explicit engine argument.
-  The configured override when supported, otherwise the first supported engine in the precedence."
+  "The configured engine when supported, otherwise the first supported engine in the precedence."
+  ([] (default-engine (configured-engine)))
+  ([configured]
+   (let [default (first (supported-engines configured))]
+     (when (and configured (not= :unknown configured) (not= configured default))
+       (warn-once! [:unsupported configured]
+                   (format "Configured search engine %s is not supported on this instance, using %s instead"
+                           configured default)))
+     default)))
+
+(defn default-selection
+  "Resolve the default and check for a mismatch from one setting read. Unknown settings always mismatch."
   []
   (let [configured (configured-engine)
-        default    (first (supported-engines))]
-    (when (and configured (not= configured default))
-      (warn-once! [:unsupported configured]
-                  (format "Configured search engine %s is not supported on this instance, using %s instead"
-                          configured default)))
-    default))
+        default    (default-engine configured)]
+    {:default   default
+     :mismatch? (and (some? configured) (not= configured default))}))
 
 (defn log-resolution!
   "Log the engine that serves search."
