@@ -684,8 +684,9 @@
     (let [[fingerprint origin] (merge-catalog {:global {:distinct-count 51 :nil% 0.2}} :sampled)]
       (is (= {:distinct-count 51 :nil% 0.2} (:global fingerprint)))
       (is (= #{"global.distinct-count" "global.nil%"} (set (map :part (:parts origin)))))))
-  (testing "a distinct count that is not exact is at least the sample's"
-    (is (= 40 (get-in (first (merge-catalog {:global {:distinct-count 5}} :sampled)) [:global :distinct-count])))
+  (testing "a distinct count that is not exact and is lower than the sample's keeps the sample's, and its origin"
+    (is (= [sample-fingerprint {:source :sample}] (merge-catalog {:global {:distinct-count 5}} :sampled))))
+  (testing "an exact distinct count replaces the sample's"
     (is (= 5 (get-in (first (merge-catalog {:global {:distinct-count 5}} :exact)) [:global :distinct-count]))))
   (doseq [kind [:sampled :exact]]
     (testing (str "a part other than the distinct count and the nil fraction, from a " kind " catalog, is not used")
