@@ -349,6 +349,16 @@ export const clickAt = (editor: Editor, pos: number) => {
   );
 };
 
+/** Selects from `anchor` to `head` as a drag or Shift+arrows from a caret at `anchor` do */
+export const selectText = (editor: Editor, anchor: number, head: number) => {
+  editor.commands.setTextSelection(anchor);
+  editor.view.dispatch(
+    editor.state.tr.setSelection(
+      TextSelection.create(editor.state.doc, anchor, head),
+    ),
+  );
+};
+
 export const findDraft = (editor: Editor) => {
   const [draft] = findChildren(editor.state.doc, isDraftNode);
   return draft ? { pos: draft.pos, text: draft.node.textContent } : null;

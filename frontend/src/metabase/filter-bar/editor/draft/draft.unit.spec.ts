@@ -13,6 +13,7 @@ import {
   getTokensByTree,
   pill,
   press,
+  selectText,
   type,
 } from "../../test-utils";
 import type { FilterColumn, FilterOperator } from "../../types";
@@ -78,13 +79,6 @@ const createWithDraft = (
   type(editor, text);
   return { editor };
 };
-
-const selectText = (editor: Editor, anchor: number, head: number) =>
-  editor.view.dispatch(
-    editor.state.tr.setSelection(
-      TextSelection.create(editor.state.doc, anchor, head),
-    ),
-  );
 
 const setupPillDraft = (operator: FilterOperator, values: unknown[]) => {
   const { editor } = setup({ tokensByTree: [[A]] });
@@ -199,6 +193,7 @@ describe("draft", () => {
 
     it("keeps a caret the keyboard moves onto the parts of a draft in its input", () => {
       const { editor, read, inputs } = setupPillDraft(BETWEEN, ["20", "100"]);
+      // C is between [20] and [100], with 3 between the column and the operator
       editor.commands.setTextSelection(3);
       expect(editor.state.selection.from).toBe(inputs()[1].from);
       expect(read()).toMatchObject({ texts: ["20", "100"] });
@@ -261,7 +256,15 @@ describe("draft", () => {
         // what ProseMirror reads from the DOM after Edit › Select All
         name: "the browser's select all",
         select: (editor: Editor) =>
-          selectText(editor, 0, editor.state.doc.content.size),
+          editor.view.dispatch(
+            editor.state.tr.setSelection(
+              TextSelection.create(
+                editor.state.doc,
+                0,
+                editor.state.doc.content.size,
+              ),
+            ),
+          ),
         text: "x",
       },
       {
@@ -307,7 +310,6 @@ describe("draft", () => {
           "20",
           "100",
         ]);
-        editor.commands.setTextSelection(anchor);
         selectText(editor, anchor, head);
         type(editor, "5");
         expect(read()).toMatchObject({

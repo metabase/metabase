@@ -1,5 +1,4 @@
 import { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
 
 import type { Token } from "../../model";
 import {
@@ -9,6 +8,7 @@ import {
   getTokensByTree,
   pill,
   press,
+  selectText,
   type,
 } from "../../test-utils";
 import { tokensToContent } from "../document";
@@ -28,37 +28,28 @@ const setup = ({ tokensByTree }: SetupOpts) => {
   return { editor };
 };
 
-const selectText = (editor: Editor, anchor: number, head: number) => {
-  editor.commands.setTextSelection(anchor);
-  editor.view.dispatch(
-    editor.state.tr.setSelection(
-      TextSelection.create(editor.state.doc, anchor, head),
-    ),
-  );
-};
-
 describe("selection bounds", () => {
   // A then B, with A at 0–1, then at 1–2 and B at 2–3
   it.each([
     {
-      name: "forward from the first tree",
+      name: "a selection extended forward",
       select: (editor: Editor) => selectText(editor, 0, 3),
       expected: [[], [B]],
     },
     {
-      name: "back from the last tree",
+      name: "a selection extended back",
       select: (editor: Editor) => selectText(editor, 3, 0),
       expected: [[A]],
     },
     {
-      name: "of select all",
+      name: "select all",
       select: (editor: Editor) => {
         editor.commands.setTextSelection(3);
         editor.commands.selectAll();
       },
       expected: [[A]],
     },
-  ])("keeps a selection $name in its tree", ({ select, expected }) => {
+  ])("keeps $name in the caret's tree", ({ select, expected }) => {
     const { editor } = setup({ tokensByTree: [[A], [B]] });
     select(editor);
     press(editor, "Backspace");
