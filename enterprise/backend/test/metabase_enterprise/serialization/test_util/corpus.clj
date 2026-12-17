@@ -13,16 +13,45 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- file-path
-  "The path of the file `file-name` of an entity of `model` in `folder`."
-  [folder model file-name]
-  (case model
-    :model/DataApp         (format "data_apps/%s_%s/data_app.yaml" folder file-name)
-    :model/CustomVizPlugin (format "custom_viz_plugins/%s_%s/custom_viz_plugin.yaml" folder file-name)
-    (format "collections/%s/%s.yaml" folder file-name)))
-
 (defn- slug [x]
   (str/replace (u/->snake_case_en (str x)) #"[^a-z0-9]+" "_"))
+
+(defn- file-path
+  "The path of the file of the case `case-name` of `model`, where an export puts the files of the model."
+  [model case-name]
+  (let [file   (str (slug (name model)) "_" case-name)
+        tables "databases/fixture_database/schemas/public/tables"
+        orders (str tables "/orders")]
+    (case model
+      :model/ActionTest         (format "collections/main/action_referenced/%s.yaml" file)
+      :model/CardTest           (format "collections/main/card_referenced/%s.yaml" file)
+      :model/Channel            (format "channels/%s.yaml" file)
+      :model/CustomVizPlugin    (format "custom_viz_plugins/%s/custom_viz_plugin.yaml" file)
+      :model/DataApp            (format "data_apps/%s/data_app.yaml" file)
+      :model/Database           (format "databases/%1$s/%1$s.yaml" file)
+      :model/Dimension          (format "%s/fields/%s___dimension.yaml" orders case-name)
+      :model/EmbeddingTheme     (format "embedding_themes/%s.yaml" file)
+      :model/Field              (format "%s/fields/%s.yaml" orders file)
+      :model/FieldUserSettings  (format "%s/fields/%s___fieldusersettings.yaml" orders case-name)
+      :model/FieldValues        (format "%s/fields/%s___fieldvalues.yaml" orders case-name)
+      :model/Glossary           (format "glossary/%s.yaml" file)
+      :model/Measure            (format "%s/measures/%s.yaml" orders file)
+      :model/MeasureTest        (format "%s/measures/measure_referenced/%s.yaml" orders file)
+      :model/Metabot            (format "metabots/%s.yaml" file)
+      :model/NativeQuerySnippet (format "collections/snippets/%s.yaml" file)
+      :model/OsiAiContext       (format "osi_ai_context/%s.yaml" file)
+      :model/PythonLibrary      (format "python_libraries/%s.py.yaml" file)
+      :model/Segment            (format "%s/segments/%s.yaml" orders file)
+      :model/SegmentTest        (format "%s/segments/segment_referenced/%s.yaml" orders file)
+      :model/Table              (format "%1$s/%2$s/%2$s.yaml" tables file)
+      :model/TableUserSettings  (format "%1$s/%2$s/%2$s___tableusersettings.yaml" tables case-name)
+      :model/TestFixture        (format "data_test_fixtures/%s.yaml" file)
+      :model/TestSuite          (format "test_suites/%s.yaml" file)
+      :model/Transform          (format "collections/transforms/%s.yaml" file)
+      :model/TransformJob       (format "transforms/transform_jobs/%s.yaml" file)
+      :model/TransformTag       (format "transforms/transform_tags/%s.yaml" file)
+      :model/TransformTest      (format "collections/transforms/transform_referenced/%s.yaml" file)
+      (format "collections/main/%s.yaml" file))))
 
 (defn- place-names
   "The names that tell where the `places` of an entity of `model` are: what most of them are in, then each of them. A
@@ -54,10 +83,10 @@
 (defn- entity-files
   "The text of the file of each of `entities`, the model, the name of the case and the entity, and of its resources, by
   path."
-  [folder entities]
+  [entities]
   (into {}
         (mapcat (fn [[model case-name entity]]
-                  (let [path (file-path folder model (str (slug (name model)) "_" case-name))
+                  (let [path (file-path model case-name)
                         dir  (subs path 0 (inc (str/last-index-of path "/")))]
                     (into {path (serialization/yaml-content (dissoc entity :serdes/resources))}
                           (update-keys (:serdes/resources entity) (partial str dir))))))
@@ -93,8 +122,8 @@
 (defn import-files
   "The files of the entities of `cases` that an import takes as they are."
   [cases]
-  (entity-files "generated" (map-indexed (fn [n [model entity]] [model (str "case_" n) entity])
-                                         (entities/entities cases :importable? true))))
+  (entity-files (map-indexed (fn [n [model entity]] [model (str "case_" n) entity])
+                             (entities/entities cases :importable? true))))
 
 (defn- cycle-of
   "Two entities of `model` with the keys of `entity` that refer to each other, as `refer` adds a reference."
@@ -138,11 +167,11 @@
 
 (def ^:private unreadable-files
   "Files that do not read as an entity."
-  {"collections/unreadable/invalid_yaml.yaml"      "name: [text\n"
-   "collections/unreadable/no_entity.yaml"         "text\n"
-   "collections/unreadable/no_model.yaml"          "name: text\n"
-   "collections/unreadable/unknown_model.yaml"     "name: text\nserdes/meta:\n- model: Unknown\n"
-   "collections/unreadable/invalid_timestamp.yaml" "created_at: text\nname: text\nserdes/meta:\n- model: Card\n"
+  {"collections/main/invalid_yaml.yaml"      "name: [text\n"
+   "collections/main/no_entity.yaml"         "text\n"
+   "collections/main/no_model.yaml"          "name: text\n"
+   "collections/main/unknown_model.yaml"     "name: text\nserdes/meta:\n- model: Unknown\n"
+   "collections/main/invalid_timestamp.yaml" "created_at: text\nname: text\nserdes/meta:\n- model: Card\n"
    "settings.yaml"                                 "site-name: [text\n"})
 
 (defn- mistake-name
@@ -174,9 +203,9 @@
                                   (vals missing)])
                                (variations/dangling entities (into #{} (filter #(or (vector? %) (= rules/database %) (= 21 (count (str %))))) keys-of)))]
     (merge unreadable-files
-           (entity-files "cyclic" cycles)
-           (entity-files "malformed" (name-cases malformed))
-           (entity-files "dangling" (name-cases dangling)))))
+           (entity-files cycles)
+           (entity-files (name-cases malformed))
+           (entity-files (name-cases dangling)))))
 
 (defn- full-path
   "The `:serdes/meta` that an export up to release 64 gave `entity`, an entity of `model`: the path of entities around
@@ -212,18 +241,16 @@
   [cases]
   (let [legacy   (entities/legacy-entities cases)
         entities (parsed-by-model (concat (entities/entities cases) legacy))]
-    (merge (entity-files "legacy" (map (fn [[model entity] case-name] [model case-name entity])
-                                       legacy
-                                       ["mbql_query" "native_query" "deprecated_clauses"]))
-           (entity-files "denormalized"
-                         (name-cases
+    (merge (entity-files (map (fn [[model entity] case-name] [model case-name entity])
+                              legacy
+                              ["mbql_query" "native_query" "deprecated_clauses"]))
+           (entity-files (name-cases
                           (map-indexed (fn [n {:keys [model entity changes]}]
                                          [model "nils_and_unknown_keys"
                                           (identified model "denormalized" n (map :path changes) entity)
                                           (map (comp first :id) changes)])
                                        (variations/denormalized entities))))
-           (entity-files "earlier"
-                         (map-indexed (fn [n [model [entity]]]
+           (entity-files (map-indexed (fn [n [model [entity]]]
                                         [model "full_path" (earlier-form model (identified model "earlier" n [] entity))])
                                       entities)))))
 

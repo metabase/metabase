@@ -78,14 +78,14 @@ every change above:
 
 | Directory | Holds | Add |
 |---|---|---|
-| `import_export/` | an export with every value that the schemas take | generated |
-| `lint/files/`, `lint/findings.edn` | a file for every mistake, and the findings | generated |
+| `import_export/input/` | an export with every value that the schemas take | generated |
+| `import_export/export.edn` | for the parameters of an export, the files it takes or its error | the parameters by hand, the rest generated |
+| `lint/input/`, `lint/findings.edn` | a file for every mistake, and the findings | generated |
 | `normalize/input/`, `normalize/output/` | files that normalization changes, and the result | generated |
 | `older/input/`, `older/output/` | files in formats that an export no longer writes, and the export after importing them | by hand: a file in `input/`, named after the change |
-| `refused/files/`, `refused/errors.edn` | files that only an import refuses, and what its log says | by hand |
-| `export.edn` | for the parameters of an export, the files it takes or its error | the parameters by hand, the rest generated |
+| `refused/input/`, `refused/errors.edn` | files that only an import refuses, and what its log says | by hand |
 
-A file is named `<entity>_<case>`. Keep the corpus small: every mistake that fits goes into one file, all shapes of a query
+A file is named `<entity>_<case>` and sits where an export puts the files of its model. Keep the corpus small: every mistake that fits goes into one file, all shapes of a query
 are in one MBQL Card and one native Card, and other models with queries only have a smoke case, since they share the code.
 Do the same for other shared parts: cover them in one place and give the rest a short value in `serialization.test-util.rules`.
 
@@ -95,7 +95,7 @@ only tests of the EE module: cover a change with a file, not with a test of a fu
 
 1. Add the file to `older/input/` when an old format exists. Export it on the previous release rather than writing it.
 2. Run `(metabase-enterprise.serialization.corpus-test/regenerate!)` in a REPL (about 15 minutes). It writes all the rest.
-3. Review the diff. A changed line in `import_export/` that you did not intend is a change of the file format. A new
+3. Review the diff. A changed line in `import_export/input/` that you did not intend is a change of the file format. A new
    value must appear in all three generated directories. Never edit generated files.
 4. When a value that the schema allows does not import, or comes out different, fix the schema, the transform or the write
    function. Only tell the generator (`serialization.test-util.{rules,entities}`) about limits a schema cannot state, such

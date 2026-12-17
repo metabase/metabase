@@ -1,13 +1,13 @@
 (ns metabase-enterprise.serialization.corpus-test
   "Tests of the SerDes endpoints over the files of `test_resources/serialization`:
 
-  - `import_export`, an export with every model and every value its schema takes. Importing it into an empty app DB and
-    exporting that gives the same files.
-  - `lint/files`, files with every mistake that the lint reports, next to those of `import_export`, and
+  - `import_export/input`, an export with every model and every value its schema takes. Importing it into an empty app DB
+    and exporting that gives the same files. `import_export/export.edn` has those that an export with each of its
+    parameters takes, or its error.
+  - `lint/input`, files with every mistake that the lint reports, next to those of `import_export`, and
     `lint/findings.edn`, what it reports.
   - `normalize/input`, files in every form that normalization changes, and `normalize/output`, the normalized ones.
-  - `export.edn`, the files of `import_export` that an export with each of its parameters takes, or its error.
-  - `refused/files`, files that the import refuses with other checks than those of the lint, and `refused/errors.edn`,
+  - `refused/input`, files that the import refuses with other checks than those of the lint, and `refused/errors.edn`,
     what it logs about them.
   - `older/input`, files in formats that only older releases export, written by hand, and `older/output`, what an export
     adds after importing them next to those of `import_export`.
@@ -168,13 +168,13 @@
   (edn/read-string (slurp (io/file corpus-dir file))))
 
 (deftest import-export-corpus-test
-  (let [files (read-files "import_export")]
+  (let [files (read-files "import_export/input")]
     (do-in-empty-app-db
      (import-files! files)
      (testing "importing the corpus into an empty app DB and exporting it gives the same files"
        (check-files files (export-files {})))
      (testing "an export takes the files that its parameters select, as a full export writes them"
-       (let [expected (read-edn "export.edn")]
+       (let [expected (read-edn "import_export/export.edn")]
          (doseq [[params result] (export-results (keys expected))]
            (testing params
              (is (= (get expected params) result)))))
@@ -182,7 +182,7 @@
          (is (= {} (into {} (remove (set files)) (export-files params)))))))))
 
 (deftest import-over-other-files-test
-  (let [files (read-files "import_export")]
+  (let [files (read-files "import_export/input")]
     (doseq [[message earlier] {"files with only the keys that the schemas require" (corpus/minimal-files files)
                                "files with the values of other entities"           (corpus/swapped-files files)}]
       (testing (str "importing the corpus over " message " gives the same files")
@@ -193,14 +193,14 @@
 
 (deftest import-with-broken-files-test
   (testing "an import with `continue_on_error` leaves out the files that it refuses, and takes the rest"
-    (let [files   (read-files "import_export")
+    (let [files   (read-files "import_export/input")
           errors  (read-edn "refused/errors.edn")
           broken  (into {}
                         (remove (fn [[path]]
-                                  (or (str/includes? path "/cyclic/")
-                                      (str/includes? path "/dimension_"))))
-                        (read-files "lint/files"))
-          refused (read-files "refused/files")]
+                                  (or (str/includes? path "_of_cycle.yaml")
+                                      (str/includes? path "___dimension.yaml"))))
+                        (read-files "lint/input"))
+          refused (read-files "refused/input")]
       (is (= (set (keys errors)) (set (keys refused))))
       (do-in-empty-app-db
        (let [log (import-files! (merge files refused) "&continue_on_error=true")]
@@ -214,7 +214,7 @@
   (testing "an import without it takes nothing"
     (do-in-empty-app-db
      (let [before (export-files {})]
-       (post-archive 500 "import?reindex=false" (merge (read-files "import_export") (read-files "refused/files")))
+       (post-archive 500 "import?reindex=false" (merge (read-files "import_export/input") (read-files "refused/input")))
        (is (= before (export-files {})))))))
 
 (deftest refused-requests-test
@@ -234,12 +234,12 @@
          (post-bytes :crowberto 422 endpoint (.getBytes "text" "UTF-8")))))))
 
 (deftest lint-corpus-test
-  (let [valid (read-files "import_export")]
+  (let [valid (read-files "import_export/input")]
     (testing "an export has no findings"
       (is (= {} (findings valid))))
     (testing "every mistake is reported"
       (let [expected (read-edn "lint/findings.edn")
-            actual   (findings (merge valid (read-files "lint/files")))]
+            actual   (findings (merge valid (read-files "lint/input")))]
         (is (= (set (keys expected)) (set (keys actual))))
         (doseq [[file results] expected]
           (testing file
@@ -251,11 +251,11 @@
       (check-files output (normalized (read-files "normalize/input"))))
     (testing "normalized files stay as they are"
       (check-files output (normalized output))
-      (let [exported (read-files "import_export")]
+      (let [exported (read-files "import_export/input")]
         (check-files exported (normalized exported))))))
 
 (deftest older-corpus-test
-  (let [valid  (read-files "import_export")
+  (let [valid  (read-files "import_export/input")
         older  (read-files "older/input")
         output (read-files "older/output")]
     (testing "files of older releases have no findings"
@@ -286,7 +286,7 @@
 (deftest ^:parallel json-schema-corpus-test
   (testing "the JSON Schema of each model accepts its exported files, and no undeclared key"
     (let [entities (group-by serialization.entity/model-of
-                             (for [[path text] (read-files "import_export")
+                             (for [[path text] (read-files "import_export/input")
                                    :when       (serialization/entity-file-path? path)]
                                (serialization/parse-entity-yaml text)))]
       (doseq [[model entities] entities
@@ -332,7 +332,7 @@
    :model/FieldValues #{:hash_key}})
 
 (deftest ^:parallel corpus-covers-every-key-test
-  (let [exported (keys-by-model (read-files "import_export"))
+  (let [exported (keys-by-model (read-files "import_export/input"))
         input    (keys-by-model (read-files "normalize/input"))]
     (doseq [model (distinct (mapcat #(tree-seq some? (comp vals serialization.spec/children) %)
                                     (disj (set serdes.models/exported-models) :model/Setting)))
@@ -361,7 +361,7 @@
              "}\n")))
 
 (defn- write-results! [results]
-  (spit (io/file corpus-dir "export.edn")
+  (spit (io/file corpus-dir "import_export/export.edn")
         (str "{"
              (str/join "\n\n " (for [[params result] (sort-by (comp pr-str key) results)]
                                  (str (pr-str params) "\n "
@@ -381,15 +381,15 @@
                          (keys broken))]
     (when (< (count valid) (count imported))
       (throw (ex-info "The import of the corpus failed, see the log" {:imported (count imported), :exported (count valid)})))
-    (write-files! "import_export" valid)
-    (write-files! "lint/files" (apply dissoc broken unreported))
+    (write-files! "import_export/input" valid)
+    (write-files! "lint/input" (apply dissoc broken unreported))
     (write-findings! by-file)
     (write-files! "normalize/input" input)
     (write-files! "normalize/output" (normalized input))
     (write-files! "older/output" (round-trip-older! valid (read-files "older/input")))
     (write-results! (do-in-empty-app-db
                      (import-files! valid)
-                     (export-results (keys (read-edn "export.edn")))))
+                     (export-results (keys (read-edn "import_export/export.edn")))))
     unreported))
 
 (defn regenerate!
