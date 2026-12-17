@@ -395,6 +395,7 @@
                  :result_metadata
                  :sandbox_id
                  :source_card_id
+                 :source_question_id
                  :table_id
                  :type
                  :view_count

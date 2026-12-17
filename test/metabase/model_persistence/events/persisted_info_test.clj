@@ -5,6 +5,7 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.model-persistence.models.persisted-info :as persisted-info]
+   [metabase.queries.core :as queries]
    [metabase.queries.models.card :as card]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -126,3 +127,34 @@
               (testing "the Cards are handled in batches of two"
                 (is (= 3 @batches)))
               (is (= 5 (t2/count :model/PersistedInfo :card_id [:in card-ids]))))))))))
+
+(deftest sandbox-questions-of-type-model-are-not-persisted-test
+  (testing "a sandbox question copied from a model gets no PersistedInfo, when created or when its database is readied"
+    (mt/with-premium-features #{}
+      (mt/with-temporary-setting-values [persisted-models-enabled true]
+        (mt/with-temp [:model/Database db {:settings {:persist-models-enabled true}}]
+          (mt/with-model-cleanup [:model/Card :model/PersistedInfo]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [model-id (:id (first (card/create-cards! [(assoc (mt/with-temp-defaults :model/Card)
+                                                                     :database_id   (u/the-id db)
+                                                                     :type          :model
+                                                                     :dataset_query (lib/native-query
+                                                                                     (lib-be/application-database-metadata-provider (u/the-id db))
+                                                                                     "SELECT 1"))])))
+                    copy-id  (get-in (queries/copy-questions! [model-id] nil) [:copy-ids model-id])]
+                (testing "the copy is a sandbox question of type model"
+                  (is (card/sandbox-question? (t2/select-one :model/Card :id copy-id)))
+                  (is (= :model (t2/select-one-fn :type :model/Card :id copy-id))))
+                (testing "the original model is persisted"
+                  (is (t2/exists? :model/PersistedInfo :card_id model-id)))
+                (is (not (t2/exists? :model/PersistedInfo :card_id copy-id)))
+                (testing "readying the database persists its unpersisted models other than the copy"
+                  (t2/delete! :model/PersistedInfo :card_id [:in [model-id copy-id]])
+                  (persisted-info/ready-database! (u/the-id db))
+                  (is (t2/exists? :model/PersistedInfo :card_id model-id))
+                  (is (not (t2/exists? :model/PersistedInfo :card_id copy-id))))
+                (testing "an admin cannot turn on the persistence of the copy"
+                  (mt/with-premium-features #{:cache-granular-controls}
+                    (is (re-find #"sandbox question"
+                                 (str (mt/user-http-request :crowberto :post 400
+                                                            (format "persist/card/%d/persist" copy-id)))))))))))))))

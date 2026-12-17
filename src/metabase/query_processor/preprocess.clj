@@ -156,6 +156,13 @@
      query
      middleware)))
 
+(mu/defn expand-segments-and-measures :- ::lib.schema/query
+  "`query` with each segment and measure it uses, at any depth, replaced by its definition, as preprocessing replaces
+  them. Cards and metrics stay references. Throws when a segment or measure is missing or its definitions are
+  circular."
+  [query :- ::lib.schema/query]
+  (-> query measures/adjust expand-macros/expand-macros))
+
 (mu/defn query->expected-cols :- [:maybe ::qp.schema/result-metadata.columns]
   "Return the `:cols` you would normally see in MBQL query results by preprocessing the query and calling `annotate` on
   it. This only works for pure MBQL queries, since it does not actually run the queries. Native queries or MBQL
