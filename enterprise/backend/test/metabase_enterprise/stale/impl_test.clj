@@ -14,6 +14,7 @@
                                 date-months-ago
                                 datetime-months-ago]]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2])
   (:import (java.time LocalDate)))
 
@@ -551,18 +552,37 @@
                  (find-stale-in col-id))
               "a card in an active and an inactive subscription is in use; a card in two inactive ones is listed once"))))))
 
+(defn- do-with-leftover-subscription-pulse
+  "Runs `thunk` with a raw `pulse` row for the Dashboard `dash-id`, sending the Cards `card-ids`."
+  [dash-id card-ids thunk]
+  (let [pulse-id (t2/insert-returning-pk! :pulse {:creator_id   (mt/user->id :rasta)
+                                                  :dashboard_id dash-id
+                                                  :parameters   "[]"
+                                                  :entity_id    (u/generate-nano-id)
+                                                  :created_at   [:now]
+                                                  :updated_at   [:now]})]
+    (try
+      (doseq [[position card-id] (map-indexed vector card-ids)]
+        (t2/insert! :pulse_card {:pulse_id  pulse-id
+                                 :card_id   card-id
+                                 :position  position
+                                 :entity_id (u/generate-nano-id)}))
+      (thunk)
+      (finally
+        (t2/delete! :pulse_card :pulse_id pulse-id)
+        (t2/delete! :pulse :id pulse-id)))))
+
 (deftest questions-with-only-leftover-subscription-pulses-are-stale
   (mt/with-temp [:model/Collection {col-id :id} {}
                  :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
-                 :model/Dashboard {dash-id :id} {}
-                 :model/Pulse {pulse-id :id} {:creator_id   (mt/user->id :rasta)
-                                              :name         nil
-                                              :dashboard_id dash-id}
-                 :model/PulseCard _ {:pulse_id pulse-id :card_id card-id :position 0}]
-    (is (= {:rows  [{:model :model/Card :id card-id}]
-            :total 1}
-           (find-stale-in col-id))
-        "a subscription row left in pulse does not keep a card in use")))
+                 :model/Dashboard {dash-id :id} {}]
+    (do-with-leftover-subscription-pulse
+     dash-id [card-id]
+     (fn []
+       (is (= {:rows  [{:model :model/Card :id card-id}]
+               :total 1}
+              (find-stale-in col-id))
+           "a subscription row left in pulse does not keep a card in use")))))
 
 (deftest dashboards-with-subscriptions-are-excluded
   (mt/with-temp [:model/Collection {col-id :id} {}
@@ -582,14 +602,14 @@
 (deftest dashboards-with-only-leftover-subscription-pulses-are-stale
   (mt/with-temp [:model/Collection {col-id :id} {}
                  :model/Dashboard {dash-id :id} (stale-dashboard {:name          "A"
-                                                                  :collection_id col-id})
-                 :model/Pulse _ {:creator_id   (mt/user->id :rasta)
-                                 :name         nil
-                                 :dashboard_id dash-id}]
-    (is (= {:rows  [{:model :model/Dashboard :id dash-id}]
-            :total 1}
-           (find-stale-in col-id))
-        "a subscription row left in pulse does not keep a dashboard in use")))
+                                                                  :collection_id col-id})]
+    (do-with-leftover-subscription-pulse
+     dash-id []
+     (fn []
+       (is (= {:rows  [{:model :model/Dashboard :id dash-id}]
+               :total 1}
+              (find-stale-in col-id))
+           "a subscription row left in pulse does not keep a dashboard in use")))))
 
 (deftest questions-used-as-data-source-for-sandboxes-are-excluded
   (met/with-gtaps! {:gtaps {:categories {:query (mt/mbql-query categories {:filter [:< $id 3]})}}}
