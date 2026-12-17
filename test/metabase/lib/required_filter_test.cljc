@@ -225,3 +225,21 @@
           (is (nil? (lib/required-filter-violation (:query once))))
           (testing "applying the defaults twice is the same as once"
             (is (= once (lib/apply-new-query-defaults (:query once))))))))))
+
+(deftest ^:parallel apply-required-filter-default-test
+  (let [created-at-ref [:field {} (meta/id :orders :created-at)]]
+    (testing "adds the default filter and no segment"
+      (let [result (lib/apply-required-filter-default (orders-query (provider)))]
+        (is (=? {:query {:stages [{:filters [[:time-interval {} created-at-ref -30 :day]]}]}}
+                result))
+        (is (= 1 (count (lib/filters (:query result)))))))
+    (testing "no default value: adds nothing, and the field needs a value"
+      (let [query (orders-query (provider {:required-filter-default nil}))]
+        (is (=? {:query       query
+                 :needs-value {:table {:id (meta/id :orders)}
+                               :field {:id (meta/id :orders :created-at)}}}
+                (lib/apply-required-filter-default query)))))
+    (testing "a query with a filter on the required field gets no second one"
+      (let [mp    (provider)
+            query (lib/filter (orders-query mp) (lib/> (field mp :orders :created-at) "1900-01-01"))]
+        (is (= {:query query} (lib/apply-required-filter-default query)))))))
