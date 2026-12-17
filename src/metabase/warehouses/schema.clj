@@ -76,7 +76,7 @@
    :cache_ttl                       :int
    :initial_sync_status             [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :initial_sync_error              :string
-   :creator_id                      ::lib.schema.id/user
+   :creator_id                      ::models.schema/creator-id
    :settings                        ::database.settings
    :dbms_version                    ::database.dbms-version
    :is_audit                        [:boolean {:default false}]

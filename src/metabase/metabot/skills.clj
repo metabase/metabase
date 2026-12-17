@@ -86,17 +86,6 @@
                       {:skill skill :scope required-scope}))))
   skill)
 
-(defn- split-frontmatter
-  "Split a skill markdown file into [frontmatter-string body-string].
-  Frontmatter is a leading block delimited by lines of `---`.
-  Returns nil when no closed frontmatter block is present."
-  [s]
-  (when (str/starts-with? s "---")
-    (let [after-open (subs s 3)]
-      (when-let [close-idx (str/index-of after-open "\n---")]
-        [(str/trim (subs after-open 0 close-idx))
-         (str/triml (subs after-open (+ close-idx (count "\n---"))))]))))
-
 (defn- resolve-skill
   "Resolve `skill-or-path` — the resource path of a markdown file or a
   fully-specified skill map — into a validated skill map.
@@ -107,9 +96,9 @@
         (let [resource (io/resource skill-or-path)]
           (when-not resource
             (throw (ex-info "Skill resource not found" {:path skill-or-path})))
-          (let [[fm body] (or (split-frontmatter (slurp resource))
-                              (throw (ex-info "Skill file is missing YAML frontmatter"
-                                              {:path skill-or-path})))]
+          (let [[fm body] (yaml/split-frontmatter (slurp resource))]
+            (when-not fm
+              (throw (ex-info "Skill file is missing YAML frontmatter" {:path skill-or-path})))
             (assoc (yaml/parse-string fm) :body (str/trim body)))))
       normalize-skill
       validate-skill!))

@@ -114,6 +114,7 @@
   resolve-storage-paths
   resource-files
   serialization-sorted-map
+  shared-top-level-paths
   slugify-name
   without-resources
   yaml-content
