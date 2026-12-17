@@ -602,8 +602,9 @@
   ::assignments)
 
 (mr/def ::clause.delete-from
-  "The table of `DELETE FROM`."
-  ::target-table)
+  "The delete target, optionally with a MySQL index hint on an aliased table."
+  [:or ::target-table
+   [:and vector? [:cat ::identifier ::alias [:map {:closed true} [:force-index simple-keyword?]]]]])
 
 (mr/def ::clause.select
   "The items of `SELECT`: one column, or a sequence of [[::select-item]]s."
