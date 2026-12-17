@@ -1,0 +1,55 @@
+name: Tag Embedding SDK npm release as latest
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "npm version to tag as latest, e.g. 0.61.5"
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      version:
+        description: "npm version to tag as latest, e.g. 0.61.5"
+        type: string
+        required: true
+
+concurrency:
+  group: npm-dist-tag-latest
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  tag-latest:
+    name: Tag npm release as latest
+    # npm trusted publishing accepts only GitHub-hosted runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write # OIDC handshake for npm trusted publishing
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # No registry-url: with it, setup-node writes a placeholder auth token to .npmrc.
+      # dist-tag with trusted publishing requires npm >= 11.21.0, which
+      # Node >= 24.23.0 bundles. check-latest avoids an older cached Node 24.
+      - name: Setup Node.js
+        uses: actions/setup-node@v6.4.0
+        with:
+          node-version: 24
+          check-latest: true
+
+      # The registry can take a moment to show a version that was just published.
+      - name: Verify version exists on npm
+        run: |
+          for attempt in 1 2 3 4 5; do
+            npm view "@metabase/embedding-sdk-react@$VERSION" version && exit 0
+            sleep 15
+          done
+          exit 1
+
+      - name: Add `latest` dist-tag to npm release
+        run: |
+          npm dist-tag add "@metabase/embedding-sdk-react@$VERSION" latest
+          echo "Tagged @metabase/embedding-sdk-react@$VERSION as latest" >> "$GITHUB_STEP_SUMMARY"
