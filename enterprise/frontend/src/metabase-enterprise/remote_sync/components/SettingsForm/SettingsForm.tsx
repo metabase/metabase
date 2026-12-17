@@ -432,11 +432,11 @@ function CollectionsSection({
 
   return (
     <>
+      <TransformsSwitch />
       <MainCollectionList collections={regularCollections} />
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />
       )}
-      <TransformsSwitch />
     </>
   );
 }
