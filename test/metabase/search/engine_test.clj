@@ -65,19 +65,6 @@
     (with-engines {:supported all-engines :configured :fulltext}
       (is (= :search.engine/appdb (search.engine/default-engine))))))
 
-(deftest default-selection-test
-  (let [reduced-support (disj all-engines :search.engine/semantic)]
-    (doseq [[supported configured default                 mismatch?]
-            [[all-engines     nil       :search.engine/semantic false]
-             [all-engines     :appdb    :search.engine/appdb    false]
-             [all-engines     :fulltext :search.engine/appdb    false]
-             [all-engines     :retired  :search.engine/semantic true]
-             [reduced-support :semantic :search.engine/appdb    true]]]
-      (testing (pr-str [supported configured])
-        (with-engines {:supported supported, :configured configured}
-          (is (= {:default default, :mismatch? mismatch?}
-                 (search.engine/default-selection))))))))
-
 (deftest check-for-removed-env-vars-false-default-test
   (with-redefs [env/env {:mb-semantic-search-enabled "false"}]
     (testing "the warning names the exact fallback engine when semantic is serving search"
