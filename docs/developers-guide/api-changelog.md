@@ -7,6 +7,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- `POST /api/metabot/custom-expression/generate` moves to `POST /api/custom-expression/generate`, and the old route is
+  removed. The request body no longer requires `metabot_id` and ignores it if present.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
