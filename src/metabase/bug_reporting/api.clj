@@ -9,8 +9,7 @@
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.util.system-info :as u.system-info]
-   [ring.util.response :as response]
-   [toucan2.core :as t2]))
+   [ring.util.response :as response]))
 
 (set! *warn-on-reflection* true)
 
@@ -26,12 +25,7 @@
     :hosting-env          (analytics/environment-type)
     :application-database (mdb/db-type)}
    (when-not (premium-features/is-hosted?)
-     {:application-database-details (t2/with-connection [^java.sql.Connection conn]
-                                      (let [metadata (.getMetaData conn)]
-                                        {:database    {:name    (.getDatabaseProductName metadata)
-                                                       :version (.getDatabaseProductVersion metadata)}
-                                         :jdbc-driver {:name    (.getDriverName metadata)
-                                                       :version (.getDriverVersion metadata)}}))})
+     {:application-database-details (bug-reporting.db/application-database-details)})
    (when (premium-features/airgap-enabled)
      {:airgap-token       :enabled
       :max-users          (premium-features/max-users-allowed)

@@ -123,11 +123,12 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-slow-dashboards" "troubleshoot-cant-see-data"
+    "troubleshoot-filters"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "the doctor's catalog has the database, notification and sign-in troubleshooting skills"
+    (testing "the doctor's catalog has the read-resource skill and its own troubleshooting skills"
       (is (= (conj doctor-skill-ids "read-resource")
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
@@ -154,6 +155,30 @@
             (str id ": " page " is not a metabase.com/docs/latest URL"))
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
+
+(deftest doctor-prompt-rules-test
+  (let [prompt (render-doctor-prompt {})]
+    (testing "the doctor lists the databases, subscriptions, sign-in methods or users that have a problem, and asks"
+      (is (str/includes? prompt "list them, with the name and the error of each, and ask which one the admin means")))
+    (testing "the support email holds the setup of the content"
+      (is (str/includes? prompt (str "the setup when the problem is about content (a dashboard or a question, "
+                                     "built with the query builder or in SQL, embedded or not)"))))))
+
+(deftest doctor-skill-safety-lines-test
+  (testing "the lines of the new skills that keep an admin from showing data to the wrong people, or from a wrong fix"
+    (doseq [[skill-id line] [[:troubleshoot-filters "never suggest unlocking it"]
+                             [:troubleshoot-filters "Keep the locked parameter connected to every card it filters now"]
+                             [:troubleshoot-filters "map it on each card to the same column, reached the same way"]
+                             [:troubleshoot-filters (str "If a card's column is a custom column or a column of a SQL "
+                                                         "question's results, Metabase gets the values by running the "
+                                                         "card, and the locked parameter doesn't narrow them")]
+                             [:troubleshoot-filters (str "When the values come from the connected columns, "
+                                                         "\"Dropdown list\" and \"Search box\" don't decide")]
+                             [:troubleshoot-cant-see-data (str "has no Metabase user, so groups, permissions and "
+                                                               "row and column security don't apply")]
+                             [:troubleshoot-cant-see-data "call `user_status`"]
+                             [:troubleshoot-slow-dashboards "Ordinary slowness isn't logged"]]]
+      (is (str/includes? (:body (skills/get-skill skill-id)) line) (str skill-id ": " line)))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
