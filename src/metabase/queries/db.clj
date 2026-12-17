@@ -641,7 +641,7 @@
 
 (mu/defn stale-card-candidates :- ::funnysql.schema/query.select
   "The query of the Cards that are stale for `opts`, `{:collection-ids (:all | #{int|nil}), :cutoff-date local-date}`.
-  An active card alert or a live dashboard subscription keeps a Card in use."
+  An active card alert, or an active dashboard subscription that sends the Card, keeps it in use."
   [opts :- ::staleness/candidates-options]
   ^:allow-subquery {:select [:card.id
                              [[:literal "Card"] :model]
@@ -666,12 +666,13 @@
                                                                       [:= :n.active true]
                                                                       [:= :nc.card_id :card.id]]}]]
                             [:not [:exists ^:allow-subquery {:select [1]
-                                                             :from   [[(t2/table-name :model/PulseCard) :pc]]
-                                                             :join   [[(t2/table-name :model/Pulse) :p] [:= :p.id :pc.pulse_id]]
+                                                             :from   [[(t2/table-name :model/Notification) :n]]
+                                                             :join   [[(t2/table-name :model/NotificationDashboardCard) :ndc]
+                                                                      [:= :ndc.notification_dashboard_id :n.payload_id]]
                                                              :where  [:and
-                                                                      [:= :pc.card_id :card.id]
-                                                                      [:= :p.archived false]
-                                                                      [:not= :p.dashboard_id nil]]}]]
+                                                                      [:= :n.payload_type "notification/dashboard"]
+                                                                      [:= :n.active true]
+                                                                      [:= :ndc.card_id :card.id]]}]]
                             [:= :mr.id nil]
                             [:= :card.archived false]
                             [:<= :card.last_used_at (:cutoff-date opts)]
