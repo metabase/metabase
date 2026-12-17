@@ -61,7 +61,7 @@
                   (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))))))
 
 (deftest ^:synchronized query-metadata-statement-count-does-not-grow-with-sandboxed-rules-test
-  (testing "the query metadata asks the sandbox once for all the Tables of a batch that have a rule"
+  (testing "the query metadata's app DB statement count does not depend on how many sandboxed Tables have a rule"
     (met/with-gtaps! {:gtaps {:orders   {:query (mt/mbql-query orders)}
                               :products {:query (mt/mbql-query products)}
                               :people   {:query (mt/mbql-query people)}}}
