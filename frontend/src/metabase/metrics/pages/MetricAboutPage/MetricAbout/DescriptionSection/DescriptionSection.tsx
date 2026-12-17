@@ -83,7 +83,7 @@ export function DescriptionSection({
         card={card}
         urls={urls}
         tableNames={sourceTables}
-        mt="xxl"
+        mt={showDescription || definition ? "xxl" : 0}
       />
 
       {canSeeRelationships && (
