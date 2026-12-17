@@ -20,17 +20,13 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.pulse.core :as pulse]
    [metabase.util :as u]
-   [metabase.util.quoting :as quoting]
-   [metabase.util.string :as u.str])
+   [metabase.util.quoting :as quoting])
   (:import
    (java.net URL)))
 
 (set! *warn-on-reflection* true)
 
 ;;; ---------------------------------------------- notification_channels ----------------------------------------------
-
-(defn- yes-no [x]
-  (if x "yes" "no"))
 
 (defn- email-lines
   "The SMTP setup: the Metabase Cloud custom server when it is in use, else the standard settings."
@@ -50,10 +46,11 @@
         (str "- SMTP host set: no. Metabase sends no email, but its task history still shows each email of an "
              "alert or a dashboard subscription as a successful channel-send."))]
      (when (premium-features/is-hosted?)
-       [(str "- Custom SMTP server of Metabase Cloud in use: " (yes-no override?))])
+       [(str "- Custom SMTP server of Metabase Cloud in use: " (doctor.common/yes-no (boolean override?)))])
      [(str "- SMTP port: " (or (port) "not set"))
       (str "- SMTP security: " (name (security)))
-      (str "- SMTP user set: " (yes-no (user)) ", SMTP password set: " (yes-no (password)))])))
+      (str "- SMTP user set: " (doctor.common/yes-no (some? (user)))
+           ", SMTP password set: " (doctor.common/yes-no (some? (password))))])))
 
 (defn- slack-lines
   "The Slack setup, with the refused state only when a token is set."
@@ -83,16 +80,6 @@
       (str (.getProtocol url) "://" (.getHost url) (when (pos? (.getPort url)) (str ":" (.getPort url))))
       "not a valid URL")))
 
-(def ^:private max-name-length
-  "The longest name of a question, a dashboard or a channel that an output shows."
-  100)
-
-(defn- quoted-name
-  "`entity-name`, cut at [[max-name-length]] characters, as [[quoting/quoted]] quotes it. Users other than admins write
-  the names of questions and dashboards, so a name cannot close its quotes or add lines to the output."
-  [entity-name]
-  (quoting/quoted (u.str/elide (str entity-name) max-name-length)))
-
 (def ^:private form-auth-method-names
   "The name of each auth method of the webhook form, by its `fe-form-type` and `auth-method`."
   {["basic" "header"]        "Basic"
@@ -108,7 +95,7 @@
       "none"))
 
 (defn- webhook-line [{channel-name :name :keys [id active details]}]
-  (str "- " (quoted-name channel-name) " (channel id " id "), " (if active "active" "inactive")
+  (str "- " (doctor.common/quoted-name channel-name) " (channel id " id "), " (if active "active" "inactive")
        ", sends to " (url-origin (:url details))
        ", auth method " (auth-method-name details)))
 
@@ -169,7 +156,8 @@
     :channel/slack "Slack"
     :channel/http  (if channel-id
                      (let [{webhook-name :name :keys [active]} (get webhooks channel-id)]
-                       (str "webhook " (quoted-name (or webhook-name "unknown")) " (channel id " channel-id
+                       (str "webhook " (doctor.common/quoted-name (or webhook-name "unknown"))
+                            " (channel id " channel-id
                             (when (false? active) ", inactive") ")"))
                      "webhook with no channel id recorded")
     (u/qualified-name channel-type)))
@@ -202,17 +190,17 @@
 
 (defn- recipients-text
   "The email addresses of a channel, at most [[max-recipients]], and the names of its groups. Users other than admins
-  write the addresses of an alert, so each is quoted as [[quoted-name]] quotes a name."
+  write the addresses of an alert, so each is quoted as [[doctor.common/quoted-name]] quotes a name."
   [emails groups]
   (let [emails (distinct emails)
         n      (count emails)]
     (str n " " (u/format-plural n "email address" "email addresses")
          (when (pos? n)
-           (str ": " (str/join ", " (map quoted-name (take max-recipients emails)))))
+           (str ": " (str/join ", " (map doctor.common/quoted-name (take max-recipients emails)))))
          (when (> n max-recipients)
            (str " and " (- n max-recipients) " more"))
          (when (seq groups)
-           (str "; groups: " (str/join ", " (map quoted-name groups)))))))
+           (str "; groups: " (str/join ", " (map doctor.common/quoted-name groups)))))))
 
 (defn- slack-text
   "The Slack channels of `targets`, each a map of the saved `:value`, the name, and the `:channel_id`. The send uses
@@ -221,9 +209,10 @@
   (str "Slack channel "
        (if (seq targets)
          (str/join ", " (for [{channel-name :value, channel-id :channel_id} targets]
-                          (str (quoted-name channel-name)
+                          (str (doctor.common/quoted-name channel-name)
                                (when channel-id
-                                 (str " (channel id " (quoted-name channel-id) ", which the send uses)")))))
+                                 (str " (channel id " (doctor.common/quoted-name channel-id)
+                                      ", which the send uses)")))))
          "not set")))
 
 (defn- channel-line
@@ -253,9 +242,9 @@
   "A dashboard subscription and its channels. `webhooks` maps the id of each webhook channel to the channel."
   [webhooks {subscription-name :name, dashboard-id :dashboard_id, dashboard-name :dashboard_name
              skip-if-empty? :skip_if_empty :keys [id archived channels]}]
-  (cons (str "- " (quoted-name subscription-name) " (subscription id " id ")"
+  (cons (str "- " (doctor.common/quoted-name subscription-name) " (subscription id " id ")"
              (if dashboard-id
-               (str " on dashboard " (quoted-name dashboard-name) " (id " dashboard-id ")")
+               (str " on dashboard " (doctor.common/quoted-name dashboard-name) " (id " dashboard-id ")")
                ", with no dashboard")
              (when archived ", archived")
              (when skip-if-empty?
@@ -295,7 +284,7 @@
   (let [{send-condition :send_condition, send-once? :send_once :keys [card]} payload
         crons (keep :cron_schedule subscriptions)]
     (cons (str "- alert id " id " on question "
-               (if card (str (quoted-name (:name card)) " (id " (:id card) ")") "that no longer exists")
+               (if card (str (doctor.common/quoted-name (:name card)) " (id " (:id card) ")") "that no longer exists")
                ", " (on-off active)
                ", sends " (get send-condition-text send-condition "on a condition")
                (when send-once? ", only once")
@@ -315,7 +304,7 @@
   (concat
    [(str title " (" (count items) "):")]
    (if (empty? items)
-     [(str "- none" (when query (str " that matches " (quoted-name query))))]
+     [(str "- none" (when query (str " that matches " (doctor.common/quoted-name query))))]
      (mapcat ->lines (take max-listed items)))
    (when (> (count items) max-listed)
      [(str "(" (- (count items) max-listed) " more are not listed. Call again with a name or an id in `query`.)")])))
