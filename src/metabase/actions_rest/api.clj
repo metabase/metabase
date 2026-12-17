@@ -183,7 +183,7 @@
    request]
   (api/check-superuser)
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-action action))
-  (let [action (actions/adhoc-action action)]
+  (let [action (first (actions/adhoc-actions [action]))]
     (actions/execute-action! action (actions/remap-parameter-keys action (update-keys parameters name)))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
