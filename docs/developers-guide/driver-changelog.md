@@ -35,6 +35,14 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.66.0
 
+- New driver feature `:metadata/table-row-count-estimates`: declare it when `describe-database` gives each table an
+  `:estimated_row_count` from the database's catalog. Sync then keeps a table's stored estimate when the table comes
+  without the key, and an explicit nil clears it. Sync may call `database-supports?` for this feature with a nil
+  database. The helpers `metabase.driver.sql-jdbc.sync/with-row-count-estimates` and
+  `metabase.driver.sql-jdbc.sync/row-count-estimates` add the estimates of a catalog query to a driver's tables.
+  MySQL, SQL Server, Oracle, ClickHouse and Snowflake declare it, so their children inherit it; a child whose database
+  has no such catalog must declare it false.
+
 - `metabase.driver/current-user-table-privileges` and `metabase.driver.sql-jdbc.sync/current-user-table-privileges`
   take an option `:timeout-seconds`: the longest that each statement the method sends may run. Data tests pass 30 when
   they read the privileges of a database's default login. A method must accept options, as its arglists declare; a
