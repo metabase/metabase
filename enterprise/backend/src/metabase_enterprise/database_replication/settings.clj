@@ -1,6 +1,6 @@
 (ns metabase-enterprise.database-replication.settings
   (:require
-   [metabase.premium-features.core :as premium-features]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru]]))
 
@@ -31,3 +31,13 @@
   :default {}
   :cache? false
   :encryption :when-encryption-key-set)
+
+(defenterprise replicated-database-ids
+  "The ids among `database-ids` of the Databases with a replication connection. Checked whatever the token says: a
+  connection made while the features were on can still be running."
+  :feature :none
+  [database-ids]
+  (let [conns (database-replication-connections)]
+    (into #{}
+          (filter #(some? (get-in conns [(keyword (str %)) :connection-id])))
+          database-ids)))
