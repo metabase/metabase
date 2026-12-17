@@ -31,9 +31,9 @@ select
     b.unique_table_helper,
     b.updated_at,
     b.view_count,
-    case when u.required_filter_field_id is not null then u.required_filter_default else b.required_filter_default end as required_filter_default,
-    coalesce(u.required_filter_field_id, b.required_filter_field_id) as required_filter_field_id,
-    case when u.required_filter_field_id is not null then u.required_filter_set_at else b.required_filter_set_at end as required_filter_set_at
+    case when u.required_filter_set then u.required_filter_default else b.required_filter_default end as required_filter_default,
+    case when u.required_filter_set then u.required_filter_field_id else b.required_filter_field_id end as required_filter_field_id,
+    case when u.required_filter_set then u.required_filter_set_at else b.required_filter_set_at end as required_filter_set_at
 from metabase_table b
 cross join remote_sync_worktree w
 left join metabase_table_user_settings u on u.table_id = b.id and u.worktree_id = w.id;

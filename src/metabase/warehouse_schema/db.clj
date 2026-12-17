@@ -517,7 +517,8 @@
   [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
    :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
    :data_authority :is_published :collection_id :description_set
-   :data_layer_set :data_source_set :required_filter_field_id :required_filter_default :required_filter_set_at
+   :data_layer_set :data_source_set :required_filter_set :required_filter_field_id :required_filter_default
+   :required_filter_set_at
    :default_segment_id])
 
 (mu/defn table-user-settings
