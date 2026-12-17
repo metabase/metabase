@@ -25,7 +25,7 @@ jobs:
     name: Tag npm release as latest
     # npm trusted publishing accepts only GitHub-hosted runners.
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
     env:
@@ -39,12 +39,12 @@ jobs:
           node-version: 24
           check-latest: true
 
-      # The registry can take a moment to show a version that was just published.
+      # npm scans a new version before it is available: about 5 minutes, sometimes more.
       - name: Verify version exists on npm
         run: |
-          for _ in 1 2 3 4 5; do
+          for _ in $(seq 40); do
             npm view "@metabase/embedding-sdk-react@$VERSION" version && exit 0
-            sleep 15
+            sleep 30
           done
           exit 1
 
