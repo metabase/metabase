@@ -49,6 +49,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
+import { LibrarySwitch } from "./LibrarySwitch";
 import { MainCollectionList } from "./MainCollectionList";
 import { MarkOfficialSwitch } from "./MarkOfficialSwitch";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
@@ -429,11 +430,16 @@ function CollectionsSection({
   tenantCollections,
 }: CollectionsSectionProps) {
   const isTenantsEnabled = useSetting("use-tenants");
+  const library = regularCollections.find(({ type }) => type === "library");
+  const mainCollections = regularCollections.filter(
+    ({ type }) => type !== "library",
+  );
 
   return (
     <>
+      {library && <LibrarySwitch library={library} />}
       <TransformsSwitch />
-      <MainCollectionList collections={regularCollections} />
+      <MainCollectionList collections={mainCollections} />
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />
       )}

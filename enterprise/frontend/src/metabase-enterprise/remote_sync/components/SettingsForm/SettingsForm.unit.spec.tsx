@@ -811,7 +811,7 @@ describe("SettingsForm", () => {
       collections: [LIBRARY, MARKETING],
     });
 
-    await userEvent.click(await screen.findByLabelText("Library"));
+    await userEvent.click(await screen.findByLabelText("Sync the Library"));
     await userEvent.click(screen.getByLabelText("Sync transforms"));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
