@@ -637,8 +637,10 @@
                                 :tool-names (set (keys base-tools))
                                 :request-canceled-chan request-canceled-chan)
                          (memory/add-client-ids (client-content-ids context))
+                         ;; The block gets `state` as it was before this turn, not the state of memory: that one
+                         ;; also holds the queries that this turn's viewed items seeded.
                          (as-> m (memory/set-context-block
-                                  m (messages/render-context-block context m (not full-context-replayed?))))
+                                  m (messages/render-context-block context m (not full-context-replayed?) state)))
                          (memory/set-dialect-preload (messages/dialect-preload context base-tools preloaded-skill-ids)))
         memory-atom  (doto (or external-memory-atom (atom nil)) (reset! memory))
         ;; `profile->tools` keys by name; `->entries` takes the tools themselves and keys them from

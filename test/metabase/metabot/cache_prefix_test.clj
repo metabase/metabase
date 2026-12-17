@@ -47,7 +47,8 @@
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.search.test-util :as search.tu]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -55,8 +56,8 @@
 
 (defn- turn-request
   "The agent-streaming request body for `turn`, as the frontend sends it. `previous` holds the ids of the turn before
-  it, or is nil for the first turn. A new turn names the previous answer as its parent. A turn with `:retry? true`
-  asks for a new answer to the previous user message: it names that message, and no parent."
+  it, with no `:answer-id` for the first turn. A new turn names the previous answer as its parent. A turn with
+  `:retry? true` asks for a new answer to the previous user message: it names that message, and no parent."
   [conversation-id {:keys [message context retry? profile-id]} previous answer-id user-id]
   (cond-> {:message              message
            :context              context
@@ -64,38 +65,57 @@
            :user_message_id      user-id
            :assistant_message_id answer-id
            :state                {}}
-    profile-id                  (assoc :profile_id profile-id)
-    retry?                      (assoc :retry_message_id user-id)
-    (and previous (not retry?)) (assoc :parent_message_id (:answer-id previous))))
+    profile-id                               (assoc :profile_id profile-id)
+    retry?                                   (assoc :retry_message_id user-id)
+    (and (:answer-id previous) (not retry?)) (assoc :parent_message_id (:answer-id previous))))
+
+(defn- fork!
+  "Fork the conversation of `previous` at its answer through the fork endpoint, as the frontend does. Returns the ids
+  that the next turn continues from: the new conversation and the copy of the answer."
+  [{:keys [conversation-id answer-id]}]
+  (let [{:keys [conversation_id messages]} (mt/user-http-request :crowberto :post 200
+                                                                 (str "metabot/conversations/" conversation-id "/fork")
+                                                                 {:message_id answer-id})]
+    {:conversation-id conversation_id
+     :answer-id       (:id (last messages))}))
 
 (defn- run-turns!
   "Send `turns` in one conversation through the agent-streaming endpoint. A turn is `{:message :context :response}`,
   where `:response` is what the provider streams back to the turn's one LLM call. A turn that makes more than one LLM
   call holds `:responses`, one per call, in place of `:response`. `:crowberto` sends every turn. A turn can also hold
   `:retry? true` (see [[turn-request]]), a `:profile-id`, and `:recent-views-enabled? false` to send it with the
-  `metabot-recent-views-enabled?` setting off. Returns the request options the adapter got on each LLM call, in
+  `metabot-recent-views-enabled?` setting off. A response can be a function of no arguments, called when the LLM
+  call is made. A turn with `:fork? true` first forks the conversation at the previous
+  answer (see [[fork!]]), and goes to the fork. A turn with `:around` sends its request inside `(around send!)`, for
+  example to change the app DB for that turn only. A turn's `:context` can be a function of the ids of the turn
+  before it, called just before the turn is sent. Returns the request options the adapter got on each LLM call, in
   order."
   [turns]
-  (let [conversation-id (str (random-uuid))
-        pending         (atom (mapcat #(or (:responses %) [(:response %)]) turns))
-        requests        (atom [])]
+  (let [pending  (atom (mapcat #(or (:responses %) [(:response %)]) turns))
+        requests (atom [])]
     (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
                                        llm-metabot-provider "anthropic/claude-opus-5-5"]
       (mt/with-dynamic-fn-redefs [claude/claude                    (fn [opts]
                                                                      (swap! requests conj opts)
-                                                                     (ffirst (swap-vals! pending rest)))
+                                                                     (let [response (ffirst (swap-vals! pending rest))]
+                                                                       (if (fn? response) (response) response)))
                                   conversation-title/ensure-title! (constantly nil)]
         (mt/with-model-cleanup [:model/MetabotMessage
                                 [:model/MetabotConversation :created_at]]
-          (reduce (fn [previous {:keys [retry? recent-views-enabled?] :or {recent-views-enabled? true} :as turn}]
-                    (let [answer-id (str (random-uuid))
+          (reduce (fn [previous {:keys [retry? fork? around recent-views-enabled?]
+                                 :or   {recent-views-enabled? true around (fn [send!] (send!))}
+                                 :as   turn}]
+                    (let [previous        (cond-> previous fork? fork!)
+                          turn            (cond-> turn (fn? (:context turn)) (update :context #(% previous)))
+                          conversation-id (:conversation-id previous)
+                          answer-id       (str (random-uuid))
                           ;; a retry keeps the id of the user message it retries
-                          user-id   (if retry? (:user-id previous) (str (random-uuid)))]
-                      (mt/with-temporary-setting-values [metabot-recent-views-enabled? recent-views-enabled?]
-                        (mt/user-http-request :crowberto :post 202 "metabot/agent-streaming"
-                                              (turn-request conversation-id turn previous answer-id user-id)))
-                      {:answer-id answer-id :user-id user-id}))
-                  nil
+                          user-id         (if retry? (:user-id previous) (str (random-uuid)))]
+                      (around #(mt/with-temporary-setting-values [metabot-recent-views-enabled? recent-views-enabled?]
+                                 (mt/user-http-request :crowberto :post 202 "metabot/agent-streaming"
+                                                       (turn-request conversation-id turn previous answer-id user-id))))
+                      {:conversation-id conversation-id :answer-id answer-id :user-id user-id}))
+                  {:conversation-id (str (random-uuid))}
                   turns))))
     @requests))
 
@@ -779,3 +799,347 @@
     ;; DeepSeek's thinking directive is left out, for the reason in [[streamed-text-replays-as-one-part-test]]:
     ;; the mocked `list_snippets` call has no signed thinking.
     (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))
+
+;;; ---------------------------------------------- Described sections ----------------------------------------------
+
+(defn- orders-count-item
+  "What the frontend sends as the viewed item while the user views a count of ORDERS in the notebook editor."
+  []
+  {:type  "adhoc"
+   :query {:database (mt/id) :type "query" :query {:source-table (mt/id :orders) :aggregation [["count"]]}}})
+
+(defn- orders-table-item
+  "What the frontend sends as the viewed item while the user views the rows of ORDERS in the query builder: an unsaved
+  question is an `adhoc` item. The endpoint takes no `table` item."
+  []
+  {:type  "adhoc"
+   :query {:database (mt/id) :type "query" :query {:source-table (mt/id :orders)}}})
+
+(defn- viewing-turn
+  "Turn `n` of a conversation, sent while the user views `items`, with `more` merged in."
+  [n items & {:as more}]
+  (merge {:message  (str "Question " n "?")
+          :context  {:current_time_with_timezone (format "2026-10-20T10:0%d:00+00:00" n)
+                     :user_is_viewing            items}
+          :response (answer (str "msg-" n) "An answer.")}
+         more))
+
+(defn- table-sections
+  "The number of `<table>` sections of the table `table-id` in `text`."
+  [text table-id]
+  (count (re-seq (re-pattern (str "(?m)^<table id=\"" table-id "\",")) text)))
+
+(defn- same-orders-line
+  "The line that replaces the ORDERS section when the latest earlier description is the same."
+  []
+  (format "Table \"ORDERS\" (ID %d): the same description as the latest one earlier in this conversation."
+          (mt/id :orders)))
+
+(defn- tool-outputs
+  "The output text of each tool result in the request options `opts`."
+  [opts]
+  (keep #(when (= :tool-output (:type %)) (get-in % [:result :output])) (:input opts)))
+
+(deftest later-turn-describes-a-viewed-table-once-test
+  (let [[turn-1 turn-2] (run-turns! [(viewing-turn 1 [(orders-count-item)])
+                                     (viewing-turn 2 [(orders-count-item)])])
+        message         (last (user-messages turn-2))]
+    (testing "the first turn's full block describes ORDERS, a table that the query uses"
+      (is (= 1 (table-sections (str/join "\n" (user-messages turn-1)) (mt/id :orders)))))
+    (testing "a later turn that views the same query does not describe ORDERS again"
+      (is (= 1 (table-sections (str/join "\n" (user-messages turn-2)) (mt/id :orders))))
+      (is (str/includes? message (same-orders-line)))
+      (is (str/includes? message
+                         "Columns the query can use: the same list as the latest one earlier in this conversation.")))
+    (check-turn-edge turn-1 turn-2)))
+
+(deftest later-turn-points-to-a-table-in-an-earlier-tool-result-test
+  (let [turns                     [{:message   "Which fields does ORDERS have?"
+                                    :context   {:current_time_with_timezone "2026-10-20T10:00:00+00:00"}
+                                    :responses [(mut/mock-llm-response
+                                                 [{:type :start :id "msg-1"}
+                                                  {:type      :tool-input
+                                                   :id        "call-read"
+                                                   :function  "read_resource"
+                                                   :arguments {:uris [(str "metabase://table/" (mt/id :orders) "/fields")]}}])
+                                                (answer "msg-2" "ORDERS has nine fields.")]}
+                                   (viewing-turn 2 [(orders-table-item)])]
+        requests                  (run-turns! turns)
+        [_ last-of-turn-1 turn-2] requests
+        message                   (last (user-messages turn-2))]
+    (testing "turn 1 reads ORDERS, and the result describes it"
+      (is (= 3 (count requests)))
+      (is (= [1] (map #(table-sections % (mt/id :orders)) (tool-outputs last-of-turn-1)))))
+    (testing "turn 2 views ORDERS and points to the description in that result"
+      (is (str/includes? message (same-orders-line)))
+      (is (zero? (table-sections message (mt/id :orders)))))
+    ;; DeepSeek's thinking directive is left out, as in [[turn-with-a-tool-call-replays-as-sent-test]].
+    (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))
+
+(deftest retried-turn-describes-the-table-in-full-test
+  (let [[_ _ turn-3] (run-turns! [(viewing-turn 0 [])
+                                  (viewing-turn 1 [(orders-table-item)])
+                                  (viewing-turn 2 [(orders-table-item)] :retry? true)])
+        messages     (user-messages turn-3)
+        message      (last messages)]
+    (testing "precondition: the retry replays turn 0, so its block is a later-turn block"
+      (is (= 2 (count messages)))
+      (is (re-find #"^<context>\n\nCurrent date: " message)))
+    (testing "a retry deletes the earlier answer and its block, so the retry describes ORDERS in full"
+      (is (= 1 (table-sections message (mt/id :orders))))
+      (is (not (str/includes? message "earlier in this conversation"))))))
+
+(deftest failed-middle-turn-is-not-a-description-test
+  (let [changed                (viewing-turn 2 [(orders-table-item)]
+                                             :response (mut/mock-llm-response [{:type :start :id "msg-2"}
+                                                                               {:type :error :error {:message "boom"}}])
+                                             :around   (fn [send!]
+                                                         (mt/with-temp-vals-in-db :model/Table (mt/id :orders)
+                                                                                  {:description "The changed description of the orders."}
+                                                           (send!))))
+        [turn-1 turn-2 turn-3] (run-turns! [(viewing-turn 1 [(orders-table-item)])
+                                            changed
+                                            (viewing-turn 3 [(orders-table-item)])])
+        message                (last (user-messages turn-3))]
+    (testing "the turn that fails describes ORDERS with the changed description"
+      (is (str/includes? (last (user-messages turn-2)) "The changed description of the orders.")))
+    (testing "the failed turn is not replayed, so the latest full description is turn 1's, which is the same"
+      (is (= 2 (count (user-messages turn-3))))
+      (is (str/includes? message (same-orders-line)))
+      (is (zero? (table-sections message (mt/id :orders)))))
+    (check-turn-edge turn-1 turn-3)))
+
+(deftest fork-replays-the-copied-description-test
+  (let [[turn-1 turn-2] (run-turns! [(viewing-turn 1 [(orders-table-item)])
+                                     (viewing-turn 2 [(orders-table-item)] :fork? true)])
+        message         (last (user-messages turn-2))]
+    (testing "the fork copies turn 1 with its block, so the first turn of the fork points to that description"
+      (is (= 2 (count (user-messages turn-2))))
+      (is (str/includes? message (same-orders-line)))
+      (is (zero? (table-sections message (mt/id :orders)))))
+    ;; These adapters send a prompt cache key per conversation, and the fork is a new conversation.
+    (check-turn-edge turn-1 turn-2 {"mistral"  [:prompt_cache_key]
+                                    "moonshot" [:prompt_cache_key]
+                                    "xai"      [:prompt_cache_key]})))
+
+;;; ---------------------------------------------- Metabot's own chart ----------------------------------------------
+
+(defn- orders-fk
+  "The portable FK of the ORDERS table, as `construct_notebook_query` takes it."
+  []
+  (let [table (t2/select-one :model/Table :id (mt/id :orders))]
+    [(t2/select-one-fn :name :model/Database :id (mt/id)) (:schema table) (:name table)]))
+
+(defn- build-orders-by-month
+  "A response that calls `construct_notebook_query` for the count of ORDERS by month of CREATED_AT, as a line chart."
+  [id]
+  (let [orders (orders-fk)]
+    (mut/mock-llm-response
+     [{:type :start :id id}
+      {:type      :tool-input
+       :id        "call-construct"
+       :function  "construct_notebook_query"
+       :arguments {:reasoning     "The user wants the number of orders in each month."
+                   :query         {:lib/type "mbql/query"
+                                   :database (first orders)
+                                   :stages   [{:lib/type     "mbql.stage/mbql"
+                                               :source-table orders
+                                               :aggregation  [["count" {}]]
+                                               :breakout     [["field" {"temporal-unit" "month"}
+                                                               (conj orders "CREATED_AT")]]}]}
+                   :title         "Orders by month"
+                   :description   "The number of orders in each month."
+                   :visualization {:chart_type "line"}
+                   :show_chart    true}}])))
+
+(defn- build-turn
+  "A first turn in which the LLM builds the count of ORDERS by month, and then answers. `context` is the turn's."
+  ([]
+   (build-turn {:current_time_with_timezone "2026-10-20T10:01:00+00:00"}))
+  ([context]
+   {:message   "Show the count of orders by created month as a line chart."
+    :context   context
+    :responses [(build-orders-by-month "msg-1-call") (answer "msg-1" "Here is the chart.")]}))
+
+(defn- built-ids
+  "`[chart-id query-id query]` of the chart that the conversation `conversation-id` stored, other than the charts
+  with an id in `excluded`."
+  [conversation-id excluded]
+  (let [state (t2/select-one-fn :state :model/MetabotMessage
+                                :conversation_id conversation-id
+                                :role            :assistant
+                                {:order-by [[:id :desc]]})
+        [[chart-id {query-id :query_id}] :as charts] (remove (comp (set excluded) key) (:charts state))]
+    (when (= 1 (count charts))
+      [chart-id query-id (get-in state [:queries query-id])])))
+
+(defn- with-new-uuids
+  "`query` with a new `:lib/uuid` in each clause, as the browser sends it after it builds the query again."
+  [query]
+  (walk/postwalk #(cond-> % (and (map? %) (:lib/uuid %)) (assoc :lib/uuid (str (random-uuid)))) query))
+
+(defn- line-chart-config
+  "A chart config of the count of orders by month, as the browser sends it, shown as `display-type`."
+  [display-type]
+  {:title        "Orders by month"
+   :display_type display-type
+   :series       {"count" {:x            {:name "CREATED_AT" :type "datetime"}
+                           :y            {:name "count" :type "number"}
+                           :x_values     ["2024-01-01" "2024-02-01" "2024-03-01" "2024-04-01"]
+                           :y_values     [10 20 15 30]
+                           :display_name "Count"
+                           :chart_type   display-type}}})
+
+(defn- viewing-the-built-chart
+  "A `:context` function (see [[run-turns!]]) for a turn that views the query that the conversation built, as the
+  ad-hoc item `item-id` with a chart of `display-type` on screen. `change` changes the query first. The function puts
+  `[chart-id query-id]` of the built chart into the atom `built`. It leaves out the charts with an id in `excluded`."
+  [{:keys [built item-id display-type change excluded] :or {change identity}}]
+  (fn [previous]
+    (let [[chart-id query-id query] (built-ids (:conversation-id previous) excluded)]
+      (reset! built [chart-id query-id])
+      {:current_time_with_timezone "2026-10-20T10:02:00+00:00"
+       :user_is_viewing            [{:id            item-id
+                                     :type          "adhoc"
+                                     :query         (change (with-new-uuids query))
+                                     :chart_configs [(line-chart-config display-type)]}]})))
+
+(defn- built-chart-line
+  "The line that names the chart `chart-id` that Metabot built, of `chart-type`, with the query `query-id`."
+  [chart-id chart-type query-id]
+  (format "This is chart %s (%s), which you built in this conversation. The query is the same as query %s."
+          chart-id chart-type query-id))
+
+(defn- query-text?
+  "Whether `message` holds the text of a query."
+  [message]
+  (boolean (re-find #"(?m)^Query:" message)))
+
+(deftest later-turn-names-the-chart-metabot-built-test
+  (let [built                     (atom nil)
+        item-id                   (str (random-uuid))
+        requests                  (run-turns! [(build-turn)
+                                               {:message  "Make it a bar chart."
+                                                :context  (viewing-the-built-chart {:built        built
+                                                                                    :item-id      item-id
+                                                                                    :display-type "line"})
+                                                :response (answer "msg-2" "Done.")}])
+        [_ last-of-turn-1 turn-2] requests
+        [chart-id query-id]       @built
+        message                   (last (user-messages turn-2))]
+    (testing "turn 1 builds a chart with a query that has an ID of its own"
+      (is (= 3 (count requests)))
+      (is (string? chart-id))
+      (is (string? query-id))
+      (is (not= item-id query-id)))
+    (testing "turn 2 names the chart and the query that turn 1 built, in place of the query text"
+      (is (str/includes? message (built-chart-line chart-id "line" query-id)))
+      (is (not (query-text? message))))
+    (testing "the IDs of this turn's item and the database stay"
+      (is (str/includes? message (str "Query ID: " item-id "\n")))
+      (is (str/includes? message (str "Chart Config IDs (for analyze_chart tool): " item-id "\n")))
+      (is (str/includes? message (str "Database ID: " (mt/id) "\n"))))
+    ;; DeepSeek's thinking directive is left out, as in [[turn-with-a-tool-call-replays-as-sent-test]].
+    (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))
+
+(defn- with-a-total-filter
+  "`query` with one more filter: a total over 100."
+  [query]
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp query)
+        (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100))
+        (dissoc :lib/metadata))))
+
+(deftest later-turn-with-a-changed-query-sends-the-query-test
+  (let [built                     (atom nil)
+        [_ last-of-turn-1 turn-2] (run-turns! [(build-turn)
+                                               {:message  "Only orders with a total over 100."
+                                                :context  (viewing-the-built-chart {:built        built
+                                                                                    :item-id      (str (random-uuid))
+                                                                                    :display-type "line"
+                                                                                    :change       with-a-total-filter})
+                                                :response (answer "msg-2" "Done.")}])
+        message                   (last (user-messages turn-2))]
+    (testing "a query that differs from the built one goes out in full"
+      (is (query-text? message))
+      (is (not (str/includes? message "which you built in this conversation"))))
+    ;; DeepSeek's thinking directive is left out, as in [[turn-with-a-tool-call-replays-as-sent-test]].
+    (check-turn-edge last-of-turn-1 turn-2 {"deepseek" [:thinking]})))
+
+(deftest built-query-from-a-deleted-answer-sends-the-query-test
+  (let [built          (atom nil)
+        [_ _ _ turn-3] (run-turns! [(viewing-turn 0 [])
+                                    (build-turn)
+                                    {:message  "Show the count of orders by created month as a line chart."
+                                     :retry?   true
+                                     :context  (viewing-the-built-chart {:built        built
+                                                                         :item-id      (str (random-uuid))
+                                                                         :display-type "line"})
+                                     :response (answer "msg-3" "Here is the chart.")}])
+        message        (last (user-messages turn-3))]
+    (testing "precondition: the context function found the built chart before the retry deleted it"
+      (is (some? (first @built))))
+    (testing "precondition: the retry replays the first turn, so its block is a later-turn block"
+      (is (= 2 (count (user-messages turn-3))))
+      (is (re-find #"^<context>\n\nCurrent date: " message)))
+    (testing "a retry deletes the answer that built the chart, so the query goes out in full"
+      (is (query-text? message))
+      (is (not (str/includes? message "which you built in this conversation"))))))
+
+(defn- tool-call
+  "A response that calls the tool `function` with `arguments`."
+  [id function arguments]
+  (mut/mock-llm-response [{:type :start :id id}
+                          {:type :tool-input :id id :function function :arguments arguments}]))
+
+(deftest next-turn-tools-use-the-short-line-ids-test
+  (mt/with-model-cleanup [:model/Card]
+    (let [built       (atom nil)
+          old-id      (str (random-uuid))
+          item-id     (str (random-uuid))
+          turn-1      (build-turn {:current_time_with_timezone "2026-10-20T10:01:00+00:00"
+                                   :user_is_viewing            [(assoc (orders-table-item)
+                                                                       :id            old-id
+                                                                       :chart_configs [(line-chart-config "line")])]})
+          ;; The IDs of the built chart exist only after turn 1, so each call is made when the LLM call runs.
+          call        (fn [id function arguments-fn]
+                        #(tool-call id function (arguments-fn @built)))
+          description "The number of orders in each month."
+          requests    (run-turns!
+                       [turn-1
+                        {:message   "Analyze this chart, then make it a bar chart, run it and save it."
+                         :context   (viewing-the-built-chart {:built        built
+                                                              :item-id      item-id
+                                                              :display-type "line"
+                                                              :excluded     [old-id]})
+                         :responses [(call "call-analyze" "analyze_chart" (constantly {:chart_config_id item-id}))
+                                     (call "call-analyze-old" "analyze_chart" (constantly {:chart_config_id old-id}))
+                                     (call "call-edit" "edit_chart" (fn [[chart-id]]
+                                                                      {:chart_id         chart-id
+                                                                       :new_viz_settings {:chart_type "bar"}
+                                                                       :title            "Orders by month"
+                                                                       :description      description}))
+                                     (call "call-run" "run_query" (fn [[_ query-id]] {:query_id query-id}))
+                                     (call "call-save" "save_entity" (fn [[chart-id]]
+                                                                       {:chart_id    chart-id
+                                                                        :name        "Orders by month"
+                                                                        :description description
+                                                                        :destination {:target_type   "collection"
+                                                                                      :collection_id nil}}))
+                                     (answer "msg-2" "Done.")]}])
+          [chart-id query-id] @built
+          outputs     (into {}
+                            (keep #(when (= :tool-output (:type %)) [(:id %) %]))
+                            (:input (last requests)))]
+      (testing "turn 2 names the chart with the IDs that the tools take"
+        (is (str/includes? (last (user-messages (nth requests 2))) (built-chart-line chart-id "line" query-id))))
+      (testing "each tool succeeds with the ID that the block names"
+        (doseq [id ["call-analyze" "call-edit" "call-run" "call-save"]]
+          (testing id
+            (is (=? {:result {:output string?}} (get outputs id)))
+            (is (not (:error (:result (get outputs id))))))))
+      (testing "analyze_chart fails with the item ID of turn 1"
+        (is (=? {:result {:error {:code :metabase.metabot.tools.analyze-chart/chart-config-not-found}}}
+                (get outputs "call-analyze-old"))))
+      ;; DeepSeek's thinking directive is left out, as in [[turn-with-a-tool-call-replays-as-sent-test]].
+      (check-turn-edge (nth requests 1) (nth requests 2) {"deepseek" [:thinking]}))))
