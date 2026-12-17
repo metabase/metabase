@@ -139,7 +139,6 @@
   metabase-enterprise.sandbox.test-util/with-user-attributes                                  [[:block 2]]
   metabase-enterprise.serialization.test-util/with-dbs                                        [[:inner 0]]
   metabase-enterprise.serialization.test-util/with-random-dump-dir                            [[:block 1]]
-  metabase-enterprise.serialization.test-util/with-world                                      [[:block 0]]
   metabase-enterprise.sso.integrations.jwt-test/with-users-with-email-deleted                 [[:block 1]]
   metabase-enterprise.test/with-gtaps!                                                        [[:inner 0]]
   metabase-enterprise.test/with-gtaps-for-user!                                               [[:inner 0]]
