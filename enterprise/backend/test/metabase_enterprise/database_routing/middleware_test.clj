@@ -4,7 +4,11 @@
    [metabase-enterprise.database-routing.middleware :as routing.middleware]
    [metabase.query-processor.interface :as qp.i]
    [metabase.test :as mt]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2])
+  (:import
+   (org.apache.logging.log4j ThreadContext)))
+
+(set! *warn-on-reflection* true)
 
 (deftest attach-destination-db-middleware-respects-skip-app-db-access-test
   (testing "no app-db access, and no destination rejection, when *skip-middleware-because-app-db-access* is bound true"
@@ -47,3 +51,14 @@
              #"(?i)cannot query a destination database directly"
              (routing.middleware/attach-destination-db-middleware
               {:database destination-id, :type :query, :query {}})))))))
+
+(deftest swap-destination-db-log-context-test
+  (mt/with-premium-features #{:database-routing}
+    (let [destination-in-context #(get (ThreadContext/getImmutableContext) "mb-destination-db-id")
+          run                    (routing.middleware/swap-destination-db (fn [_query _rff] (destination-in-context)))]
+      (testing "a routed query runs with its destination database in the log context"
+        (is (= "7" (run {:destination-database/id 7} identity))))
+      (testing "a query that is not routed has no destination database in the log context"
+        (is (nil? (run {} identity))))
+      (testing "the destination database leaves the log context after the query"
+        (is (nil? (destination-in-context)))))))

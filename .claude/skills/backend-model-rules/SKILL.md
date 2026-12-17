@@ -391,8 +391,7 @@ What the shared keys mean, wherever they appear:
 - **A new model.** Give it `app-db-copy/spec`, then each spec whose feature it takes part in, a `Writes` section,
   and a require of its model file in its module's `init.clj`. Failing until then: `all-models-accounted-for-test` in
   `metabase.cmd.copy-test`, `tracked-models-test` in `metabase.change-log.events-test`, `spec-models-test` in
-  `metabase.eid-translation.util-test` (entity ids need `:names` or a place in its not-translated list),
-  `metabase-enterprise.serialization.models.entity-id-test`.
+  `metabase.eid-translation.util-test` (entity ids need `:names` or a place in its not-translated list).
 - **A new name.** `search-models-match-declared-spec-names-test` (`metabase.search.spec-test`),
   `model-param-values-match-item-names-test` (`metabase.collection-items.core-test`), `names-of-recent-views-test`
   (`metabase.activity-feed.recent-views.spec-test`) and `spec-names-test` (`metabase.eid-translation.util-test`)
@@ -402,7 +401,8 @@ What the shared keys mean, wherever they appear:
   `spec-columns-test` in `metabase.change-log.events-test`, `metabase.revisions.spec-test` and
   `metabase.audit-app.spec-test`, and `specs-declare-exactly-table-columns-test` in `metabase.serialization.spec-test`
   fail until you do. Add it to the model's map of properties too, and to the lists of keys of `::model`, `.create`,
-  `.update`, `::external-model` if copied, and `.revision` if tracked.
+  `.update`, `::external-model` if copied, and `.revision` if tracked. Exported data that changes in any way (a
+  column, its format, the contents of its JSON) follows the `backend-serialization-rules` skill.
 - **A new child of an entity** (a dashcard, a pulse card, a suite member). Write it from the parent's functions with
   plain writes that publish nothing, nest it under the parent's SerDes `:children` and in the parent's `.revision`
   schema, and set `:written-with-parts? true` in the parent's dependencies spec so that every update of the parent

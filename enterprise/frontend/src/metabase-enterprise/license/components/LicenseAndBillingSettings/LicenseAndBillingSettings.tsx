@@ -5,11 +5,8 @@ import { LicenseInput } from "metabase/admin/settings/components/LicenseInput";
 import { ExplorePlansIllustration } from "metabase/admin/settings/components/SettingsLicense/ExplorePlansIllustration";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { useToast } from "metabase/common/hooks";
+import { useToast, useUpgradeUrl } from "metabase/common/hooks";
 import { dayjs } from "metabase/dayjs";
-import { useSelector } from "metabase/redux";
-import type { State } from "metabase/redux/store";
-import { getUpgradeUrl } from "metabase/selectors/settings";
 import { useGetAdminSettingsDetailsQuery, useSetting } from "metabase/settings";
 import {
   SettingHeader,
@@ -169,9 +166,7 @@ export const LicenseAndBillingSettings = () => {
 };
 
 function UpsellSection() {
-  const upgradeUrl = useSelector((state: State) =>
-    getUpgradeUrl(state, { utm_content: "license" }),
-  );
+  const upgradeUrl = useUpgradeUrl({ location: "license" });
 
   return (
     <Box>

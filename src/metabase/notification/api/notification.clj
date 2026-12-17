@@ -21,8 +21,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]
-   [toucan2.realize :as t2.realize]))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -118,19 +117,16 @@
 (defn list-notifications
   "List notifications. See `GET /` for parameters."
   [{:keys [creator_id creator_or_recipient_id recipient_id card_id payload_type include_inactive legacy-active legacy-user-id]}]
-  (->> (notification.db/notifications-matching
-        {:creator-id               creator_id
-         :creator-or-recipient-id  creator_or_recipient_id
-         :recipient-id             recipient_id
-         :card-id                  card_id
-         :payload-type             payload_type
-         :include-inactive?        include_inactive
-         ;; legacy-active and legacy-user-id only used by alert api, will be removed soon
-         :legacy-active            legacy-active
-         :legacy-user-id           legacy-user-id})
-       (into [] (map t2.realize/realize))
-       mi/readable
-       models.notification/hydrate-notification))
+  (models.notification/readable-notifications
+   {:creator-id               creator_id
+    :creator-or-recipient-id  creator_or_recipient_id
+    :recipient-id             recipient_id
+    :card-id                  card_id
+    :payload-type             payload_type
+    :include-inactive?        include_inactive
+    ;; legacy-active and legacy-user-id only used by alert api, will be removed soon
+    :legacy-active            legacy-active
+    :legacy-user-id           legacy-user-id}))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API

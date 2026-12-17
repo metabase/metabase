@@ -195,13 +195,10 @@
       (testing "a bundle path leaving the app's directory is never read"
         (ts/with-random-dump-dir [dump-dir "data-app-traversal-"]
           (write-app-files! dump-dir "x" (app-yaml "pZrj7PDuz3vSWYYi0QFhd" "x" :path "../../secret.js") {})
-          (is (= "Invalid resource file path: ../../secret.js"
-                 (try
-                   (ee.serialization/ingest-many (ee.serialization/ingest-yaml dump-dir)
-                                                 [[:model/DataApp "pZrj7PDuz3vSWYYi0QFhd"]])
-                   nil
-                   (catch clojure.lang.ExceptionInfo e
-                     (ex-message (ex-cause e))))))))
+          (let [ingestion (ee.serialization/ingest-yaml dump-dir)]
+            (is (= [] (ee.serialization/ingest-list ingestion)))
+            (is (= ["Invalid resource file path: ../../secret.js"]
+                   (map (comp ex-message ex-cause) (ee.serialization/ingest-errors ingestion)))))))
       (is (not (t2/exists? :model/DataApp))))))
 
 (deftest import-clears-an-omitted-description-test

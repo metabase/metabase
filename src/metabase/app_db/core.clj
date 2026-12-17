@@ -23,6 +23,7 @@
    [metabase.app-db.query-cancelation]
    [metabase.app-db.setup :as mdb.setup]
    [metabase.app-db.spec :as mdb.spec]
+   [metabase.app-db.transient-error]
    [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
@@ -32,7 +33,8 @@
 
 (comment metabase.app-db.format/keep-me
          metabase.app-db.query/keep-me
-         metabase.app-db.query-cancelation/keep-me)
+         metabase.app-db.query-cancelation/keep-me
+         metabase.app-db.transient-error/keep-me)
 
 (p/import-vars
  [mdb.connection
@@ -126,6 +128,8 @@
   update-or-insert!]
  [metabase.app-db.query-cancelation
   query-canceled-exception?]
+ [metabase.app-db.transient-error
+  transient-error?]
  [liquibase
   changelog-by-id])
 

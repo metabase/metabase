@@ -1,0 +1,17 @@
+creator_id: user@example.com
+entity_id: denormalized_00000023
+events:
+- creator_id: user@example.com
+  name: text
+  time_matters: false
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+- creator_id: user@example.com
+  name: text
+  time_matters: true
+  timestamp: '2024-01-02T03:04:05Z'
+  timezone: UTC
+icon: star
+name: Timeline every key
+serdes/meta:
+- model: Timeline

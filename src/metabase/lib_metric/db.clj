@@ -10,10 +10,11 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(mu/defn fields
-  "The Fields with `field-ids`."
+(mu/defn field-search-columns
+  "The id, `has_field_values`, base type and effective type of the Fields with `field-ids`."
   [field-ids :- [:set ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :id [:in %]) field-ids))
+  (app-db/select-batched #(t2/select [:model/Field :id :has_field_values :base_type :effective_type] :id [:in %])
+                         field-ids))
 
 (mu/defn field-names :- [:map-of ::lib.schema.id/field :string]
   "The names of the Fields with `field-ids`, by id."

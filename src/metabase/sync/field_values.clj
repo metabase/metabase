@@ -208,9 +208,11 @@
   (let [scanned-at (field-values/scan-time)
         fetched    (lib-be/with-metadata-provider-cache
                      (mapv (fn [table]
-                             (database-routing/with-anonymous-router-access
-                               (table-field-values-changes (table-database table) table (table-id->fields (:id table))
-                                                           fvs-map opts)))
+                             (let [database (table-database table)]
+                               (driver.u/with-database-log-context database
+                                 (database-routing/with-anonymous-router-access
+                                   (table-field-values-changes database table (table-id->fields (:id table))
+                                                               fvs-map opts)))))
                            tables))]
     (assoc (save-changes! (into [] (mapcat :changes) fetched) scanned-at)
            :queries (transduce (map :queries) + 0 fetched))))
@@ -287,19 +289,23 @@
           tables)))
 
 (mu/defn- update-field-values-for-tables!
-  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`."
+  "Update the FieldValues of the Fields of `tables` that need it, as a scan with the ::scan-options `opts`. It puts
+  `database` in the log context, so each caller logs with the database."
   [database :- ::lib.schema.metadata/database
    tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
-  (let [table-id->fields  (table-id->fields-to-scan tables)
-        {to-sync  true
-         to-clear false}  (group-by #(boolean (field-values/field-should-have-field-values? %))
-                                    (mapcat val table-id->fields))
-        clear-counts      (clear-field-values! to-clear)
-        fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
-        last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))
-        table-id->to-sync (group-by :table_id (filter #(syncable? last-used-at % (get fvs-map (u/the-id %))) to-sync))]
-    (merge-with + clear-counts (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts))))
+  (driver.u/with-database-log-context database
+    (let [table-id->fields  (table-id->fields-to-scan tables)
+          {to-sync  true
+           to-clear false}  (group-by #(boolean (field-values/field-should-have-field-values? %))
+                                      (mapcat val table-id->fields))
+          clear-counts      (clear-field-values! to-clear)
+          fvs-map           (field-values/batched-get-latest-full-field-values (map u/the-id to-sync))
+          last-used-at      (field-values/fields-last-used-at (vec (vals fvs-map)))
+          table-id->to-sync (group-by :table_id (filter #(syncable? last-used-at % (get fvs-map (u/the-id %)))
+                                                        to-sync))]
+      (merge-with + clear-counts
+                  (sync-fields-of-tables! tables (constantly database) table-id->to-sync fvs-map opts)))))
 
 (mu/defn update-field-values-for-table!
   "Update the FieldValues of the Fields of `table` that need it, as a scan that is not a rescan."

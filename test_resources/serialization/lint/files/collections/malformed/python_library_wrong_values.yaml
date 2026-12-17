@@ -1,0 +1,8 @@
+path:
+  unexpected: true
+source:
+  unexpected: true
+entity_id:
+  unexpected: true
+serdes/meta:
+- model: PythonLibrary

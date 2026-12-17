@@ -341,12 +341,12 @@
    [:description      {:optional true} [:maybe :string]]
    [:effective-type   {:optional true} [:maybe ::lib.schema.common/base-type]]
    [:semantic-type    {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
-   [:has-field-values {:optional true} [:maybe [:enum :list :search :none]]]
+   [:has-field-values {:optional true} [:maybe [:enum {:decode/normalize lib.schema.common/normalize-keyword} :list :search :none]]]
    [:status           {:optional true} [:maybe ::dimension-status]]
    [:status-message   {:optional true} [:maybe :string]]
    [:sources          {:optional true} [:maybe [:sequential ::dimension-source]]]
    [:group            {:optional true} [:maybe ::dimension-group]]
-   [:lib/source       {:optional true} [:maybe [:or ::lib.schema.metadata/column.source :string]]]
+   [:lib/source       {:optional true} [:maybe ::lib.schema.metadata/column.source]]
    [:default-temporal-unit {:optional true} ::lib.schema.temporal-bucketing/unit]
    [:default          {:optional true} [:maybe :boolean]]])
 
@@ -407,7 +407,7 @@
    [:description      {:optional true} [:maybe :string]]
    [:effective-type   {:optional true} [:maybe ::lib.schema.common/base-type]]
    [:semantic-type    {:optional true} [:maybe ::lib.schema.common/semantic-or-relation-type]]
-   [:has-field-values {:optional true} [:maybe [:enum :list :search :none]]]
+   [:has-field-values {:optional true} [:maybe [:enum {:decode/normalize lib.schema.common/normalize-keyword} :list :search :none]]]
    [:status           {:optional true} [:maybe ::dimension-status]]
    [:status-message   {:optional true} [:maybe :string]]
    [:sources          {:optional true} [:maybe [:sequential ::dimension-source]]]
@@ -444,7 +444,7 @@
    [:display-name {:optional true} [:maybe :string]]
    [:effective-type {:optional true} [:maybe :keyword]]
    [:semantic-type {:optional true} [:maybe :keyword]]
-   [:has-field-values {:optional true} [:maybe [:enum :list :search :none]]]
+   [:has-field-values {:optional true} [:maybe [:enum {:decode/normalize lib.schema.common/normalize-keyword} :list :search :none]]]
    [:lib/source {:optional true} [:maybe :keyword]]
    [:sources {:optional true} [:maybe [:sequential ::dimension-source]]]
    [:group {:optional true} [:maybe ::dimension-group]]])
