@@ -1,7 +1,10 @@
 import fetchMock from "fetch-mock";
 
 import { screen } from "__support__/ui";
-import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
+import {
+  RULE_SET_AT,
+  createRequiredFilterDatabase,
+} from "metabase/querying/required-filter/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -32,7 +35,11 @@ describe("QueryBuilder > required filter", () => {
     expect(getDatasetCalls()).toHaveLength(0);
   });
 
-  it("sends the saved question id as question-id when an edit of it runs", async () => {
+  it("sends the id of a question that predates the rule as question-id when an edit of it runs", async () => {
+    const savedCard = {
+      ...TEST_STRUCTURED_CARD,
+      created_at: new Date(Date.parse(RULE_SET_AT) - 1000).toISOString(),
+    };
     const editedCard = createMockUnsavedCard({
       original_card_id: TEST_STRUCTURED_CARD.id,
       dataset_query: Lib.toJsQuery(
@@ -43,7 +50,8 @@ describe("QueryBuilder > required filter", () => {
     });
     await setup({
       card: editedCard,
-      additionalCards: [TEST_STRUCTURED_CARD],
+      additionalCards: [savedCard],
+      database: createRequiredFilterDatabase(),
     });
 
     const [call] = getDatasetCalls();

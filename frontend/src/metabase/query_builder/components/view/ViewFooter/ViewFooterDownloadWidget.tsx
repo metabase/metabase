@@ -1,6 +1,7 @@
 import cx from "classnames";
 
 import CS from "metabase/css/core/index.css";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { useSelector } from "metabase/redux";
 
 import {
@@ -28,7 +29,7 @@ export const ViewFooterDownloadWidget = () => {
         visualizationSettings={visualizationSettings}
         dashcardId={question.card().dashcardId}
         dashboardId={question.card().dashboardId}
-        editedQuestionId={originalQuestion?.id()}
+        editedQuestionId={getPreExistingQuestionId(originalQuestion)}
       />
     )
   );

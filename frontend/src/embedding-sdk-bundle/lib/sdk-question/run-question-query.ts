@@ -1,6 +1,7 @@
 import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-guest-embed-filtered-parameters";
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
 import { getSensibleDisplays, visualizations } from "metabase/viz-core";
@@ -106,7 +107,7 @@ export async function runQuestionQuerySdk(
         ignoreCache,
         isDirty: isQueryDirty,
         token,
-        editedQuestionId: originalQuestion?.id(),
+        editedQuestionId: getPreExistingQuestionId(originalQuestion),
         ...(isGuestEmbed && {
           queryParamsOverride: {
             parameters: JSON.stringify(filteredParameters),

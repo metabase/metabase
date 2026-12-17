@@ -4,6 +4,7 @@ import { t } from "ttag";
 
 import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { runQuestionQuery as apiRunQuestionQuery } from "metabase/querying/run-query";
 import { syncVizSettingsWithSeries } from "metabase/querying/viz-settings/utils/sync-viz-settings";
 import { createThunkAction } from "metabase/redux";
@@ -170,7 +171,7 @@ export const runQuestionQuery = ({
       signal: cancelQueryController.signal,
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
-      editedQuestionId: originalQuestion?.id(),
+      editedQuestionId: getPreExistingQuestionId(originalQuestion),
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
       .catch((error) => dispatch(queryErrored(startTime, error)));
