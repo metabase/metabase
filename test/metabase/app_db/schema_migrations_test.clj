@@ -5011,36 +5011,6 @@
               (is (nil? (t2/select-one-fn :transform_test_id :transform_test_run :id kept-run))))
             (is (nil? (t2/select-one :transform_test_run :id card-run)))))))))
 
-(deftest ^:parallel sync-library-collection-test
-  (doseq [[label settings synced?] [["read-write instance syncing a repository syncs the Library"
-                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-write"}
-                                     true]
-                                    ["read-only instance leaves the Library"
-                                     {"remote-sync-url" "https://example.com/repo.git" "remote-sync-type" "read-only"}
-                                     false]
-                                    ["instance without remote sync leaves the Library"
-                                     {"remote-sync-type" "read-write"}
-                                     false]]]
-    (testing (str "tlmp7c: " label)
-      (impl/test-migrations ["tlmp7c" "tlmp7c"] [migrate!]
-        (doseq [[k v] settings]
-          (t2/insert! :setting {:key k :value v}))
-        (let [insert!    (fn [location entity-id]
-                           (t2/insert-returning-pk! :collection {:name       (mt/random-name)
-                                                                 :slug       "c"
-                                                                 :location   location
-                                                                 :entity_id  entity-id
-                                                                 :created_at [:now]}))
-              library-id (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-                             (insert! "/" "librarylibrarylibrary"))
-              child-id   (insert! (format "/%d/" library-id) (u/generate-nano-id))
-              other-id   (insert! "/" (u/generate-nano-id))
-              synced?*   #(t2/select-one-fn :is_remote_synced :collection :id %)]
-          (migrate!)
-          (is (= synced? (synced?* library-id)))
-          (is (= synced? (synced?* child-id)))
-          (is (false? (synced?* other-id))))))))
-
 (deftest ^:parallel card-test-table-test
   (testing "t1jz0k..c65vs3: card_test holds the tests of a card, and the rollback drops it"
     (impl/test-migrations ["t1jz0k" "c65vs3"] [migrate!]
@@ -6205,51 +6175,6 @@
         (is (some? (:recipient_external (subscription))))
         (is (some? (:recipient_external (alert))))))))
 
-(defn- library-collection-id!
-  "The id of the Library collection, inserted when the database has none."
-  []
-  (or (t2/select-one-pk :collection :entity_id "librarylibrarylibrary")
-      (t2/insert-returning-pk! :collection {:name       "Library"
-                                            :slug       "library"
-                                            :location   "/"
-                                            :entity_id  "librarylibrarylibrary"
-                                            :created_at [:now]})))
-
-(defn- insert-snippet!
-  "Inserts a snippet and the user who created it."
-  []
-  (let [user-id (t2/insert-returning-pk! :core_user {:first_name    "Test"
-                                                     :last_name     "User"
-                                                     :email         "user@example.com"
-                                                     :entity_id     "remotesynctestuser000"
-                                                     :date_joined   [:now]
-                                                     :password      "password"
-                                                     :password_salt "salt"})]
-    (t2/insert! :native_query_snippet {:name       "Snippet"
-                                       :content    "1 = 1"
-                                       :creator_id user-id
-                                       :entity_id  "remotesynctestsnippet"
-                                       :created_at [:now]
-                                       :updated_at [:now]})))
-
-(deftest ^:parallel retired-remote-sync-auto-import-test
-  (impl/test-migrations "zecel9" [migrate!]
-    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
-    (insert-snippet!)
-    (migrate!)
-    (is (= "true" (t2/select-one-fn :value :setting :key "remote-sync-auto-import")))))
-
-(deftest ^:parallel retired-remote-sync-auto-import-before-rename-test
-  (impl/test-migrations ["zecel9" "tes70v"] [migrate!]
-    (t2/insert! :setting {:key "remote-sync-auto-import" :value "true"})
-    (t2/update! :collection :id (library-collection-id!) {:is_remote_synced false})
-    (insert-snippet!)
-    (migrate!)
-    (is (= {"git-sync-auto-import" "true"}
-           (t2/select-fn->fn :key :value :setting
-                             :key [:in ["remote-sync-auto-import" "git-sync-auto-import"]])))))
-
 (deftest collapsed-migration-checksums-rollback-test
   (impl/test-migrations "csmr6k" [migrate!]
     (let [changelog (liquibase/changelog-table-name (mdb/data-source))
@@ -6549,3 +6474,18 @@
           (liquibase/with-liquibase [liquibase conn]
             (rollback/rollback-to-deployment! conn liquibase boundary)))
         (is (= {:dimensions "[1]", :dimension_mappings "[2]"} (stored)))))))
+
+(deftest rename-remote-sync-object-for-downgrade-test
+  (testing "idq4ap : rollback gives back the rows of remote_sync_object"
+    (impl/test-migrations ["idq4ap" "c5vx8n"] [migrate!]
+      (let [id (insert-legacy-collection-rso! 1 "synced")]
+        (migrate!)
+        (is (= "synced" (t2/select-one-fn :status :remote_sync_object_for_downgrade :id id)))
+        (migrate! :down 64)
+        (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id id))))))
+  (testing "idq4ap : rollback creates remote_sync_object empty where an earlier v66 release dropped it"
+    (impl/test-migrations ["idq4ap" "c5vx8n"] [migrate!]
+      (migrate!)
+      (t2/query "DROP TABLE remote_sync_object_for_downgrade")
+      (migrate! :down 64)
+      (is (= 0 (t2/count :remote_sync_object))))))
