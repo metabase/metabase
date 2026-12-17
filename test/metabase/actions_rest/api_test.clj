@@ -880,6 +880,11 @@
                                                         :semantic_type :type/PK}
                    :model/Field _                      {:table_id composite-pk-id :name "b" :base_type :type/Integer
                                                         :semantic_type :type/PK}
+                   :model/Table {fk-pk-id :id}        {:db_id db-id :name "FK_PK"}
+                   :model/Field _                      {:table_id fk-pk-id :name "order_id" :base_type :type/Integer
+                                                        :semantic_type :type/FK :database_is_pk true}
+                   :model/Field _                      {:table_id fk-pk-id :name "line_no" :base_type :type/Integer
+                                                        :semantic_type :type/PK :database_is_pk true}
                    :model/Table {sensitive-pk-id :id} {:db_id db-id :name "SENSITIVE_PK"}
                    :model/Field _                      {:table_id sensitive-pk-id :name "id" :base_type :type/Integer
                                                         :semantic_type :type/PK :visibility_type :sensitive}]
@@ -890,6 +895,7 @@
                                                        :table_id (mt/id :categories)})]
             (doseq [[description table-id] {"no primary key"        no-pk-id
                                             "a composite one"       composite-pk-id
+                                            "a composite one whose column is also a foreign key" fk-pk-id
                                             "only a sensitive one"  sensitive-pk-id}]
               (testing description
                 (is (= "An implicit action needs a table with exactly one primary key."
