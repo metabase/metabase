@@ -141,9 +141,9 @@
    [:needs-value {:optional true} ::violation]])
 
 (mu/defn apply-required-filter-default :- ::defaults-result
-  "Adds the required filter with its default value to the first stage of a `query` that starts from a Table and has no
-  filter on the required field. Returns `{:query query}`. When the rule is in effect and has no default value that
-  fits the field, adds no filter and also returns the violation under `:needs-value`."
+  "Adds the required filter with its default value to the first stage of a `query` that starts from a Table, unless it
+  already filters on the required field. Returns `{:query query}`. When the rule is in effect and has no default value
+  that fits the field, adds no filter and also returns the violation under `:needs-value`."
   [query :- ::lib.schema/query]
   (if-let [violation (required-filter-violation query)]
     (if-let [clause (default-filter-clause violation)]
@@ -153,8 +153,7 @@
 
 (mu/defn apply-new-query-defaults :- ::defaults-result
   "Adds the default segment and the required filter with its default value to the first stage of a `query` that starts
-  from a Table. Returns what [[apply-required-filter-default]] returns. A query that already has the required filter
-  gets no second one."
+  from a Table. Returns what [[apply-required-filter-default]] returns."
   [query :- ::lib.schema/query]
   (apply-required-filter-default
    (if-let [segment (some->> (starting-table query) :default-segment-id (lib.metadata/segment query))]
