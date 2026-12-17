@@ -334,7 +334,7 @@ describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
-  it("closes on Escape without asking when only an answered prompt is left, and can send it again", async () => {
+  it("closes on Escape without asking when only an answered prompt is left, and keeps Run available", async () => {
     const { answer } = await setup();
     await sendPrompt("price after a 10% discount");
     await answer({ status: "generated", expression: "[Price] * 0.9" });

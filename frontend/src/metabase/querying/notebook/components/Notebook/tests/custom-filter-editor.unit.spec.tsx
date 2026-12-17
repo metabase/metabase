@@ -249,6 +249,9 @@ describe("Notebook > custom filter editor", () => {
       const [, , , totalSum] = Lib.aggregations(query, 0);
       return Lib.removeClause(query, 0, totalSum);
     });
+    expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
+      "[Subtotal] + [Tax] > 200",
+    );
     await userEvent.click(
       within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
     );

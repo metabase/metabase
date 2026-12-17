@@ -65,12 +65,14 @@ export function useStepEditor(
     return true;
   };
 
+  const openClause = (clause: Lib.Expressionable) =>
+    openEditor(stepId, { type: "edit", clause });
+
   return {
     editor,
     isDraftOpen: editor?.target.type === "new",
     isEdited,
-    openClause: (clause: Lib.Expressionable) =>
-      openEditor(stepId, { type: "edit", clause }),
+    openClause,
     /**
      * Opens `clause`, or closes its open editor, after the discard question when the
      * draft has changes.
@@ -79,7 +81,7 @@ export function useStepEditor(
       if (isEdited(clause)) {
         runAfterDiscard(closeEditor);
       } else {
-        openEditor(stepId, { type: "edit", clause });
+        openClause(clause);
       }
     },
     openDraft: (initialExpressionClause?: Lib.DefinedClauseName) =>

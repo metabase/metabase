@@ -374,14 +374,17 @@ export function useFormulaDraft({
   }, [draftPreview, isPreviewOutdated, refreshPreview]);
 
   const shortcutAction = getAction(source, lastRun, hasRunStep);
-  // Done closes an unchanged clause, while Mod+Enter in the prompt still previews it
+  // Done closes an unchanged clause, while Mod+Enter still previews it from the code or
+  // from an empty Ask AI prompt
   const action =
     shortcutAction === "run" && isUnchangedClause ? "done" : shortcutAction;
 
   /**
-   * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
-   * one that it was compiled against, and runs the formula again after a query change or
-   * a rename. Without a Run step, Mod+Enter only checks and formats the formula.
+   * Mod+Enter: Run the formula, also an unchanged one. Shows the last Run again while the
+   * query is the one that it was compiled against, and runs the formula again after a
+   * query change or a rename.
+   *
+   * Without a Run step, Mod+Enter only checks and formats the formula.
    */
   const submit = () => {
     const isLastRunCurrent =
@@ -392,7 +395,7 @@ export function useFormulaDraft({
       if (lastRun.previewQuery != null) {
         draftPreview?.show(lastRun.previewQuery);
       }
-    } else if (action !== "cancel") {
+    } else if (shortcutAction !== "cancel") {
       run(source);
     }
   };
