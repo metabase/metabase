@@ -7,6 +7,7 @@ import {
   PaneHeader,
   PanelHeaderTitle,
 } from "metabase/common/data-studio/components/PaneHeader";
+import { PLUGIN_DATA_TESTING } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type { DataApp } from "metabase-types/api";
 
@@ -30,6 +31,14 @@ export function DataAppHeader({ app }: DataAppHeaderProps) {
               to: Urls.dataStudioDataAppQuestions(app.slug),
             },
             { label: t`Actions`, to: Urls.dataStudioDataAppActions(app.slug) },
+            ...(PLUGIN_DATA_TESTING.isEnabled
+              ? [
+                  {
+                    label: t`Tests`,
+                    to: Urls.dataStudioDataAppTests(app.slug),
+                  },
+                ]
+              : []),
             {
               label: t`Permissions`,
               to: Urls.dataStudioDataAppPermissions(app.slug),

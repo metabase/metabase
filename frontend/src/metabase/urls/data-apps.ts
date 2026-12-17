@@ -44,6 +44,10 @@ export function dataStudioDataAppActions(slug: string) {
   return `${dataStudioDataApp(slug)}/actions`;
 }
 
+export function dataStudioDataAppTests(slug: string) {
+  return `${dataStudioDataApp(slug)}/tests`;
+}
+
 export function dataStudioDataAppQuestion(slug: string, cardId: CardId) {
   return `${dataStudioDataAppQuestions(slug)}/${cardId}`;
 }

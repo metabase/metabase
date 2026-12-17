@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 
@@ -28,6 +28,11 @@ const actionsPage = () =>
   import(
     /* webpackChunkName: "data-studio-data-apps" */ "./pages/DataAppActionsPage"
   ).then(({ DataAppActionsPage }) => ({ Component: DataAppActionsPage }));
+
+const testsPage = () =>
+  import(
+    /* webpackChunkName: "data-studio-data-apps" */ "./pages/DataAppTestsPage"
+  ).then(({ DataAppTestsPage }) => ({ Component: DataAppTestsPage }));
 
 const questionPage = () =>
   import(
@@ -77,6 +82,9 @@ export function getDataStudioDataAppRoutes(IsAdmin: ComponentType) {
         <Route path=":slug" lazy={overviewPage} />
         <Route path=":slug/questions" lazy={questionsPage} />
         <Route path=":slug/actions" lazy={actionsPage} />
+        {PLUGIN_DATA_TESTING.isEnabled && (
+          <Route path=":slug/tests" lazy={testsPage} />
+        )}
         <Route path=":slug/permissions" lazy={permissionsPage} />
         <Route path=":slug/questions/:cardId" lazy={questionPage} />
         {PLUGIN_DEPENDENCIES.isEnabled && (
