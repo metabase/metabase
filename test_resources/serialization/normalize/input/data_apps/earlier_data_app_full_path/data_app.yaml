@@ -1,0 +1,13 @@
+allowed_hosts:
+- https://example.com
+collection: dataapps_000000000000
+description: text
+entity_id: earlier_0000000000010
+name: Data app every key
+path: text
+slug: data-app-1
+version: 1
+serdes/meta:
+- id: earlier_0000000000010
+  label: text
+  model: DataApp

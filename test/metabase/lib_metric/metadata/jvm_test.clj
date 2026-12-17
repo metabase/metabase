@@ -165,7 +165,9 @@
       (testing "a metric with an empty curated list comes with no dimensions"
         (is (= [] (:dimensions (metrics.tu/metric-metadata (metric-jvm/metadata-provider) empty-metric)))))
       (testing "nothing is stored"
-        (is (= {:curated_dimensions nil, :dimensions nil, :dimension_mappings nil}
+        (is (= {:curated_dimensions               nil
+                :dimensions_for_downgrade         nil
+                :dimension_mappings_for_downgrade nil}
                (metrics.tu/stored-dimension-list blank-metric)))))))
 
 (deftest ^:synchronized metadatas-without-dimension-lists-test
@@ -265,7 +267,7 @@
         (t2/query-one {:update (t2/table-name :model/Card)
                        :set    {:dataset_query "{}"}
                        :where  [:in :id [earlier-metric blank-metric]]})
-        (is (=? {:curated_dimensions nil, :dimensions string?, :dimension_mappings string?}
+        (is (=? {:curated_dimensions nil, :dimensions_for_downgrade string?, :dimension_mappings_for_downgrade string?}
                 (metrics.tu/stored-dimension-list earlier-metric)))
         (testing "a metric with no query and nothing stored"
           (is (=? {:dimensions         (symbol "nil #_\"key is not present.\"")

@@ -1,4 +1,8 @@
 (ns metabase.agent-api.models.agent-api-call-log
+  "The Metabase CLI call log. [[metabase.metabot.agent-api.usage/wrap-record-cli-usage]] writes one row for every
+  `/api/*` call whose User-Agent is the Metabase CLI, whatever the endpoint; the EE CLI analytics page reads the rows
+  through the `v_agent_api_calls` view. The table, the view and this module keep the name of the Agent API, which was
+  removed in 0.67."
   (:require
    [metabase.agent-api.db :as agent-api.db]
    [metabase.agent-api.schema :as agent-api.schema]

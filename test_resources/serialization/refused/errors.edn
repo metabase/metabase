@@ -1,0 +1,5 @@
+;; For each of the files, what the import log says about it.
+{"collections/refused/archived_transforms_folder.yaml"     "Transforms folder \"Archived transforms\" is archived and cannot be imported."
+ "collections/refused/timeline_in_missing_collection.yaml" "Collection \"missing_collection_00\" was not found"
+ "databases/refused_h2/refused_h2.yaml"                    "h2 is not supported for serialization import"
+ "databases/refused_sqlite/refused_sqlite.yaml"            "Setting database-enable-actions requires driver feature :actions"}

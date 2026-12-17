@@ -1,0 +1,6 @@
+creator_id: crowberto@metabase.com
+entity_id: denormalized_00000073
+name: Action implicit
+type: implicit
+serdes/meta:
+- model: Action

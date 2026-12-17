@@ -300,12 +300,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! table :model model :model_id [:in %]) model-ids))
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."
@@ -532,10 +534,8 @@
 (mu/defn card-result-metadata
   "A map of Card id to result metadata for the Cards with `card-ids`.
 
-  SELECTs `report_card` directly instead of `:model/Card`, so the `:card_schema` read-time upgrade stays out of it.
-  What search wants is the stored result metadata, so all that is needed from the model is its `:out` transform,
-  applied here. (The upgrade to 22 strips `:ident` keys left by an abandoned experiment; a stale one reaching a
-  search payload is harmless.)"
+  SELECTs `report_card` directly instead of `:model/Card`, so the model's after-select stays out of it. What search
+  wants is the stored result metadata, so all that is needed from the model is its `:out` transform, applied here."
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [result-metadata-out (:out mi/transform-result-metadata)]
     (into {}

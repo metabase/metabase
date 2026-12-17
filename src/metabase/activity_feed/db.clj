@@ -16,9 +16,7 @@
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select [:model/Card
                                    :id :name :collection_id :description :display
-                                   :dataset_query :type :archived :card_schema :entity_id
-                                   ;; required alongside :dataset_query and :card_schema for the Card schema upgrade
-                                   :result_metadata
+                                   :dataset_query :type :archived :entity_id
                                    :collection.authority_level [:collection.is_remote_synced :collection_is_remote_synced] [:collection.name :collection_name]
                                    [:dashboard.name :dashboard_name] :dashboard_id]
                                   {:where     [:in (u/qualified-key (t2/table-name :model/Card) :id) %]

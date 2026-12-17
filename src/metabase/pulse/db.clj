@@ -33,12 +33,8 @@
   "The queries of the Cards with `card-ids`, by Card id."
   [card-ids :- [:set ::lib.schema.id/card]]
   ;; Written out by hand rather than using `metabase.queries.core/card-query-info`: `queries` already uses
-  ;; `pulse`, so requiring it back would add a module cycle for one query. Keep in sync with
-  ;; `metabase.queries.card-schema/schema-upgrade-triggers`.
-  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query
-                                                [:model/Card :id :dataset_query :card_schema :type
-                                                 :result_metadata]
-                                                :id [:in %])
+  ;; `pulse`, so requiring it back would add a module cycle for one query.
+  (app-db/select-batched-map #(t2/select-pk->fn :dataset_query [:model/Card :id :dataset_query] :id [:in %])
                              card-ids))
 
 (mu/defn dashboard
@@ -166,12 +162,15 @@
 
 (mu/defn pulses
   "The dashboard-subscription Pulses (unarchived unless `archived?`), optionally narrowed to `dashboard-id` and/or
-  those with a recipient or creator `user-id`, ordered by lower-cased name."
-  [archived?    :- :boolean
-   dashboard-id :- [:maybe ::lib.schema.id/dashboard]
-   user-id      :- [:maybe ::lib.schema.id/user]]
+  those with a recipient or creator `user-id`, ordered by lower-cased name. With `dashboard-name?`, each Pulse also has
+  the `:dashboard_name` of its Dashboard, nil when it has none."
+  [archived?       :- :boolean
+   dashboard-id    :- [:maybe ::lib.schema.id/dashboard]
+   user-id         :- [:maybe ::lib.schema.id/user]
+   dashboard-name? :- :boolean]
   (t2/select :model/Pulse
-             {:select-distinct [:p.* [[:lower :p.name] :lower-name]]
+             {:select-distinct (cond-> [:p.* [[:lower :p.name] :lower-name]]
+                                 dashboard-name? (conj [:d.name :dashboard_name]))
               :from            [[(t2/table-name :model/Pulse) :p]]
               :left-join       (into
                                 [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]
