@@ -83,17 +83,22 @@
 
 (mu/defn apply-query-defaults :- ::ads/query
   "Adds the starting Table's defaults that `query-defaults` names to `query`. Throws a 400 when the rule has no default
-  value that fits the field."
+  value that fits the field, or when the user's column sandbox hides the field, which the default would show."
   [query          :- ::ads/query
    query-defaults :- [:maybe ::ads/query-defaults]]
-  (let [{query       :query
-         needs-value :needs-value} (case (or query-defaults :new-query)
-                                     :new-query       (lib/apply-new-query-defaults query)
-                                     :required-filter (lib/apply-required-filter-default query)
-                                     :deferred        {:query query})]
+  (let [violation (when-not (= query-defaults :deferred)
+                    (lib/required-filter-violation query))
+        hidden?   (some-> violation :field perms/sandbox-keeps-field? not)
+        {query       :query
+         needs-value :needs-value} (if hidden?
+                                     {:needs-value violation}
+                                     (case (or query-defaults :new-query)
+                                       :new-query       (lib/apply-new-query-defaults query)
+                                       :required-filter (lib/apply-required-filter-default query)
+                                       :deferred        {:query query}))]
     (when needs-value
       (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
-      (throw (lib/required-filter-violation-error needs-value (perms/sandbox-keeps-field? (:field needs-value)))))
+      (throw (lib/required-filter-violation-error needs-value (not hidden?))))
     query))
 
 (mu/defn- add-dataset-query :- [:map

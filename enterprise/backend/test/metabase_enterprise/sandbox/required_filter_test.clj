@@ -31,6 +31,12 @@
               (mt/with-model-cleanup [:model/Card]
                 (is (= masked-message
                        (mt/user-http-request :rasta :post 400 "card" (card-body (mt/mbql-query orders)))))))
+            (testing "gets the same message from the table data and from an x-ray of orders"
+              (is (re-find (re-pattern masked-message)
+                           (pr-str (mt/user-http-request :rasta :get 400 (format "table/%d/data" (mt/id :orders))))))
+              (is (re-find (re-pattern masked-message)
+                           (pr-str (mt/user-http-request :rasta :get 400
+                                                         (format "automagic-dashboards/table/%d" (mt/id :orders)))))))
             (testing "can still run a saved question on orders"
               (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query orders {:limit 1})}]
                 (is (=? {:status    "completed"

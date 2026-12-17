@@ -181,19 +181,24 @@
         db-id (:db_id table)]
     (api/query-check table)
     (qp.store/with-metadata-provider db-id
-      (let [mp       (qp.store/metadata-provider)
+      (let [mp        (qp.store/metadata-provider)
+            new-query (lib/query mp (lib.metadata/table mp table-id))
+            violation (lib/required-filter-violation new-query)
+            ;; the default filter would show a field that the user's column sandbox hides
+            hidden?   (some-> violation :field perms/sandbox-keeps-field? not)
             {query       :query
-             needs-value :needs-value} (lib/apply-new-query-defaults (lib/query mp (lib.metadata/table mp table-id)))
-            _        (when needs-value
-                       (analytics/inc! :metabase-required-filter/rejections {:source "table-data"})
-                       (throw (lib/required-filter-violation-error needs-value
-                                                                   (perms/sandbox-keeps-field? (:field needs-value)))))
-            query    (-> query
-                         (update-in [:middleware :js-int-to-string?] (fnil identity true))
-                         qp/userland-query-with-default-constraints
-                         (update :info merge {:executed-by api/*current-user-id*
-                                              :context     :table-grid
-                                              :card-id     nil}))]
+             needs-value :needs-value} (if hidden?
+                                         {:needs-value violation}
+                                         (lib/apply-new-query-defaults new-query))
+            _         (when needs-value
+                        (analytics/inc! :metabase-required-filter/rejections {:source "table-data"})
+                        (throw (lib/required-filter-violation-error needs-value (not hidden?))))
+            query     (-> query
+                          (update-in [:middleware :js-int-to-string?] (fnil identity true))
+                          qp/userland-query-with-default-constraints
+                          (update :info merge {:executed-by api/*current-user-id*
+                                               :context     :table-grid
+                                               :card-id     nil}))]
         (events/publish-event! :event/table-read {:object  table
                                                   :user-id api/*current-user-id*})
         (span/with-span!
