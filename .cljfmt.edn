@@ -224,8 +224,6 @@
   metabase.public-sharing-rest.api-test/with-temp-public-card                                 [[:block 1]]
   metabase.public-sharing-rest.api-test/with-temp-public-dashboard                            [[:block 1]]
   metabase.public-sharing-rest.api-test/with-temp-public-dashboard-and-card                   [[:block 1]]
-  metabase.pulse.models.pulse-test/with-dashboard-subscription-in-collection                  [[:block 1]]
-  metabase.pulse.models.pulse-test/with-pulse-in-collection                                   [[:inner 0]]
   metabase.queries-rest.api.card-test/with-cards-in-readable-collection                       [[:block 1]]
   metabase.queries-rest.api.card-test/with-cards-in-writeable-collection                      [[:block 1]]
   metabase.queries-rest.api.card-test/with-ordered-items                                      [[:inner 0]]

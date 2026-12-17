@@ -14,9 +14,8 @@
                (update-keys name))))
     (testing "error message contains allowed models"
       (is (= (cond-> #{"action" "card" "collection" "dashboard" "dashboard-card" "dashboard-tab" "dataset" "dimension"
-                       "document" "exploration" "glossary" "measure" "metric" "permissions-group" "pulse" "pulse-card"
-                       "pulse-channel" "segment" "snippet" "timeline" "timeline-event" "transform" "transform-tag"
-                       "user"}
+                       "document" "exploration" "glossary" "measure" "metric" "permissions-group" "segment" "snippet"
+                       "timeline" "timeline-event" "transform" "transform-tag" "user"}
                config/ee-available? (into #{"card-test" "measure-test" "segment-test" "test-suite" "transform-test"}))
              (set (:allowed-models (mt/user-http-request :crowberto :post 400 "eid-translation/translate"
                                                          {:entity_ids {"Card" [card-eid]}}))))))))

@@ -205,28 +205,6 @@
             :details     {}}
            (mt/latest-audit-log-entry "install")))))
 
-(deftest subscription-unsubscribe-event-test
-  (testing :subscription-unsubscribe
-    (mt/with-test-user :rasta
-      (events/publish-event! :event/subscription-unsubscribe {:object {:email "test"}})
-      (is (= {:topic       :subscription-unsubscribe
-              :user_id     (mt/user->id :rasta)
-              :model       "Pulse"
-              :model_id    nil
-              :details     {:email "test"}}
-             (mt/latest-audit-log-entry "subscription-unsubscribe"))))))
-
-(deftest subscription-unsubscribe-undo-event-test
-  (testing :subscription-unsubscribe-undo
-    (mt/with-test-user :rasta
-      (events/publish-event! :event/subscription-unsubscribe-undo {:object {:email "test"}})
-      (is (= {:topic       :subscription-unsubscribe-undo
-              :user_id     (mt/user->id :rasta)
-              :model       "Pulse"
-              :model_id    nil
-              :details     {:email "test"}}
-             (mt/latest-audit-log-entry "subscription-unsubscribe-undo"))))))
-
 (deftest subscription-send-event-test
   (testing :subscription-send
     (mt/with-premium-features #{:audit-app}
@@ -288,17 +266,6 @@
                 :details     {:recipients [[{:email "test"}]]
                               :filters    []}}
                (mt/latest-audit-log-entry "alert-send" id)))))))
-
-(deftest alert-unsubscribe-event-test
-  (testing :alert-unsubscribe
-    (mt/with-test-user :rasta
-      (events/publish-event! :event/alert-unsubscribe {:object {:email "test"}})
-      (is (= {:topic       :alert-unsubscribe
-              :user_id     (mt/user->id :rasta)
-              :model       "Pulse"
-              :model_id    nil
-              :details     {:email "test"}}
-             (mt/latest-audit-log-entry "alert-unsubscribe"))))))
 
 (deftest segment-create-event-test
   (testing :segment-create

@@ -345,10 +345,6 @@
     :model/NotificationSubscription
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
-    :model/Pulse
-    :model/PulseCard
-    :model/PulseChannel
-    :model/PulseChannelRecipient
     :model/Table
     :model/Tenant
     :model/User})

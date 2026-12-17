@@ -341,19 +341,6 @@
   [topic event]
   (record-manual! topic event))
 
-(events/derive! ::pulse-event ::event)
-(events/derive! :event/subscription-unsubscribe ::pulse-event)
-(events/derive! :event/subscription-unsubscribe-undo ::pulse-event)
-(events/derive! :event/alert-unsubscribe ::pulse-event)
-
-(methodical/defmethod events/publish-event! ::pulse-event
-  [topic {:keys [id object user-id model] :as _event}]
-  (record! topic
-           {:details  object
-            :user-id  user-id
-            :model    (or model :model/Pulse)
-            :model-id (or id (:id object))}))
-
 (events/derive! ::notification-send-event ::event)
 (events/derive! :event/subscription-send ::notification-send-event)
 (events/derive! :event/alert-send ::notification-send-event)

@@ -471,7 +471,6 @@
     metabase.permissions.core                 perms
     metabase.premium-features.core            premium-features
     metabase.public-sharing.core              public-sharing
-    metabase.pulse.core                       pulse
     metabase.query-permissions.core           query-perms
     metabase.request.core                     request
     metabase.revisions.core                   revisions
@@ -779,9 +778,6 @@
    metabase.public-sharing-rest.api-test/with-temp-public-card                                                               hooks.common/let-one-with-optional-value
    metabase.public-sharing-rest.api-test/with-temp-public-dashboard                                                          hooks.common/let-one-with-optional-value
    metabase.public-sharing-rest.api-test/with-temp-public-dashboard-and-card                                                 hooks.common/with-three-bindings
-   metabase.pulse.models.pulse-test/with-dashboard-subscription-in-collection!                                               hooks.common/with-four-bindings
-   metabase.pulse.models.pulse-test/with-pulse-in-collection!                                                                hooks.common/with-four-bindings
-   metabase.pulse.test-util/checkins-query-card                                                                              hooks.metabase.test.data/$ids
    metabase.queries-rest.api.card-test/with-card-param-values-fixtures                                                       hooks.common/let-one-with-optional-value
    metabase.queries-rest.api.card-test/with-temp-native-card                                                                 hooks.common/with-two-bindings
    metabase.queries-rest.api.card-test/with-temp-native-card-with-params                                                     hooks.common/with-two-bindings
