@@ -1409,8 +1409,7 @@
        (testing "an import that changes only the list of actions has the dependencies computed again"
          (let [entity (first (serialization/export-batch :model/DataApp [(t2/select-one :model/DataApp :id app-id)]))]
            (serialization/load :model/DataApp
-                               [(assoc entity :actions [{:action_id (t2/select-one-fn :entity_id :model/Action :id action-id)
-                                                         :position  0}])]))
+                               [(assoc entity :actions [{:action_id (t2/select-one-fn :entity_id :model/Action :id action-id)}])]))
          (assert-pending :data-app app-id)
          (deps.test/synchronously-run-dependency-job!)
          (is (= #{[:action action-id]} (data-app-deps app-id))))))))

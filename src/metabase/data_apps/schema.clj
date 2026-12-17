@@ -179,7 +179,6 @@
   {:id          ms/PositiveInt
    :data_app_id ms/PositiveInt
    :action_id   ::lib.schema.id/action
-   :position    ms/IntGreaterThanOrEqualToZero
    :serdes/meta ::models.schema/external-meta})
 
 (mr/def ::data-app-action
@@ -187,25 +186,18 @@
   (mu/map-of
    data-app-action-properties
    {:required [:id]
-    :optional [:data_app_id :action_id :position]}))
+    :optional [:data_app_id :action_id]}))
 
 (mr/def ::data-app-action.create
-  "What creating a DataAppAction takes: its DataApp, its Action and its position."
+  "What creating a DataAppAction takes: its DataApp and its Action."
   (mu/map-of
    data-app-action-properties
-   {:required [:data_app_id :action_id :position]}))
-
-(mr/def ::data-app-action.update
-  "What an update of a DataAppAction takes: its `:id` and its new position."
-  (mu/map-of
-   data-app-action-properties
-   {:required [:id]
-    :optional [:position]}))
+   {:required [:data_app_id :action_id]}))
 
 (mr/def ::external-data-app-action
   "A DataAppAction as serialization writes it in its data app, with a portable reference in place of the id."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
     data-app-action-properties
-    {:required [:action_id :position]
+    {:required [:action_id]
      :optional [:serdes/meta]})])

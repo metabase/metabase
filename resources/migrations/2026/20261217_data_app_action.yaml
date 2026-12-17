@@ -39,12 +39,6 @@ databaseChangeLog:
                   remarks: The action the data app may run
                   constraints:
                     nullable: false
-              - column:
-                  name: position
-                  type: int
-                  remarks: The place of the action in the list of the data app
-                  constraints:
-                    nullable: false
 
   - changeSet:
       id: dcnnt6

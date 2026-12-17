@@ -385,7 +385,7 @@
                                                                          :collection_id (if (even? i) a b)}))]
                              (try
                                (t2/insert! :model/DataAppAction
-                                           (map-indexed (fn [i id] {:data_app_id (:id app) :action_id id :position i}) action-ids))
+                                           (for [id action-ids] {:data_app_id (:id app) :action_id id}))
                                (is (= n (count (:missing_actions (first (group-access/permission-warnings app))))))
                                (events.tu/statement-count! #(group-access/permission-warnings app))
                                (finally

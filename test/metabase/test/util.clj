@@ -196,9 +196,6 @@
             :bundle_path  "dist/index.js"
             :bundle       (.getBytes "" "UTF-8")})
 
-   :model/DataAppAction
-   (fn [_] {:position 0})
-
    :model/Database
    (fn [_] (default-timestamped
             {:details {}

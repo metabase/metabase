@@ -52,12 +52,6 @@
                                             (check-data-actions (into [] (comp (map :action_id) (distinct)) rows))
                                             rows)}))
 
-(mu/defn update-data-app-actions! :- :nil
-  "Apply `updates`, each the `:id` of a DataAppAction and its new position, in one transaction, in a plain write that
-  publishes nothing."
-  [updates :- [:sequential ::data-apps.schema/data-app-action.update]]
-  (app-db/update-batched! :model/DataAppAction updates {}))
-
 (mu/defn delete-data-app-actions! :- :nil
   "Delete the DataAppActions with `ids`, in a plain write that publishes nothing."
   [ids :- [:sequential ms/PositiveInt]]
@@ -74,14 +68,24 @@
   [entities]
   (mapv (fn [{:keys [action_id]}] [[:model/Action action_id]]) entities))
 
+(defn- rows-by-data-app-ids
+  "The `:rows-by-parent-pks` of DataAppActions: whole rows, each with the `:action_entity_id` they are sorted by."
+  [data-app-ids _columns]
+  (data-apps.db/opted-in-actions-by-data-app-ids data-app-ids))
+
+(defn- update-nothing
+  "The `:update!` of DataAppActions, which an import never calls: they have no columns besides their identity."
+  [rows]
+  rows)
+
 (defmethod serialization/spec :model/DataAppAction [_]
   {:schema              ::data-apps.schema/external-data-app-action
    :identity            [:data_app_id :action_id]
-   :copy                [:position]
-   :parent              {:model :model/DataApp :key :data_app_id :order (juxt :position :id)}
+   :parent              {:model :model/DataApp :key :data_app_id :order :action_entity_id}
    :transform           {:data_app_id serialization/import-only-transform
                          :action_id   (serialization/fk-transform :model/Action)}
    :insert!             create-data-app-actions!
-   :update!             #(do (update-data-app-actions! %) %)
+   :update!             update-nothing
    :delete!             delete-data-app-actions!
+   :rows-by-parent-pks  rows-by-data-app-ids
    :import-dependencies import-dependencies})

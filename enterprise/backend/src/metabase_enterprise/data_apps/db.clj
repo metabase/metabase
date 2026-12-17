@@ -123,6 +123,18 @@
    action-id   :- ::lib.schema.id/action]
   (t2/exists? :model/DataAppAction :data_app_id data-app-id :action_id action-id))
 
+(mu/defn opted-in-actions-by-data-app-ids
+  "The DataAppActions of the DataApps with `data-app-ids`, each with the entity id of its Action as
+  `:action_entity_id`."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/DataAppAction
+                                  {:select [:data_app_action.* [:action.entity_id :action_entity_id]]
+                                   :from   [[(t2/table-name :model/DataAppAction) :data_app_action]]
+                                   :join   [[(t2/table-name :model/Action) :action]
+                                            [:= :action.id :data_app_action.action_id]]
+                                   :where  [:in :data_app_action.data_app_id %]})
+                      data-app-ids))
+
 (mu/defn delete-opted-in-actions!
   "Delete the DataAppActions with `ids`."
   [ids :- [:sequential ms/PositiveInt]]
