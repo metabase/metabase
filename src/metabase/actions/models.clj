@@ -346,10 +346,11 @@
   which the API checks rather than a hook as a load can bring the table's fields after the action."
   [{model-id :model_id, table-id :table_id, :as action}]
   (when (and (implicit? action) (nil? model-id) table-id)
-    (let [fields (table-action-fields (first (actions.db/tables-with-fields [table-id])))
-          ;; A key column that is also a foreign key has the FK semantic type, so the database's own flag counts too.
-          key?   #(or (isa? (:semantic_type %) :type/PK) (:database_is_pk %))]
-      (when-not (= 1 (count (filter key? fields)))
+    (let [table (first (actions.db/tables-with-fields [table-id]))]
+      ;; Execution matches rows on the one column with the PK semantic type. That column alone is no key when the
+      ;; database's key spans several columns, which sync may have typed as foreign keys instead.
+      (when-not (and (= 1 (count (filter #(isa? (:semantic_type %) :type/PK) (table-action-fields table))))
+                     (> 2 (count (filter :database_is_pk (:fields table)))))
         (throw (ex-info (tru "An implicit action needs a table with exactly one primary key.") {:status-code 400}))))))
 
 (defn- action-database-ids

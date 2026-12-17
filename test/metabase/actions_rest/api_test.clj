@@ -872,7 +872,7 @@
 
 (deftest implicit-action-without-model-needs-single-pk-table-test
   (testing "the API refuses an implicit action without a model on a table without exactly one usable primary key"
-    (mt/with-temp [:model/Database {db-id :id}           {:engine :h2}
+    (mt/with-temp [:model/Database {db-id :id}           {:engine :h2 :settings {:database-enable-actions true}}
                    :model/Table {no-pk-id :id}        {:db_id db-id :name "NO_PK"}
                    :model/Field _                      {:table_id no-pk-id :name "name" :base_type :type/Text}
                    :model/Table {composite-pk-id :id} {:db_id db-id :name "COMPOSITE_PK"}
@@ -887,7 +887,15 @@
                                                         :semantic_type :type/PK :database_is_pk true}
                    :model/Table {sensitive-pk-id :id} {:db_id db-id :name "SENSITIVE_PK"}
                    :model/Field _                      {:table_id sensitive-pk-id :name "id" :base_type :type/Integer
-                                                        :semantic_type :type/PK :visibility_type :sensitive}]
+                                                        :semantic_type :type/PK :visibility_type :sensitive}
+                   :model/Table {fk-key-id :id}       {:db_id db-id :name "PROFILE"}
+                   :model/Field _                      {:table_id fk-key-id :name "user_id" :base_type :type/Integer
+                                                        :semantic_type :type/FK :database_is_pk true}
+                   :model/Table {admin-pk-id :id}     {:db_id db-id :name "ADMIN_PK"}
+                   :model/Field _                      {:table_id admin-pk-id :name "id" :base_type :type/Integer
+                                                        :database_is_pk true}
+                   :model/Field _                      {:table_id admin-pk-id :name "email" :base_type :type/Text
+                                                        :semantic_type :type/PK}]
       (mt/with-actions-test-data-and-actions-enabled
         (mt/with-model-cleanup [:model/Action]
           (let [{action-id :id} (mt/user-http-request :crowberto :post 200 "action"
@@ -896,7 +904,8 @@
             (doseq [[description table-id] {"no primary key"        no-pk-id
                                             "a composite one"       composite-pk-id
                                             "a composite one whose column is also a foreign key" fk-pk-id
-                                            "only a sensitive one"  sensitive-pk-id}]
+                                            "only a sensitive one"  sensitive-pk-id
+                                            "only one that is also a foreign key, which execution can't use" fk-key-id}]
               (testing description
                 (is (= "An implicit action needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :post 400 "action"
@@ -904,7 +913,13 @@
                                               :table_id table-id})))
                 (is (= "An implicit action needs a table with exactly one primary key."
                        (mt/user-http-request :crowberto :put 400 (str "action/" action-id)
-                                             {:table_id table-id})))))))))))
+                                             {:table_id table-id})))))
+            (testing "but accepts the primary key an admin chose over the database's single-column one"
+              (mt/user-http-request :crowberto :post 200 "action"
+                                    {:name "Admin key" :type "implicit" :kind "row/update" :table_id admin-pk-id})
+              (is (= admin-pk-id
+                     (:table_id (mt/user-http-request :crowberto :put 200 (str "action/" action-id)
+                                                      {:table_id admin-pk-id})))))))))))
 
 (deftest implicit-action-of-model-on-native-question-checks-actions-enabled-test
   (testing "an implicit action of a model built on a native question is refused while actions are off on its database"
