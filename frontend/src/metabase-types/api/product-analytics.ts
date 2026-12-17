@@ -18,9 +18,6 @@ export type ProductAnalysisEvent = {
   conditions: JsFilterClause[];
 };
 
-/** What an analysis counts. */
-export type ProductAnalysisCounting = "person" | "session" | "event";
-
 /** The time unit an analysis buckets events by. */
 export type ProductAnalysisGranularity = "day" | "week" | "month";
 
@@ -42,11 +39,9 @@ export type CommonProductAnalysis = {
   base_query: DatasetQuery;
   /** A date filter in the format dashboard date filters use, e.g. "past90days". */
   date_range: string;
-  counting: ProductAnalysisCounting;
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
   "columns.timestamp": ColumnUniqueKey;
-  breakout: JsBreakoutClause | null;
   /**
    * The chart settings the user changed. The ones the analysis derives from
    * its other settings aren't among them.
@@ -61,6 +56,7 @@ export type HabitAnalysis = CommonProductAnalysis & {
   /** The event that counts as showing up. `null` when every event counts. */
   "habit.active": ProductAnalysisEvent | null;
   "habit.values": HabitAnalysisValues;
+  breakout: JsBreakoutClause | null;
 };
 
 export type CohortsAnalysis = CommonProductAnalysis & {

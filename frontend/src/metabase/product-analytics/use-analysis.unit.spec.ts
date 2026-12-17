@@ -128,16 +128,18 @@ describe("useAnalysis", () => {
     });
   });
 
-  it("gives the analysis to save, with the table's role columns and no drill", () => {
+  it("gives the analysis to save, with the table's role columns, and without the counting and the drill", () => {
     const { result } = setup({ storedSettings: { granularity: "week" } });
 
     const tableQuery = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
-    const { drill: _drill, ...settings } = checkNotNull(
-      result.current.settings,
-    );
+    const {
+      counting: _counting,
+      drill: _drill,
+      ...savedSettings
+    } = checkNotNull(result.current.settings);
     expect(result.current.productAnalysis).toEqual({
       kind: "habit",
-      ...settings,
+      ...savedSettings,
     });
     expect(result.current.productAnalysis).toMatchObject({
       "columns.person": getColumnUniqueKey(tableQuery, "USER_ID"),

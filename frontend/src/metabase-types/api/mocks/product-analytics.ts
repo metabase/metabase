@@ -21,7 +21,6 @@ export const createMockProductAnalysis = (
   kind: "habit",
   base_query: EMPTY_STRUCTURED_QUERY,
   date_range: "past90days",
-  counting: "person",
   granularity: "day",
   "columns.person": MOCK_PERSON_KEY,
   "columns.timestamp": MOCK_TIMESTAMP_KEY,
@@ -39,7 +38,6 @@ export const createMockCohortsAnalysis = (
   kind: "cohorts",
   base_query: EMPTY_STRUCTURED_QUERY,
   date_range: "past90days",
-  counting: "person",
   granularity: "week",
   "columns.person": MOCK_PERSON_KEY,
   "columns.timestamp": MOCK_TIMESTAMP_KEY,
@@ -48,7 +46,6 @@ export const createMockCohortsAnalysis = (
   "cohorts.start": null,
   "cohorts.return": null,
   "cohorts.return_rule": "exactly",
-  breakout: null,
   ...opts,
 });
 

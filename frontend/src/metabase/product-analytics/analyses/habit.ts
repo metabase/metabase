@@ -4,6 +4,7 @@ import type { SegmentedControlItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
+  HabitAnalysis,
   HabitAnalysisValues,
   ProductAnalysisGranularity,
 } from "metabase-types/api";
@@ -97,6 +98,15 @@ export const HABIT_CONFIG: AnalysisConfig<"habit"> = {
       settings.breakout !== null
         ? Lib.fromJsBreakoutClause(settings.breakout)
         : null,
+  }),
+  // The return type is spelled out so that a key the analysis doesn't have is
+  // an error: a returned object is only checked for extra keys against one.
+  getProductAnalysis: (settings, commonAnalysis): HabitAnalysis => ({
+    ...commonAnalysis,
+    kind: "habit",
+    "habit.active": settings["habit.active"],
+    "habit.values": settings["habit.values"],
+    breakout: settings.breakout,
   }),
   getTitle: ({ granularity }) =>
     granularity === "week"

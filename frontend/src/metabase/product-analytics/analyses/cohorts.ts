@@ -5,6 +5,7 @@ import type { SegmentedControlItem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import { getColumnKey } from "metabase-lib/v1/queries/utils/column-key";
 import type {
+  CohortsAnalysis,
   CohortsReturnRule,
   ProductAnalysisGranularity,
 } from "metabase-types/api";
@@ -161,6 +162,15 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
     kind: "cohorts",
     "cohorts.start": readEventDefinition(settings["cohorts.start"]),
     "cohorts.return": readEventDefinition(settings["cohorts.return"]),
+    "cohorts.return_rule": settings["cohorts.return_rule"],
+  }),
+  // The return type is spelled out so that a key the analysis doesn't have is
+  // an error: a returned object is only checked for extra keys against one.
+  getProductAnalysis: (settings, commonAnalysis): CohortsAnalysis => ({
+    ...commonAnalysis,
+    kind: "cohorts",
+    "cohorts.start": settings["cohorts.start"],
+    "cohorts.return": settings["cohorts.return"],
     "cohorts.return_rule": settings["cohorts.return_rule"],
   }),
   getTitle: () => t`Do people keep coming back?`,

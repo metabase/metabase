@@ -2,14 +2,19 @@ import _ from "underscore";
 
 import type {
   CardDisplayType,
+  CommonProductAnalysis,
   CreateProductAnalysisCardRequest,
   ProductAnalysis,
   ProductAnalyticsKind,
   VisualizationSettings,
 } from "metabase-types/api";
 
-import type { AnalysisSettingsByKind } from "./analyses/types";
-import { UNSAVED_SETTING_KEYS } from "./constants";
+import { getAnalysisConfig } from "./analyses/config";
+import type {
+  AnalysisSettingsByKind,
+  CommonSettings,
+  ProductAnalysisByKind,
+} from "./analyses/types";
 
 /** What the page saves: the card, without where it goes. */
 export type AnalysisCard = Pick<
@@ -22,19 +27,29 @@ type GetProductAnalysisOptions<K extends ProductAnalyticsKind> = {
   settings: AnalysisSettingsByKind[K];
 };
 
+// Key by key, so that a setting every kind saves can't be left out, and one
+// that isn't saved, like the drill, can't get in.
+const getCommonProductAnalysis = (
+  settings: CommonSettings,
+): CommonProductAnalysis => ({
+  base_query: settings.base_query,
+  date_range: settings.date_range,
+  granularity: settings.granularity,
+  "columns.person": settings["columns.person"],
+  "columns.timestamp": settings["columns.timestamp"],
+  "display.settings": settings["display.settings"],
+  "display.colors": settings["display.colors"],
+});
+
 /** The analysis to save: its kind and its saved settings. */
 export const getProductAnalysis = <K extends ProductAnalyticsKind>({
   kind,
   settings,
-}: GetProductAnalysisOptions<K>): ProductAnalysis => {
-  const analysis: unknown = {
-    kind,
-    ..._.omit(settings, ...UNSAVED_SETTING_KEYS),
-  };
-  // A kind's saved settings are the other keys of its analysis. TypeScript
-  // can't pair a generic kind with its member of the union.
-  return analysis as ProductAnalysis;
-};
+}: GetProductAnalysisOptions<K>): ProductAnalysisByKind[K] =>
+  getAnalysisConfig(kind).getProductAnalysis(
+    settings,
+    getCommonProductAnalysis(settings),
+  );
 
 type BuildAnalysisCardOptions = {
   name: string;
