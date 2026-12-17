@@ -3,7 +3,6 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.schema :as parameters.schema]
-   [metabase.util.cron :as u.cron]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -164,16 +163,6 @@
                     (contains? #{:first :mid :last} frame)
                     (or (not= :mid frame) (nil? schedule_day)))
       false)))
-
-(defn pulse-channel-schedule-map
-  "The schedule of `pulse-channel`: its schedule columns, with each keyword value as its name."
-  [pulse-channel]
-  (update-vals (select-keys pulse-channel u.cron/schedule-keys) #(cond-> % (keyword? %) name)))
-
-(defn pulse-channel-cron-string
-  "The cron string of the schedule of `pulse-channel`."
-  [pulse-channel]
-  (u.cron/schedule-map->cron-string (pulse-channel-schedule-map pulse-channel)))
 
 (defn check-schedule
   "Returns `channel`, throwing a 400 when it holds every schedule column and its hour, day and frame are not those its

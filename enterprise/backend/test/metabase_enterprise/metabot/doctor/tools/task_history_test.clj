@@ -123,12 +123,9 @@
          (testing "a time that it cannot read gives the form to use"
            (is (= "since is not a time with an offset, such as 2026-12-08T08:00:00Z: yesterday"
                   (run-tool doctor.task-history/task-history-tool {:since "yesterday"}))))
-         (testing (str "a notification_id with no run_type of a notification is refused, as an alert and a "
-                       "subscription can have the same id")
-           (doseq [args [{:notification_id 42} {:notification_id 42 :run_type "sync"}]]
-             (is (= (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
-                         "have the same id.")
-                    (run-tool doctor.task-history/task-history-tool args))))))))))
+         (testing "a notification_id needs no run_type, as the id of an alert is not the id of a subscription"
+           (is (= ["channel-send" "notification-send"] (tasks {:notification_id 42})))
+           (is (= [] (tasks {:notification_id 42 :run_type "subscription"})))))))))
 
 (deftest task-history-no-match-test
   (testing "when no row matches, it lists the task names"
@@ -322,7 +319,7 @@
 
 (deftest notification-task-history-subscription-with-no-slack-token-test
   (testing (str "with no Slack app token, a dashboard subscription with a table shows success although nothing went out, "
-                "with one notification-send row for each channel, in one run")
+                "with one notification-send row for the send and one channel-send row for each channel, in one run")
     (mt/with-temporary-setting-values [slack-app-token nil]
       (notification.tu/with-notification-testing-setup!
         (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
@@ -337,10 +334,12 @@
                                                    :recipients   [{:type    :notification-recipient/raw-value
                                                                    :details {:value channel}}]})
                                                 ["#plovers" "#terns"])}]
-            (notification.tu/send-dashboard-notification! notification)
+            ;; not `send-dashboard-notification!`, which replaces the send of each channel
+            (notification.tu/with-javascript-visualization-stub
+              (notification/send-notification! notification :notification/sync? true))
             (let [sends (rows (run-tool doctor.task-history/notification-task-history-tool
                                         {:run_type "subscription" :notification_id (:id notification)}))]
-              (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 2}
+              (is (= {["channel-send" "success"] 2, ["notification-send" "success"] 1}
                      (frequencies (map (juxt :task :status) sends))))
               (is (= 1 (count (distinct (map :run_id sends))))))))))))
 

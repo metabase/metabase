@@ -10,8 +10,8 @@ Ask one question at a time, and skip any the admin has already answered.
 Check first:
 - Call `notification_channels`. If it says that no Slack app token is set, that is the cause: Metabase sends no Slack message. An alert with a chart or a table for Slack fails with the error `Slack is not connected: no Slack app token is set`. A dashboard subscription, or an alert of text only, shows success although nothing went out.
 - If it says that Slack refused the token, that is the most likely cause. A failed Slack send with the error type `slack/invalid-token` confirms it.
-- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means and `run_type` `alert` or `subscription`. Look at the rows with channel type `channel/slack`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed Slack rows, and ask.
-- If the alert or subscription has no rows, or when you need its Slack channel, call `alerts_and_subscriptions` with its name.
+- Call `notification_task_history` with status `failed` for the last days, and with the `notification_id` of the alert or subscription that the admin means. Look at the rows with channel type `channel/slack`. If you cannot tell which one they mean, list the alerts and subscriptions of the failed Slack rows, and ask.
+- If the alert or subscription has no rows, or when you need its Slack channel, call `alerts_and_subscriptions` with the name of its question or dashboard.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Do all Slack messages stop, or only those to one Slack channel?

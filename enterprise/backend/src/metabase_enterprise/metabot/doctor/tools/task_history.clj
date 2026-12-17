@@ -58,11 +58,6 @@
   the `:default-run-types` match, when the tool adds them to `args`."
   [{run-id :run_id, run-type :run_type, entity-type :entity_type, entity-id :entity_id,
     notification-id :notification_id, :keys [task status hours since until default-run-types]}]
-  ;; alert ids come from the notification table and subscription ids from the pulse table, so one id can name both
-  (when (and notification-id (not (notification-run-types run-type)))
-    (throw (ex-info (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
-                         "have the same id.")
-                    {::bad-arg true})))
   (when (some str/blank? task)
     (throw (ex-info "A task name in task is blank. Leave task out to read the rows of all tasks." {::bad-arg true})))
   (let [since (parse-time "since" since)
@@ -170,11 +165,11 @@
    [:entity_id {:optional true}
     [:maybe [:int {:min 1, :description "Only the rows of runs for the entity with this id. Give entity_type too."}]]]
    [:notification_id {:optional true}
-    [:maybe [:int {:min 1, :description (str "Only the rows of runs of the alert or subscription with this id. Give "
-                                             "run_type alert or subscription too. The run of a test send of a "
-                                             "subscription has no id, and the run of a scheduled send from an older "
-                                             "Metabase version can have none: find these by entity_type and "
-                                             "entity_id.")}]]]
+    [:maybe [:int {:min 1, :description (str "Only the rows of runs of the alert or subscription with this id, as "
+                                             "alerts_and_subscriptions gives it. The run of a test send of a "
+                                             "subscription that is not saved has no id, and the run of a scheduled "
+                                             "send from an older Metabase version has none: find these by "
+                                             "entity_type and entity_id.")}]]]
    [:limit {:optional true}
     [:maybe [:int {:min 1, :max max-limit, :description (str "The most rows to give, newest first. Default "
                                                              default-limit ".")}]]]])
@@ -213,8 +208,8 @@
                        "admins, with the notification_type notification/system-event. Their success is not a success "
                        "of the alert or subscription. "
                        rows-description
-                       " A send of an alert has one notification-send row, and a send of a subscription has one for "
-                       "each of its channels; when messages failed, its "
+                       " A send of an alert or of a subscription has one notification-send row for all its "
+                       "channels; when messages failed, its "
                        "task_details.ex-data.failed-handlers lists them. Each message that Metabase tried to deliver "
                        "has a channel-send row in the same run, so a failed handler with no channel-send row failed "
                        "before the send. A success means the channel accepted the message, not that it arrived: with "

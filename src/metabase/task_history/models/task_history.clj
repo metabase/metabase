@@ -113,9 +113,6 @@
   keyword. It does not check the current user: the caller makes sure that the user may read task history."
   [filters :- ::task-history.schema/task-history.filters
    limit   :- ms/PositiveInt]
-  ;; `mu/defn` does not check its arguments in prod, and a `:notification-id` with no `:run-types` mixes alert and
-  ;; subscription sends
-  (mu/validate-throw ::task-history.schema/task-history.filters filters)
   {:total (task-history.db/task-history-matching-count filters)
    :rows  (task-run/with-entity-names (task-history.db/task-histories-matching filters limit))})
 
