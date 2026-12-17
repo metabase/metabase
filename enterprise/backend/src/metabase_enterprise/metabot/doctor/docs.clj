@@ -110,15 +110,25 @@
   (boolean (re-matches #"> .* only available on Pro and Enterprise plans( \(only on self-hosted plans\))?\.\s*"
                        line)))
 
+(def ^:private include-file-re
+  "An `include_file` tag, with its attributes."
+  #"\{%-?\s*include_file\s([^%]*?)-?%\}")
+
+(defn- included-path
+  "The path from the docs root of the Markdown file that an `include_file` tag with `attributes` names in the page at
+  `path`, or nil when the tag names another kind of file."
+  [path attributes]
+  (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
+    (str (second (re-find #"^(.*/)" path)) included)))
+
 (defn- included-markdown
   "The Markdown that an `include_file` tag with `attributes` adds to the page at `path`: the included file, or only
   its part between the `snippet` markers when the tag names a snippet. Nil when the tag does not include a Markdown
   file of `files`. The other files that the tag includes are code samples of the SDK."
   [files path attributes]
-  (when-let [[_ included] (re-find #"\"\{\{\s*dirname\s*\}\}/([^\"]+\.md)\"" attributes)]
-    (let [dir          (second (re-find #"^(.*/)" path))
-          snippet-name (second (re-find #"snippet=\"([^\"]+)\"" attributes))
-          text         (some-> (get files (str dir included)) yaml/split-frontmatter second)]
+  (when-let [included (included-path path attributes)]
+    (let [snippet-name (second (re-find #"snippet=\"([^\"]+)\"" attributes))
+          text         (some-> (get files included) yaml/split-frontmatter second)]
       (if (and text snippet-name)
         (second (re-find (re-pattern (str "(?s)<!-- \\[<snippet " (Pattern/quote snippet-name) ">\\] -->\n?"
                                           "(.*?)\n?<!-- \\[<endsnippet " (Pattern/quote snippet-name) ">\\] -->"))
@@ -133,7 +143,7 @@
   [files path text]
   ;; The other tags hold nothing that the model can use.
   (-> text
-      (str/replace #"\{%-?\s*include_file\s([^%]*?)-?%\}"
+      (str/replace include-file-re
                    (fn [[_ attributes]] (or (included-markdown files path attributes) "")))
       (str/replace #"\{%-?\s*include\s+plans-blockquote\.html([^%]*?)-?%\}"
                    (fn [[_ attributes]] (render-plans-blockquote attributes)))
@@ -151,12 +161,12 @@
       :else             (recur (conj parts part) more))))
 
 (defn- root-links
-  "`text` of the page at `path` with each relative link to a Markdown file, inline (`[Name](../x.md#a)`) or as a
-  reference (`[label]: ../x.md`), as the path from the docs root, and each link to a section of the same page
+  "`text` of the page at `path` with each relative link to a page (`.md` or `.html`), inline (`[Name](../x.md#a)`) or
+  as a reference (`[label]: ../x.md`), as the path from the docs root, and each link to a section of the same page
   (`[Name](#a)`) as `path#a`, so that `read_doc` accepts the links of the text that it returns."
   [path text]
   (-> text
-      (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.md)(?=[#)\s]|$)"
+      (str/replace #"(?m)(\]\(|^\[[^\]\n]+\]:[ \t]*)((?![a-z]+:|/)[^\s)#]+\.(?:md|html))(?=[#)\s]|$)"
                    (fn [[match prefix link]]
                      (if-let [resolved (resolve-link path link)]
                        (str prefix resolved)
@@ -359,19 +369,32 @@
   (when-let [[_ type-name] (re-matches #"embedding/sdk/api/snippets/([^/]+)\.md" path)]
     [(str "embedding/sdk/api/" type-name ".md") type-name]))
 
+(defn- included-paths
+  "The paths of the Markdown files that the `include_file` tags of `files` name."
+  [files]
+  (into #{}
+        (mapcat (fn [[path text]]
+                  (keep (fn [[_ attributes]] (included-path path attributes))
+                        (re-seq include-file-re text))))
+        files))
+
 (defn- index-pages
   "The index of the pages in `files`, a map of `{relative-path text}`: `{path page}`, with each page from
   [[parse-page]]. The snippets are not pages, except the snippet of an SDK type ([[sdk-type-page]]), which `read_doc`
-  reads by its page path. Such a page has `:link-only? true`: the search skips it, because the pages that include it
-  hold its text."
+  reads by its page path. The search skips a page with `:link-only? true`: an SDK type that another page includes, and
+  the list of all the SDK types."
   [files]
-  (into {}
-        (keep (fn [[path text]]
-                (if-let [[type-path type-name] (sdk-type-page path)]
-                  [type-path (assoc (parse-page files type-path text type-name) :link-only? true)]
-                  (when-not (snippet-path? path)
-                    [path (parse-page files path text nil)]))))
-        files))
+  (let [included (included-paths files)]
+    (into {}
+          (keep (fn [[path text]]
+                  (if-let [[type-path type-name] (sdk-type-page path)]
+                    ;; The search finds an included type in the page that includes it, next to the text that explains
+                    ;; it. The list (`index`) has a heading for each type, so it would be a hit for each type name.
+                    [type-path (assoc (parse-page files type-path text type-name)
+                                      :link-only? (or (contains? included path) (= "index" type-name)))]
+                    (when-not (snippet-path? path)
+                      [path (parse-page files path text nil)]))))
+          files)))
 
 (defn- load-index []
   (let [index (index-pages (read-files))]

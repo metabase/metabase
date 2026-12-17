@@ -384,26 +384,26 @@
             (is (str/ends-with? url "/data-app.html#embed-a-data-app"))))))))
 
 (deftest ^:parallel relative-links-test
-  (testing "relative links to Markdown files become paths from the docs root, which read_doc accepts"
+  (testing "relative links to pages, as `.md` or `.html`, become paths from the docs root, which read_doc accepts"
     (with-docs {"questions/start.md"
                 (str/join "\n" ["# Start"
                                 ""
                                 "See [sync](../databases/sync.md#schedule), [filters](./filters.md),"
-                                "[joins](joins.md) and [labels][ref]."
+                                "[joins](joins.md), [labels][ref] and [sums](./sums.html#by-month)."
                                 ""
                                 "[ref]: ../questions/labels.md"
                                 ""
-                                "Kept: [site](https://www.metabase.com/x.md), [api](../api.html),"
+                                "Kept: [site](https://www.metabase.com/x.md), [other](https://example.com/x.html),"
                                 "[up](../../outside.md)."])}
       (fn []
         (is (= (str/join "\n" ["# Start"
                                ""
                                "See [sync](databases/sync.md#schedule), [filters](questions/filters.md),"
-                               "[joins](questions/joins.md) and [labels][ref]."
+                               "[joins](questions/joins.md), [labels][ref] and [sums](questions/sums.html#by-month)."
                                ""
                                "[ref]: questions/labels.md"
                                ""
-                               "Kept: [site](https://www.metabase.com/x.md), [api](../api.html),"
+                               "Kept: [site](https://www.metabase.com/x.md), [other](https://example.com/x.html),"
                                "[up](../../outside.md)."])
                (:text (doctor.docs/read-doc "questions/start.md"))))))))
 
@@ -536,7 +536,7 @@
                (:text (doctor.docs/read-doc "guide.md#problems"))))))))
 
 (deftest ^:parallel sdk-type-pages-test
-  (testing "the snippet of an SDK type is a page at the path that the SDK snippets link to, which the search skips"
+  (testing "the snippet of an SDK type is a page at the path that the SDK snippets link to"
     (with-docs {"embedding/sdk/api/snippets/MetabaseQuestion.md"
                 (str "Intro.\n\n## Properties\n\n| <a id=\"entityid\"></a> `entityId` | `string` |\n\n"
                      "## Methods\n\nNone.")
@@ -552,8 +552,26 @@
             (is (str/starts-with? text "## Properties\n"))
             (is (not (str/includes? text "None.")))
             (is (str/ends-with? url "/MetabaseQuestion.html#entityid"))))
-        (is (nil? (doctor.docs/read-doc "embedding/sdk/api/snippets/MetabaseQuestion.md")))
-        (is (= ["embedding/sdk/questions.md"] (map :path (doctor.docs/search "entityId"))))))))
+        (is (nil? (doctor.docs/read-doc "embedding/sdk/api/snippets/MetabaseQuestion.md")))))))
+
+(deftest ^:parallel sdk-type-pages-search-test
+  (with-docs {"embedding/sdk/api/snippets/LinkedType.md"   "## Properties\n\nThe linkedword."
+              "embedding/sdk/api/snippets/IncludedType.md" (str "<!-- [<snippet properties>] -->\nThe includedword.\n"
+                                                                "<!-- [<endsnippet properties>] -->")
+              "embedding/sdk/api/snippets/index.md"        "## LinkedType\n\nThe indexword."
+              "embedding/types.md"
+              (str "# Types\n\nA [type](./sdk/api/LinkedType.html).\n\n"
+                   "{% include_file \"{{ dirname }}/sdk/api/snippets/IncludedType.md\" snippet=\"properties\" %}")}
+    (fn []
+      (testing "the search finds the page of an SDK type that no page includes"
+        (is (= ["embedding/sdk/api/LinkedType.md"] (map :path (doctor.docs/search "linkedword")))))
+      (testing "the search finds an included SDK type only in the page that includes it"
+        (is (= ["embedding/types.md"] (map :path (doctor.docs/search "includedword")))))
+      (testing "the search skips the list of all the SDK types"
+        (is (= [] (doctor.docs/search "indexword"))))
+      (testing "read_doc reads the pages that the search skips"
+        (is (some? (doctor.docs/read-doc "embedding/sdk/api/IncludedType.md")))
+        (is (some? (doctor.docs/read-doc "embedding/sdk/api/index.md")))))))
 
 (deftest ^:parallel read-md-tree-test
   (testing "the doc files of a folder: the Markdown files, without the parts that are not docs, with `\\n` line ends"

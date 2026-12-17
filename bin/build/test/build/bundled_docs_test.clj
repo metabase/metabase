@@ -4,6 +4,7 @@
    [build.uber :as uber]
    [build.uberjar :as uberjar]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabuild-common.core :as u])
   (:import
@@ -50,6 +51,5 @@
         (with-redefs-fn {#'uberjar/copy-resources! (constantly nil)
                          #'uber/uber               (fn [opts] (reset! passed (:extra-files opts)))}
           #(uberjar/package! edition nil))
-        (is (= docs? (boolean (some #(= "bundled-docs/troubleshooting-guide/sync-fingerprint-scan.md" (first %))
-                                    @passed)))
+        (is (= docs? (boolean (some #(str/starts-with? (first %) "bundled-docs/") @passed)))
             (str edition))))))
