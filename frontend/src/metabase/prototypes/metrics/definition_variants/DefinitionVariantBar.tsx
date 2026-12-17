@@ -58,7 +58,10 @@ export function DefinitionVariantBar({
   exampleScope,
   emptyLabel = "This metric",
   withDimensionVariants = false,
+  isRaised = false,
 }: {
+  /** Above the page's own bottom bar. */
+  isRaised?: boolean;
   /** Also offer the Dimensions-tab-only prototypes. */
   withDimensionVariants?: boolean;
   options?: ReadonlyArray<{
@@ -117,7 +120,7 @@ export function DefinitionVariantBar({
   const currentOption = allOptions.find((option) => option.value === "current");
 
   return (
-    <Group className={S.controls} gap="xs" wrap="nowrap">
+    <Group className={S.controls} data-raised={isRaised} gap="xs" wrap="nowrap">
       <Menu position="top" shadow="md">
         <Menu.Target>
           <UnstyledButton className={S.bar} px="md" py={9}>

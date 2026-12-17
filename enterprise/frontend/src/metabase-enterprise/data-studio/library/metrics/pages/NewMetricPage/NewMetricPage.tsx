@@ -38,6 +38,7 @@ const DIMENSIONS_LAYOUTS: Partial<Record<NewMetricVariant, DimensionsLayout>> =
     "v7-one-page": "below",
     "v7-tabs": "tabs",
     "v7-step-title": "titled-step",
+    "v7-bottom-bar": "bottom-bar",
   };
 
 export function DataStudioNewMetricPage() {
@@ -119,6 +120,7 @@ export function DataStudioNewMetricPage() {
         }
         exampleScope={EXAMPLE_SCOPE}
         emptyLabel="Blank"
+        isRaised={variant === "v7-bottom-bar"}
       />
     </>
   );

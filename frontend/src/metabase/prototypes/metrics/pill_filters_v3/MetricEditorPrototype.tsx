@@ -186,12 +186,14 @@ import { MetricYamlTab } from "./MetricYamlTab";
 import { NewMeasureModal } from "./NewMeasureModal";
 import {
   type DimensionsLayout,
-  NewMetricActions,
+  NewMetricBottomBar,
   NewMetricDimensions,
   NewMetricDimensionsBelow,
+  NewMetricHeaderActions,
   type NewMetricStep,
-  NewMetricStepper,
   NewMetricTabs,
+  isSteppedLayout,
+  isTitledLayout,
 } from "./NewMetricSteps";
 import { INLINE_SEGMENT_PREFIX, withoutDrafts } from "./inlineCreate";
 import { metricTreeOf } from "./metricTree";
@@ -970,8 +972,7 @@ function MetricEditorPage({
     key,
     undefined,
   );
-  const isTitledStep = dimensionsLayout === "titled-step";
-  const hasNextButton = dimensionsLayout === "step" || isTitledStep;
+  const hasNextButton = isSteppedLayout(dimensionsLayout);
   const hasSteps = hasNextButton || dimensionsLayout === "tabs";
   const isMappingStep = hasSteps && step === "Dimensions";
   const tab = fixedTab ?? selectedTab;
@@ -1068,24 +1069,19 @@ function MetricEditorPage({
     (isMappingStep || isMappingLive) && mapping
       ? mappingProblem(mapping)
       : undefined;
+  const stepActions = {
+    step,
+    problem: problem ?? savingProblem,
+    onCancel: handleCancel,
+    onChangeStep: handleChangeStep,
+    onSave: handleSave,
+  };
   const actions = hasNextButton ? (
-    <Group gap="xxl" wrap="nowrap" flex="none">
-      {!isTitledStep && (
-        <NewMetricStepper
-          step={step}
-          canOpenDimensions={problem == null}
-          onChange={handleChangeStep}
-        />
-      )}
-      <NewMetricActions
-        step={step}
-        isTitled={isTitledStep}
-        problem={problem ?? savingProblem}
-        onCancel={handleCancel}
-        onChangeStep={handleChangeStep}
-        onSave={handleSave}
-      />
-    </Group>
+    <NewMetricHeaderActions
+      {...stepActions}
+      layout={dimensionsLayout}
+      canOpenDimensions={problem == null}
+    />
   ) : (
     <PaneHeaderActions
       isDirty={isDirty}
@@ -1197,7 +1193,7 @@ function MetricEditorPage({
       )}
       {isMappingStep && (
         <NewMetricDimensions
-          isTitled={isTitledStep}
+          isTitled={isTitledLayout(dimensionsLayout)}
           mapping={liveMapping}
           onChange={setMapping}
         />
@@ -1272,6 +1268,9 @@ function MetricEditorPage({
       )}
       {isMappingBelow && (
         <NewMetricDimensionsBelow mapping={liveMapping} onChange={setMapping} />
+      )}
+      {dimensionsLayout === "bottom-bar" && (
+        <NewMetricBottomBar {...stepActions} />
       )}
       {isSaveModalOpen && (
         <SaveMetricModal

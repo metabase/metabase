@@ -6,6 +6,10 @@
   z-index: 100;
 }
 
+.controls[data-raised="true"] {
+  bottom: 5rem;
+}
+
 .bar {
   border: 1px solid var(--mb-color-border-neutral);
   border-radius: 999px;

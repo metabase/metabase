@@ -55,6 +55,7 @@ const POPOVER_STYLES = {
   "v7-one-page": "pill-expression",
   "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
+  "v7-bottom-bar": "pill-expression",
   "popover-c": "drill",
   "bar-below": "formula",
   "v7-custom-expression": "inline-expression",
@@ -136,6 +137,7 @@ export function useDefinitionVariant(): DefinitionVariant {
 /** The New metric page's own choice, between the current page and V4. */
 export const NEW_METRIC_VARIANTS = [
   { value: "v7-step-title", label: "V7 step title", iteration: 7 },
+  { value: "v7-bottom-bar", label: "V7 bottom bar", iteration: 7 },
   { value: "v7", label: "V7", iteration: 7 },
   { value: "v7-one-page", label: "V7 one page", iteration: 7 },
   { value: "v7-tabs", label: "V7 tabs", iteration: 7 },

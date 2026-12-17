@@ -2,10 +2,12 @@ import { Fragment } from "react";
 
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import {
+  Box,
   Button,
   Center,
   Divider,
   Group,
+  type GroupProps,
   Icon,
   Paper,
   Stack,
@@ -18,11 +20,24 @@ import {
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
 import type { NewMetricMapping } from "../dimension_side_by_side/data";
 
+import S from "./NewMetricSteps.module.css";
+
 /**
  * Where a new metric's dimensions are mapped: in a second step, with a stepper
- * or only a title to tell it apart, under the chart, or in a tab.
+ * or only a title to tell it apart, under the chart, or in a tab. `bottom-bar`
+ * is `titled-step` with the buttons in a bar at the bottom, as in the embed wizard.
  */
-export type DimensionsLayout = "step" | "titled-step" | "below" | "tabs";
+export type DimensionsLayout = SteppedLayout | "below" | "tabs";
+
+/** The layouts where Next opens the mapping. */
+type SteppedLayout = "step" | "titled-step" | "bottom-bar";
+
+export const isTitledLayout = (layout: DimensionsLayout | undefined) =>
+  layout === "titled-step" || layout === "bottom-bar";
+
+export const isSteppedLayout = (
+  layout: DimensionsLayout | undefined,
+): layout is SteppedLayout => layout === "step" || isTitledLayout(layout);
 
 /** The second step's title, and the button that opens it. */
 const MAP_DIMENSIONS = "Map dimensions";
@@ -32,7 +47,7 @@ export const NEW_METRIC_STEPS = ["Definition", "Dimensions"] as const;
 export type NewMetricStep = (typeof NEW_METRIC_STEPS)[number];
 
 /** Where the author is in making a metric: its formula, then its dimensions. */
-export function NewMetricStepper({
+function NewMetricStepper({
   step,
   canOpenDimensions,
   onChange,
@@ -111,28 +126,33 @@ export function NewMetricTabs({
 /** The same on both steps, so the stepper next to the buttons stays put. */
 const BUTTON_WIDTH = "4.5rem";
 
-/** Cancel and Next on the first step, Back and Save on the second. */
-export function NewMetricActions({
-  step,
-  isTitled,
-  problem,
-  onCancel,
-  onChangeStep,
-  onSave,
-}: {
+type StepActionsProps = {
   step: NewMetricStep;
-  /** Next says what the second step is, in place of a stepper. */
-  isTitled: boolean;
   /** Why the author can't go on from this step. */
   problem: string | undefined;
   onCancel: () => void;
   onChangeStep: (step: NewMetricStep) => void;
   onSave: () => void;
+};
+
+/** Cancel and Next on the first step, Back and Save on the second. */
+function NewMetricActions({
+  step,
+  isTitled,
+  justify,
+  problem,
+  onCancel,
+  onChangeStep,
+  onSave,
+}: StepActionsProps & {
+  /** Next says what the second step is, in place of a stepper. */
+  isTitled: boolean;
+  justify?: GroupProps["justify"];
 }) {
   const isDefinition = step === "Definition";
   const nextLabel = isTitled ? MAP_DIMENSIONS : "Next";
   return (
-    <Group wrap="nowrap">
+    <Group wrap="nowrap" justify={justify}>
       <Button
         miw={BUTTON_WIDTH}
         onClick={isDefinition ? onCancel : () => onChangeStep("Definition")}
@@ -150,6 +170,41 @@ export function NewMetricActions({
         </Button>
       </Tooltip>
     </Group>
+  );
+}
+
+/** The step's buttons in the page's header, unless they're in the bottom bar. */
+export function NewMetricHeaderActions({
+  layout,
+  canOpenDimensions,
+  ...props
+}: StepActionsProps & {
+  layout: SteppedLayout;
+  canOpenDimensions: boolean;
+}) {
+  if (layout === "bottom-bar") {
+    return null;
+  }
+  return (
+    <Group gap="xxl" wrap="nowrap" flex="none">
+      {layout === "step" && (
+        <NewMetricStepper
+          step={props.step}
+          canOpenDimensions={canOpenDimensions}
+          onChange={props.onChangeStep}
+        />
+      )}
+      <NewMetricActions {...props} isTitled={isTitledLayout(layout)} />
+    </Group>
+  );
+}
+
+/** The step's buttons in a bar that stays at the bottom while the page scrolls. */
+export function NewMetricBottomBar(props: StepActionsProps) {
+  return (
+    <Box className={S.bottomBar}>
+      <NewMetricActions {...props} isTitled justify="space-between" />
+    </Box>
   );
 }
 
