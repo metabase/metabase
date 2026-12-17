@@ -91,17 +91,6 @@ const isBadgeSize = (value: unknown): value is BadgeSize =>
 
 const CATEGORY_LIGHT_BG_PERCENT = 22;
 
-// The darker accents read better with white text; the pastel ones need dark
-// text. The accents look the same in both themes, so this holds in both.
-const CATEGORY_FILLED_WHITE_TEXT: Record<BadgeCategoryColor, boolean> = {
-  accent0: true,
-  accent2: true,
-  accent4: false,
-  accent5: false,
-  accent6: false,
-  accent7: true,
-};
-
 const isBadgeCategoryColor = (value: unknown): value is BadgeCategoryColor =>
   BADGE_CATEGORY_COLORS.some((categoryColor) => categoryColor === value);
 
@@ -168,11 +157,6 @@ export const badgeOverrides = {
         const text = `color-mix(in srgb, ${color(badgeColor)} 55%, ${color("text-primary")})`;
         if (isIndicator) {
           root["--badge-bg"] = color(badgeColor);
-        } else if (variant === "filled") {
-          root["--badge-bg"] = color(badgeColor);
-          root["--badge-color"] = CATEGORY_FILLED_WHITE_TEXT[badgeColor]
-            ? color("core-white_constant")
-            : `color-mix(in srgb, ${color(badgeColor)} 25%, black)`;
         } else if (variant === "light") {
           root["--badge-bg"] = tint(badgeColor, CATEGORY_LIGHT_BG_PERCENT);
           root["--badge-color"] = text;

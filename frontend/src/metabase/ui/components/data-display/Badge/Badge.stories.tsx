@@ -16,6 +16,7 @@ import {
 } from "metabase/ui/stories/showcase";
 
 const VARIANTS = ["filled", "light", "outline"] as const;
+const CATEGORY_VARIANTS = ["light", "outline"] as const;
 const COLORS: BadgeColor[] = [
   "neutral",
   "brand",
@@ -131,7 +132,7 @@ const Overview = ({ children }: BadgeProps) => (
       description="Chart palette colors for telling apart distinct values in a list. Use getBadgeCategoryColors(values) to give each value in the list its own color."
     >
       <Box style={{ ...gridStyle, gridTemplateColumns: "24rem auto" }}>
-        {VARIANTS.map((variant) => (
+        {CATEGORY_VARIANTS.map((variant) => (
           <Fragment key={variant}>
             <StoryJsx>{`<Badge variant="${variant}" color={colors.get(value)} />`}</StoryJsx>
             <Group gap="sm" wrap="nowrap">
