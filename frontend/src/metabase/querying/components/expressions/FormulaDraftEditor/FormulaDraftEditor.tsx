@@ -45,6 +45,7 @@ import { type AskAiGeneration, useAskAi } from "./use-ask-ai";
 import { useExpressionList } from "./use-expression-list";
 import type { FormulaDraftState } from "./use-formula-draft";
 import { useGenerationFocus } from "./use-generation-focus";
+import { useGetColumnValues } from "./use-get-column-values";
 
 const BASIC_SETUP = {
   lineNumbers: false,
@@ -186,6 +187,7 @@ export function FormulaDraftEditor({
     reportTimezone,
     expressionMode,
   });
+  const getColumnValues = useGetColumnValues(query);
   const inlineExtensions = useInlineEditorExtensions({
     placeholderText: t`Write an expression`,
   });
@@ -199,6 +201,7 @@ export function FormulaDraftEditor({
     hasLinter: false,
     hasCodeAssistance: true,
     openExpressionList: hasExpressionList ? expressionList.open : undefined,
+    getColumnValues: expressionMode === "filter" ? getColumnValues : undefined,
     extensions: [
       customTooltip,
       functionHover,

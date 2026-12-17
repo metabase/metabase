@@ -1,0 +1,135 @@
+import * as Lib from "metabase-lib";
+import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import { ORDERS_ID } from "metabase-types/api/mocks/presets";
+
+import { columnsForExpressionMode } from "../mode";
+
+import { complete } from "./__support__";
+import { type GetColumnValues, suggestColumnValues } from "./values";
+
+const VALUES = ["Doohickey", "Gadget", "Gizmo", "Widget"];
+
+function setup(values = VALUES) {
+  const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: ORDERS_ID } }],
+  });
+  const stageIndex = 0;
+  const getColumnValues = jest.fn<
+    ReturnType<GetColumnValues>,
+    Parameters<GetColumnValues>
+  >(async () => values);
+  const source = suggestColumnValues({
+    query,
+    stageIndex,
+    expressionMode: "filter",
+    availableColumns: columnsForExpressionMode({
+      query,
+      stageIndex,
+      expressionMode: "filter",
+    }),
+    getColumnValues,
+  });
+
+  async function getResult(doc: string) {
+    return complete(source, doc);
+  }
+  function getRequests() {
+    return getColumnValues.mock.calls.map(([column, search]) => ({
+      column: Lib.displayInfo(query, stageIndex, column).longDisplayName,
+      search,
+    }));
+  }
+  return { getResult, getRequests };
+}
+
+describe("suggestColumnValues", () => {
+  it("should offer the values of the compared column after an equality", async () => {
+    const { getResult, getRequests } = setup();
+
+    const result = await getResult("[Product → Category] = |");
+
+    expect(getRequests()).toEqual([
+      { column: "Product → Category", search: "" },
+    ]);
+    expect(result).toMatchObject({ from: 23, to: 23, filter: false });
+    expect(result?.options.map((option) => option.label)).toEqual([
+      '"Doohickey"',
+      '"Gadget"',
+      '"Gizmo"',
+      '"Widget"',
+    ]);
+    expect(result?.options[0]).toMatchObject({
+      displayLabel: "Doohickey",
+      icon: "string",
+      heading: "Values of Category",
+    });
+    expect(result?.options[1]).toMatchObject({ heading: undefined });
+  });
+
+  it("should replace a closed text, keep its quote and highlight the typed prefix", async () => {
+    const { getResult, getRequests } = setup(["Gizmo"]);
+
+    const result = await getResult("[Product → Category] != 'Gi|'");
+
+    expect(getRequests()).toEqual([
+      { column: "Product → Category", search: "Gi" },
+    ]);
+    expect(result).toMatchObject({ from: 24, to: 28 });
+    expect(result?.options[0]).toMatchObject({
+      label: "'Gizmo'",
+      matches: [[0, 1]],
+    });
+  });
+
+  it("should replace an unclosed text only up to the cursor", async () => {
+    const { getResult } = setup(["Gizmo"]);
+
+    const result = await getResult(
+      '[Product → Category] = "Gi| and [Total] > 1',
+    );
+
+    expect(result).toMatchObject({ from: 23, to: 26 });
+  });
+
+  it("should quote a typed word and escape quotes in values", async () => {
+    const { getResult, getRequests } = setup(['Say "hi"']);
+
+    const result = await getResult("contains([User → City], Sa|)");
+
+    expect(getRequests()).toEqual([{ column: "User → City", search: "Sa" }]);
+    expect(result).toMatchObject({ from: 24, to: 26 });
+    expect(result?.options[0].label).toBe('"Say \\"hi\\""');
+  });
+
+  it.each([
+    'in([Product → Category], "Gizmo", "|")',
+    'notIn([Product → Category], "|")',
+    'startsWith([Product → Category], "|")',
+    '[Total] > 1 and ([Product → Category] = "|")',
+  ])("should offer values in %s", async (doc) => {
+    const { getResult } = setup();
+    expect(await getResult(doc)).not.toBeNull();
+  });
+
+  it.each([
+    ["after the closing quote", '[Product → Category] = "Gizmo"|'],
+    ['right after "="', "[Product → Category] =|"],
+    ["after another token", "[Product → Category] = lower(|"],
+    ["in the flags of contains", 'contains([User → City], "Sa", "|")'],
+    ["for the first argument", 'contains("|", [User → City])'],
+    ["for a function without values", 'concat([User → City], "|")'],
+    ["for an expression operand", '[Total] + [Product → Category] = "|"'],
+    ["for an unknown column", '[Nope] = "|"'],
+    ["for a column without text values", "[Total] = |"],
+  ])("should offer nothing %s", async (_, doc) => {
+    const { getResult, getRequests } = setup();
+
+    expect(await getResult(doc)).toBeNull();
+    expect(getRequests()).toEqual([]);
+  });
+
+  it("should offer nothing when no value matches", async () => {
+    const { getResult } = setup([]);
+    expect(await getResult('[Product → Category] = "x|"')).toBeNull();
+  });
+});

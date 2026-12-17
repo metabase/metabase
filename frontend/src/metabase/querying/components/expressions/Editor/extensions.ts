@@ -3,6 +3,7 @@ import { EditorView, tooltips } from "@codemirror/view";
 import { useMemo } from "react";
 
 import {
+  type GetColumnValues,
   type OpenExpressionList,
   suggestions,
 } from "metabase/querying/expressions";
@@ -23,6 +24,7 @@ type Options = {
   hasLinter?: boolean;
   hasCodeAssistance?: boolean;
   openExpressionList?: OpenExpressionList;
+  getColumnValues?: GetColumnValues;
   extensions?: Extension[];
 };
 
@@ -50,6 +52,7 @@ export function useExtensions(options: Options): Extension[] {
     hasLinter,
     hasCodeAssistance,
     openExpressionList,
+    getColumnValues,
     extensions: extra = [],
   } = options;
 
@@ -74,6 +77,7 @@ export function useExtensions(options: Options): Extension[] {
         database,
         hasCodeAssistance,
         openExpressionList,
+        getColumnValues,
       }),
       tooltips({
         position: "fixed",
@@ -93,6 +97,7 @@ export function useExtensions(options: Options): Extension[] {
     hasLinter,
     hasCodeAssistance,
     openExpressionList,
+    getColumnValues,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     ...extra,
   ]);

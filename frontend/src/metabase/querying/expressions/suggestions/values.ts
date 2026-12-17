@@ -1,0 +1,317 @@
+import type {
+  CompletionContext,
+  CompletionSource,
+} from "@codemirror/autocomplete";
+import { c } from "ttag";
+
+import * as Lib from "metabase-lib";
+
+import { getMBQLName } from "../clause";
+import {
+  CALL,
+  COMMA,
+  END_OF_INPUT,
+  EQUALITY,
+  FIELD,
+  GROUP,
+  GROUP_CLOSE,
+  IDENTIFIER,
+  LOGICAL_AND,
+  LOGICAL_NOT,
+  LOGICAL_OR,
+  STRING,
+  type Token,
+  lexify,
+} from "../pratt";
+import { resolver } from "../resolver";
+import {
+  STRING_LITERAL_DEFAULT_QUOTE,
+  type StartDelimiter,
+  quoteString,
+  unquoteString,
+} from "../string";
+
+import { isOnPlaceholder } from "./placeholders";
+import { SUGGESTION_SECTIONS } from "./sections";
+import type { CompletionResult, ExpressionSuggestion } from "./types";
+
+/** Resolves to at most `limit` text values of the column that match `search`. */
+export type GetColumnValues = (
+  column: Lib.ColumnMetadata,
+  search: string,
+  limit: number,
+  signal: AbortSignal,
+) => Promise<string[]>;
+
+const MAX_COLUMN_VALUES = 20;
+
+const SINGLE_VALUE_FUNCTIONS: ReadonlySet<string> = new Set([
+  "contains",
+  "does-not-contain",
+  "starts-with",
+  "ends-with",
+]);
+const MULTIPLE_VALUE_FUNCTIONS: ReadonlySet<string> = new Set(["in", "not-in"]);
+
+const TOKENS_BEFORE_COMPARED_FIELD = new Set([
+  GROUP,
+  COMMA,
+  LOGICAL_AND,
+  LOGICAL_OR,
+  LOGICAL_NOT,
+]);
+
+type ValuePosition = {
+  columnName: string;
+  from: number;
+  to: number;
+  search: string;
+  quote: StartDelimiter;
+};
+
+type Options = {
+  query: Lib.Query;
+  stageIndex: number;
+  expressionMode: Lib.ExpressionMode;
+  availableColumns: Lib.ColumnMetadata[];
+  getColumnValues?: GetColumnValues;
+};
+
+export function suggestColumnValues({
+  query,
+  stageIndex,
+  expressionMode,
+  availableColumns,
+  getColumnValues,
+}: Options): CompletionSource | null {
+  if (getColumnValues === undefined) {
+    return null;
+  }
+  const findTextColumn = textColumnFinder({
+    query,
+    stageIndex,
+    expressionMode,
+    availableColumns,
+  });
+
+  return async function (
+    context: CompletionContext,
+  ): Promise<CompletionResult | null> {
+    if (isOnPlaceholder(context.state)) {
+      return null;
+    }
+    const position = getValuePosition(
+      context.state.doc.toString(),
+      context.pos,
+    );
+    if (position === null) {
+      return null;
+    }
+    const match = findTextColumn(position.columnName);
+    if (match === null) {
+      return null;
+    }
+
+    const controller = new AbortController();
+    context.addEventListener("abort", () => controller.abort(), {
+      onDocChange: true,
+    });
+    const values = await getColumnValues(
+      match.column,
+      position.search,
+      MAX_COLUMN_VALUES,
+      controller.signal,
+    );
+    if (context.aborted || values.length === 0) {
+      return null;
+    }
+
+    const search = position.search.toLowerCase();
+    const options = values.map(
+      (value, index): ExpressionSuggestion => ({
+        type: "value",
+        label: quoteString(value, position.quote),
+        displayLabel: value,
+        icon: "string",
+        section: SUGGESTION_SECTIONS.other,
+        matches: getMatches(value, search),
+        heading:
+          index === 0
+            ? c("{0} is the name of a column").t`Values of ${match.displayName}`
+            : undefined,
+      }),
+    );
+    return { from: position.from, to: position.to, options, filter: false };
+  };
+}
+
+/**
+ * Finds a column the way the compiler does, so a value is only suggested for the column that the
+ * formula compares it to. A name that more than one column has finds nothing.
+ */
+function textColumnFinder(options: Omit<Options, "getColumnValues">) {
+  const { query, stageIndex, availableColumns } = options;
+  const resolve = resolver(options);
+  const columns = availableColumns.map((column) => {
+    const info = Lib.displayInfo(query, stageIndex, column);
+    return {
+      column,
+      displayName: info.displayName,
+      longName: info.longDisplayName.toLowerCase(),
+    };
+  });
+
+  const resolveName = (name: string) => {
+    try {
+      return resolve("string", name);
+    } catch {
+      return null;
+    }
+  };
+
+  return function (name: string) {
+    const dimension = resolveName(name);
+    const match = columns.find(({ column }) => column === dimension);
+    if (match === undefined || !Lib.isStringOrStringLike(match.column)) {
+      return null;
+    }
+    const isAmbiguous =
+      columns.filter(({ longName }) => longName === match.longName).length > 1;
+    return isAmbiguous ? null : match;
+  };
+}
+
+function getMatches(value: string, search: string): [number, number][] {
+  const start = search === "" ? -1 : value.toLowerCase().indexOf(search);
+  return start >= 0 ? [[start, start + search.length - 1]] : [];
+}
+
+/**
+ * The value at the cursor when the formula compares it to a column, as in `[Status] = "can"`,
+ * `[Status] = can` or `contains([City], "San")`.
+ */
+function getValuePosition(source: string, pos: number): ValuePosition | null {
+  const tokens = lexify(source).filter((token) => token.type !== END_OF_INPUT);
+  const index = tokens.findIndex(
+    (token) => token.start < pos && pos <= token.end,
+  );
+  const token = index >= 0 ? tokens[index] : undefined;
+  const isValueToken = token?.type === STRING || token?.type === IDENTIFIER;
+  if (token !== undefined && !isValueToken) {
+    return null;
+  }
+
+  const before =
+    token !== undefined
+      ? tokens.slice(0, index)
+      : tokens.filter((token) => token.end <= pos);
+  const previous = before.at(-1);
+  const isAfterSpacesOnly =
+    previous !== undefined && source.slice(previous.end, pos).trim() === "";
+  if (token === undefined && !isAfterSpacesOnly) {
+    return null;
+  }
+
+  const columnName = getComparedColumnName(before);
+  if (columnName === null) {
+    return null;
+  }
+
+  if (token === undefined) {
+    return {
+      columnName,
+      from: pos,
+      to: pos,
+      search: "",
+      quote: STRING_LITERAL_DEFAULT_QUOTE,
+    };
+  }
+  if (token.type === IDENTIFIER) {
+    return {
+      columnName,
+      from: token.start,
+      to: token.end,
+      search: source.slice(token.start, pos),
+      quote: STRING_LITERAL_DEFAULT_QUOTE,
+    };
+  }
+  return getStringPosition(source, pos, token, columnName);
+}
+
+function getStringPosition(
+  source: string,
+  pos: number,
+  token: Token,
+  columnName: string,
+): ValuePosition | null {
+  const quote = token.text[0];
+  if (quote !== '"' && quote !== "'") {
+    return null;
+  }
+  const isClosed = isClosedString(token.text, quote);
+  if (isClosed && pos === token.end) {
+    return null;
+  }
+  return {
+    columnName,
+    from: token.start,
+    // an unclosed string runs to the end of the formula, and the text after the cursor must stay
+    to: isClosed ? token.end : pos,
+    search: unquoteString(source.slice(token.start, pos), quote),
+    quote,
+  };
+}
+
+function isClosedString(text: string, quote: string) {
+  const body = text.slice(1, -1);
+  const trailingBackslashes = body.length - body.replace(/\\+$/, "").length;
+  return (
+    text.length > 1 && text.endsWith(quote) && trailingBackslashes % 2 === 0
+  );
+}
+
+function getComparedColumnName(before: Token[]): string | null {
+  const previous = before.at(-1);
+  if (previous?.type === EQUALITY) {
+    const field = before.at(-2);
+    const beforeField = before.at(-3);
+    const isWholeOperand =
+      beforeField === undefined ||
+      TOKENS_BEFORE_COMPARED_FIELD.has(beforeField.type);
+    return field?.type === FIELD && isWholeOperand
+      ? (field.value ?? null)
+      : null;
+  }
+  if (previous?.type !== COMMA) {
+    return null;
+  }
+  return getFunctionColumnName(before);
+}
+
+/** The column in the first argument of a function such as `contains`, for the value after a comma. */
+function getFunctionColumnName(before: Token[]): string | null {
+  let depth = 0;
+  let commas = 0;
+  for (let i = before.length - 1; i >= 0; i--) {
+    const token = before[i];
+    if (token.type === GROUP_CLOSE) {
+      depth++;
+    } else if (token.type === GROUP && depth > 0) {
+      depth--;
+    } else if (token.type === COMMA && depth === 0) {
+      commas++;
+    } else if (token.type === GROUP) {
+      const call = before[i - 1];
+      const field = before[i + 1];
+      const isFieldArgument =
+        field?.type === FIELD && before[i + 2]?.type === COMMA;
+      const name = call?.type === CALL ? getMBQLName(call.text) : undefined;
+      const takesValue =
+        name !== undefined &&
+        (MULTIPLE_VALUE_FUNCTIONS.has(name) ||
+          (SINGLE_VALUE_FUNCTIONS.has(name) && commas === 1));
+      return isFieldArgument && takesValue ? (field.value ?? null) : null;
+    }
+  }
+  return null;
+}
