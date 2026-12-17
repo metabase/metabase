@@ -264,16 +264,22 @@
 (defn- nil-if-undefined-table
   "Run `thunk`, returning nil when it fails because a table or schema is missing.
   A failed statement aborts an open transaction, so on a transaction's connection `thunk` runs inside a
-  savepoint that is rolled back on that error."
+  savepoint that is rolled back on that error, and released once `thunk` succeeds or the error is handled, so repeated
+  calls in one transaction do not stack savepoints. Any other error propagates as thrown, with the savepoint left
+  for the caller's rollback."
   [pgvector thunk]
   (let [in-tx?    (and (instance? Connection pgvector) (not (.getAutoCommit ^Connection pgvector)))
-        savepoint (when in-tx? (.setSavepoint ^Connection pgvector))]
+        savepoint (when in-tx? (.setSavepoint ^Connection pgvector))
+        release!  #(when in-tx? (.releaseSavepoint ^Connection pgvector ^Savepoint savepoint))]
     (try
-      (thunk)
+      (u/prog1 (thunk)
+        (release!))
       (catch SQLException e
         (when-not (undefined-table? e)
           (throw e))
-        (when in-tx? (.rollback ^Connection pgvector ^Savepoint savepoint))
+        (when in-tx?
+          (.rollback ^Connection pgvector ^Savepoint savepoint)
+          (release!))
         nil))))
 
 (defn get-active-index-state

@@ -11,7 +11,9 @@
    [metabase.util :as u]
    [next.jdbc :as jdbc])
   (:import
-   (java.io Closeable)))
+   (java.io Closeable)
+   (java.lang.reflect InvocationHandler InvocationTargetException Method Proxy)
+   (java.sql Connection SQLException)))
 
 (use-fixtures :once #'semantic.tu/once-fixture)
 
@@ -140,6 +142,53 @@
       (jdbc/with-transaction [tx pgvector]
         (is (nil? (semantic.index-metadata/get-active-index-state tx index-metadata)))
         (is (= 1 (:one (jdbc/execute-one! tx ["SELECT 1 AS one"]))))))))
+
+(defn- savepoint-counting
+  "`conn` wrapped so that it counts the savepoints set and released through it into `counts`."
+  ^Connection [^Connection conn counts]
+  (Proxy/newProxyInstance
+   (.getClassLoader Connection)
+   (into-array Class [Connection])
+   (reify InvocationHandler
+     (invoke [_ _ method args]
+       (let [^Method method method, ^objects args args]
+         (case (.getName method)
+           "setSavepoint"     (swap! counts update :set (fnil inc 0))
+           "releaseSavepoint" (swap! counts update :released (fnil inc 0))
+           nil)
+         (try
+           (.invoke method conn args)
+           (catch InvocationTargetException e
+             (throw (.getCause e)))))))))
+
+(deftest get-active-index-state-releases-savepoints-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)
+        lookups-in-tx  (fn []
+                         (let [counts (atom {})]
+                           (jdbc/with-transaction [tx pgvector]
+                             (dotimes [_ 3]
+                               (semantic.index-metadata/get-active-index-state (savepoint-counting tx counts) index-metadata)))
+                           @counts))]
+    (testing "missing tables: each savepoint is rolled back and released"
+      (is (= {:set 3 :released 3} (lookups-in-tx))))
+    (with-open [_ (open-tables! pgvector index-metadata)]
+      (semantic.index-metadata/ensure-control-row-exists! pgvector index-metadata)
+      (testing "tables present: each savepoint is released"
+        (is (= {:set 3 :released 3} (lookups-in-tx)))))))
+
+(deftest get-active-index-state-propagates-other-sql-errors-test
+  (let [pgvector       (semantic.env/get-pgvector-datasource!)
+        index-metadata (semantic.tu/unique-index-metadata)
+        denied         (SQLException. "permission denied" "42501")]
+    (mt/with-dynamic-fn-redefs [jdbc/execute-one! (fn [& _] (throw denied))]
+      (testing "outside a transaction"
+        (is (identical? denied (try (semantic.index-metadata/get-active-index-state pgvector index-metadata)
+                                    (catch SQLException e e)))))
+      (testing "inside a transaction"
+        (jdbc/with-transaction [tx pgvector]
+          (is (identical? denied (try (semantic.index-metadata/get-active-index-state tx index-metadata)
+                                      (catch SQLException e e)))))))))
 
 (deftest get-active-index-state-one-statement-test
   (let [pgvector       (semantic.env/get-pgvector-datasource!)
