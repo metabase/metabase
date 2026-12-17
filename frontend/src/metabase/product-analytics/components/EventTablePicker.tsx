@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { useListTablesQuery } from "metabase/api";
+import { useListDatabasesQuery, useListTablesQuery } from "metabase/api";
 import { DataPickerModal } from "metabase/common/components/Pickers";
 import { canAccessDataStudio } from "metabase/common/data-studio/selectors";
 import {
   EVENT_TABLE_ENTITY_TYPE,
+  canDatabaseRunAnalysisKind,
   isEventTableSetUp,
 } from "metabase/product-analytics-core";
 import { useSelector } from "metabase/redux";
@@ -20,7 +21,7 @@ import {
   Text,
   TextInput,
 } from "metabase/ui";
-import type { Table, TableId } from "metabase-types/api";
+import type { ProductAnalyticsKind, Table, TableId } from "metabase-types/api";
 
 import S from "./EventTablePicker.module.css";
 import { getEventTablePickerOptions } from "./event-table-picker-options";
@@ -41,6 +42,7 @@ const matchesSearch = (table: Table, searchQuery: string) => {
 };
 
 type EventTablePickerProps = {
+  kind: ProductAnalyticsKind;
   table: Table | undefined;
   isLoading: boolean;
   /** Opens the picker on mount, for a page that has no table yet. */
@@ -49,12 +51,14 @@ type EventTablePickerProps = {
 };
 
 /**
- * Offers the tables that are set up for product analysis, and searches them.
- * "Browse all" opens the full data picker, where someone who can set up a
- * table in Data Studio can pick any table, and anyone else only the set up
- * ones.
+ * Offers the tables that are set up for product analysis and whose database
+ * can run an analysis of the kind, and searches them. "Browse all" opens the
+ * full data picker, where someone who can set up a table in Data Studio can
+ * pick any table, and anyone else only the set up ones. There, a table whose
+ * database can't run the kind is listed but can't be picked.
  */
 export const EventTablePicker = ({
+  kind,
   table,
   isLoading,
   isInitiallyOpened,
@@ -68,10 +72,24 @@ export const EventTablePicker = ({
     () => (tables.data ?? []).filter(isEventTableSetUp),
     [tables.data],
   );
+  const databases = useListDatabasesQuery();
+  const unsupportedDatabaseIds = useMemo(
+    () =>
+      new Set(
+        (databases.data?.data ?? [])
+          .filter((database) => !canDatabaseRunAnalysisKind(database, kind))
+          .map((database) => database.id),
+      ),
+    [databases.data, kind],
+  );
+  const supportedTables = useMemo(
+    () => setUpTables.filter((item) => !unsupportedDatabaseIds.has(item.db_id)),
+    [setUpTables, unsupportedDatabaseIds],
+  );
   const isSearching = searchQuery.trim().length > 0;
   const shownTables = isSearching
-    ? setUpTables.filter((item) => matchesSearch(item, searchQuery))
-    : setUpTables;
+    ? supportedTables.filter((item) => matchesSearch(item, searchQuery))
+    : supportedTables;
   // Data Studio access stands in for permission to edit a table's metadata.
   // Someone without it on the table they pick is told to ask an admin there.
   const canSetUpTables = useSelector(canAccessDataStudio);
@@ -80,8 +98,9 @@ export const EventTablePicker = ({
       getEventTablePickerOptions({
         setUpTableIds: new Set(setUpTables.map((item) => item.id)),
         canSetUpTables,
+        unsupportedDatabaseIds,
       }),
-    [setUpTables, canSetUpTables],
+    [setUpTables, canSetUpTables, unsupportedDatabaseIds],
   );
 
   const close = () => {

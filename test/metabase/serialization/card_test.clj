@@ -220,6 +220,37 @@
                :breakout     [:field {:lib/uuid string?} 4]}
               imported)))))
 
+(deftest cohorts-analysis-round-trip-test
+  (testing "a Cohorts analysis exports its events with references and imports back with ids"
+    (let [mp         (mt/metadata-provider)
+          base       (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          column     (fn [column-name] (m/find-first (comp #{column-name} :name) (lib/returned-columns base)))
+          analysis   {:kind                :cohorts
+                      :base-query          base
+                      :date-range          "past100years"
+                      :columns.person      (lib.metadata.column/column-unique-key (column "USER_ID"))
+                      :columns.timestamp   (lib.metadata.column/column-unique-key (column "CREATED_AT"))
+                      :cohorts.start       {:name "big" :conditions [(lib/> (column "TOTAL") 100)]}
+                      :cohorts.return      {:name nil :conditions [(lib/> (column "QUANTITY") 2)]}
+                      :cohorts.return-rule :or-later
+                      :granularity         :week}
+          db-name    (t2/select-one-fn :name :model/Database :id (mt/id))
+          orders     [db-name "PUBLIC" "ORDERS"]
+          exported   (export-analysis analysis)
+          [imported] ((:import queries.serialization/product-analysis-transform)
+                      serialization/app-db-store nil [exported] {})]
+      (is (=? {:cohorts.start  {:conditions [[:> {} [:field {} (conj orders "TOTAL")] 100]]}
+               :cohorts.return {:conditions [[:> {} [:field {} (conj orders "QUANTITY")] 2]]}}
+              exported))
+      (testing "the only integers in the exported analysis are the literals of its conditions"
+        (is (= #{100 2} (integers exported))))
+      (is (=? {:kind                :cohorts
+               :cohorts.start       {:conditions [[:> {} [:field {} (mt/id :orders :total)] 100]]}
+               :cohorts.return      {:conditions [[:> {} [:field {} (mt/id :orders :quantity)] 2]]}
+               :cohorts.return-rule :or-later
+               :granularity         :week}
+              imported)))))
+
 (deftest product-analysis-import-schema-validation-test
   (let [db-name  (t2/select-one-fn :name :model/Database :id (mt/id))
         orders   [db-name "PUBLIC" "ORDERS"]

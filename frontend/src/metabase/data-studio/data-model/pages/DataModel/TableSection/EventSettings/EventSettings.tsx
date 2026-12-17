@@ -2,17 +2,20 @@ import { Fragment } from "react";
 import { t } from "ttag";
 
 import { useUpdateTableMutation } from "metabase/api";
-import { ForwardRefLink } from "metabase/common/components/Link";
 import { useMetadataToasts } from "metabase/common/hooks";
 import {
+  AnalysisKindMenuItem,
   EVENT_TABLE_ENTITY_TYPE,
   type EditableRoleKey,
   OPTIONAL_ROLE_KEYS,
   PeopleTablePrompt,
   REQUIRED_ROLE_KEYS,
+  canDatabaseRunAnalysisKind,
+  canDatabaseRunAnyAnalysisKind,
   getAnalysisKinds,
   getColumnRoleLabel,
   getColumnRoleValue,
+  getUnsupportedDatabaseMessage,
   isEventTable,
   isEventTableSetUp,
 } from "metabase/product-analytics-core";
@@ -89,24 +92,25 @@ export function EventSettings({ table }: EventSettingsProps) {
     }
   };
 
-  const disabled = readOnly || !isEvent;
+  const isSupported =
+    table.db === undefined || canDatabaseRunAnyAnalysisKind(table.db);
+  const disabled = readOnly || !isEvent || !isSupported;
 
   return (
     <Stack gap="lg" data-testid="table-event-settings">
-      {!isEvent && (
-        <NotEventTableNotice
+      {isSupported ? (
+        <SetUpNotice
+          table={table}
           readOnly={readOnly}
+          isEvent={isEvent}
+          isSetUp={isSetUp}
           onSetEventEntityType={handleSetEventEntityType}
         />
-      )}
-      {isEvent && !isSetUp && (
+      ) : (
         <Text c="text-secondary">
-          {readOnly
-            ? t`This table needs an event time and a person column before product analysis can use it.`
-            : t`Pick the required columns to make this table available in product analysis.`}
+          {t`This table's database doesn't support product analysis.`}
         </Text>
       )}
-      {isEvent && isSetUp && <ReadyNotice table={table} />}
       <ColumnRoleSection
         title={t`Required`}
         table={table}
@@ -124,6 +128,41 @@ export function EventSettings({ table }: EventSettingsProps) {
         onChange={handleColumnRoleChange}
       />
     </Stack>
+  );
+}
+
+type SetUpNoticeProps = {
+  table: Table;
+  readOnly: boolean;
+  isEvent: boolean;
+  isSetUp: boolean;
+  onSetEventEntityType: () => void;
+};
+
+function SetUpNotice({
+  table,
+  readOnly,
+  isEvent,
+  isSetUp,
+  onSetEventEntityType,
+}: SetUpNoticeProps) {
+  if (!isEvent) {
+    return (
+      <NotEventTableNotice
+        readOnly={readOnly}
+        onSetEventEntityType={onSetEventEntityType}
+      />
+    );
+  }
+  if (isSetUp) {
+    return <ReadyNotice table={table} />;
+  }
+  return (
+    <Text c="text-secondary">
+      {readOnly
+        ? t`This table needs an event time and a person column before product analysis can use it.`
+        : t`Pick the required columns to make this table available in product analysis.`}
+    </Text>
   );
 }
 
@@ -179,6 +218,7 @@ type ReadyNoticeProps = {
 };
 
 function ReadyNotice({ table }: ReadyNoticeProps) {
+  const database = table.db;
   return (
     <Group justify="space-between" wrap="nowrap" gap="md">
       <Text c="text-secondary">
@@ -195,15 +235,18 @@ function ReadyNotice({ table }: ReadyNoticeProps) {
           </Button>
         </Menu.Target>
         <Menu.Dropdown>
-          {getAnalysisKinds().map(({ kind, name, icon }) => (
-            <Menu.Item
-              key={kind}
-              component={ForwardRefLink}
-              to={Urls.newProductAnalysis(kind, table.id)}
-              leftSection={<Icon name={icon} />}
-            >
-              {name}
-            </Menu.Item>
+          {getAnalysisKinds().map((kindInfo) => (
+            <AnalysisKindMenuItem
+              key={kindInfo.kind}
+              kindInfo={kindInfo}
+              to={Urls.newProductAnalysis(kindInfo.kind, table.id)}
+              unavailableReason={
+                database !== undefined &&
+                !canDatabaseRunAnalysisKind(database, kindInfo.kind)
+                  ? getUnsupportedDatabaseMessage()
+                  : undefined
+              }
+            />
           ))}
         </Menu.Dropdown>
       </Menu>

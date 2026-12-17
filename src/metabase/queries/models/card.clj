@@ -321,17 +321,23 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
+(defn- source-stage
+  "The stage that gives the Table or Card `card` is on: the primary source stage of its `dataset_query`, or when that
+  has none, like a Cohorts analysis, which starts at a row generator, that of the base query of its analysis."
+  [{query :dataset_query, analysis :product_analysis}]
+  (or (lib-be/query-primary-source-stage query)
+      (some-> analysis :base-query lib-be/query-primary-source-stage)))
+
 (defn populate-query-fields
   "`card` with the `database_id`, `table_id`, `query_type` and `source_card_id` its query gives, read without the app
   DB. A query on a Card keeps the `table_id` given, and one on the virtual saved-questions database leaves
   `database_id` as it is, which [[assoc-source-card-tables]] fills; `clear-stale-table-id?` false keeps a `table_id`
-  the query no longer names."
+  the query no longer names. An analysis is on the Table or Card of its base query, see [[source-stage]]."
   ([card]
    (populate-query-fields card true))
   ([{query :dataset_query, :as card} clear-stale-table-id?]
    (if-let [stage (lib-be/query-first-stage query)]
-     (let [source-card-id (:source-card stage)
-           table-id       (:source-table stage)]
+     (let [{source-card-id :source-card, table-id :source-table} (source-stage card)]
        (merge card
               {:source_card_id source-card-id
                :query_type     (if (= :mbql.stage/native (:lib/type stage)) :native :query)}
@@ -345,7 +351,7 @@
   "`rows`, each with the `table_id` of the Card its query is built on, and its `database_id` when the query names the
   virtual saved-questions database, reading those Cards at once."
   [rows]
-  (let [source-card-id-of (comp :source-card lib-be/query-first-stage :dataset_query)
+  (let [source-card-id-of (comp :source-card source-stage)
         source-ids        (into #{} (keep source-card-id-of) rows)
         sources           (when (seq source-ids)
                             (u/index-by :id (queries.db/cards-table-ids source-ids)))]

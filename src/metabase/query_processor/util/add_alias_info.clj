@@ -186,7 +186,8 @@
                                         (throw (ex-info (format "Resolved metadata is missing ::escaped-join-alias for %s" (pr-str (:lib/join-alias col)))
                                                         {:col col}))))
     (:source/previous-stage
-     :source/card)                ::source
+     :source/card
+     :source/sequence)            ::source
     (:source/expressions
      :source/aggregations
      :source/native

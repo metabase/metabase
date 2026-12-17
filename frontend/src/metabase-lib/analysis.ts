@@ -1,36 +1,60 @@
 import * as ML from "cljs/metabase.lib.js";
-import type { ProductAnalysis, RowValue } from "metabase-types/api";
+import type {
+  CohortsAnalysis,
+  CommonProductAnalysis,
+  DatabaseFeature,
+  HabitAnalysis,
+  ProductAnalyticsKind,
+  RowValue,
+} from "metabase-types/api";
 
 import type {
   BreakoutClause,
   ColumnUniqueKey,
+  ExpressionClause,
   FilterClause,
   Query,
 } from "./query/types";
 
+export type CommonAnalysisState = Pick<
+  CommonProductAnalysis,
+  "columns.person" | "columns.timestamp" | "granularity"
+> & {
+  /** A query on the event table, with the analysis's filters. */
+  base_query: Query;
+  /**
+   * A condition on the timestamp column. The planner adds it to the base
+   * query, and reads the range's bounds from it.
+   */
+  date_range: ExpressionClause;
+  drill: AnalysisDrill | null;
+};
+
+type HabitAnalysisState = CommonAnalysisState &
+  Pick<HabitAnalysis, "kind" | "habit.values"> & {
+    "habit.active": AnalysisEvent | null;
+    breakout: BreakoutClause | null;
+  };
+
+type CohortsAnalysisState = CommonAnalysisState &
+  Pick<CohortsAnalysis, "kind" | "cohorts.return_rule"> & {
+    "cohorts.start": AnalysisEvent | null;
+    "cohorts.return": AnalysisEvent | null;
+  };
+
+export type AnalysisStateByKind = {
+  habit: HabitAnalysisState;
+  cohorts: CohortsAnalysisState;
+};
+
 /**
  * What the product analytics planner builds an analysis's query from: a saved
- * analysis, with its base query and event as `Lib` values, and an optional
- * drill, which isn't saved. The date range is a filter in the base query.
- * Habit only counts people, so the planner doesn't read `counting` yet. The
- * display settings change the chart, not the query.
+ * analysis, with its base query and events as `Lib` values, and an optional
+ * drill, which isn't saved. The date range is a condition, not a string.
+ * Every kind only counts people, so the planner doesn't read `counting` yet.
+ * The display settings change the chart, not the query.
  */
-export type AnalysisState = Omit<
-  ProductAnalysis,
-  | "base_query"
-  | "date_range"
-  | "counting"
-  | "display.settings"
-  | "display.colors"
-  | "habit.active"
-  | "breakout"
-> & {
-  /** A query on the event table, with the analysis's filters and date range. */
-  base_query: Query;
-  breakout: BreakoutClause | null;
-  drill: AnalysisDrill | null;
-  "habit.active": AnalysisEvent | null;
-};
+export type AnalysisState = AnalysisStateByKind[ProductAnalyticsKind];
 
 export type AnalysisDrill = {
   type: "actors";
@@ -58,4 +82,11 @@ export function buildProductAnalyticsQuery(
 ): Query {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
   return ML.analysis_state_to_mbql(analysisState) as Query;
+}
+
+export function productAnalyticsRequiredFeatures(
+  kind: ProductAnalyticsKind,
+): DatabaseFeature[] {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
+  return ML.analysis_required_features(kind) as DatabaseFeature[];
 }

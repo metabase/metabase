@@ -21,6 +21,7 @@
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
+   [metabase.lib.sequence :as lib.sequence]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.log :as log]
@@ -606,6 +607,9 @@
       (:source-cte stage)
       (when-some [col (resolve-in-source-cte-metadata query stage-number id-or-name)]
         (u/assoc-default col :lib/source-column-alias (:name col)))
+
+      (:source-sequence stage)
+      (m/find-first #(= (:name %) id-or-name) (lib.sequence/sequence-columns (:source-sequence stage)))
 
       (lib.util/previous-stage-number query stage-number)
       (resolve-in-previous-stage query (lib.util/previous-stage-number query stage-number) id-or-name))))

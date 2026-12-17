@@ -13,8 +13,15 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
 } from "__support__/ui";
-import type { Table, TableId } from "metabase-types/api";
+import * as Lib from "metabase-lib";
+import type {
+  Database,
+  ProductAnalyticsKind,
+  Table,
+  TableId,
+} from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTable,
@@ -52,7 +59,18 @@ const UNFINISHED_TABLE = createMockTable({
   event_settings: { "columns.person": "user_pseudo_id" },
 });
 
+const DATABASE = createMockDatabase({
+  id: SET_UP_TABLE.db_id,
+  features: Lib.productAnalyticsRequiredFeatures("habit"),
+});
+const COHORTS_DATABASE = createMockDatabase({
+  id: SET_UP_TABLE.db_id,
+  features: Lib.productAnalyticsRequiredFeatures("cohorts"),
+});
+
 type SetupOpts = {
+  kind?: ProductAnalyticsKind;
+  databases?: Database[];
   tables?: Table[];
   table?: Table;
   isAdmin?: boolean;
@@ -60,11 +78,14 @@ type SetupOpts = {
 };
 
 const setup = ({
+  kind = "habit",
+  databases = [DATABASE],
   tables = [SET_UP_TABLE, OTHER_SET_UP_TABLE, UNFINISHED_TABLE],
   table,
   isAdmin = false,
   hasListError = false,
 }: SetupOpts = {}) => {
+  setupDatabasesEndpoints(databases);
   if (hasListError) {
     fetchMock.get("path:/api/table", 500);
   } else {
@@ -73,6 +94,7 @@ const setup = ({
   const onChange = jest.fn<void, [TableId]>();
   renderWithProviders(
     <EventTablePicker
+      kind={kind}
       table={table}
       isLoading={false}
       isInitiallyOpened={table === undefined}
@@ -158,7 +180,6 @@ describe("EventTablePicker", () => {
 
   it("opens the data picker from Browse all", async () => {
     mockGetBoundingClientRect();
-    setupDatabasesEndpoints([createMockDatabase()]);
     setupCollectionByIdEndpoint({ collections: [] });
     setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
     setupSearchEndpoints([]);
@@ -172,6 +193,35 @@ describe("EventTablePicker", () => {
     expect(
       screen.queryByPlaceholderText("Search for tables…"),
     ).not.toBeInTheDocument();
+  });
+
+  it("leaves out the tables whose database can't run the analysis", async () => {
+    setup({ kind: "cohorts" });
+
+    expect(
+      await screen.findByRole("menuitem", { name: /Browse all/ }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menuitem", { name: /Events/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: /Page views/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers a table whose database can run the analysis", async () => {
+    const { onChange } = setup({
+      kind: "cohorts",
+      databases: [COHORTS_DATABASE],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Events/ }),
+    );
+
+    expect(onChange).toHaveBeenCalledWith(SET_UP_TABLE.id);
   });
 
   it("tells anyone else to ask an admin when no table is set up", async () => {

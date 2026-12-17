@@ -36,6 +36,7 @@ export const EmptyVizState = ({
     chartType !== "table" &&
     chartType !== "object" &&
     chartType !== "list" &&
+    chartType !== "cohort" &&
     chartType !== "boxplot";
 
   const emptyVizChart = isValidChartType ? chartType : "bar";

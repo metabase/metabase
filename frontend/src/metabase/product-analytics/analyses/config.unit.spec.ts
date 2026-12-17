@@ -234,4 +234,57 @@ describe("computeAnalysisSettings", () => {
       }),
     ).toEqual(HABIT_DEFAULTS);
   });
+  describe("cohorts", () => {
+    const {
+      "habit.active": _active,
+      "habit.values": _values,
+      ...common
+    } = HABIT_DEFAULTS;
+    const COHORTS_DEFAULTS = {
+      ...common,
+      granularity: "week",
+      "cohorts.start": null,
+      "cohorts.return": null,
+      "cohorts.return_rule": "exactly",
+    };
+
+    it("gives every setting a default when nothing is stored", () => {
+      expect(computeAnalysisSettings("cohorts", CONTEXT, {})).toEqual(
+        COHORTS_DEFAULTS,
+      );
+    });
+
+    it("keeps stored values that are valid for the kind", () => {
+      const stored = {
+        granularity: "month",
+        "display.settings": { "cohort.value_format": "counts" },
+        "cohorts.start": EVENT,
+        "cohorts.return": EVENT,
+        "cohorts.return_rule": "or-later",
+      };
+
+      expect(computeAnalysisSettings("cohorts", CONTEXT, stored)).toEqual({
+        ...COHORTS_DEFAULTS,
+        ...stored,
+      });
+    });
+
+    it("uses the default in place of a stored value the kind doesn't allow", () => {
+      expect(
+        computeAnalysisSettings("cohorts", CONTEXT, {
+          granularity: "year",
+          "cohorts.start": { name: null, conditions: [] },
+          "cohorts.return": "any",
+          "cohorts.return_rule": "sometimes",
+        }),
+      ).toEqual(COHORTS_DEFAULTS);
+    });
+
+    it("drops a stored breakout, which Cohorts doesn't have", () => {
+      expect(
+        computeAnalysisSettings("cohorts", CONTEXT, { breakout: BREAKOUT })
+          .breakout,
+      ).toBeNull();
+    });
+  });
 });

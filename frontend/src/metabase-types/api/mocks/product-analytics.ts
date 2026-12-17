@@ -1,7 +1,8 @@
 import type {
+  CohortsAnalysis,
   ColumnUniqueKey,
   DatasetData,
-  ProductAnalysis,
+  HabitAnalysis,
   RowValues,
 } from "metabase-types/api";
 
@@ -15,12 +16,11 @@ const MOCK_PERSON_KEY = "person" as ColumnUniqueKey;
 const MOCK_TIMESTAMP_KEY = "timestamp" as ColumnUniqueKey;
 
 export const createMockProductAnalysis = (
-  opts?: Partial<ProductAnalysis>,
-): ProductAnalysis => ({
+  opts?: Partial<HabitAnalysis>,
+): HabitAnalysis => ({
   kind: "habit",
   base_query: EMPTY_STRUCTURED_QUERY,
   date_range: "past90days",
-  counting: "person",
   granularity: "day",
   "columns.person": MOCK_PERSON_KEY,
   "columns.timestamp": MOCK_TIMESTAMP_KEY,
@@ -29,6 +29,23 @@ export const createMockProductAnalysis = (
   "habit.active": null,
   "habit.values": "count",
   breakout: null,
+  ...opts,
+});
+
+export const createMockCohortsAnalysis = (
+  opts?: Partial<CohortsAnalysis>,
+): CohortsAnalysis => ({
+  kind: "cohorts",
+  base_query: EMPTY_STRUCTURED_QUERY,
+  date_range: "past90days",
+  granularity: "week",
+  "columns.person": MOCK_PERSON_KEY,
+  "columns.timestamp": MOCK_TIMESTAMP_KEY,
+  "display.settings": {},
+  "display.colors": {},
+  "cohorts.start": null,
+  "cohorts.return": null,
+  "cohorts.return_rule": "exactly",
   ...opts,
 });
 

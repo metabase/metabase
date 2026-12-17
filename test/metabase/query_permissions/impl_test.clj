@@ -367,6 +367,21 @@
                   :table-query-ids #{(meta/id :orders) (meta/id :products)}}
                  (query-perms/query->source-ids query))))))))
 
+(deftest ^:parallel source-sequence-perms-test
+  (let [orders-id    (lib/ref (meta/field-metadata :orders :id))
+        seq-query    (lib/sequence-query meta/metadata-provider 10)
+        [n]          (lib/returned-columns seq-query)]
+    (testing "a query that reads only a sequence needs query permissions on the whole Database"
+      (is (nil? (query-perms/query->source-ids seq-query)))
+      (is (= {:perms/create-queries :query-builder}
+             (query-perms/required-perms-for-query seq-query :already-preprocessed? true))))
+    (testing "a sequence adds nothing to the permissions of the Tables it is joined with"
+      (let [query (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                      (lib/join (lib/join-clause seq-query [(lib/= orders-id (lib/with-join-alias n "s"))])))]
+        (is (= {:perms/view-data      {(meta/id :orders) :unrestricted}
+                :perms/create-queries {(meta/id :orders) :query-builder}}
+               (query-perms/required-perms-for-query query :already-preprocessed? true)))))))
+
 (deftest ^:parallel bare-card-run?-top-level-ctes-test
   (testing "a stage with only :source-card is a bare Card run"
     (is (true? (#'query-perms.impl/bare-card-run?

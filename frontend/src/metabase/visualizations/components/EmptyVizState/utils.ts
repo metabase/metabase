@@ -27,6 +27,7 @@ import type { CardDisplayType } from "metabase-types/api";
 export type ExcludedEmptyVizDisplayTypes =
   | "table"
   | "list"
+  | "cohort"
   | "object"
   | "boxplot";
 type SupportedDisplayType = Exclude<

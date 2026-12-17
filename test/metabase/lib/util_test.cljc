@@ -400,3 +400,26 @@
          #(LinkageError.)
          #(ThreadDeath.)
          #(Error. "generic")))))
+
+(deftest ^:parallel primary-source-stage-test
+  (let [venues (lib/query meta/metadata-provider (meta/table-metadata :venues))
+        orders (lib/query meta/metadata-provider (meta/table-metadata :orders))
+        model  (lib.tu/query-with-source-card)
+        union  (lib/union-all [(lib/with-fields orders [(meta/field-metadata :orders :id)])
+                               (lib/with-fields venues [(meta/field-metadata :venues :id)])])]
+    (testing "a query that starts at a table or a card is its own primary source"
+      (is (=? {:source-table (meta/id :venues)} (lib.util/primary-source-stage venues)))
+      (is (=? {:source-card 1} (lib.util/primary-source-stage model))))
+    (testing "a query that reads a CTE comes from the CTE's primary source"
+      (is (=? {:source-table (meta/id :venues)} (lib.util/primary-source-stage (lib/wrap-as-cte venues "v"))))
+      (is (=? {:source-card 1} (lib.util/primary-source-stage (lib/wrap-as-cte model "m"))))
+      (is (=? {:source-table (meta/id :venues)}
+              (lib.util/primary-source-stage (-> venues (lib/wrap-as-cte "inner") (lib/wrap-as-cte "outer"))))))
+    (testing "a set operation comes from its first branch"
+      (is (=? {:source-table (meta/id :orders)}
+              (lib.util/primary-source-stage union)))
+      (is (=? {:source-table (meta/id :orders)}
+              (lib.util/primary-source-stage (lib/wrap-as-cte union "u")))))
+    (testing "a query that starts elsewhere has none"
+      (is (nil? (lib.util/primary-source-stage (lib/sequence-query meta/metadata-provider 3))))
+      (is (nil? (lib.util/primary-source-stage (lib/native-query meta/metadata-provider "SELECT 1")))))))

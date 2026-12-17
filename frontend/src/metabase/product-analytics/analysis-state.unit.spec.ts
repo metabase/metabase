@@ -1,22 +1,34 @@
+import { createMockMetadata } from "__support__/metadata";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
 import type { ProductAnalysisEvent } from "metabase-types/api";
+import { createMockColumn } from "metabase-types/api/mocks";
 import {
   ORDERS_ID,
   PEOPLE_ID,
   PRODUCTS_ID,
+  createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import type { HabitSettings } from "./analyses/types";
+import type { CohortsSettings, HabitSettings } from "./analyses/types";
 import { getAnalysisState } from "./analysis-state";
 import { getTableQuery } from "./base-query";
+import { getClickedDrill } from "./drills/drill";
 import {
   getEventQuery,
   getQueryEventDefinition,
   toJsEventDefinition,
 } from "./event-definition";
-import { getColumnUniqueKey, getHabitDrill, getJsBreakout } from "./test-utils";
+import {
+  COHORTS_DATABASE_FEATURES,
+  getColumnUniqueKey,
+  getHabitDrill,
+  getJsBreakout,
+} from "./test-utils";
 
 const TABLE_QUERY = getTableQuery(SAMPLE_PROVIDER, ORDERS_ID);
 
@@ -158,6 +170,15 @@ describe("getAnalysisState", () => {
     expect(getClauseNames(query, 0, Lib.filters(query, 0))).toEqual([
       "Created At is in the previous 90 days",
     ]);
+  });
+
+  it("gives the planner the date range as its own condition, not as a filter of the base query", () => {
+    const state = setup();
+
+    expect(Lib.filters(state.base_query, -1)).toHaveLength(0);
+    expect(
+      Lib.displayInfo(state.base_query, -1, state.date_range).displayName,
+    ).toBe("Created At is in the previous 90 days");
   });
 
   it("keeps the base query's filters, before the date range's", () => {
@@ -339,5 +360,131 @@ describe("getAnalysisState", () => {
     expect(() => setup({ settings })).toThrow(
       "Couldn't find the Person column",
     );
+  });
+});
+
+describe("getAnalysisState for Cohorts", () => {
+  const COHORTS_TABLE_QUERY = getTableQuery(
+    createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [
+          createSampleDatabase({ features: COHORTS_DATABASE_FEATURES }),
+        ],
+      }),
+    }),
+    ORDERS_ID,
+  );
+
+  const COHORTS_SETTINGS: CohortsSettings = {
+    base_query: SETTINGS.base_query,
+    "columns.person": SETTINGS["columns.person"],
+    "columns.timestamp": SETTINGS["columns.timestamp"],
+    date_range: "past90days",
+    counting: "person",
+    granularity: "week",
+    "display.settings": {},
+    "display.colors": {},
+    drill: null,
+    "cohorts.start": null,
+    "cohorts.return": null,
+    "cohorts.return_rule": "exactly",
+    breakout: null,
+  };
+
+  const getState = (settings: Partial<CohortsSettings> = {}) =>
+    getAnalysisState({
+      kind: "cohorts",
+      settings: { ...COHORTS_SETTINGS, ...settings },
+      baseQuery: COHORTS_TABLE_QUERY,
+    });
+
+  const buildQuery = (settings: Partial<CohortsSettings> = {}) =>
+    Lib.buildProductAnalyticsQuery(getState(settings));
+
+  const getColumnNames = (query: Lib.Query) =>
+    Lib.returnedColumns(query, -1).map(
+      (column) => Lib.displayInfo(query, -1, column).name,
+    );
+
+  it("gives the planner the kind's own settings, and no breakout", () => {
+    const state = getState({ "cohorts.return_rule": "or-later" });
+
+    expect(state).toMatchObject({
+      kind: "cohorts",
+      granularity: "week",
+      "cohorts.start": null,
+      "cohorts.return": null,
+      "cohorts.return_rule": "or-later",
+    });
+    expect(state).not.toHaveProperty("breakout");
+  });
+
+  it("gives the planner the start and return events", () => {
+    const state = getState({
+      "cohorts.start": getStoredEvent(100),
+      "cohorts.return": getStoredEvent(50),
+    });
+
+    const getFilterNames = (event: Lib.AnalysisEvent | null) => {
+      const query = getEventQuery(TABLE_QUERY, checkNotNull(event));
+      return getClauseNames(query, -1, Lib.filters(query, -1));
+    };
+    expect(getFilterNames(state["cohorts.start"])).toEqual([
+      "Total is greater than 100",
+    ]);
+    expect(getFilterNames(state["cohorts.return"])).toEqual([
+      "Total is greater than 50",
+    ]);
+  });
+
+  it("gives a query with the planner's result columns", () => {
+    expect(getColumnNames(buildQuery())).toEqual([
+      "cohort",
+      "offset",
+      "cohort_size",
+      "retained",
+      "avg_events",
+    ]);
+  });
+
+  it.each<[string, Partial<CohortsSettings>]>([
+    ["the start event", { "cohorts.start": getStoredEvent(100) }],
+    ["the return event", { "cohorts.return": getStoredEvent(100) }],
+    ["the return rule", { "cohorts.return_rule": "or-later" }],
+    ["the granularity", { granularity: "month" }],
+  ])("builds a query that depends on %s", (_setting, settings) => {
+    const buildJsQuery = (settings?: Partial<CohortsSettings>) =>
+      Lib.toJsQuery(buildQuery(settings));
+
+    expect(Lib.areQueriesEqual(buildJsQuery(), buildJsQuery())).toBe(true);
+    expect(Lib.areQueriesEqual(buildJsQuery(settings), buildJsQuery())).toBe(
+      false,
+    );
+  });
+
+  it("builds a query that lists a cell's people for a drill", () => {
+    const query = buildQuery();
+    const drill = checkNotNull(
+      getClickedDrill(query, {
+        dimensions: [
+          {
+            column: createMockColumn({ name: "cohort" }),
+            value: "2026-01-04T00:00:00Z",
+          },
+          { column: createMockColumn({ name: "offset" }), value: 2 },
+        ],
+      }),
+    );
+
+    const drillQuery = buildQuery({ drill });
+
+    expect(Lib.aggregations(drillQuery, -1)).toHaveLength(0);
+    expect(
+      getClauseNames(drillQuery, -1, Lib.filters(drillQuery, -1)),
+    ).toHaveLength(3);
+    expect(getColumnNames(drillQuery)).toEqual(
+      expect.arrayContaining(["USER_ID", "cohort", "offset", "events"]),
+    );
+    expect(getColumnNames(drillQuery)).not.toContain("returned");
   });
 });

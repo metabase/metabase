@@ -1,7 +1,9 @@
 import { t } from "ttag";
 
 import { Button, Icon } from "metabase/ui";
-import type { IconName, ProductAnalysisCounting } from "metabase-types/api";
+import type { IconName } from "metabase-types/api";
+
+import type { ProductAnalysisCounting } from "../../analyses/types";
 
 import S from "./CountingMenu.module.css";
 

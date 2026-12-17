@@ -19,6 +19,8 @@ const DEFAULT_DATE_RANGE = "past90days";
 export const getCommonSettings = ({
   counting,
   granularity,
+  defaultGranularity,
+  breakout,
 }: CommonSettingsOptions): AnalysisSettingDefinitions<CommonSettings> => ({
   base_query: {
     getDefault: ({ table, metadataProvider }) =>
@@ -51,14 +53,14 @@ export const getCommonSettings = ({
     isValid: (_context, settings) => isOneOf(counting, settings.counting),
   },
   granularity: {
-    getDefault: () => granularity[0],
+    getDefault: () => defaultGranularity,
     isValid: (_context, settings) => isOneOf(granularity, settings.granularity),
   },
   breakout: {
     getDefault: () => null,
     isValid: (_context, settings) =>
       settings.breakout === null ||
-      Lib.fromJsBreakoutClause(settings.breakout) !== null,
+      (breakout && Lib.fromJsBreakoutClause(settings.breakout) !== null),
   },
   "display.settings": {
     getDefault: () => ({}),

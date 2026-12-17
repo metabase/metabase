@@ -351,6 +351,13 @@
                           ((every-pred :page :limit) stage) (dissoc :limit)))}
    (complement (every-pred :page :limit))])
 
+(mr/def ::source-sequence
+  "A stage source of one integer column, `:column-name` or `n`, with the rows 0, 1, ..., `:count` - 1, in no
+  particular order. Only databases with the `:row-generators` feature can run it."
+  [:map {:closed true, :decode/normalize common/normalize-map}
+   [:count       pos-int?]
+   [:column-name {:optional true} [:ref ::common/non-blank-string]]])
+
 (mr/def ::stage.mbql
   [:and
    [:merge
@@ -369,6 +376,7 @@
      [:source-table       {:optional true} [:ref ::id/table]]
      [:source-card        {:optional true} [:ref ::id/card]]
      [:source-cte         {:optional true} [:ref ::common/uuid]]
+     [:source-sequence    {:optional true} [:ref ::source-sequence]]
      [:page               {:optional true} [:ref ::page]]
      [:limit              {:optional true} nat-int?]
      [:pivot              {:optional true} [:ref ::pivot]]]]
@@ -400,7 +408,7 @@
         ((some-fn :lib/type #(get % "lib/type")) stage)
         stage
 
-        ((some-fn :source-table :source-card :source-cte) stage)
+        ((some-fn :source-table :source-card :source-cte :source-sequence) stage)
         (assoc stage :lib/type :mbql.stage/mbql)
 
         (:native stage)
@@ -439,10 +447,11 @@
            :json-schema   {}}
    [:mbql.stage/native [:fn {:error/message "Initial native stage"} map?]]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Initial MBQL stage must have exactly one of :source-table, :source-card, or :source-cte"}
+                        {:error/message (str "Initial MBQL stage must have exactly one of :source-table, :source-card,"
+                                             " :source-cte, or :source-sequence")}
                         (fn [stage]
                           (= 1 (count (filter #(contains? stage %)
-                                              [:source-table :source-card :source-cte]))))]]])
+                                              [:source-table :source-card :source-cte :source-sequence]))))]]])
 
 (mr/def ::stage.additional
   [:multi {:dispatch      lib-type
@@ -450,8 +459,9 @@
            :json-schema   {}}
    [:mbql.stage/native (mu/never {:error/message "Native stages are only allowed as the first stage of a query or join."})]
    [:mbql.stage/mbql   [:fn
-                        {:error/message "Only the initial stage of a query can have a :source-table, :source-card, or :source-cte"}
-                        (complement (some-fn :source-table :source-card :source-cte))]]])
+                        {:error/message (str "Only the initial stage of a query can have a :source-table, :source-card,"
+                                             " :source-cte, or :source-sequence")}
+                        (complement (some-fn :source-table :source-card :source-cte :source-sequence))]]])
 
 (defn- visible-join-alias?-fn
   "Apparently you're allowed to use a join alias for a join that appeared in any previous stage or the current stage, or
@@ -896,20 +906,18 @@
    [:ref ::query]
    [:fn {:error/message "native-only query"} native-only-query?]])
 
-(mr/def ::product-analysis
+(mr/def ::product-analysis.event
+  [:map
+   [:name       [:maybe :string]]
+   [:conditions [:sequential {:min 1} ::expression/boolean]]])
+
+(mr/def ::product-analysis.common
+  "What every kind of analysis saves."
   [:map {:closed true}
-   [:kind [:enum {:decode/normalize keyword} :habit]]
    [:base-query ::query]
    [:date-range :string]
    [:columns.person :string]
    [:columns.timestamp :string]
-   [:habit.active {:optional true} [:maybe [:map
-                                            [:name [:maybe :string]]
-                                            [:conditions [:sequential {:min 1}
-                                                          ::expression/boolean]]]]]
-   [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
-   [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
-   [:breakout {:optional true} [:maybe ::breakout]]
    ;; What the user changed about the chart, which the planner doesn't read: chart settings, and colors by the
    ;; analysis's color slot.
    [:display.settings {:optional true} [:ref ::lib.schema.visualization/visualization-settings]]
@@ -919,3 +927,24 @@
                                       ;; with a picked color wouldn't match its own schema once it's read.
                                       {:decode/normalize #(cond-> % (map? %) (update-keys common/normalize-string-key))}
                                       :string :string]]])
+
+(mr/def ::product-analysis
+  "A saved analysis. Each kind has its own settings, so a setting of one kind isn't accepted on another."
+  [:multi {:dispatch      (fn [analysis] (some-> (:kind analysis) keyword))
+           :error/message "Invalid analysis :kind"}
+   [:habit   [:merge
+              ::product-analysis.common
+              [:map {:closed true}
+               [:kind [:= {:decode/normalize keyword} :habit]]
+               [:habit.active {:optional true} [:maybe ::product-analysis.event]]
+               [:habit.values [:enum {:decode/normalize keyword} :count :percent]]
+               [:granularity [:enum {:decode/normalize keyword} :day :week :month :quarter :year]]
+               [:breakout {:optional true} [:maybe ::breakout]]]]]
+   [:cohorts [:merge
+              ::product-analysis.common
+              [:map {:closed true}
+               [:kind [:= {:decode/normalize keyword} :cohorts]]
+               [:cohorts.start {:optional true} [:maybe ::product-analysis.event]]
+               [:cohorts.return {:optional true} [:maybe ::product-analysis.event]]
+               [:cohorts.return-rule [:enum {:decode/normalize keyword} :exactly :or-later]]
+               [:granularity [:enum {:decode/normalize keyword} :day :week :month]]]]]])

@@ -360,7 +360,7 @@
                         :native             "update users set name = 'foo' where id = {{x}}"})}))))
 
 (deftest ^:parallel first-mbql-stage-cannot-be-empty-test
-  (is (= {:stages [["Initial MBQL stage must have exactly one of :source-table, :source-card, or :source-cte"]]}
+  (is (= {:stages [["Initial MBQL stage must have exactly one of :source-table, :source-card, :source-cte, or :source-sequence"]]}
          (me/humanize (mr/explain ::lib.schema/query
                                   {:lib/type :mbql/query, :database 2378, :stages [{:lib/type :mbql.stage/mbql}]})))))
 
@@ -453,6 +453,56 @@
                            :lib/type      :mbql.stage/native}]
                :lib/type :mbql/query}
               normalized)))))
+
+(defn- habit-analysis []
+  {:kind              "habit"
+   :base-query        (lib/query meta/metadata-provider (meta/table-metadata :orders))
+   :date-range        "past30days"
+   :columns.person    "USER_ID"
+   :columns.timestamp "CREATED_AT"
+   :habit.values      "count"
+   :granularity       "week"})
+
+(deftest ^:parallel product-analysis-kind-test
+  (let [normalize (fn [analysis] (lib/normalize ::lib.schema/product-analysis analysis))
+        error     (fn [analysis] (me/humanize (mr/explain ::lib.schema/product-analysis (normalize analysis))))]
+    (testing "an analysis is read by its kind, sent as a string or a keyword"
+      (doseq [kind ["habit" :habit]
+              :let [analysis (normalize (assoc (habit-analysis) :kind kind))]]
+        (is (=? {:kind :habit, :habit.values :count, :granularity :week}
+                analysis))
+        (is (not (mr/explain ::lib.schema/product-analysis analysis)))))
+    (testing "an unknown or a missing kind is not an analysis"
+      (is (= ["Invalid analysis :kind"]
+             (error (assoc (habit-analysis) :kind "determination"))))
+      (is (= ["Invalid analysis :kind"]
+             (error (dissoc (habit-analysis) :kind)))))
+    (testing "a kind requires its own settings"
+      (is (=? {:habit.values ["missing required key"]}
+              (error (dissoc (habit-analysis) :habit.values)))))
+    (testing "a setting that no kind has is not accepted"
+      (is (=? {:funnel.steps ["disallowed key"]}
+              (error (assoc (habit-analysis) :funnel.steps [])))))
+    (testing "a setting of another kind is not accepted"
+      (let [cohorts (-> (habit-analysis)
+                        (dissoc :habit.values)
+                        (assoc :kind "cohorts", :cohorts.return-rule "or-later"))]
+        (is (=? {:kind :cohorts, :cohorts.return-rule :or-later}
+                (normalize cohorts)))
+        (is (not (error cohorts)))
+        (is (=? {:habit.values ["disallowed key"]}
+                (error (assoc cohorts :habit.values "count"))))
+        (is (=? {:cohorts.return-rule ["disallowed key"]}
+                (error (assoc (habit-analysis) :cohorts.return-rule "exactly"))))
+        (testing "nor a granularity or a breakout that the kind doesn't have"
+          (is (=? {:granularity [some?]}
+                  (error (assoc cohorts :granularity "year"))))
+          (is (=? {:breakout ["disallowed key"]}
+                  (error (assoc cohorts :breakout nil)))))))
+    (testing "the settings every kind shares are accepted"
+      (is (not (error (assoc (habit-analysis)
+                             :display.settings {:graph.show_values true}
+                             :display.colors   {"series" "#EF8C8C"})))))))
 
 (deftest ^:parallel source-cte-references-test
   (let [venues   (lib/query meta/metadata-provider (meta/table-metadata :venues))

@@ -313,16 +313,20 @@
       :source-card-ids card-ids})))
 
 (defn- resolved-source-ids->required-perms
+  "The permissions a query that reads what `resolved-source-ids` name needs. A query that reads no Table, Card or
+  native query, like one of only a `:source-sequence`, needs query permissions on the whole Database."
   [{:keys [table-ids table-query-ids card-ids native? referenced-card-ids]}]
-  (merge
-   (when-let [card-ids (not-empty (into (set card-ids) referenced-card-ids))]
-     {:card-ids card-ids})
-   (when (seq table-ids)
-     {:perms/view-data (zipmap table-ids (repeat :unrestricted))})
-   (when (seq table-query-ids)
-     {:perms/create-queries (zipmap table-query-ids (repeat :query-builder))})
-   (when native?
-     (native-perms referenced-card-ids))))
+  (or (not-empty
+       (merge
+        (when-let [card-ids (not-empty (into (set card-ids) referenced-card-ids))]
+          {:card-ids card-ids})
+        (when (seq table-ids)
+          {:perms/view-data (zipmap table-ids (repeat :unrestricted))})
+        (when (seq table-query-ids)
+          {:perms/create-queries (zipmap table-query-ids (repeat :query-builder))})
+        (when native?
+          (native-perms referenced-card-ids))))
+      {:perms/create-queries :query-builder}))
 
 (defn- fallback-required-perms
   "The permissions to require of `query` when the ones it needs could not be calculated. A query with a native stage,

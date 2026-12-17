@@ -229,7 +229,7 @@
           (range stage-index -1 -1))))
 
 (defn- stage-source-display-name
-  [query {:keys [source-table source-card source-cte], :as _stage}]
+  [query {:keys [source-table source-card source-cte source-sequence], :as _stage}]
   (or
    (when source-table
      ((some-fn :display-name :name) (lib.metadata/table query source-table)))
@@ -238,7 +238,9 @@
        (lib.metadata.calculation/display-name query 0 card-metadata)
        (lib.card/fallback-display-name source-card)))
    (when source-cte
-     (:cte-name (lib.cte/find-cte query source-cte)))))
+     (:cte-name (lib.cte/find-cte query source-cte)))
+   (when source-sequence
+     (i18n/tru "Sequence"))))
 
 (defmethod lib.metadata.calculation/display-name-method :mbql/join
   [query _stage-number {[first-stage] :stages, :as _join} _style]

@@ -157,6 +157,29 @@
           ;; test-data venues has 100 rows; every venue appears in checkins
           (is (= 100 (count (mt/rows (qp/process-query joined))))))))))
 
+(deftest ^:parallel multi-stage-join-reads-cte-test
+  (testing "a join with two stages, whose first stage reads a CTE, is declared after the CTE"
+    (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes], :+parent :sql})
+      (let [mp        (mt/metadata-provider)
+            venues    (lib.metadata/table mp (mt/id :venues))
+            checkins  (lib.metadata/table mp (mt/id :checkins))
+            cte-query (lib/wrap-as-cte (lib/query mp checkins) "checkins_cte")
+            cte-vid   (nb/find-col-with-spec cte-query (lib/visible-columns cte-query) "checkins_cte" "Venue ID")
+            counts    (as-> cte-query q
+                        (lib/aggregate q (lib/count))
+                        (lib/breakout q cte-vid)
+                        (lib/append-stage q)
+                        (lib/filter q (lib/>= (second (lib/visible-columns q)) 1)))
+            main      (assoc (lib/query mp venues) :ctes (:ctes cte-query))
+            venue-id  (nb/find-col-with-spec main (lib/visible-columns main) (:display-name venues) "ID")
+            joined    (lib/join main (-> (lib/join-clause counts
+                                                          [(lib/= venue-id (first (lib/returned-columns counts)))])
+                                         (dissoc :ctes)
+                                         (lib/with-join-alias "c")))]
+        (mt/with-native-query-testing-context joined
+          ;; test-data venues has 100 rows; every venue appears in checkins
+          (is (= 100 (count (mt/rows (qp/process-query joined))))))))))
+
 (deftest ^:parallel events-base-shape-test
   (testing "analysis shape: base CTE filters events, main query breakouts + aggregates"
     (mt/test-drivers (mt/normal-driver-select {:+features [:stage-ctes], :+parent :sql})
