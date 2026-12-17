@@ -2,7 +2,6 @@
   (:require
    [clojure.test :refer :all]
    [environ.core :as env]
-   [metabase.analytics.core :as analytics]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    ;; Loaded for side effects: registers the engine implementations.
@@ -32,20 +31,16 @@
 (deftest startup-engine-configuration-mismatch-test
   (let [reduced-support (disj all-engines :search.engine/semantic)]
     (doseq [[supported configured expected]
-            [[all-engines     :semantic 0]
-             [reduced-support :semantic 1]
-             [reduced-support nil       0]
-             [all-engines     :retired  1]
-             [all-engines     :fulltext 0]]]
+            [[all-engines     :semantic 0.0]
+             [reduced-support :semantic 1.0]
+             [reduced-support nil       0.0]
+             [all-engines     :retired  1.0]
+             [all-engines     :fulltext 0.0]]]
       (testing (pr-str [supported configured])
         (with-engines {:supported supported, :configured configured}
-          (is (= expected (analytics/initial-value :metabase-search/engine-configuration-mismatch {}))))))))
-
-(deftest startup-engine-mismatch-metric-registration-test
-  (mt/with-dynamic-fn-redefs [search.settings/configured-search-engine (constantly :retired)]
-    (mt/with-prometheus-system! [_ system]
-      (analytics/observe-initial-values)
-      (is (= 1.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch))))))
+          (mt/with-prometheus-system! [_ system]
+            (startup/def-startup-logic! :metabase.search.core/engine-gauges)
+            (is (= expected (mt/metric-value system :metabase-search/engine-configuration-mismatch)))))))))
 
 (deftest default-engine-resolution-test
   (testing "the first supported engine in the precedence wins"
