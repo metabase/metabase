@@ -636,10 +636,10 @@ categories:
         url: "https://www.metabase.com/docs/latest/cloud/migrate/heroku"
 
   - name: "API"
-    url: "https://www.metabase.com/docs/latest/api"
+    url: "api"
     pages:
       - name: "API reference"
-        url: "https://www.metabase.com/docs/latest/api"
+        url: "api"
 
   - name: "CLI"
     url: "installation-and-operation/metabase-cli"
