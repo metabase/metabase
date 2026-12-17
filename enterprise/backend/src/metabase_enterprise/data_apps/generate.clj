@@ -5,6 +5,7 @@
    [flatland.ordered.map :as ordered-map]
    [metabase.actions.core :as actions]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib.schema.temporal-bucketing :as lib.schema.temporal-bucketing]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.types.core]
    [metabase.util :as u]
@@ -17,14 +18,18 @@
 
 (defn- column-js-type
   "The `jsType` of the result column `column`."
-  [{:keys [base_type effective_type]}]
-  (condp #(isa? %2 %1) (keyword (or effective_type base_type))
-    :type/Boolean  "boolean"
-    :type/Number   "number"
-    :type/Temporal "Date"
-    :type/Text     "string"
-    :type/TextLike "string"
-    "unknown"))
+  [{:keys [base_type effective_type unit]}]
+  ;; A part of a date, like the day of the week, is an integer, though the column keeps its date type when the query
+  ;; comes from a file, whose reference names no type.
+  (if (contains? lib.schema.temporal-bucketing/datetime-integer-extraction-units (keyword unit))
+    "number"
+    (condp #(isa? %2 %1) (keyword (or effective_type base_type))
+      :type/Boolean  "boolean"
+      :type/Number   "number"
+      :type/Temporal "Date"
+      :type/Text     "string"
+      :type/TextLike "string"
+      "unknown")))
 
 (def ^:private parameter-js-types
   "The `jsType` of the parameters of an implicit action, by their type."
