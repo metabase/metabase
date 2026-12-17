@@ -54,6 +54,10 @@ export type NotebookDataPickerOptions = Pick<
   getItemTooltip?: (item: OmniPickerItem) => string | undefined;
 };
 
+export type UpdateQueryOptions = {
+  keepOpen?: boolean;
+};
+
 export interface NotebookStepProps {
   step: NotebookStep;
   query: Lib.Query;
@@ -62,7 +66,10 @@ export interface NotebookStepProps {
   isLastOpened: boolean;
   reportTimezone: string;
   readOnly?: boolean;
-  updateQuery: (query: Lib.Query) => Promise<void>;
+  updateQuery: (
+    query: Lib.Query,
+    options?: UpdateQueryOptions,
+  ) => Promise<void>;
 }
 
 export interface NotebookStepHeaderProps {

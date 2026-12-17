@@ -6,7 +6,11 @@ import type { Query } from "metabase-lib";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
-import type { NotebookStep as INotebookStep, OpenSteps } from "../../types";
+import type {
+  NotebookStep as INotebookStep,
+  OpenSteps,
+  UpdateQueryOptions,
+} from "../../types";
 import { NotebookStep } from "../NotebookStep";
 
 interface NotebookStepListProps {
@@ -71,13 +75,25 @@ export function NotebookStepList({
   );
 
   const handleQueryChange = useCallback(
-    async (query: Query, step: INotebookStep) => {
+    async (
+      query: Query,
+      step: INotebookStep,
+      options: UpdateQueryOptions = {},
+    ) => {
+      if (options.keepOpen) {
+        // the step may be visible only because it has clauses (e.g. a saved
+        // question), so removing the last one would hide it unless it's open;
+        // set before updating so the step never unmounts in between
+        setOpenSteps((openSteps) => ({ ...openSteps, [step.id]: true }));
+      }
       const updatedQuestion = question.setQuery(Lib.dropEmptyStages(query));
       await updateQuestion(updatedQuestion);
 
-      // mark the step as "closed" since we can assume
-      // it's been added or removed by the updateQuery
-      handleStepClose(step.id);
+      if (!options.keepOpen) {
+        // mark the step as "closed" since we can assume
+        // it's been added or removed by the updateQuery
+        handleStepClose(step.id);
+      }
     },
     [question, updateQuestion, handleStepClose],
   );
@@ -91,8 +107,8 @@ export function NotebookStepList({
       {steps.map((step, index) => {
         const isLast = index === steps.length - 1;
         const isLastOpened = lastOpenedStep === step.id;
-        const onChange = async (query: Query) => {
-          await handleQueryChange(query, step);
+        const onChange = async (query: Query, options?: UpdateQueryOptions) => {
+          await handleQueryChange(query, step, options);
         };
 
         return (
