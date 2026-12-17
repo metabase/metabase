@@ -39,7 +39,7 @@
   "The schema of each property of a Measure, with the keys that hydration and serialization add."
   {:id          ::lib.schema.id/measure
    :table_id    ::lib.schema.id/table
-   :creator_id  ::lib.schema.id/user
+   :creator_id  ::models.schema/creator-id
    :name        ::measure.name
    :description :string
    :archived    [:boolean {:default false}]

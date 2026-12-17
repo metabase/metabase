@@ -25,7 +25,7 @@
    :collection_id     ::lib.schema.id/collection
    :archived          [:boolean {:default false}]
    :archived_directly [:boolean {:default false}]
-   :creator_id        ::lib.schema.id/user
+   :creator_id        ::models.schema/creator-id
    :default           [:boolean {:default false}]
    :entity_id         ms/NanoIdString
    :created_at        ms/TemporalInstant
@@ -71,7 +71,7 @@
    :timezone     :string
    :icon         ::icon
    :archived     [:boolean {:default false}]
-   :creator_id   ::lib.schema.id/user
+   :creator_id   ::models.schema/creator-id
    :entity_id    ms/NanoIdString
    :created_at   ms/TemporalInstant
    :updated_at   ms/TemporalInstant
