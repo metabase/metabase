@@ -142,6 +142,7 @@ function useTableQuery(initialTable: string) {
 
   const tableSelect = (
     <Select
+      autoFocus
       leftSection={<Icon name="table" />}
       placeholder="Pick a table"
       searchable
@@ -162,6 +163,7 @@ function CreateSidebar({
   title,
   name,
   onNameChange,
+  autoFocusName = false,
   onClose,
   children,
   footer,
@@ -171,6 +173,7 @@ function CreateSidebar({
   title: string;
   name: string;
   onNameChange: (name: string) => void;
+  autoFocusName?: boolean;
   onClose: () => void;
   children: ReactNode;
   footer: ReactNode;
@@ -196,6 +199,7 @@ function CreateSidebar({
           c={icon === "ruler" ? "core-summarize" : "core-filter"}
         />
         <TextInput
+          autoFocus={autoFocusName}
           flex={1}
           miw={0}
           variant="unstyled"
@@ -369,6 +373,7 @@ export function NewSegmentSidebar({
       title="New segment"
       name={name}
       onNameChange={setTypedName}
+      autoFocusName
       onClose={onClose}
       footer={
         <>
