@@ -1,0 +1,25 @@
+creator_id: user@example.com
+definition:
+  stages:
+  - filters:
+    - - not-null
+      - {}
+      - - field
+        - {}
+        - - Fixture Database
+          - PUBLIC
+          - ORDERS
+          - ID
+    - - segment
+      - {}
+      - segment_0000000000000
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: denormalized_00000049
+name: Measure archived
+serdes/meta:
+- model: Measure

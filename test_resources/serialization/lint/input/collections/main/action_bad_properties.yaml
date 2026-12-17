@@ -1,0 +1,33 @@
+implicit:
+- kind:
+    unexpected: true
+- {}
+- kind: row/create
+  table_id:
+    unexpected: true
+- unexpected: true
+query:
+- database_id:
+    unexpected: true
+  dataset_query: {}
+- dataset_query: {}
+- database_id: Fixture Database
+  dataset_query:
+    unexpected: true
+- database_id: Fixture Database
+- database_id: Fixture Database
+  dataset_query:
+    database: Fixture Database
+    stages:
+    - native: SELECT * FROM {{#card}}
+      template-tags:
+      - card-id: card_0000000000000000
+        display-name: Card
+        name: '#card'
+        type: card
+      lib/type: mbql.stage/native
+    unexpected: true
+    lib/type: mbql/query
+- unexpected: true
+serdes/meta:
+- model: Action

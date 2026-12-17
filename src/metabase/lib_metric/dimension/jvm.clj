@@ -4,7 +4,6 @@
    via a direct database lookup, which is only available on the JVM."
   (:require
    [medley.core :as m]
-   [metabase.lib-be.core :as lib-be]
    [metabase.lib-metric.db :as lib-metric.db]
    [metabase.lib-metric.dimension :as lib-metric.dimension]
    [metabase.lib-metric.dimension.curated :as lib-metric.dimension.curated]
@@ -32,12 +31,15 @@
 (mu/defn- has-field-values-by-field-id :- ::has-field-values-by-field-id
   "The `:has-field-values` of the Fields with `field-ids`, by id, read from the app DB."
   [field-ids :- [:set ::lib.schema.id/field]]
+  ;; Only the columns that [[lib/infer-has-field-values]] reads are selected: one provider reads the Fields of
+  ;; every table that its metrics are on.
   (into {}
         (map (fn [field]
                [(:id field)
-                (lib/infer-has-field-values
-                 (lib-be/instance->metadata field :metadata/column))]))
-        (lib-metric.db/fields field-ids)))
+                (lib/infer-has-field-values {:has-field-values (:has_field_values field)
+                                             :base-type        (:base_type field)
+                                             :effective-type   (:effective_type field)})]))
+        (lib-metric.db/field-search-columns field-ids)))
 
 (mu/defn- cached-has-field-values-by-field-id :- ::has-field-values-by-field-id
   "A map of Field id to `:has-field-values`, with an entry for each of `field-ids` whose Field exists. When
@@ -91,6 +93,23 @@
         (assoc-in [1 :source-field] (:lib/original-fk-field-id column)))
       ref)))
 
+(mu/defn- dimension-id-seed :- :string
+  "The part of the seed of a [[dimension-id]] that the column gives, whatever entity the dimension belongs to."
+  [column-name :- :string
+   target      :- ::lib-metric.schema/dimension-mapping.target]
+  ;; The seed of an id is the text of `[owner-key column-name key]`: this is that text after the owner key.
+  (str " " (pr-str column-name) " " (pr-str (lib-metric.dimension/field-ref->key target)) "]"))
+
+(mu/defn- owner-dimension-id :- ::lib-metric.schema/dimension-id
+  "The [[dimension-id]] of the dimension of the entity with `owner-key` for the column with `seed`, its
+   [[dimension-id-seed]]."
+  [owner-key :- [:maybe :string]
+   seed      :- :string]
+  (-> (str "[" (pr-str owner-key) seed)
+      (.getBytes "UTF-8")
+      UUID/nameUUIDFromBytes
+      str))
+
 (defn- dimension-id
   "Id for a computed dimension, derived from the entity it belongs to and the column it maps to rather than
    generated.
@@ -118,11 +137,7 @@
    instance-local, so two instances derive different ids for the same logical dimension of a default list. Nothing
    depends on them agreeing: a curated list holds its ids, and is exported and imported with them."
   ^String [owner-key column-name target]
-  (-> [owner-key column-name (lib-metric.dimension/field-ref->key target)]
-      pr-str
-      (.getBytes "UTF-8")
-      UUID/nameUUIDFromBytes
-      str))
+  (owner-dimension-id owner-key (dimension-id-seed column-name target)))
 
 (defn- column->computed-pair
   "Convert a column to a dimension/mapping pair. The dimension id is derived from `owner-key` and the mapping
@@ -234,6 +249,108 @@
                       :join-alias fk-join-alias))
       (m/assoc-some {:column column-name} :join-alias (lib/current-join-alias column)))))
 
+(mu/defn- column-pairs :- [:sequential ::lib-metric.schema/computed-pair]
+  "[[compute-dimension-pairs]] of `query` with `options`, computed from the columns of the query."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   owner-key             :- [:maybe :string]
+   query                 :- ::lib.schema/query
+   {:keys [include-implicitly-joinable? column-keys]
+    :or   {include-implicitly-joinable? true}} :- [:maybe ::compute-dimension-pairs.options]]
+  (let [mp            (lib/->metadata-provider metadata-providerable)
+        query-with-mp (lib/query mp query)
+        db-mp         (db-provider-for-query mp query-with-mp)
+        vc-query      (if db-mp (lib/query db-mp query) query-with-mp)
+        own-columns   (lib/visible-columns
+                       vc-query
+                       -1
+                       {:include-implicitly-joinable?                 false
+                        :include-implicitly-joinable-for-source-card? false})
+        fks           (when column-keys
+                        (into #{} (keep (fn [{:keys [fk join-alias]}] (when fk [fk join-alias]))) column-keys))
+        ;; [[lib/visible-columns]] finds the implicitly joinable columns the same way, through every foreign key.
+        fk-columns    (when (and include-implicitly-joinable? db-mp (not (and fks (perf/empty? fks))))
+                        (lib/implicitly-joinable-columns vc-query -1 own-columns
+                                                         (when fks #(contains? fks (own-column-fk %)))))
+        fk-name       (into {}
+                            (keep (fn [column]
+                                    (when (pos-int? (:id column))
+                                      [[(:id column) (lib/current-join-alias column)]
+                                       (first (own-column-fk column))])))
+                            own-columns)
+        named?        (if column-keys
+                        #(contains? column-keys (column-key fk-name %))
+                        any?)
+        columns       (enrich-columns-with-has-field-values
+                       mp (into [] (filter named?) (concat own-columns fk-columns)))
+        col-groups    (lib/group-columns columns)]
+    (into []
+          (mapcat
+           (fn [col-group]
+             (let [group-info  (lib/display-info vc-query -1 col-group)
+                   group-type  (cond
+                                 (:is-main-group group-info)          :group-type/main
+                                 (:is-from-join group-info)           :group-type/join.explicit
+                                 (:is-implicitly-joinable group-info) :group-type/join.implicit
+                                 :else                                :group-type/main)
+                   group-kind  (group-type->type group-type)
+                   group-name  (or (:display-name group-info) "Unknown")
+                   group-desc  {:id           (group-id group-kind group-name)
+                                :type         group-kind
+                                :display-name group-name}
+                   group-cols  (lib/columns-group-columns col-group)]
+               (->> group-cols
+                    (remove #(= :source/expressions (:lib/source %)))
+                    (perf/mapv #(assoc (column->computed-pair owner-key % group-desc)
+                                       :column-key (column-key fk-name %)))))))
+          col-groups)))
+
+(mu/defn- table-of-own-columns :- [:maybe ::lib.schema.id/table]
+  "The id of the source table of `query` when the query has one stage, on a table, with no join and no expression,
+   so that its own columns are the columns of that table whatever it aggregates, breaks out by or filters.
+   Otherwise nil."
+  [query :- ::lib.schema/query]
+  (when (and (= 1 (lib/stage-count query))
+             (perf/empty? (lib/joins query 0))
+             (perf/empty? (lib/expressions query 0)))
+    (lib.util/source-table-id query)))
+
+(mr/def ::table-pair
+  "A computed pair of a column of a table for no entity in particular, with the [[dimension-id-seed]] that gives an
+   entity its id for the pair's dimension."
+  [:map
+   [:pair    ::lib-metric.schema/computed-pair]
+   [:id-seed :string]])
+
+(mu/defn- table-pairs :- [:sequential ::table-pair]
+  "The `::table-pair`s of the own columns of `query`, whose [[table-of-own-columns]] is the table with `table-id`,
+   computed once for `metadata-provider` and that table."
+  [metadata-provider :- ::lib.schema.metadata/metadata-provider
+   table-id          :- ::lib.schema.id/table
+   query             :- ::lib.schema/query]
+  (lib/general-cached-value
+   metadata-provider
+   [::table-pairs table-id]
+   #(perf/mapv (fn [{:keys [dimension mapping] :as pair}]
+                 {:pair pair, :id-seed (dimension-id-seed (:name dimension) (:target mapping))})
+               (column-pairs metadata-provider nil query {:include-implicitly-joinable? false}))))
+
+(mu/defn- own-table-pairs :- [:sequential ::lib-metric.schema/computed-pair]
+  "The computed pairs of the columns of the table with `table-id`, for the entity with `owner-key` whose `query` has
+   that table as its [[table-of-own-columns]]. They are the pairs that [[column-pairs]] computes without the columns
+   reachable through a foreign key."
+  [metadata-provider :- ::lib.schema.metadata/metadata-provider
+   owner-key         :- [:maybe :string]
+   table-id          :- ::lib.schema.id/table
+   query             :- ::lib.schema/query]
+  ;; One provider computes the default lists of many metrics, and those on one table have the same columns: all of
+  ;; a pair but the ids of its dimension and of its reference is the same for each of them.
+  (perf/mapv (fn [{:keys [pair id-seed]}]
+               (-> pair
+                   (update :dimension assoc :id (owner-dimension-id owner-key id-seed))
+                   ;; Each computed reference has an id of its own, as [[lib/ref]] gives it.
+                   (update-in [:mapping :target] lib/fresh-uuids)))
+             (table-pairs metadata-provider table-id query)))
+
 (mu/defn compute-dimension-pairs :- [:sequential ::lib-metric.schema/computed-pair]
   "Compute dimension/mapping pairs from visible columns.
    Only includes actual database fields, not expressions.
@@ -258,55 +375,15 @@
   ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
     owner-key             :- [:maybe :string]
     query                 :- ::lib.schema/query
-    {:keys [include-implicitly-joinable? column-keys]
-     :or   {include-implicitly-joinable? true}} :- [:maybe ::compute-dimension-pairs.options]]
-   (let [mp            (lib/->metadata-provider metadata-providerable)
-         query-with-mp (lib/query mp query)
-         db-mp         (db-provider-for-query mp query-with-mp)
-         vc-query      (if db-mp (lib/query db-mp query) query-with-mp)
-         own-columns   (lib/visible-columns
-                        vc-query
-                        -1
-                        {:include-implicitly-joinable?                 false
-                         :include-implicitly-joinable-for-source-card? false})
-         fks           (when column-keys
-                         (into #{} (keep (fn [{:keys [fk join-alias]}] (when fk [fk join-alias]))) column-keys))
-         ;; [[lib/visible-columns]] finds the implicitly joinable columns the same way, through every foreign key.
-         fk-columns    (when (and include-implicitly-joinable? db-mp (not (and fks (perf/empty? fks))))
-                         (lib/implicitly-joinable-columns vc-query -1 own-columns
-                                                          (when fks #(contains? fks (own-column-fk %)))))
-         fk-name       (into {}
-                             (keep (fn [column]
-                                     (when (pos-int? (:id column))
-                                       [[(:id column) (lib/current-join-alias column)]
-                                        (first (own-column-fk column))])))
-                             own-columns)
-         named?        (if column-keys
-                         #(contains? column-keys (column-key fk-name %))
-                         any?)
-         columns       (enrich-columns-with-has-field-values
-                        mp (into [] (filter named?) (concat own-columns fk-columns)))
-         col-groups    (lib/group-columns columns)]
-     (into []
-           (mapcat
-            (fn [col-group]
-              (let [group-info  (lib/display-info vc-query -1 col-group)
-                    group-type  (cond
-                                  (:is-main-group group-info)          :group-type/main
-                                  (:is-from-join group-info)           :group-type/join.explicit
-                                  (:is-implicitly-joinable group-info) :group-type/join.implicit
-                                  :else                                :group-type/main)
-                    group-kind  (group-type->type group-type)
-                    group-name  (or (:display-name group-info) "Unknown")
-                    group-desc  {:id           (group-id group-kind group-name)
-                                 :type         group-kind
-                                 :display-name group-name}
-                    group-cols  (lib/columns-group-columns col-group)]
-                (->> group-cols
-                     (remove #(= :source/expressions (:lib/source %)))
-                     (perf/mapv #(assoc (column->computed-pair owner-key % group-desc)
-                                        :column-key (column-key fk-name %)))))))
-           col-groups))))
+    {:keys [include-implicitly-joinable? column-keys] :as options} :- [:maybe ::compute-dimension-pairs.options]]
+   (let [mp       (lib/->metadata-provider metadata-providerable)
+         table-id (when (and (false? include-implicitly-joinable?)
+                             (nil? column-keys)
+                             (lib.metadata.protocols/cached-metadata-provider-with-cache? mp))
+                    (table-of-own-columns query))]
+     (if table-id
+       (own-table-pairs mp owner-key table-id query)
+       (column-pairs mp owner-key query options)))))
 
 (mr/def ::metric
   "What the dimension list of a metric is computed from: the parts of `:metabase.lib.schema.metadata/metric` that the

@@ -1,0 +1,10 @@
+archived:
+  unexpected: true
+archived_directly:
+  unexpected: true
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+entity_id: malformed_00000000056
+name: Document archived
+serdes/meta:
+- model: Document

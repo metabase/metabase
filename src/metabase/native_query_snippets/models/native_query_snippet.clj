@@ -140,7 +140,7 @@
   together."
   [_model _k snippets]
   (run! #(when % (check-permission-keys %)) snippets)
-  (let [writable (if (remote-sync/current-worktree-read-only?)
+  (let [writable (if (and (remote-sync/current-worktree-read-only?) (remote-sync/library-synced?))
                    #{}
                    (snippet.perms/permitted-snippet-ids (remove nil? snippets) :write))]
     (for [snippet snippets]
@@ -150,7 +150,7 @@
 (defmethod mi/can-create? :model/NativeQuerySnippet
   [model snippet]
   (and (snippet.perms/can-create? model snippet)
-       (not (remote-sync/current-worktree-read-only?))))
+       (not (and (remote-sync/current-worktree-read-only?) (remote-sync/library-synced?)))))
 
 (defenterprise sandboxes-allow-snippet-update?
   "Whether sandboxing lets the current user apply `changes` to `snippet`, which OSS always does."

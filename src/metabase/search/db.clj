@@ -300,19 +300,14 @@
   [table :- [:or :keyword :string]]
   (t2/delete! table))
 
-(mu/defn delete-index-rows!
-  "Delete the rows of the search index `table` for `model` and `model-ids`.
-  Rows are found first and deleted by primary key. On MySQL and MariaDB, a delete by `(model, model_id)` that matches
-  no row locks the gap where the row would be until the transaction ends, so concurrent index writers deadlock."
-  [table      :- [:or :keyword :string]
-   model      :- [:or :keyword :string]
-   model-ids  :- [:or [:set [:or :string ms/PositiveInt]] [:sequential [:or :string ms/PositiveInt]]]]
-  (mdb/sum-batched mdb/delete-partition-size
-                   (fn [batch]
-                     (if-let [row-ids (seq (t2/select-fn-vec :id table :model model :model_id [:in batch]))]
-                       (t2/delete! table :id [:in row-ids])
-                       0))
-                   model-ids))
+(mu/defn delete-index-batch! :- nat-int?
+  "Delete one batch of search index rows and return the number deleted."
+  [target :- ::funnysql.schema/clause.delete-from
+   model  :- :string
+   ids    :- [:sequential :string]]
+  ;; A preliminary SELECT can miss a concurrent uncommitted insert of the same key.
+  (t2/query-one {:delete-from target
+                 :where       [:and [:= :model model] [:in :model_id ids]]}))
 
 (mu/defn insert-rows!
   "Insert `entries` into the search index `table`."

@@ -374,6 +374,8 @@ categories:
                 url: "embedding/sdk/actions"
               - name: "Loading and error states"
                 url: "embedding/sdk/loading-and-errors"
+              - name: "Testing"
+                url: "embedding/sdk/testing"
               - name: "Configuration"
                 pages:
                   - name: "Working with Next.js"
@@ -668,10 +670,10 @@ categories:
             url: "https://en.wikipedia.org/wiki/Panopticon"
 
   - name: "API"
-    url: "https://www.metabase.com/docs/latest/api"
+    url: "api"
     pages:
       - name: "API reference"
-        url: "https://www.metabase.com/docs/latest/api"
+        url: "api"
 
   - name: "CLI"
     url: "installation-and-operation/metabase-cli"
