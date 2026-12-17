@@ -79,12 +79,9 @@ Once again, do not use `clj -X:dev:test` directly — its progress-bar output is
 
 ## Running Metabase Evals
 
-When asked to verify a Metabot, MCP, CLI, or search behavior change, check whether the task has prepared eval cases.
-Use the exact cases and evals revision from the handoff. For planning or running an eval, start with the
-[run-metabase-evals skill](https://github.com/metabase/evals/blob/main/skills/run-metabase-evals/SKILL.md).
-If the skill is not installed, read it from a nearby evals checkout or the linked repository. Check for an existing
-suite or replay before writing a runner. If the harness cannot express the measurement, record the missing capability
-in the run notes and use the harness for the parts it supports.
+When asked to verify a Metabot, MCP, CLI, or search behavior change, use the
+[run-metabase-evals guide](https://github.com/metabase/evals/blob/main/skills/run-metabase-evals/SKILL.md).
+If the task includes an eval handoff, use its named cases, evaluator revision, and target PR or product commit.
 
 ## Module Boundaries
 
