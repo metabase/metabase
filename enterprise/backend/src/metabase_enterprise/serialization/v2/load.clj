@@ -22,15 +22,16 @@
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (cond
-                    (= (u/->kebab-case-en (keyword key)) :workspaces-enabled)
-                    (log/warnf "Skipping Setting %s: an import does not set it" key)
+                  (let [setting-name (u/->kebab-case-en (keyword key))]
+                    (cond
+                      (= setting-name :workspaces-enabled)
+                      (log/warnf "Skipping Setting %s: an import does not set it" key)
 
-                    (setting/retired? key)
-                    (log/warnf "Skipping Setting %s: this version of Metabase removed it" key)
+                      (setting/retired? setting-name)
+                      (log/warnf "Skipping Setting %s: this version of Metabase removed it" key)
 
-                    :else
-                    (setting/set-string! (keyword key) (some-> value str)))
+                      :else
+                      (setting/set-string! (keyword key) (some-> value str))))
                   nil
                   (catch Exception e
                     (if continue-on-error

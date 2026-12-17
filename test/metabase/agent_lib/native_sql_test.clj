@@ -8,6 +8,17 @@
 
 (set! *warn-on-reflection* true)
 
+(def ^:private caller-named-native-queries
+  "Queries that hold the key `native` only inside a map whose keys the caller names."
+  [;; legacy expression named native
+   {:database 1 :type :query :query {:source-table 1 :expressions {"native" [:+ 1 2]}}}
+   ;; legacy template tag named native
+   {:database 1 :type :query :query {:source-table 1} :template-tags {"native" {:type :text}}}
+   ;; MBQL 5 expression named native
+   {:stages [{:lib/type :mbql.stage/mbql :source-table 1 :expressions {"native" [:+ 1 2]}}]}
+   ;; decoded without keywordizing
+   {"query" {"source-table" 1 "expressions" {"native" [:+ 1 2]}}}])
+
 (deftest ^:parallel native-marker?-test
   (testing "every native-marker form is detected"
     (are [node] (true? (native-sql/native-marker? node))
@@ -78,15 +89,24 @@
       {:database 1 :type :query :query {:source-table 1}}
       {}
       {:stages []}))
-  (testing "GHY-4136 C1: a legit query whose caller-named sub-maps contain the key `native` is NOT native.
-            `:expressions` is keyed by expression name and `:template-tags` by tag name, so a column or tag
-            literally named `native` must not be mistaken for a native-SQL marker — the guard walks only the
-            structural query-nesting edges, never these caller-named maps."
-    (are [query-map] (false? (native-sql/native-query? query-map))
-      {:database 1 :type :query :query {:source-table 1 :expressions {"native" [:+ 1 2]}}}       ; legacy expression named native
-      {:database 1 :type :query :query {:source-table 1} :template-tags {"native" {:type :text}}} ; legacy template tag named native
-      {:stages [{:lib/type :mbql.stage/mbql :source-table 1 :expressions {"native" [:+ 1 2]}}]}    ; MBQL 5 expression named native
-      {"query" {"source-table" 1 "expressions" {"native" [:+ 1 2]}}})))                            ; decoded without keywordizing
+  (testing "GHY-4136 C1: a query with an expression or template tag named `native` is not native"
+    ;; `:expressions` is keyed by expression name and `:template-tags` by tag name, so the scan follows only the
+    ;; query-nesting edges, never these caller-named maps.
+    (doseq [query-map caller-named-native-queries]
+      (is (false? (native-sql/native-query? query-map)) (pr-str query-map)))))
+
+(deftest ^:parallel native-anywhere?-test
+  (testing "native SQL along the nesting edges counts, JSON-encoded edges included"
+    (are [query-map] (true? (native-sql/native-anywhere? query-map))
+      {:type :native, :native {:query "select 1"}}
+      {:query (json/encode {:source_query {:native "select 1"}})}))
+  (testing "so does a marker off the nesting edges, which `native-query?` ignores"
+    (is (true? (native-sql/native-anywhere? {:stages [{:lib/type :mbql.stage/mbql, :extra {:native "select 1"}}]}))))
+  (testing "and so does a caller-named map called `native`: it is wider than `native-query?` on purpose"
+    (doseq [query-map caller-named-native-queries]
+      (is (true? (native-sql/native-anywhere? query-map)) (pr-str query-map))))
+  (testing "a query with no marker anywhere is not native"
+    (is (false? (native-sql/native-anywhere? {:stages [{:lib/type :mbql.stage/mbql, :source-table 1}]})))))
 
 (deftest ^:parallel native-query?-is-case-and-separator-insensitive-test
   (testing "the QP normalizer canonicalizes keys case-insensitively and treats `_` and `-` alike, so a payload
