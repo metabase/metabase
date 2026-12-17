@@ -1,14 +1,23 @@
+import { useEffect } from "react";
 import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
+import { collectionApi } from "metabase/api";
 import { Link } from "metabase/common/components/Link";
 import { getUserIsAdmin } from "metabase/current-user";
-import { PLUGIN_DATA_APPS, PLUGIN_DATA_TESTING } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
+  PLUGIN_DEPENDENCIES,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useLocation, useParams } from "metabase/router";
 import { Anchor } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { dataTestRunApi, useGetDataAppQuery } from "metabase-enterprise/api";
+import {
+  dataAppApi,
+  dataTestRunApi,
+  dependencyApi,
+} from "metabase-enterprise/api";
 import { getDataTestTypeDefinition } from "metabase-enterprise/data-testing/test-types";
 import type {
   DataTestByType,
@@ -20,7 +29,8 @@ import type {
   DataTestType,
 } from "metabase-types/api";
 
-import { useAppTestDependencies } from "../../pages/DataAppTestsPage/use-dependency-tests";
+import { getAppItemsRequest } from "../../pages/DataAppTestsPage/use-dependency-tests";
+import { getDependencies } from "../../pages/DataAppTestsPage/utils";
 
 import { getReadableFailure } from "./prompt-access";
 
@@ -54,15 +64,39 @@ export function DataAppTestRunActions<K extends DataTestType>({
     test.id === Urls.extractEntityId(testId)
       ? getReadableFailure({ testType, test, run })
       : null;
-  const {
-    currentData: app,
-    isFetching,
-    isError,
-  } = useGetDataAppQuery(readableFailure && slug ? slug : skipToken, {
-    refetchOnMountOrArgChange: true,
-  });
+  if (!readableFailure || !slug) {
+    return null;
+  }
+
+  return (
+    <AppFailureActions
+      key={slug}
+      slug={slug}
+      testType={testType}
+      subjectId={getDataTestTypeDefinition(testType).getSubjectId(test)}
+      readableFailure={readableFailure}
+    />
+  );
+}
+
+type FailureProps = {
+  testType: DataTestType;
+  subjectId: DataTestSubjectId;
+  readableFailure: NonNullable<ReturnType<typeof getReadableFailure>>;
+};
+
+// The tree may have primed the cache. Start each lookup only after the
+// previous permission check succeeds for this visit.
+function AppFailureActions({
+  slug,
+  ...props
+}: FailureProps & { slug: string }) {
+  const [loadApp, { currentData: app, isFetching, isError }] =
+    dataAppApi.useLazyGetDataAppQuery();
+  useEffect(() => {
+    loadApp(slug);
+  }, [loadApp, slug]);
   if (
-    !readableFailure ||
     isFetching ||
     isError ||
     app?.slug !== slug ||
@@ -71,36 +105,37 @@ export function DataAppTestRunActions<K extends DataTestType>({
   ) {
     return null;
   }
-
-  return (
-    <DependencyFailureActions
-      app={app}
-      testType={testType}
-      subjectId={getDataTestTypeDefinition(testType).getSubjectId(test)}
-      readableFailure={readableFailure}
-    />
-  );
+  return <DependencyFailureActions app={app} {...props} />;
 }
-
-type DependencyFailureActionsProps = {
-  app: DataApp;
-  testType: DataTestType;
-  subjectId: DataTestSubjectId;
-  readableFailure: NonNullable<ReturnType<typeof getReadableFailure>>;
-};
 
 function DependencyFailureActions({
   app,
   testType,
   subjectId,
   readableFailure,
-}: DependencyFailureActionsProps) {
-  const { dependencies, items, graph } = useAppTestDependencies(app, {
-    refetchOnMountOrArgChange: true,
-  });
-  if (items.isFetching || graph.isFetching) {
+}: FailureProps & { app: DataApp }) {
+  const [loadItems, items] = collectionApi.useLazyListCollectionItemsQuery();
+  const [loadGraph, graph] = dependencyApi.useLazyGetDependencyGraphQuery();
+  const withGraph = PLUGIN_DEPENDENCIES.isEnabled;
+  useEffect(() => {
+    loadItems(getAppItemsRequest(app.resource_collection_id));
+    if (withGraph) {
+      loadGraph({ type: "data-app", id: app.id });
+    }
+  }, [app.id, app.resource_collection_id, loadItems, loadGraph, withGraph]);
+
+  if (
+    items.isUninitialized ||
+    items.isFetching ||
+    (withGraph && (graph.isUninitialized || graph.isFetching))
+  ) {
     return null;
   }
+  const dependencies = getDependencies(
+    app,
+    items.isSuccess ? (items.currentData?.data ?? []) : [],
+    withGraph && graph.isSuccess ? graph.currentData : undefined,
+  );
   const dependency = dependencies.find(
     ({ type, id }) => type === testType && id === subjectId,
   );

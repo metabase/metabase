@@ -12,27 +12,32 @@ import {
   useListSegmentTestsQuery,
   useListTransformTestsQuery,
 } from "metabase-enterprise/api";
-import type { DataApp, DataTestType } from "metabase-types/api";
+import type {
+  DataApp,
+  DataTestType,
+  ListCollectionItemsRequest,
+} from "metabase-types/api";
 
 import { getDependencies, getDependencyTests } from "./utils";
 
-export function useAppTestDependencies(
-  app: DataApp,
-  options?: { refetchOnMountOrArgChange: boolean },
-) {
+export function getAppItemsRequest(
+  id: DataApp["resource_collection_id"],
+): ListCollectionItemsRequest {
+  return {
+    id,
+    models: ["card", "dataset", "metric", "action"],
+    "show-dashboard-questions": true,
+  };
+}
+
+export function useDependencyTests(app: DataApp) {
   const items = useListCollectionItemsQuery(
-    {
-      id: app.resource_collection_id,
-      models: ["card", "dataset", "metric", "action"],
-      "show-dashboard-questions": true,
-    },
-    options,
+    getAppItemsRequest(app.resource_collection_id),
   );
   const graph = useGetDependencyGraphQuery(
     PLUGIN_DEPENDENCIES.isEnabled
       ? { type: "data-app", id: app.id }
       : skipToken,
-    options,
   );
   const collectionItems =
     items.error != null ? undefined : items.currentData?.data;
@@ -41,11 +46,6 @@ export function useAppTestDependencies(
     () => getDependencies(app, collectionItems ?? [], graphData),
     [app, collectionItems, graphData],
   );
-  return { items, graph, dependencies };
-}
-
-export function useDependencyTests(app: DataApp) {
-  const { items, graph, dependencies } = useAppTestDependencies(app);
   const hasSubject = (type: DataTestType) =>
     dependencies.some((node) => node.type === type);
   // The graph also includes archived upstream entities.

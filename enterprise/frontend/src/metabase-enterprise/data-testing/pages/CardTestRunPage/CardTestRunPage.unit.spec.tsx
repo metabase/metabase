@@ -28,6 +28,7 @@ import { Route } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
+import { dataAppApi } from "metabase-enterprise/api";
 import type { DataTestRunDetail } from "metabase-types/api";
 import {
   createMockCard,
@@ -377,9 +378,21 @@ describe("data app context on a failed card test run", () => {
     expect(screen.queryByRole("link", link)).not.toBeInTheDocument();
   });
 
-  it("does not look up dependencies if the app is unavailable", async () => {
+  it("does not look up dependencies before revalidating a cached app", async () => {
     setupDataAppEndpointWithError(app.slug);
-    setup({ search, isAdmin: true });
+    setupCollectionItemsEndpoint({ collection, collectionItems: [] });
+    const response = defer<DataTestRunDetail>();
+    const { store } = setup({
+      search,
+      isAdmin: true,
+      runResponse: () => response.promise,
+    });
+    await act(async () => {
+      await store.dispatch(
+        dataAppApi.util.upsertQueryData("getDataApp", app.slug, app),
+      );
+    });
+    response.resolve(RUN);
     await waitFor(() =>
       expect(fetchMock.callHistory.called("path:/api/ee/apps/sales")).toBe(
         true,
