@@ -167,7 +167,6 @@ function withoutUnreadExpressions(
       );
 }
 
-/** The filter names, numbered when several filters have the same one. */
 function getOutcomeTitles(
   query: Lib.Query,
   stageIndex: number,
@@ -209,7 +208,6 @@ export function getUniqueName(name: string, usedNames: Set<string>) {
   return uniqueName;
 }
 
-/** The outcome columns among `columns`, in filter order. */
 function getOutcomeColumns(
   query: Lib.Query,
   stageIndex: number,

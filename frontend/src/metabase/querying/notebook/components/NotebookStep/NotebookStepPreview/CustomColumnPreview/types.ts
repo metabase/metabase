@@ -29,7 +29,6 @@ export type FilterPreviewSpec = Omit<ColumnPreviewSpec, "type"> & {
 
 export type StepPreviewSpec = ColumnPreviewSpec | FilterPreviewSpec;
 
-/** The calculated columns show filter outcomes. */
 export type FilterOutcomes = {
   inResultIndex: number | null;
 };

@@ -55,9 +55,7 @@ export function getColumnPreviewData(
 }
 
 export type PreviewColumnLayout = {
-  /** The indexes of the shown result columns, in preview order. */
   colIndexes: number[];
-  /** The preview column that each shown result column matches. */
   shownColumns: Lib.ColumnMetadata[];
   calculatedStart: number;
 };
@@ -100,7 +98,6 @@ export function getPreviewRows(rows: RowValues[], colIndexes: number[]) {
   return rows.map((row) => colIndexes.map((index) => row[index]));
 }
 
-/** The shown result columns, with the titles that the preview sets. */
 export function getPreviewCols(
   preview: StepPreviewSpec,
   cols: DatasetColumn[],

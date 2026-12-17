@@ -16,10 +16,7 @@ type FilterPreviewProps = {
   onRefresh: () => void;
 };
 
-/**
- * Shows matching rows, then excluded rows, with each filter as Matches or Excluded. Both
- * requests of a run share one cache entry, so a run never shows rows of another run.
- */
+/** Both requests of a run share one cache entry, so a run never shows rows of another run. */
 export function FilterPreview({
   labelId,
   preview,
