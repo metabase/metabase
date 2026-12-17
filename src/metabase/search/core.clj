@@ -115,9 +115,7 @@
 (defn- request-engine-refresh! []
   (when (mdb/db-is-set-up?)
     (mc/with-slot-lock engine-refresh
-      ;; Starting fails once shutdown has begun, when there is nothing left to refresh.
-      (when-let [slot (try (system/ensure-started! engine-refresh #(volatile! nil) #(some-> @% future-cancel))
-                           (catch Exception _ nil))]
+      (let [slot (system/ensure-started! engine-refresh #(volatile! nil) #(some-> @% future-cancel))]
         (when (or (nil? @slot) (realized? @slot))
           (vreset! slot
                    (future
@@ -125,10 +123,9 @@
                        ;; Futures inherit the caller’s bindings. Probe the instance even from a worktree.
                        (mdb/with-default-worktree-scope
                          (refresh-engine-gauges! slot))
+                       (catch InterruptedException e (throw e))
                        (catch Exception e
-                         ;; Cancelling interrupts the probe, and a driver may wrap that in another exception.
-                         (when-not (some-> @slot future-cancelled?)
-                           (log/warn e "Failed to refresh search engine metrics")))))))))))
+                         (log/warn e "Failed to refresh search engine metrics"))))))))))
 
 ;; An early scrape can consume the refresh interval before the app DB is ready.
 (defmethod startup/def-startup-logic! ::engine-gauges [_]

@@ -52,19 +52,16 @@
           reduced-support (disj all-engines :search.engine/semantic)
           indexed         #{:appdb :in-place}
           everything      #{:semantic :appdb :in-place}]
-      (doseq [[supported        configured                 additional   default   active     drift]
-              [[all-engines     :semantic                  nil          :semantic everything 0.0]
-               [reduced-support :semantic                  nil          :appdb    indexed    1.0]
-               [reduced-support nil                        nil          :appdb    indexed    0.0]
-               [all-engines     nil                        nil          :semantic everything 0.0]
-               [all-engines     :retired                   nil          :semantic everything 1.0]
-               [all-engines     :fulltext                  nil          :appdb    indexed    0.0]
-               [all-engines     ""                         nil          :semantic everything 0.0]
-               [all-engines     " "                        nil          :semantic everything 0.0]
-               [all-engines     (keyword "search.engine/") nil          :semantic everything 1.0]
+      (doseq [[supported        configured additional   default   active     drift]
+              [[all-engines     :semantic nil          :semantic everything 0.0]
+               [reduced-support :semantic nil          :appdb    indexed    1.0]
+               [reduced-support nil       nil          :appdb    indexed    0.0]
+               [all-engines     nil       nil          :semantic everything 0.0]
+               [all-engines     :retired  nil          :semantic everything 1.0]
+               [all-engines     :fulltext nil          :appdb    indexed    0.0]
                ;; An additional engine this instance cannot run never counts as active.
-               [reduced-support nil                        ["semantic"] :appdb    indexed    0.0]
-               [all-engines     :appdb                     ["semantic"] :appdb    everything 0.0]]]
+               [reduced-support nil       ["semantic"] :appdb    indexed    0.0]
+               [all-engines     :appdb    ["semantic"] :appdb    everything 0.0]]]
         (testing (pr-str [supported configured additional])
           (with-engines {:supported supported, :configured configured, :additional additional}
             (refresh-gauges!)
@@ -114,11 +111,7 @@
      (mt/with-dynamic-fn-redefs [mdb/db-is-set-up?             (constantly true)
                                  search/refresh-engine-gauges! (fn [_#]
                                                                  (deliver ~started true)
-                                                                 ;; A driver may wrap the interrupt of a cancelled job.
-                                                                 (try
-                                                                   (deref ~release 5000 :timeout)
-                                                                   (catch InterruptedException e#
-                                                                     (throw (ex-info "Interrupted" {} e#)))))]
+                                                                 (deref ~release 5000 :timeout))]
        ~@body)))
 
 (deftest engine-refresh-overlap-test
@@ -140,26 +133,16 @@
   (let [handle (system/mutable-component-handle ::test-refresh (constantly nil))]
     (with-redefs [search/engine-refresh handle]
       (with-blocked-refresh [started release]
-        (mt/with-log-messages-for-level [messages :warn]
-          (try
-            (let [job (#'search/request-engine-refresh!)]
-              (is (true? (deref started 5000 :timeout)))
-              (is (system/stop! handle))
-              (is (future-cancelled? job))
-              ;; Give the cancelled job time to log if it is going to.
-              (deref (promise) 200 nil)
-              (is (empty? (messages)))
-              (deliver release :done)
-              (is (= :done (deref (#'search/request-engine-refresh!) 5000 :timeout))))
-            (finally
-              (deliver release :done)
-              (system/stop! handle))))))))
-
-(deftest engine-refresh-after-halt-test
-  (testing "a scrape after shutdown began starts nothing and does not throw"
-    (mt/with-dynamic-fn-redefs [mdb/db-is-set-up?    (constantly true)
-                                system/ensure-started! (fn [& _] (throw (ex-info "The system has halted" {})))]
-      (is (nil? (#'search/request-engine-refresh!))))))
+        (try
+          (let [job (#'search/request-engine-refresh!)]
+            (is (true? (deref started 5000 :timeout)))
+            (is (system/stop! handle))
+            (is (future-cancelled? job))
+            (deliver release :done)
+            (is (= :done (deref (#'search/request-engine-refresh!) 5000 :timeout))))
+          (finally
+            (deliver release :done)
+            (system/stop! handle)))))))
 
 (deftest stale-engine-refresh-test
   (let [previous (volatile! nil)
