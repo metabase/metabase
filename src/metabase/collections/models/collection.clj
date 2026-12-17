@@ -51,10 +51,6 @@
    {:error/message "an instance of the root Collection"}
    #'collection.root/is-root-collection?])
 
-(def ^:private ^:const collection-slug-max-length
-  "Maximum number of characters allowed in a Collection `slug`."
-  510)
-
 (def ^:constant trash-collection-type
   "The value of the `:type` field for the Trash collection that holds archived items."
   collections.schema/trash-collection-type)
@@ -683,7 +679,7 @@
   (when (str/blank? collection-name)
     (throw (ex-info (tru "Collection name cannot be blank!")
                     {:status-code 400, :errors {:name (tru "cannot be blank")}})))
-  (u/slugify collection-name {:max-length collection-slug-max-length}))
+  (collections.schema/slug collection-name))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                       Nested Collections: Location Paths                                       |
