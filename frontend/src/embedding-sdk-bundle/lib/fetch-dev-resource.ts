@@ -1,25 +1,34 @@
-import {
-  DATA_APP_DEV_RESOURCE_ENTITY_ID_PARAM,
-  DATA_APP_DEV_RESOURCE_MODEL_PARAM,
-  DATA_APP_DEV_RESOURCE_PATH,
-} from "embedding-sdk-shared/constants/data-app-dev-resource";
+import type { SdkStore } from "embedding-sdk-bundle/store/types";
+import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { datasetApi } from "metabase/api";
+import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import type {
   ActionFormSettings,
   DatasetQuery,
+  ExternalDatasetQuery,
+  GetInstanceQueryResponse,
   ImplicitActionKind,
   TableId,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-type DevResourceModel = "card" | "action";
-
-type DevQuestion = {
-  query: DatasetQuery;
-};
-
 export type DevAction = {
   kind: ImplicitActionKind;
   table_id: TableId;
+  visualization_settings?: ActionFormSettings;
+};
+
+type QuestionFile = {
+  dataset_query: ExternalDatasetQuery;
+};
+
+type ImplicitAction = {
+  kind: ImplicitActionKind;
+  table_id: unknown[];
+};
+
+type ImplicitActionFile = {
+  implicit: [ImplicitAction];
   visualization_settings?: ActionFormSettings;
 };
 
@@ -29,51 +38,107 @@ const IMPLICIT_ACTION_KINDS: readonly ImplicitActionKind[] = [
   "row/delete",
 ];
 
-const isDevQuestion = (resource: unknown): resource is DevQuestion =>
-  isObject(resource) &&
-  isObject(resource.query) &&
-  typeof resource.query.database === "number";
+const isQuestionFile = (file: unknown): file is QuestionFile =>
+  isObject(file) && isObject(file.dataset_query);
 
-const isDevAction = (resource: unknown): resource is DevAction =>
-  isObject(resource) &&
-  IMPLICIT_ACTION_KINDS.some((kind) => kind === resource.kind) &&
-  typeof resource.table_id === "number" &&
-  (resource.visualization_settings === undefined ||
-    isObject(resource.visualization_settings));
+const isImplicitAction = (action: unknown): action is ImplicitAction =>
+  isObject(action) &&
+  IMPLICIT_ACTION_KINDS.some((kind) => kind === action.kind) &&
+  Array.isArray(action.table_id);
 
-async function fetchDevResource(
-  model: DevResourceModel,
-  entityId: string,
-): Promise<unknown> {
-  const params = new URLSearchParams({
-    [DATA_APP_DEV_RESOURCE_MODEL_PARAM]: model,
-    [DATA_APP_DEV_RESOURCE_ENTITY_ID_PARAM]: entityId,
-  });
-  const response = await fetch(`${DATA_APP_DEV_RESOURCE_PATH}?${params}`);
+const isImplicitActionFile = (file: unknown): file is ImplicitActionFile =>
+  isObject(file) &&
+  Array.isArray(file.implicit) &&
+  isImplicitAction(file.implicit[0]) &&
+  (file.visualization_settings === undefined ||
+    isObject(file.visualization_settings));
+
+async function fetchDevFile(entityId: string): Promise<unknown> {
+  const response = await fetch(
+    `${DATA_APP_DEV_RESOURCES_PATH}/${entityId}.yaml`,
+  );
+  const body = await response.text();
 
   if (!response.ok) {
-    throw new Error(await response.text());
+    throw new Error(body);
   }
 
-  return response.json();
+  // Only the dev preview reads YAML, so published apps don't load the parser.
+  const { load: parseYaml } = await import("js-yaml");
+
+  return parseYaml(body);
 }
 
-export async function fetchDevQuestion(entityId: string): Promise<DevQuestion> {
-  const resource = await fetchDevResource("card", entityId);
+async function toInstanceQuery(
+  store: SdkStore,
+  query: ExternalDatasetQuery,
+): Promise<DatasetQuery> {
+  const response: GetInstanceQueryResponse = await runRtkEndpoint(
+    { query },
+    store.dispatch,
+    datasetApi.endpoints.getInstanceQuery,
+    { forceRefetch: false },
+  );
 
-  if (!isDevQuestion(resource)) {
-    throw new Error(`The dev server returned no query for ${entityId}.`);
-  }
-
-  return resource;
+  return response.query;
 }
 
-export async function fetchDevAction(entityId: string): Promise<DevAction> {
-  const resource = await fetchDevResource("action", entityId);
+/** The id of the table of `reference`, which the instance gives in a query of it. */
+async function toInstanceTableId(
+  store: SdkStore,
+  reference: unknown[],
+): Promise<TableId> {
+  const query: unknown = await toInstanceQuery(store, {
+    "lib/type": "mbql/query",
+    database: reference[0],
+    stages: [{ "lib/type": "mbql.stage/mbql", "source-table": reference }],
+  });
+  const stage: unknown =
+    isObject(query) && Array.isArray(query.stages)
+      ? query.stages[0]
+      : undefined;
+  const tableId = isObject(stage) ? stage["source-table"] : undefined;
 
-  if (!isDevAction(resource)) {
-    throw new Error(`The dev server returned no action for ${entityId}.`);
+  if (typeof tableId !== "number") {
+    throw new Error(
+      `The instance returned no table for ${reference.join(".")}.`,
+    );
   }
 
-  return resource;
+  return tableId;
+}
+
+/** The query of the app's question with `entityId`, read from its YAML file. */
+export async function fetchDevQuery(
+  store: SdkStore,
+  entityId: string,
+): Promise<DatasetQuery> {
+  const file = await fetchDevFile(entityId);
+
+  if (!isQuestionFile(file)) {
+    throw new Error(`The file of ${entityId} is not a question.`);
+  }
+
+  return toInstanceQuery(store, file.dataset_query);
+}
+
+/** The app's implicit action with `entityId`, read from its YAML file. */
+export async function fetchDevAction(
+  store: SdkStore,
+  entityId: string,
+): Promise<DevAction> {
+  const file = await fetchDevFile(entityId);
+
+  if (!isImplicitActionFile(file)) {
+    throw new Error(`The file of ${entityId} is not an implicit action.`);
+  }
+
+  const { implicit, visualization_settings } = file;
+  const [{ kind, table_id }] = implicit;
+
+  return {
+    kind,
+    table_id: await toInstanceTableId(store, table_id),
+    visualization_settings,
+  };
 }

@@ -1,73 +1,130 @@
 import fetchMock from "fetch-mock";
 
-import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { getStore } from "__support__/entities-store";
+import type { SdkStore } from "embedding-sdk-bundle/store/types";
+import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { Api } from "metabase/api";
 
-import { fetchDevAction, fetchDevQuestion } from "./fetch-dev-resource";
+import { fetchDevAction, fetchDevQuery } from "./fetch-dev-resource";
 
 const ENTITY_ID = "teamListQuestion00001";
-const RESOURCE = `path:${DATA_APP_DEV_RESOURCE_PATH}`;
-const QUERY = { database: 2, stages: [{ "source-table": 15 }] };
+const RESOURCE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ENTITY_ID}.yaml`;
+const INSTANCE_QUERY = { database: 2, stages: [{ "source-table": 15 }] };
+
+const QUESTION_YAML = `
+entity_id: ${ENTITY_ID}
+dataset_query:
+  database: Warehouse
+  lib/type: mbql/query
+  stages:
+  - lib/type: mbql.stage/mbql
+    source-table: [Warehouse, public, teams]
+`;
+
+const ACTION_YAML = `
+entity_id: ${ENTITY_ID}
+type: implicit
+implicit:
+- kind: row/create
+  table_id: [Warehouse, public, teams]
+visualization_settings:
+  fields:
+    name: {id: name, hidden: true}
+`;
+
+const REFERENCED_QUERY = {
+  "lib/type": "mbql/query",
+  database: "Warehouse",
+  stages: [
+    {
+      "lib/type": "mbql.stage/mbql",
+      "source-table": ["Warehouse", "public", "teams"],
+    },
+  ],
+};
+
+const INSTANCE = "path:/api/dataset/instance";
+
+const setup = (): SdkStore =>
+  // `fetch-dev-resource` only touches `dispatch`, so the store needs none of
+  // the SDK-only slices of `SdkStoreState`.
+  getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+    Api.middleware,
+  ]) as unknown as SdkStore;
+
+const getInstanceRequests = () =>
+  fetchMock.callHistory
+    .calls(INSTANCE)
+    .map(({ options }) => JSON.parse(String(options.body)));
 
 describe("fetch-dev-resource", () => {
+  beforeEach(() => {
+    fetchMock.post(INSTANCE, { query: INSTANCE_QUERY });
+  });
+
   afterEach(() => {
     fetchMock.removeRoutes().clearHistory();
   });
 
-  it("returns the query the dev server has for a question", async () => {
-    fetchMock.get(
-      RESOURCE,
-      { query: QUERY },
-      { query: { model: "card", entity_id: ENTITY_ID } },
-    );
+  it("returns a question's query with the ids of the instance", async () => {
+    fetchMock.get(RESOURCE, { body: QUESTION_YAML });
 
-    await expect(fetchDevQuestion(ENTITY_ID)).resolves.toEqual({
-      query: QUERY,
-    });
+    await expect(fetchDevQuery(setup(), ENTITY_ID)).resolves.toEqual(
+      INSTANCE_QUERY,
+    );
+    expect(getInstanceRequests()).toEqual([{ query: REFERENCED_QUERY }]);
   });
 
-  it("returns the kind and table the dev server has for an action", async () => {
-    fetchMock.get(
-      RESOURCE,
-      { kind: "row/create", table_id: 15 },
-      { query: { model: "action", entity_id: ENTITY_ID } },
-    );
+  it("returns an action's kind and form settings, and the id of its table", async () => {
+    fetchMock.get(RESOURCE, { body: ACTION_YAML });
 
-    await expect(fetchDevAction(ENTITY_ID)).resolves.toEqual({
+    await expect(fetchDevAction(setup(), ENTITY_ID)).resolves.toEqual({
       kind: "row/create",
       table_id: 15,
+      visualization_settings: {
+        fields: { name: { id: "name", hidden: true } },
+      },
     });
+    expect(getInstanceRequests()).toEqual([{ query: REFERENCED_QUERY }]);
   });
 
-  it("throws when the response has no query", async () => {
-    fetchMock.get(RESOURCE, { query: { stages: [] } });
+  it("throws when the file is not a question", async () => {
+    fetchMock.get(RESOURCE, { body: ACTION_YAML });
 
-    await expect(fetchDevQuestion(ENTITY_ID)).rejects.toThrow(
-      `The dev server returned no query for ${ENTITY_ID}.`,
+    await expect(fetchDevQuery(setup(), ENTITY_ID)).rejects.toThrow(
+      `The file of ${ENTITY_ID} is not a question.`,
     );
   });
 
   it.each([
-    { name: "an unknown kind", body: { kind: "row/upsert", table_id: 15 } },
-    { name: "no table", body: { kind: "row/create" } },
+    { name: "a question", body: QUESTION_YAML },
     {
-      name: "form settings that are not an object",
-      body: { kind: "row/create", table_id: 15, visualization_settings: "x" },
+      name: "an unknown kind of action",
+      body: "implicit: [{kind: row/upsert, table_id: [a, b, c]}]",
     },
-  ])("throws when the response has $name", async ({ body }) => {
-    fetchMock.get(RESOURCE, body);
+    {
+      name: "an action with no table",
+      body: "implicit: [{kind: row/create}]",
+    },
+    {
+      name: "an action with form settings that are not an object",
+      body: "implicit: [{kind: row/create, table_id: [a, b, c]}]\nvisualization_settings: x",
+    },
+  ])("throws when the file is $name", async ({ body }) => {
+    fetchMock.get(RESOURCE, { body });
 
-    await expect(fetchDevAction(ENTITY_ID)).rejects.toThrow(
-      `The dev server returned no action for ${ENTITY_ID}.`,
+    await expect(fetchDevAction(setup(), ENTITY_ID)).rejects.toThrow(
+      `The file of ${ENTITY_ID} is not an implicit action.`,
     );
   });
 
   it("explains why the dev server could not read the file", async () => {
     fetchMock.get(RESOURCE, {
-      status: 500,
+      status: 404,
       body: "No YAML file has the entity_id.",
     });
 
-    await expect(fetchDevQuestion(ENTITY_ID)).rejects.toThrow(
+    await expect(fetchDevQuery(setup(), ENTITY_ID)).rejects.toThrow(
       "No YAML file has the entity_id.",
     );
   });

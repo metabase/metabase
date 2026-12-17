@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
-import { fetchDevQuestion } from "embedding-sdk-bundle/lib/fetch-dev-resource";
+import { fetchDevQuery } from "embedding-sdk-bundle/lib/fetch-dev-resource";
 import { translateEntityId } from "embedding-sdk-bundle/lib/translate-entity-id";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
 import {
@@ -100,7 +100,7 @@ async function resolveRepositoryQuery(
 ): Promise<DatasetQuery> {
   validateDynamicQuery(dynamicQuery);
 
-  const { query: datasetQuery } = await fetchDevQuestion(entityId);
+  const datasetQuery = await fetchDevQuery(store, entityId);
 
   await runRtkEndpoint(
     datasetQuery,

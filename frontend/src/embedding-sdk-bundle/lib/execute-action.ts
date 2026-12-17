@@ -74,13 +74,12 @@ function toRawActionId(input: SdkActionId): SdkActionId {
   return input;
 }
 
-async function resolveDevAction({
-  entityId,
-  kind,
-  table,
-}: SdkActionDefinition): Promise<DevAction> {
+async function resolveDevAction(
+  reduxStore: SdkStore,
+  { entityId, kind, table }: SdkActionDefinition,
+): Promise<DevAction> {
   return table === undefined
-    ? fetchDevAction(entityId)
+    ? fetchDevAction(reduxStore, entityId)
     : { kind, table_id: table.id };
 }
 
@@ -90,8 +89,10 @@ async function executeDefinedAction(
   parameters: ActionParametersPayload,
 ): Promise<ExecuteActionResult> {
   if (isDataAppDev()) {
-    const { kind, table_id, visualization_settings } =
-      await resolveDevAction(definition);
+    const { kind, table_id, visualization_settings } = await resolveDevAction(
+      reduxStore,
+      definition,
+    );
 
     return reduxStore
       .dispatch(

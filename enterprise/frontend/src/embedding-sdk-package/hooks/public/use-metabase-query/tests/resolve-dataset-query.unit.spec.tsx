@@ -14,7 +14,7 @@ import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import { resolveDatasetQuery as resolveDatasetQueryInBundle } from "embedding-sdk-bundle/lib/create-metabase-query";
-import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { cardApi } from "metabase/api";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import * as Lib from "metabase-lib";
@@ -1020,12 +1020,11 @@ describe("resolveDatasetQuery in a data app", () => {
   const paidOrders = {
     filters: [filter(ordersDefinition.columns.STATUS, "=", "paid")],
   };
+  const QUESTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${PUBLISHED_QUESTION_ENTITY_ID}.yaml`;
   const mockRepositoryQuestion = () =>
-    fetchMock.get(
-      `path:${DATA_APP_DEV_RESOURCE_PATH}`,
-      { query: TEST_METADATA.questions[41].dataset_query },
-      { query: { model: "card", entity_id: PUBLISHED_QUESTION_ENTITY_ID } },
-    );
+    fetchMock.get(QUESTION_FILE, {
+      body: "dataset_query: {database: Warehouse}",
+    });
 
   beforeEach(() => {
     EMBEDDING_SDK_CONFIG.isDataApp = true;
@@ -1038,6 +1037,9 @@ describe("resolveDatasetQuery in a data app", () => {
             status: "ok",
           },
         };
+      }
+      if (isObject(request) && "query" in request) {
+        return { query: TEST_METADATA.questions[41].dataset_query };
       }
       return isObject(request) && request.id === 41
         ? TEST_METADATA.questions[41]
@@ -1105,6 +1107,12 @@ describe("resolveDatasetQuery in a data app", () => {
     ]);
     expect(mockRunRtkEndpoint.mock.calls).toEqual([
       [
+        { query: { database: "Warehouse" } },
+        expect.anything(),
+        expect.objectContaining({ name: "getInstanceQuery" }),
+        { forceRefetch: false },
+      ],
+      [
         TEST_METADATA.questions[41].dataset_query,
         expect.anything(),
         expect.objectContaining({ name: "getAdhocQueryMetadata" }),
@@ -1139,8 +1147,8 @@ describe("resolveDatasetQuery in a data app", () => {
 
   it("throws the dev server's error when the repository has no file for the entity ID", async () => {
     EMBEDDING_SDK_CONFIG.isDataAppDev = true;
-    fetchMock.get(`path:${DATA_APP_DEV_RESOURCE_PATH}`, {
-      status: 500,
+    fetchMock.get(QUESTION_FILE, {
+      status: 404,
       body: "No YAML file has the entity_id.",
     });
 
