@@ -247,6 +247,7 @@ describe("issue 9357", () => {
       H.popover().findByText("Add filter").as("popoverElement");
       H.moveDnDKitElementByAlias("@popoverElement", {
         horizontal: 300,
+        effect: "none",
       });
 
       H.filterWidget()

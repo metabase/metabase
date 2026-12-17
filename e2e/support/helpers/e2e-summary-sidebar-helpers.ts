@@ -58,6 +58,10 @@ function dragToWell(alias: string, wellId: SummaryWellId) {
         horizontal: wellRect.left + wellRect.width / 2 - draggedRect.left,
         vertical: wellRect.top + wellRect.height / 2 - draggedRect.top,
         useMouseEvents: true,
+        // A chip starts over its own well, so a drop target alone does not show that the drag is over this well
+        onBeforeDragEnd: () => {
+          summaryWell(wellId).should("have.attr", "data-drop", "over");
+        },
       });
     });
   });

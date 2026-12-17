@@ -374,6 +374,9 @@ export const moveDnDKitListElement = (
  * @param {number} [options.horizontal=0] - Horizontal distance to move in pixels
  * @param {number} [options.vertical=0] - Vertical distance to move in pixels
  * @param {boolean} [options.useMouseEvents=false] - Use mouse events instead of pointer events (for components using MouseSensor)
+ * @param {"reorder" | "resize" | "none"} [options.effect="reorder"] - What the drag does.
+ *   "reorder": the element goes over another drop target. "resize": there is no drop target, and the element follows
+ *   the pointer. "none": the drag must not start.
  * @param {Function} [options.onBeforeDragEnd] - Optional callback executed before releasing the drag
  */
 export const moveDnDKitElementByAlias = (alias, options) => {
@@ -391,6 +394,9 @@ export const moveDnDKitElementByAlias = (alias, options) => {
  * @param {number} [options.horizontal=0] - Horizontal distance to move in pixels
  * @param {number} [options.vertical=0] - Vertical distance to move in pixels
  * @param {boolean} [options.useMouseEvents=false] - Use mouse events instead of pointer events (for components using MouseSensor)
+ * @param {"reorder" | "resize" | "none"} [options.effect="reorder"] - What the drag does.
+ *   "reorder": the element goes over another drop target. "resize": there is no drop target, and the element follows
+ *   the pointer. "none": the drag must not start.
  * @param {Function} [options.onBeforeDragEnd] - Optional callback executed before releasing the drag
  */
 const moveDnDKitElementByGetter = (
@@ -399,51 +405,154 @@ const moveDnDKitElementByGetter = (
     horizontal = 0,
     vertical = 0,
     useMouseEvents = false,
+    effect = "reorder",
     onBeforeDragEnd = () => {},
   } = {},
 ) => {
   const down = useMouseEvents ? "mousedown" : "pointerdown";
   const move = useMouseEvents ? "mousemove" : "pointermove";
   const up = useMouseEvents ? "mouseup" : "pointerup";
-  const extraProps = useMouseEvents
-    ? { eventConstructor: "MouseEvent" }
-    : { isPrimary: true };
+  const eventOptions = {
+    force: true,
+    button: 0,
+    ...(useMouseEvents
+      ? { eventConstructor: "MouseEvent" }
+      : { isPrimary: true }),
+  };
+  const announcements = recordDnDKitAnnouncements();
 
-  getElement()
-    .trigger(down, 0, 0, {
-      force: true,
-      button: 0,
-      ...extraProps,
-    })
-    .wait(200);
+  const moveTo = (x, y) => {
+    if (effect !== "resize") {
+      getElement().trigger(move, x, y, eventOptions);
+      return;
+    }
+
+    // Event coordinates are relative to the element, so the next event must
+    // wait until the element is at its new position
+    getElement().then(([element]) => {
+      const { left, top } = element.getBoundingClientRect();
+
+      getElement().trigger(move, x, y, eventOptions);
+      getElement().should(([element]) => {
+        const rect = element.getBoundingClientRect();
+        expect(
+          rect.left !== left || rect.top !== top,
+          "the dragged element follows the pointer",
+        ).to.equal(true);
+      });
+    });
+  };
+
+  announcements.start();
+  getElement().trigger(down, 0, 0, eventOptions);
 
   // This initial move needs to be greater than the activation constraint
   // of the sensor
-  getElement()
-    .trigger(move, 20, 20, {
-      force: true,
-      button: 0,
-      ...extraProps,
-    })
-    .wait(200);
+  moveTo(20, 20);
 
-  getElement()
-    .trigger(move, horizontal, vertical, {
-      force: true,
-      button: 0,
-      ...extraProps,
-    })
-    .wait(200);
+  if (effect !== "none") {
+    announcements.shouldInclude("the drag starts", isDragStart);
+  }
+
+  moveTo(horizontal, vertical);
+
+  if (effect === "reorder") {
+    announcements.shouldInclude(
+      "the dragged element is over another drop target",
+      isOverAnotherDropTarget,
+    );
+  }
 
   onBeforeDragEnd();
 
-  cy.document()
-    .trigger(up, {
-      force: true,
-      button: 0,
-      ...extraProps,
-    })
-    .wait(200);
+  cy.document().trigger(up, eventOptions);
+  waitForDnDKitClickGuardRemoval();
+
+  if (effect === "none") {
+    announcements.shouldNotInclude("the drag does not start", isDragStart);
+  }
+
+  announcements.stop();
+};
+
+const isDragStart = (announcement) =>
+  announcement.startsWith("Picked up draggable item");
+
+const isOverAnotherDropTarget = (announcement) => {
+  const [, activeId, overId] =
+    announcement.match(
+      /^Draggable item (.*) was moved over droppable area (.*)\.$/s,
+    ) ?? [];
+
+  return overId !== undefined && overId !== activeId;
+};
+
+/**
+ * Records the messages that dnd-kit writes for screen readers during a drag.
+ * One message can replace another faster than Cypress retries, so a check of the current text can miss it.
+ */
+const recordDnDKitAnnouncements = () => {
+  const announcements = new Set();
+  const observers = [];
+
+  const record = ({ target, oldValue }) => {
+    const element =
+      target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+    const liveRegion = element?.closest("[id^=DndLiveRegion]");
+
+    if (liveRegion) {
+      announcements.add(oldValue ?? "");
+      announcements.add(liveRegion.textContent);
+    }
+  };
+
+  return {
+    start: () =>
+      cy.document().then((doc) => {
+        const observer = new doc.defaultView.MutationObserver((mutations) =>
+          mutations.forEach(record),
+        );
+        observer.observe(doc.body, {
+          subtree: true,
+          childList: true,
+          characterData: true,
+          characterDataOldValue: true,
+        });
+        observers.push(observer);
+      }),
+    stop: () =>
+      cy.document().then(() => {
+        observers.forEach((observer) => observer.disconnect());
+      }),
+    shouldInclude: (message, predicate) =>
+      cy.document().should(() => {
+        expect([...announcements].some(predicate), message).to.equal(true);
+      }),
+    shouldNotInclude: (message, predicate) =>
+      cy.document().then(() => {
+        expect([...announcements].some(predicate), message).to.equal(false);
+      }),
+  };
+};
+
+/**
+ * After a drop, dnd-kit stops the propagation of each document click for 50 ms, so a click in that window never
+ * reaches React. This sends clicks to the root element until one arrives. They do not bubble, so the app ignores them.
+ */
+const waitForDnDKitClickGuardRemoval = () => {
+  cy.document().should((doc) => {
+    const root = doc.documentElement;
+    const receivedClicks = [];
+    const handleClick = (event) => receivedClicks.push(event);
+
+    root.addEventListener("click", handleClick);
+    root.dispatchEvent(new doc.defaultView.MouseEvent("click"));
+    root.removeEventListener("click", handleClick);
+
+    expect(receivedClicks, "clicks that pass the dnd-kit guard").to.have.length(
+      1,
+    );
+  });
 };
 
 export const queryBuilderMain = () => {

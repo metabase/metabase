@@ -654,23 +654,13 @@ describe("issue 19889", () => {
       wrapId: true,
     });
 
-    // Reorder columns a and b
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("column a").trigger("mousedown", 0, 0).wait(100); //Don't force the first interaction. This ensures things are actually visible to start moving
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("column a")
-      .trigger("mousemove", 10, 10, { force: true })
-      .wait(100);
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("column a")
-      .trigger("mousemove", 100, 0, { force: true })
-      .wait(100);
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("column a")
-      .trigger("mouseup", 100, 0, { force: true })
-      .wait(100);
-    // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
-    cy.findByText("Started from").click(); // Give DOM some time to update
+    cy.log("Reorder columns a and b");
+    H.tableHeaderColumn("column a").should("be.visible").as("dragElement");
+    H.moveDnDKitElementByAlias("@dragElement", { horizontal: 100 });
+    cy.findAllByTestId("header-cell").should(($cells) => {
+      const names = $cells.toArray().map((cell) => cell.textContent);
+      expect(names).to.deep.equal(["column b", "column a", "column c"]);
+    });
   });
 
   it("should order columns correctly in unsaved and saved native query exports", () => {
