@@ -1,4 +1,4 @@
-import type { CallLog } from "fetch-mock";
+import fetchMock, { type CallLog } from "fetch-mock";
 
 import {
   setupAdhocQueryEndpoint,
@@ -16,11 +16,12 @@ import {
 } from "__support__/ui";
 import {
   DetailViewNav,
+  getFirstStageFilters,
   getPkFilterValue,
 } from "metabase/detail-view/test-utils";
 import { Route } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { Dataset, RowValues } from "metabase-types/api";
+import type { Dataset, RowValues, Table } from "metabase-types/api";
 import {
   createMockDataset,
   createMockDatasetData,
@@ -84,12 +85,23 @@ const RELATED_ROW_COUNTS: Record<number, number> = {
 
 const PRODUCT_ROWS: RowValues[] = [PRODUCT_ROW];
 
+const RULE = {
+  required_filter_field_id: PRODUCTS.CREATED_AT,
+  required_filter_default: {
+    type: "relative-date",
+    value: -30,
+    unit: "day",
+  },
+  required_filter_set_at: "2026-12-11T10:00:00Z",
+} satisfies Partial<Table>;
+
 interface SetupOpts {
   rowId: number;
+  table?: Table;
 }
 
-function setup({ rowId }: SetupOpts) {
-  setupTableEndpoints(PRODUCTS_TABLE, FOREIGN_KEYS);
+function setup({ rowId, table = PRODUCTS_TABLE }: SetupOpts) {
+  setupTableEndpoints(table, FOREIGN_KEYS);
   setupListDatabaseSchemasEndpoint(SAMPLE_DB_ID, ["PUBLIC"]);
   setupAdhocQueryEndpoint(getDatasetResponse);
 
@@ -218,5 +230,44 @@ describe("TableDetailPage", () => {
     expect(
       await within(relationships).findByRole("link", { name: "8 Reviews" }),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/default filter/)).not.toBeInTheDocument();
+  });
+
+  it("looks the row up within the default filter of a Table with a required filter, and says so", async () => {
+    setup({ rowId: 1, table: { ...PRODUCTS_TABLE, ...RULE } });
+
+    expect(
+      await screen.findByText(
+        "Showing rows where Created At is in the previous 30 days, the default filter for this table.",
+      ),
+    ).toBeInTheDocument();
+    const [rowCall] = fetchMock.callHistory
+      .calls("path:/api/dataset")
+      .filter((call) => !String(call.options.body).includes("aggregation"));
+    expect(
+      getFirstStageFilters(JSON.parse(String(rowCall.options.body))),
+    ).toEqual([
+      [
+        "time-interval",
+        expect.anything(),
+        ["field", expect.anything(), PRODUCTS.CREATED_AT],
+        -30,
+        "day",
+      ],
+      ["=", expect.anything(), ["field", expect.anything(), PRODUCTS.ID], "1"],
+    ]);
+  });
+
+  it("shows that the table needs a filter and sends no query when the rule has no default value", async () => {
+    setup({
+      rowId: 1,
+      table: { ...PRODUCTS_TABLE, ...RULE, required_filter_default: null },
+    });
+
+    expect(
+      await screen.findByText("This table needs a filter"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Products" })).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("path:/api/dataset")).toHaveLength(0);
   });
 });
