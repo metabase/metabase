@@ -138,7 +138,7 @@ npx playwright install chromium
 
 The end-to-end tests start the preview if it isn't already running, so they need the preview's API key. Your agent deletes that key when it's done. To run the end-to-end tests after that, [create a key and put it in `.env.local`](#preview-the-app-on-your-computer) again.
 
-> **End-to-end tests can change real data:** Like the preview, end-to-end tests run against the database connected to the Metabase that you build on. If you only have a production Metabase, that's your production data. Your agent should check an action's form without submitting it, unless you say that the tests can write to the database. Say so only if you can afford to change the data in that database.
+> **End-to-end tests can change real data:** Like the preview, end-to-end tests run against the database connected to the Metabase that you build on. If you build on your production Metabase, that's your production data. Your agent should check an action's form without submitting it, unless you say that the tests can write to the database. Say so only if you can afford to change the data in that database.
 
 Then run the tests:
 
