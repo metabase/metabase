@@ -44,7 +44,6 @@
    [metabase.pulse.models.pulse-card :as pulse-card]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
@@ -986,10 +985,6 @@
 (defmethod channel.models/delete-for-channels! :model/PulseChannel
   [_model channel-ids opts]
   (remove-pulse-channels! (pulse.db/pulse-channel-ids-for-channels channel-ids) opts))
-
-(defmethod user/delete-for-users! :model/PulseChannelRecipient
-  [_model user-ids opts]
-  (delete-pulse-channel-recipients-for-users! (vec user-ids) opts))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

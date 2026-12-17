@@ -2346,13 +2346,9 @@
            permissions
            premium-features
            request
-           users
            util
            util.config}
-   :model-exports #{:model/Pulse
-                    :model/PulseCard
-                    :model/PulseChannel
-                    :model/PulseChannelRecipient}
+   :model-exports #{:model/Pulse :model/PulseCard :model/PulseChannel}
    :model-imports #{:model/Card
                     :model/Channel
                     :model/Collection
@@ -3626,7 +3622,6 @@
                     :model/DataPermissions
                     :model/Database
                     :model/PermissionsGroupMembership
-                    :model/PulseChannelRecipient
                     :model/Tenant}}
 
   users.rest
