@@ -145,7 +145,7 @@
               (is (system/stop! handle))
               (is (future-cancelled? job))
               ;; Give the cancelled job time to log if it is going to.
-              (Thread/sleep 200)
+              (deref (promise) 200 nil)
               (is (empty? (messages)))
               (deliver release :done)
               (is (= :done (deref (#'search/request-engine-refresh!) 5000 :timeout))))
