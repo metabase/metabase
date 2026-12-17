@@ -98,7 +98,7 @@
                                          :on-fail-info    (fn [update-map _result]
                                                             (update update-map :task_details merge (retry-report)))
                                          :task_details    {:retry_config      retry-config
-                                                           :channel_id        (:id channel)
+                                                           :channel_id        (handler-channel-id handler)
                                                            :channel_type      (:type channel)
                                                            :template_id       (:template_id handler)
                                                            :notification_id   notification-id
@@ -286,6 +286,7 @@
                                                                 @history-handlers)))]
           (task-history/with-task-history {:task            "notification-send"
                                            :task_details    {:notification_id       id
+                                                             :notification_type     payload_type
                                                              :notification_handlers []}
                                            :on-success-info (fn [update-map _result]
                                                               (record-handlers update-map [:task_details :notification_handlers]))

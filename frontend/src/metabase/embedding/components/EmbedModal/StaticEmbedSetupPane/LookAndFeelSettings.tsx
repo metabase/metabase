@@ -4,14 +4,13 @@ import { jt, t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { UpsellMetabaseBanner } from "metabase/common/components/upsells/UpsellMetabaseBanner";
-import { useDocsUrl } from "metabase/common/hooks";
+import { useDocsUrl, useUpgradeUrl } from "metabase/common/hooks";
 import type {
   DisplayTheme,
   EmbedResourceType,
   EmbeddingDisplayOptions,
 } from "metabase/embedding/types";
 import { useSelector } from "metabase/redux";
-import { getUpgradeUrl } from "metabase/selectors/settings";
 import { getCanWhitelabel } from "metabase/selectors/whitelabel";
 import { getSetting } from "metabase/settings";
 import {
@@ -67,12 +66,10 @@ export const LookAndFeelSettings = ({
       utm_content: "static-embed-settings-look-and-feel",
     },
   });
-  const upgradePageUrl = useSelector((state) =>
-    getUpgradeUrl(state, {
-      utm_campaign: "embedding-static-font",
-      utm_content: "static-embed-settings-look-and-feel",
-    }),
-  );
+  const upgradePageUrl = useUpgradeUrl({
+    campaign: "embedding-static-font",
+    location: "static-embed-settings-look-and-feel",
+  });
   const canWhitelabel = useSelector(getCanWhitelabel);
   const availableFonts = useSelector((state) =>
     getSetting(state, "available-fonts"),

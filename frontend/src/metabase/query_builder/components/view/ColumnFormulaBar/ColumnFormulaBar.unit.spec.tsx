@@ -17,7 +17,9 @@ import {
 import * as Analytics from "metabase/analytics";
 import { Mode } from "metabase/querying/click-actions/Mode";
 import { getQueryMode } from "metabase/querying/click-actions/lib/modes";
+import * as formulaUtils from "metabase/querying/components/FormulaEditor/utils";
 import { format } from "metabase/querying/expressions";
+import { defer } from "metabase/utils/promise";
 import Visualization from "metabase/visualizations/components/Visualization";
 import { registerVisualizations } from "metabase/visualizations/register";
 import { loadVisualizationComponents } from "metabase/viz-core";
@@ -569,6 +571,39 @@ async function replaceFormula(view: EditorView | null, source: string) {
 }
 
 describe("editing a custom column from its header", () => {
+  it("ignores a pending formula edit after the query changes", async () => {
+    const { question, setQuestion, onQuestionChange } = setupCustomColumn();
+    const { textbox, view } = await editFormulaFromHeader(GENERATED_NAME);
+    await replaceFormula(view, 'concat([Category], "?")');
+    const loading = defer<void>();
+    const editExpression = formulaUtils.editExpression;
+    const editSpy = jest
+      .spyOn(formulaUtils, "editExpression")
+      .mockImplementation(async (...args) => {
+        const result = await editExpression(...args);
+        await loading.promise;
+        return result;
+      });
+
+    try {
+      fireEvent.keyDown(textbox, { key: "Enter", ctrlKey: true });
+      await expectClosed();
+      expect(editSpy).toHaveBeenCalledTimes(1);
+      expect(onQuestionChange).not.toHaveBeenCalled();
+      const [expression] = Lib.expressions(question.query(), -1);
+      setQuestion(
+        question.setQuery(Lib.removeClause(question.query(), -1, expression)),
+      );
+
+      await act(async () => loading.resolve());
+
+      expect(onQuestionChange).not.toHaveBeenCalled();
+    } finally {
+      loading.resolve();
+      editSpy.mockRestore();
+    }
+  });
+
   it("offers Edit formula on a custom column", async () => {
     setupCustomColumn();
     const columnActions = await openHeaderActions("Category");

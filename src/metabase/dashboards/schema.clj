@@ -56,7 +56,7 @@
    :updated_at                 ms/TemporalInstant
    :name                       ::dashboard.name
    :description                :string
-   :creator_id                 ::lib.schema.id/user
+   :creator_id                 ::models.schema/creator-id
    :parameters                 [:sequential {:default []} ::dashboard.parameter]
    :points_of_interest         :string
    :caveats                    :string

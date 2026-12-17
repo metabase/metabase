@@ -23,8 +23,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [toucan2.core :as t2]
-   [toucan2.realize :as t2.realize]))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -227,7 +226,7 @@
 (defn list-notifications
   "List notifications. See `GET /` for parameters."
   [{:keys [creator_id creator_or_recipient_id recipient_id card_id dashboard_id payload_type include_inactive]}]
-  (->> (notification.db/notifications-matching
+  (->> (models.notification/readable-notifications
         {:creator-id               creator_id
          :creator-or-recipient-id  creator_or_recipient_id
          :recipient-id             recipient_id
@@ -235,9 +234,6 @@
          :dashboard-id             dashboard_id
          :payload-type             payload_type
          :include-inactive?        include_inactive})
-       (into [] (map t2.realize/realize))
-       mi/readable
-       models.notification/hydrate-notification
        recipients/for-caller
        assoc-caller-dashboards))
 
