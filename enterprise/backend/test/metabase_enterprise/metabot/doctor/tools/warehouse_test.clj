@@ -175,14 +175,27 @@
                                                     :task   "analyze"
                                                     :status :success
                                                     :logs   [(task-log :info "done")]}
+                 :model/TaskHistory {dropped-id :id} {:db_id  db-id
+                                                      :task   "field values scanning"
+                                                      :status :success
+                                                      :logs   [(assoc (task-log :info "[truncated] 9 messages")
+                                                                      :trunc {:levels {:fatal 1 :error 1 :warn 4 :info 3}})
+                                                               (task-log :info "done")]}
                  :model/TaskHistory {step-id :id}  {:db_id        db-id
                                                     :task         "sync-fields"
                                                     :status       :failed
                                                     :task_details {:message "could not sync the fields"}
                                                     :logs         [(task-log :warn "Error syncing Fields for orders")]}]
     (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
-      (testing "a row shows its task id and the counts of its ERROR and WARN lines, also of the older lines; FATAL counts as ERROR"
-        (is (re-find (re-pattern (str "(?m)^- sync: success, .*, task " sync-id ", log lines: 2 ERROR, 3 WARN$")) out)))
+      (testing "a row shows its task id and the counts of its ERROR and WARN lines; FATAL counts as ERROR"
+        (testing "a count includes the older lines that the row did not keep, and tells how many they are"
+          (is (re-find (re-pattern (str "(?m)^- sync: success, .*, task " sync-id
+                                        ", log lines: 2 ERROR, 3 WARN \\(2 of them not kept\\)$"))
+                       out))))
+      (testing "a row that kept none of its ERROR and WARN lines still shows their counts"
+        (is (re-find (re-pattern (str "(?m)^- field values scanning: success, .*, task " dropped-id
+                                      ", log lines: 2 ERROR \\(2 of them not kept\\), 4 WARN \\(4 of them not kept\\)$"))
+                     out)))
       (testing "a row of the failed tasks list shows its task id and its counts too"
         (is (re-find (re-pattern (str "(?m)^- sync-fields: failed, .*, task " step-id
                                       ", log lines: 1 WARN: could not sync the fields$"))
@@ -190,7 +203,8 @@
       (testing "a row with no ERROR or WARN line shows only its task id"
         (is (re-find (re-pattern (str "(?m)^- analyze: success, .*, task " quiet-id "$")) out)))
       (testing "it tells how to read the lines"
-        (is (str/includes? out "call read_task_logs with the task id"))))))
+        (is (str/includes? out "call read_task_logs with the task id"))
+        (is (str/includes? out "read_task_logs cannot show a line that is counted as not kept"))))))
 
 (deftest auto-sync-off-test
   (mt/with-temp [:model/Database {db-id :id} {:engine :h2 :details {:db "mem:doctor-auto-sync"}}]

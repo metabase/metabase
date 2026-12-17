@@ -212,26 +212,23 @@
   [task-details]
   (str (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message")))
 
-(defn- log-level-counts
-  "How many log lines at each level the task history row with `logs` has: the lines that it keeps, and the older lines
-  that its truncation entry counts. The truncation entry is not a log line itself."
-  [logs]
-  (reduce (fn [counts {:keys [level trunc]}]
-            (if trunc
-              (merge-with + counts (:levels trunc))
-              (update counts (keyword level) (fnil inc 0))))
-          {}
-          logs))
-
 (defn- log-count-text
-  "The counts of the ERROR and WARN log lines of `level-counts`, as text, or nil when it has none."
-  [level-counts]
-  (let [errors   (+ (:fatal level-counts 0) (:error level-counts 0))
-        warnings (:warn level-counts 0)]
-    (when (pos? (+ errors warnings))
-      (str/join ", " (cond-> []
-                       (pos? errors)   (conj (str errors " ERROR"))
-                       (pos? warnings) (conj (str warnings " WARN")))))))
+  "The counts of the ERROR and WARN log lines of `logs`, the logs of a task history row, as text, or nil when it has
+  none. A count includes the older lines that the row did not keep, and the text tells how many of them there are,
+  because `read_task_logs` cannot show them. A FATAL line counts as ERROR."
+  [logs]
+  (let [dropped (:levels (some :trunc logs))
+        ;; the truncation entry is not a log line itself
+        kept    (frequencies (map (comp keyword :level) (remove :trunc logs)))]
+    (not-empty
+     (str/join ", " (for [[label levels] [["ERROR" [:error :fatal]] ["WARN" [:warn]]]
+                          :let  [sum-levels    (fn [counts] (reduce + (map #(get counts % 0) levels)))
+                                 dropped-count (sum-levels dropped)
+                                 total         (+ dropped-count (sum-levels kept))]
+                          :when (pos? total)]
+                      (str total " " label
+                           (when (pos? dropped-count)
+                             (str " (" dropped-count " of them not kept)"))))))))
 
 (defn- task-line
   "One task history row as text: the task, its status, its start and end, its id and the counts of its ERROR and WARN
@@ -241,7 +238,7 @@
        ", started " (doctor.common/format-time started_at)
        ", ended " (doctor.common/format-time ended_at)
        ", task " id
-       (when-let [counts (log-count-text (log-level-counts logs))]
+       (when-let [counts (log-count-text logs)]
          (str ", log lines: " counts))
        (when (= :failed status)
          (str ": " (doctor.common/error-text (task-error task_details))))))
@@ -274,7 +271,9 @@
      (str "A task keeps the log lines that it logged while it ran, and a sync operation also keeps those of its "
           "steps. So the ERROR and WARN lines of a `sync` row that says success can show a step that failed for one "
           "table or field. A sync also logs WARN lines when nothing failed, for example when it repairs the metadata "
-          "of a field or when a table has too many fields. To read them, call read_task_logs with the task id.")
+          "of a field or when a table has too many fields. To read them, call read_task_logs with the task id. A task "
+          "keeps only its newest lines, so read_task_logs cannot show a line that is counted as not kept. If the task "
+          "ran recently on this node, read_logs can still have it.")
      "A scheduled sync that cannot connect writes no row at all. So no failed rows does not show that sync works."])))
 
 (defrecord DatabaseStatusTool []
