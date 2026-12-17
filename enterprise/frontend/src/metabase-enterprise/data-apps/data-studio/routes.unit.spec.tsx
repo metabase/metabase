@@ -11,8 +11,10 @@ import {
   setupDataAppGroupsEndpoint,
   setupDataAppRepoStatusEndpoint,
   setupDatabaseListEndpoint,
+  setupDependencyGraphsEndpoint,
   setupListDataAppsEndpoint,
   setupListDataTestsEndpoint,
+  setupListDataTestsEndpointError,
   setupTableQueryMetadataEndpoint,
   setupUserAcknowledgementEndpoints,
 } from "__support__/server-mocks";
@@ -30,6 +32,7 @@ import type { DataApp } from "metabase-types/api";
 import {
   createMockActionTest,
   createMockCard,
+  createMockCardDependencyNode,
   createMockCardTest,
   createMockCollectionItem,
   createMockDataApp,
@@ -39,7 +42,11 @@ import {
   createMockField,
   createMockImplicitQueryAction,
   createMockTable,
+  createMockTableDependencyNode,
+  createMockTableDependencyNodeData,
   createMockTokenFeatures,
+  createMockTransformDependencyNode,
+  createMockTransformTest,
 } from "metabase-types/api/mocks";
 
 import { getDataStudioDataAppRoutes } from "./routes";
@@ -190,6 +197,7 @@ describe("data app routes in Data Studio", () => {
       mockSettings({
         "token-features": createMockTokenFeatures({
           "transforms-testing": true,
+          dependencies: true,
         }),
       });
       setupEnterpriseOnlyPlugin("data-testing");
@@ -237,7 +245,7 @@ describe("data app routes in Data Studio", () => {
         screen.getByRole("tab", { name: "Tests", selected: true }),
       ).toHaveTextContent(/^Tests$/);
       expect(tree.getByText("Has an owner")).toBeVisible();
-      expect(tree.getByText("Failed")).toBeVisible();
+      expect(tree.getAllByText("Failed")).toHaveLength(2);
       expect(tree.getByText("Saves the owner")).toBeVisible();
       expect(tree.queryByText("Archived")).not.toBeInTheDocument();
       expect(tree.queryByText("Unrelated")).not.toBeInTheDocument();
@@ -247,6 +255,111 @@ describe("data app routes in Data Studio", () => {
       expect(
         fetchMock.callHistory.calls(/test-suite|data-test-run/),
       ).toHaveLength(0);
+    });
+
+    it("shows visible tests on direct and upstream dependencies once, with no suite or run detail requests", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      const card = createMockCardDependencyNode({ id: 1 });
+      const table = createMockTableDependencyNode({
+        id: 1,
+        data: createMockTableDependencyNodeData({
+          display_name: "Source orders",
+        }),
+      });
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: {
+            nodes: [
+              card,
+              createMockCardDependencyNode({ id: 2 }),
+              createMockTransformDependencyNode({ id: 1 }),
+              table,
+              table,
+            ],
+            edges: [],
+          },
+        },
+      ]);
+      setupListDataTestsEndpoint("card", [
+        failedTest,
+        failedTest,
+        createMockCardTest({ id: 3, card_id: 77, name: "Unrelated" }),
+      ]);
+      setupListDataTestsEndpoint("transform", [
+        createMockTransformTest({ name: "No duplicates" }),
+      ]);
+      setup({ initialRoute });
+      const tree = within(
+        await screen.findByRole("region", { name: "Test results" }),
+      );
+      expect(tree.getByText("Has an owner")).toBeVisible();
+      expect(tree.getByText("No duplicates")).toBeVisible();
+      expect(
+        screen.getByText("2 of 3 testable dependencies covered"),
+      ).toBeVisible();
+      expect(tree.getByText("Untested")).toBeVisible();
+      expect(tree.getByText("Source orders")).toBeVisible();
+      expect(tree.getByText("Unsupported")).toBeVisible();
+      expect(tree.queryByText("Unrelated")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Run / }),
+      ).not.toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls(/test-suite|data-test-run/),
+      ).toHaveLength(0);
+      await userEvent.click(screen.getByRole("tab", { name: "Direct" }));
+      expect(tree.getByText("Has an owner")).toBeVisible();
+      expect(tree.queryByText("No duplicates")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: "Upstream" }));
+      expect(tree.queryByText("Has an owner")).not.toBeInTheDocument();
+      expect(tree.getByText("No duplicates")).toBeVisible();
+      await userEvent.click(
+        screen.getByRole("tab", { name: "All dependencies" }),
+      );
+      await userEvent.click(tree.getByRole("button", { name: /Projects/ }));
+      expect(tree.queryByText("Has an owner")).not.toBeInTheDocument();
+      await userEvent.click(tree.getByRole("button", { name: /Projects/ }));
+      expect(tree.getByText("Failed")).toBeVisible();
+    });
+
+    it("keeps direct tests visible without complete coverage when the graph fails", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([]);
+      setupListDataTestsEndpoint("card", [failedTest]);
+      setup({ initialRoute });
+
+      expect(
+        await screen.findByText(/Couldn’t load upstream dependencies/),
+      ).toBeVisible();
+      expect(await screen.findByText("Has an owner")).toBeVisible();
+      expect(screen.queryByText(/testable dependenc/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("tab", { name: "Upstream" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("does not count an unavailable catalog as an untested dependency", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: { nodes: [createMockTransformDependencyNode()], edges: [] },
+        },
+      ]);
+      setupListDataTestsEndpoint("card", [failedTest]);
+      setupListDataTestsEndpointError("transform", "Private failure");
+      setup({ initialRoute });
+
+      const tree = within(
+        await screen.findByRole("region", { name: "Test results" }),
+      );
+      expect(tree.getByText("Unavailable")).toBeVisible();
+      expect(tree.getByText("Has an owner")).toBeVisible();
+      expect(tree.queryByText("Untested")).not.toBeInTheDocument();
+      expect(tree.queryByText("0 tests")).not.toBeInTheDocument();
+      expect(screen.queryByText(/testable dependenc/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Private failure")).not.toBeInTheDocument();
     });
 
     it("withholds a last run from a different test", async () => {

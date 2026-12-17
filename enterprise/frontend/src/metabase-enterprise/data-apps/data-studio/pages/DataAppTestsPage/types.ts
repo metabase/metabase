@@ -1,6 +1,8 @@
 import type {
   DataTestId,
   DataTestRun,
+  DataTestRunStatus,
+  DataTestType,
   DependencyEntry,
   IconName,
 } from "metabase-types/api";
@@ -9,16 +11,25 @@ export type Dependency = DependencyEntry & {
   name: string;
   icon: IconName;
   label: string;
-  type: "card" | "action";
+  scope: "direct" | "upstream";
+  implicitAction?: boolean;
 };
+
+export type Scope = Dependency["scope"] | "all";
 
 export type SavedTest = {
   id: DataTestId;
-  type: Dependency["type"];
+  type: DataTestType;
   name: string;
   run: DataTestRun | null;
 };
 
 export type DependencyTests = Dependency & {
   tests: SavedTest[];
+  emptyStatus?: "untested" | "unsupported" | "unavailable";
 };
+
+export type TestStatus =
+  | DataTestRunStatus
+  | "none"
+  | NonNullable<DependencyTests["emptyStatus"]>;

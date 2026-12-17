@@ -1,11 +1,16 @@
 import { useMemo } from "react";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import {
+  useGetDependencyGraphQuery,
   useListActionTestsQuery,
   useListCardTestsQuery,
+  useListMeasureTestsQuery,
+  useListSegmentTestsQuery,
+  useListTransformTestsQuery,
 } from "metabase-enterprise/api";
-import type { DataApp } from "metabase-types/api";
+import type { DataApp, DataTestType } from "metabase-types/api";
 
 import { getDependencies, getDependencyTests } from "./utils";
 
@@ -15,24 +20,49 @@ export function useDependencyTests(app: DataApp) {
     models: ["card", "dataset", "metric", "action"],
     "show-dashboard-questions": true,
   });
+  const graph = useGetDependencyGraphQuery(
+    PLUGIN_DEPENDENCIES.isEnabled
+      ? { type: "data-app", id: app.id }
+      : skipToken,
+  );
   const collectionItems = items.isError ? undefined : items.currentData?.data;
+  const graphData = graph.isError ? undefined : graph.currentData;
   const dependencies = useMemo(
-    () => getDependencies(collectionItems ?? []),
-    [collectionItems],
+    () => getDependencies(app, collectionItems ?? [], graphData),
+    [app, collectionItems, graphData],
   );
-  const cards = useListCardTestsQuery(
-    dependencies.some((node) => node.type === "card") ? {} : skipToken,
+  const hasSubject = (type: DataTestType) =>
+    dependencies.some((node) => node.type === type);
+  // The graph also includes archived upstream entities.
+  const request = (type: DataTestType) =>
+    hasSubject(type) ? { "include-archived": true } : skipToken;
+  const cards = useListCardTestsQuery(request("card"));
+  const actions = useListActionTestsQuery(request("action"));
+  const transforms = useListTransformTestsQuery(
+    hasSubject("transform") ? {} : skipToken,
   );
-  const actions = useListActionTestsQuery(
-    dependencies.some((node) => node.type === "action") ? {} : skipToken,
-  );
-  const queries = [items, cards, actions];
+  const segments = useListSegmentTestsQuery(request("segment"));
+  const measures = useListMeasureTestsQuery(request("measure"));
+  const catalogs = {
+    card: cards,
+    action: actions,
+    transform: transforms,
+    segment: segments,
+    measure: measures,
+  };
+  const queries = [items, graph, ...Object.values(catalogs)];
+  const rows = getDependencyTests(dependencies, {
+    card: cards.isError ? undefined : cards.currentData,
+    action: actions.isError ? undefined : actions.currentData,
+    transform: transforms.isError ? undefined : transforms.currentData,
+    segment: segments.isError ? undefined : segments.currentData,
+    measure: measures.isError ? undefined : measures.currentData,
+  });
   return {
-    rows: getDependencyTests(dependencies, {
-      card: cards.currentData,
-      action: actions.currentData,
-    }),
+    rows,
     isLoading: queries.some((query) => query.isFetching && !query.currentData),
-    error: items.error ?? cards.error ?? actions.error,
+    itemsError: items.isError,
+    graphError: graph.isError,
+    catalogError: Object.values(catalogs).some((query) => query.isError),
   };
 }
