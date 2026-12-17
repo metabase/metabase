@@ -28,6 +28,12 @@
   [[column value]]
   [:= column value])
 
+(defn- inactive-clause
+  [[column value]]
+  ;; a finished row can hold NULL (a unique key over `is_active` needs NULL to allow many finished runs), and
+  ;; `NOT (NULL = value)` is NULL, not true
+  [:or [:= column nil] [:not= column value]])
+
 (defn- cutoff
   "Honey SQL form for `(now - age unit)` in the app-db dialect."
   [age unit]
@@ -59,7 +65,7 @@
   [model  :- :keyword
    active :- ActivePredicate
    ids    :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched-set #(t2/select-fn-set :id model {:where [:and [:in :id %] [:not (active-clause active)]]}) ids))
+  (mdb/select-batched-set #(t2/select-fn-set :id model {:where [:and [:in :id %] (inactive-clause active)]}) ids))
 
 (mu/defn lock-active-stale-rows
   "The `model` rows matching `active` and any one of `stale`, locked for update."
