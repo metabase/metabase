@@ -98,10 +98,11 @@
   (let [{:keys [default mismatch?]} (search.engine/default-selection)
         active                      (set (search.engine/active-engines default))
         ;; Capability checks can probe the app DB, so finish them before taking the lock.
-        gauges                      (for [engine (search.engine/known-engines)]
-                                      {:labels  {:engine (name engine)}
-                                       :default (bit (= default engine))
-                                       :active  (bit (= :ok (search.engine/engine-status engine active)))})]
+        gauges                      (mapv (fn [engine]
+                                            {:labels  {:engine (name engine)}
+                                             :default (bit (= default engine))
+                                             :active  (bit (= :ok (search.engine/engine-status engine active)))})
+                                          (search.engine/known-engines))]
     ;; A DB probe can finish after cancellation. Only publish while this job still owns the slot.
     (mc/with-slot-lock engine-refresh
       (when (identical? slot @engine-refresh)
