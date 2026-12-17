@@ -497,7 +497,7 @@ async function runHooksAndBody(
   hooks: HookChain,
 ): Promise<Failure | null> {
   let failure = await runBeforeEachAndBody(test, hooks.beforeEach);
-  await yieldMicrotaskTurnsBeforeAfterEach();
+  await yieldMicrotaskTurns(MICROTASK_TURNS_BEFORE_AFTER_EACH);
   for (const fn of hooks.afterEach) {
     // A hook that never settles would skip every cleanup after it, and the
     // routes and timers it leaves behind would fail the following tests.
@@ -506,19 +506,22 @@ async function runHooksAndBody(
     } catch (error) {
       failure ??= { error };
     }
+    await yieldMicrotaskTurns(MICROTASK_TURNS_AFTER_HOOK);
   }
   tryTo(removeRoutes);
   return failure;
 }
 
-// jest-circus awaits its own work between a test body and the first afterEach
-// hook, so work that the body left in promise chains goes on for that many
-// turns before afterEach. A request that app code sends a few awaits after a
-// render thus reaches fetch before the unmatched-route check, as under jest.
+// jest-circus awaits its own work after each beforeEach and afterEach hook, and
+// between a test body and its first afterEach hook. Work that a hook or the
+// body left in promise chains goes on for that many turns. A request that app
+// code sends a few awaits after a render thus reaches fetch before the
+// unmatched-route check, as under jest.
 const MICROTASK_TURNS_BEFORE_AFTER_EACH = 12;
+const MICROTASK_TURNS_AFTER_HOOK = 13;
 
-async function yieldMicrotaskTurnsBeforeAfterEach(): Promise<void> {
-  for (let turn = 0; turn < MICROTASK_TURNS_BEFORE_AFTER_EACH; turn++) {
+async function yieldMicrotaskTurns(turns: number): Promise<void> {
+  for (let turn = 0; turn < turns; turn++) {
     await undefined;
   }
 }
@@ -539,6 +542,7 @@ async function runBeforeEachAndBody(
     tryTo(clearCallHistory);
     for (const fn of beforeEach) {
       await runHook(fn);
+      await yieldMicrotaskTurns(MICROTASK_TURNS_AFTER_HOOK);
     }
     tryTo(dropUnmatchedCalls);
     const body = test.fn ?? (() => {});

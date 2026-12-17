@@ -228,14 +228,14 @@ describe("the node:test runner", () => {
   );
 
   it(
-    "lets a test's promise chains run as far as jest does before afterEach",
+    "lets the promise chains of a test run as far as jest does between its hooks",
     () => {
       const spec = fixture("microtask-depth.fixture.js");
       const depthsOf = (output: string) =>
-        output.match(/microtask depth before afterEach: \d+/g);
+        output.match(/microtask depth at [^:]+: \d+/g);
 
       const jestDepths = depthsOf(runJestOutput("jest", [spec]));
-      expect(jestDepths).toHaveLength(3);
+      expect(jestDepths).toHaveLength(10);
       expect(depthsOf(runJestOutput("harness", [spec]))).toEqual(jestDepths);
     },
     RUN_TIMEOUT_MS,
