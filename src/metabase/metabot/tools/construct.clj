@@ -1272,8 +1272,8 @@
                     :status-code    400))))
 
 (defn- apply-visible-required-filter-default
-  "Adds the default of the starting Table's required filter to `query` with [[lib/apply-required-filter-default]],
-  unless the current user's column sandbox hides the required field, which the filter would show to them."
+  "Adds the default of the starting Table's required filter to `query`, unless the current user's column sandbox
+  hides the required field, which the filter would show to them."
   [query]
   (if (some-> (lib/required-filter-violation query) :field perms/sandbox-keeps-field? not)
     query

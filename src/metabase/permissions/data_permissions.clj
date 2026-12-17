@@ -579,7 +579,7 @@
 
 (defenterprise sandbox-keeps-field?
   "Whether the current user's column sandbox on the Table of `field`, a Lib column, keeps it. True when no column
-  sandbox applies. Always true on OSS."
+  sandbox applies."
   metabase-enterprise.sandbox.api.column-filter
   [_field]
   true)

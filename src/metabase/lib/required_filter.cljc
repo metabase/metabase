@@ -55,8 +55,8 @@
         {:table table, :field field}))))
 
 (mu/defn required-filter-violation-error
-  "Returns an exception with status code 400 that names the Table and the field of `violation`. With `field-visible?`
-  false, for a user who cannot see the field, the message and the ex-data leave the field out."
+  "A 400 that names the Table of `violation`, and names its field in the message and ex-data only when
+  `field-visible?`."
   [{:keys [table field]} :- ::violation
    field-visible?        :- :boolean]
   (let [table-name (or (:display-name table) (:name table))]
