@@ -29,36 +29,50 @@ function setup(settings: Partial<EnterpriseSettings>) {
 }
 
 describe("MigrationBanner", () => {
-  it("says what changed and asks to push", () => {
+  it("asks to turn off protection while main branch is protected", () => {
     setup({
       "git-sync-original-type": "read-only",
       "git-sync-original-auto-import": true,
+      "git-sync-branch-read-only": true,
     });
 
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "Git integration is now read-write, without automatic pulls, because some content isn't in your repository. Push your changes to add it, then turn read-only and automatic pulls back on.",
+      "You have content that isn't in your repository yet, so Git integration is now read-write. Turn off main branch protection to push it.",
     );
     expect(
       screen.getByRole("link", { name: "Git integration" }),
     ).toHaveAttribute("href", "/admin/settings/git-sync");
   });
 
-  it("says that automatic pulls stopped while instance is read-only", () => {
-    setup({
-      "git-sync-type": "read-only",
-      "git-sync-original-type": "read-only",
-      "git-sync-original-auto-import": true,
-    });
-
-    expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "Git integration no longer pulls automatically because some content isn't in your repository. Push your changes to add it, then turn automatic pulls back on.",
-    );
-  });
+  it.each([
+    {
+      settings: {
+        "git-sync-original-type": "read-only",
+        "git-sync-original-auto-import": true,
+      },
+      message:
+        "is now read-write. Push it, then go back to read-only with automatic pulls.",
+    },
+    {
+      settings: {
+        "git-sync-type": "read-only",
+        "git-sync-original-auto-import": true,
+      },
+      message:
+        "stopped pulling automatically. Push it, then turn automatic pulls back on.",
+    },
+  ] satisfies { settings: Partial<EnterpriseSettings>; message: string }[])(
+    "shows '$message'",
+    ({ settings, message }) => {
+      setup(settings);
+      expect(screen.getByTestId("app-banner")).toHaveTextContent(message);
+    },
+  );
 
   it("can be dismissed", async () => {
     setup({ "git-sync-original-type": "read-only" });
     expect(screen.getByTestId("app-banner")).toHaveTextContent(
-      "Git integration is now read-write because some content isn't in your repository. Push your changes to add it, then turn read-only back on.",
+      "is now read-write. Push it, then go back to read-only.",
     );
 
     await userEvent.click(screen.getByLabelText("close icon"));

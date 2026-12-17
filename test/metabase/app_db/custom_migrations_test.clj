@@ -3502,6 +3502,7 @@
 
 (deftest make-git-sync-read-write-over-unsynced-content-test
   (doseq [[sync-type auto-import changed] [["read-only" "true" {"git-sync-type"                 "read-write"
+                                                                "git-sync-branch-read-only"     "true"
                                                                 "git-sync-original-type"        "read-only"
                                                                 "git-sync-original-auto-import" "true"}]
                                            ["read-write" "true" {"git-sync-type"        "read-write"

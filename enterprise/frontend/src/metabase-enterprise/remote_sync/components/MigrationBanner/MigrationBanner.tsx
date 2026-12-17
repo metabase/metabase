@@ -1,8 +1,10 @@
+import { match } from "ts-pattern";
 import { jt, t } from "ttag";
 
 import { Banner } from "metabase/common/components/Banner";
 import { Link } from "metabase/common/components/Link";
 import {
+  getCanPush,
   getIsDefaultWorktree,
   getIsRemoteSyncConfigured,
 } from "metabase/common/remote-sync/selectors";
@@ -15,9 +17,10 @@ export function MigrationBanner() {
   const isConfigured = useSelector(getIsRemoteSyncConfigured);
   const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const isFolder = useSetting("git-sync-mode") === "folder";
-  const syncType = useSetting("git-sync-type");
+  const canPush = useSelector(getCanPush);
+  const isReadWrite = useSetting("git-sync-type") === "read-write";
   const isTypeChanged =
-    useSetting("git-sync-original-type") != null && syncType === "read-write";
+    useSetting("git-sync-original-type") != null && isReadWrite;
   const isAutoImportChanged =
     useSetting("git-sync-original-auto-import") != null;
   const [isDismissed, setIsDismissed] = useUserSetting(
@@ -42,7 +45,10 @@ export function MigrationBanner() {
       contentGroupProps={{ wrap: "nowrap" }}
       body={
         <Text lh="inherit">
-          {getMessage(isTypeChanged, isAutoImportChanged)}
+          {getChangeMessage(isTypeChanged)}{" "}
+          {isReadWrite && !canPush
+            ? t`Turn off main branch protection to push it.`
+            : getPushMessage(isTypeChanged, isAutoImportChanged)}
         </Text>
       }
       closable
@@ -52,7 +58,7 @@ export function MigrationBanner() {
   );
 }
 
-function getMessage(isTypeChanged: boolean, isAutoImportChanged: boolean) {
+function getChangeMessage(isTypeChanged: boolean) {
   const settingsLink = (
     <Anchor
       key="link"
@@ -66,11 +72,21 @@ function getMessage(isTypeChanged: boolean, isAutoImportChanged: boolean) {
     </Anchor>
   );
 
-  if (isTypeChanged && isAutoImportChanged) {
-    return jt`${settingsLink} is now read-write, without automatic pulls, because some content isn't in your repository. Push your changes to add it, then turn read-only and automatic pulls back on.`;
-  }
-  if (isTypeChanged) {
-    return jt`${settingsLink} is now read-write because some content isn't in your repository. Push your changes to add it, then turn read-only back on.`;
-  }
-  return jt`${settingsLink} no longer pulls automatically because some content isn't in your repository. Push your changes to add it, then turn automatic pulls back on.`;
+  return isTypeChanged
+    ? jt`You have content that isn't in your repository yet, so ${settingsLink} is now read-write.`
+    : jt`You have content that isn't in your repository yet, so ${settingsLink} stopped pulling automatically.`;
+}
+
+function getPushMessage(isTypeChanged: boolean, isAutoImportChanged: boolean) {
+  return match({ isTypeChanged, isAutoImportChanged })
+    .with(
+      { isTypeChanged: true, isAutoImportChanged: true },
+      () => t`Push it, then go back to read-only with automatic pulls.`,
+    )
+    .with({ isTypeChanged: true }, () => t`Push it, then go back to read-only.`)
+    .with(
+      { isTypeChanged: false },
+      () => t`Push it, then turn automatic pulls back on.`,
+    )
+    .exhaustive();
 }
