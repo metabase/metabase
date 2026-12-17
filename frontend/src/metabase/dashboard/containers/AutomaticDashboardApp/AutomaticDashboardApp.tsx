@@ -16,6 +16,7 @@ import {
 import { useDashboardUrlQuery } from "metabase/dashboard/hooks";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useDispatch } from "metabase/redux";
+import { setErrorPage } from "metabase/redux/app";
 import { addUndo } from "metabase/redux/undo";
 import { useLocation, useParams } from "metabase/router";
 import { Box, Button, Flex, Group, Icon } from "metabase/ui";
@@ -227,6 +228,7 @@ export const AutomaticDashboardApp = () => {
   return (
     <DashboardContextProvider
       dashboardId={dashboardId}
+      onError={(error) => dispatch(setErrorPage(error))}
       navigateToNewCardFromDashboard={(opts) =>
         dispatch(navigateToNewCardFromDashboard(opts))
       }

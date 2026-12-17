@@ -20,6 +20,7 @@ export type TableDataGetColumnSortDirection = (
 
 export function useEditTableData({ tableId, databaseId, location }: Props) {
   const {
+    isLoading: isTableQueryLoading,
     tableQuestion,
     tableQuery,
     requiredFilter,
@@ -94,7 +95,7 @@ export function useEditTableData({ tableId, databaseId, location }: Props) {
 
   return {
     data,
-    isLoading,
+    isLoading: isLoading || isTableQueryLoading,
     isFetching,
     tableQuestion,
     tableQuery,
