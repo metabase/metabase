@@ -741,7 +741,7 @@
     (testing "the filters in a metric's definition follow its description"
       (is (str/includes? (llm-shape/metric->xml (assoc metric :definition_filters ["Created At is in the previous 3 years"
                                                                                    "Status is completed"]))
-                         (str "Revenue across all product lines\n\n"
+                         (str "\"Revenue across all product lines\"\n\n"
                               "### Filters in the Metric's Definition\n"
                               "This metric's definition includes these filters, so all of its values cover only the rows "
                               "that pass them: Created At is in the previous 3 years; Status is completed"))))
