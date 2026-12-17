@@ -108,14 +108,14 @@ export const followForeignKey = createThunkAction(
       }
 
       const tableId = fk.origin.table.id;
-      await loadRequiredFilterMetadata(dispatch, getState, tableId);
       const metadataProvider = selectMetadataProvider(getState(), databaseId);
       const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
       if (table == null) {
         return;
       }
-      const { query: baseQuery } = withRequiredFilterDefault(
-        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+      const baseQuery = Lib.queryFromTableOrCardMetadata(
+        metadataProvider,
+        table,
       );
       const query = filterByFk(baseQuery, fk.origin, objectId);
       const finalCard = selectQuestionFromOpts(getState(), {
