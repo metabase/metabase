@@ -1,14 +1,16 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import _ from "underscore";
 
-import { datasetApi } from "metabase/api";
+import { datasetApi, tableApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import {
   type ShallowForeignKey,
+  getShallowTables,
   selectMetadataProvider,
   selectQuestionFromCard,
   selectQuestionFromOpts,
 } from "metabase/metadata-store";
+import { withRequiredFilterDefault } from "metabase/querying/required-filter";
 import { createThunkAction } from "metabase/redux";
 import type { Dispatch, GetState } from "metabase/redux/store";
 import type { ObjectId } from "metabase/visualizations/components/ObjectDetail/types";
@@ -19,6 +21,7 @@ import type {
   Field,
   FieldId,
   NormalizedField,
+  TableId,
 } from "metabase-types/api";
 
 import {
@@ -69,6 +72,22 @@ function filterByFk(
   return Lib.filter(query, stageIndex, filterClause);
 }
 
+/** Loads the fields of a Table that has a required filter, so Lib can find its required field. */
+async function loadRequiredFilterMetadata(
+  dispatch: Dispatch,
+  getState: GetState,
+  tableId: TableId,
+) {
+  if (getShallowTables(getState())[tableId]?.required_filter_field_id != null) {
+    await runRtkEndpoint(
+      { id: tableId },
+      dispatch,
+      tableApi.endpoints.getTableQueryMetadata,
+      { forceRefetch: false },
+    );
+  }
+}
+
 export const FOLLOW_FOREIGN_KEY = "metabase/qb/FOLLOW_FOREIGN_KEY";
 export const followForeignKey = createThunkAction(
   FOLLOW_FOREIGN_KEY,
@@ -89,14 +108,14 @@ export const followForeignKey = createThunkAction(
       }
 
       const tableId = fk.origin.table.id;
+      await loadRequiredFilterMetadata(dispatch, getState, tableId);
       const metadataProvider = selectMetadataProvider(getState(), databaseId);
       const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
       if (table == null) {
         return;
       }
-      const baseQuery = Lib.queryFromTableOrCardMetadata(
-        metadataProvider,
-        table,
+      const { query: baseQuery } = withRequiredFilterDefault(
+        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
       );
       const query = filterByFk(baseQuery, fk.origin, objectId);
       const finalCard = selectQuestionFromOpts(getState(), {
@@ -142,16 +161,19 @@ export const loadObjectDetailFKReferences = createThunkAction(
         if (typeof tableId !== "number" || !databaseId) {
           return;
         }
+        await loadRequiredFilterMetadata(dispatch, getState, tableId);
         const metadataProvider = selectMetadataProvider(getState(), databaseId);
         const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
         if (table == null) {
           return;
         }
-        const baseQuery = Lib.queryFromTableOrCardMetadata(
-          metadataProvider,
-          table,
+        const baseQuery = withRequiredFilterDefault(
+          Lib.queryFromTableOrCardMetadata(metadataProvider, table),
         );
-        const aggregatedQuery = Lib.aggregateByCount(baseQuery, -1);
+        if (baseQuery.type === "needs-value") {
+          return { status: 1, value: "Unknown" };
+        }
+        const aggregatedQuery = Lib.aggregateByCount(baseQuery.query, -1);
         const query = filterByFk(aggregatedQuery, fk.origin, objectId);
         const finalCard = selectQuestionFromOpts(getState(), {
           dataset_query: Lib.toJsQuery(query),
