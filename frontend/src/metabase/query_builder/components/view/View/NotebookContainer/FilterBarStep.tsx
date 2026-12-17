@@ -21,7 +21,7 @@ export const FilterBarStep = ({
             query={query}
             stageIndex={stageIndex}
             autoFocus={isLastOpened}
-            onChange={updateQuery}
+            onChange={(query) => updateQuery(query, { keepOpen: true })}
           />
         </Box>
       </NotebookCell>
