@@ -278,6 +278,7 @@ export type UpdateRemoteSyncSettingsRequest = {
   "git-sync-auto-import"?: boolean | null;
   "git-sync-branch-read-only"?: boolean | null;
   "git-sync-mark-official"?: boolean | null;
+  "git-sync-transforms"?: boolean | null;
   collections?: Record<RegularCollectionId, boolean> | null;
 };
 

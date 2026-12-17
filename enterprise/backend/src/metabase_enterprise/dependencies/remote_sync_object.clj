@@ -8,6 +8,7 @@
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase.dependencies.core :as dependencies]
    [metabase.remote-sync.core :as remote-sync]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -73,10 +74,10 @@
 
 (defn- export-model!
   "Export up to `batch-size` pending rows of `model`, after deleting the RemoteSyncObjects of the rows it no longer
-  syncs, returning how many it took."
-  [model batch-size]
-  (let [unsynced (dependencies.db/unsynced-remote-sync-object-ids model batch-size)
-        statuses (models.remote-sync-object/take-pending-remote-sync-objects! model batch-size)]
+  syncs with `opts`, returning how many it took."
+  [model batch-size opts]
+  (let [unsynced (dependencies.db/unsynced-remote-sync-object-ids model batch-size opts)
+        statuses (models.remote-sync-object/take-pending-remote-sync-objects! model batch-size opts)]
     (when (seq unsynced)
       (models.remote-sync-object/delete-remote-sync-objects! model unsynced))
     (when (seq statuses)
@@ -91,16 +92,23 @@
           (store! model columns stale))))
     (+ (count unsynced) (count statuses))))
 
+(mu/defn synced-filter-opts :- ::remote-sync.schema/synced-filter-opts
+  "The options that make the clauses of every model select what remote sync syncs now, to read once and pass to all."
+  []
+  {:library-synced?    (remote-sync/library-synced?)
+   :transforms-synced? (remote-sync/transforms-synced?)})
+
 (mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
   "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write, is missing or was exported by
   another version, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, and
   delete the RemoteSyncObjects of the rows it no longer syncs, returning how many rows it took."
   [batch-size :- ms/PositiveInt]
-  (let [models (remote-sync/exported-models)]
+  (let [models (remote-sync/exported-models)
+        opts   (synced-filter-opts)]
     (models.remote-sync-object/delete-unexported-remote-sync-objects! models)
     (reduce (fn [taken model]
               (if (< taken batch-size)
-                (+ taken (export-model! model (- batch-size taken)))
+                (+ taken (export-model! model (- batch-size taken) opts))
                 (reduced taken)))
             0
             models)))
@@ -122,13 +130,15 @@
                                               [:resource-blob-ids [:map-of :string [:maybe :string]]]
                                               [:yaml              {:optional true} :string]
                                               [:resources         {:optional true} [:map-of :string [:maybe :string]]]]]
-  "The `{:row :blob-id :resource-blob-ids}` of each row of `model` that remote sync syncs, in primary key order: the row
-  with its primary key and `columns`, and the git blob ids of its YAML and of its resources by path, nil for a missing
-  one, from its current RemoteSyncObject, or else from an export here, which also gives `:yaml` and `:resources`."
+  "The `{:row :blob-id :resource-blob-ids}` of each row of `model` that remote sync syncs with `opts`, in primary key
+  order: the row with its primary key and `columns`, and the git blob ids of its YAML and of its resources by path, nil
+  for a missing one, from its current RemoteSyncObject, or else from an export here, which also gives `:yaml` and
+  `:resources`."
   [model   :- :keyword
-   columns :- [:sequential :keyword]]
+   columns :- [:sequential :keyword]
+   opts    :- ::remote-sync.schema/synced-filter-opts]
   (let [pk       (first (t2/primary-keys model))
-        rows     (dependencies.db/synced-remote-sync-objects model columns models.remote-sync-object/current-version)
+        rows     (dependencies.db/synced-remote-sync-objects model columns models.remote-sync-object/current-version opts)
         missing  (into [] (comp (remove :serialized_blob_id) (map #(get % pk))) rows)
         exported (when (seq missing)
                    (update-vals (export-columns model (dependencies.db/remote-sync-object-export-rows model missing))
@@ -285,4 +295,4 @@
                           [model id]))
           rows        (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
       (when (seq rows)
-        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids parents rows))))))
+        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids parents rows) (synced-filter-opts))))))
