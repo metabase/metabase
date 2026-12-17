@@ -2,8 +2,10 @@
   (:require
    [malli.error :as me]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.column :as column]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.query :as lib.query]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.expression :as lib.schema.expression]
@@ -34,7 +36,9 @@
   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map}
    [:kind [:enum {:decode/normalize keyword} :habit]]
    [:base-query ::lib.schema/query]
-   [:date-range :string]
+   ;; A condition on a column of the base query, which the planner moves to the `:columns.timestamp` column. Only one
+   ;; that Lib's date filter parts functions read is valid, which [[validate!]] checks.
+   [:date-range [:ref ::lib.schema.expression/boolean]]
    [:columns.person :string]
    [:columns.timestamp :string]
    [:drill        {:optional true} [:maybe [:ref ::drill]]] ; never saved
@@ -78,6 +82,48 @@
                (lib/expression query event-name (event-condition event-name conditions)))
              base-query
              events))
+
+(defn with-typed-date-range
+  "`analysis` with the types of the fields its date range names, from its base query's metadata provider, on the
+  fields' refs that lack them. Lib's date filter parts functions read a column's type from its ref."
+  [{:keys [base-query date-range] :as analysis}]
+  (cond-> analysis
+    date-range (assoc :date-range (-> (lib/filter base-query date-range)
+                                      (lib.query/add-types-to-fields (lib.metadata/->metadata-provider base-query))
+                                      lib/filters
+                                      last))))
+
+(defn- date-range?
+  "Whether Lib's relative or specific date filter parts functions read `date-range`, a condition on a column of
+  `base-query`."
+  [base-query date-range]
+  ;; A date range is one span of time, because some analyses look back from where it starts or ends: Cohorts reads
+  ;; them to know which periods it observes. An exclusion, like weekends, isn't one span, but it works as a filter.
+  (try
+    (let [date-range (:date-range (with-typed-date-range {:base-query base-query, :date-range date-range}))]
+      (boolean (or (lib/relative-date-filter-parts base-query -1 date-range)
+                   (lib/specific-date-filter-parts base-query -1 date-range))))
+    ;; Like a ref to an expression the base query doesn't have.
+    (catch #?(:clj Exception :cljs :default) _
+      false)))
+
+(defn- invalid-date-range [date-range]
+  (ex-info (i18n/tru "A date range must be relative dates or specific dates. Add other date conditions as filters.")
+           {:status-code 400, :date-range date-range}))
+
+(defn- replace-date-range-column
+  "`date-range`, a condition on a column of `base-query`, with `column` in place of that column. The planner puts the
+  date range on the Event time column, which may have changed since the date range was set. Throws when `date-range`
+  isn't a [[date-range?]]."
+  [base-query date-range column]
+  (when-not (date-range? base-query date-range)
+    (throw (invalid-date-range date-range)))
+  ;; Every date range has its column right after its options. The operator, options, other arguments and the column's
+  ;; temporal unit stay as they are.
+  (let [[operator options old-column-ref & args] date-range
+        unit           (:temporal-unit (lib.options/options old-column-ref))
+        new-column-ref (lib/ref (lib/with-temporal-bucket column unit))]
+    (lib/fresh-uuids (into [operator options new-column-ref] args))))
 
 (defmulti ->mbql
   "Convert the given analysis state into MBQL."
@@ -147,16 +193,18 @@
     (throw (ex-info "unsupported drill type" {:type drill-type}))))
 
 (defmethod ->mbql :habit
-  [{:keys [base-query granularity drill breakout]
+  [{:keys [base-query date-range granularity drill breakout]
     habit-values :habit.values
     habit-active :habit.active
     person-column-key :columns.person timestamp-column-key :columns.timestamp}]
   (let [timestamp-column (or (column/column-with-unique-key base-query timestamp-column-key)
                              (throw (ex-info (i18n/tru "Couldn''t find the Event time column")
-                                             {:column timestamp-column-key})))
+                                             {:status-code 400, :column timestamp-column-key})))
         person-column (or (column/column-with-unique-key base-query person-column-key)
                           (throw (ex-info (i18n/tru "Couldn''t find the Person column")
-                                          {:column person-column-key})))
+                                          {:status-code 400, :column person-column-key})))
+        base-query (cond-> base-query
+                     date-range (lib/filter (replace-date-range-column base-query date-range timestamp-column)))
         base-query (add-events base-query
                                (cond-> {}
                                  habit-active (assoc "habit.active" (:conditions habit-active))))
@@ -179,12 +227,15 @@
           (add-breakout "periods" nil)))))
 
 (defn validate!
-  "Returns `analysis`, or throws when it doesn't match the schema. It doesn't check that the columns it names exist, so
-  that an analysis whose column is gone can still be opened and changed: [[->mbql]] throws for those."
-  [analysis]
+  "Returns `analysis`, whose base query has a metadata provider, or throws when it doesn't match the schema or Lib's
+  date filter parts functions don't read its date range. It doesn't check that the columns it names exist, so that an
+  analysis whose column is gone can still be opened and changed: [[->mbql]] throws for those."
+  [{:keys [base-query date-range] :as analysis}]
   ;; An explicit check, because `mu/defn` doesn't check its schemas in cljs.
   (when-let [error (mr/explain ::analysis analysis)]
     (let [humanized (me/humanize error)]
       (throw (ex-info (i18n/tru "Invalid analysis: {0}" (pr-str humanized))
                       {:error humanized}))))
+  (when-not (date-range? base-query date-range)
+    (throw (invalid-date-range date-range)))
   analysis)

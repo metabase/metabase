@@ -2971,7 +2971,6 @@
 
 (defn- analysis-defaults [kind]
   {:kind kind
-   :date-range "past90days"
    :counting :person
    :granularity :day
    :breakout nil
@@ -2990,12 +2989,14 @@
         analysis (merge (analysis-defaults (:kind analysis)) analysis)]
     (-> analysis
         (update :base-query (partial lib.core/query metadata-provider))
+        lib.analysis/with-typed-date-range
         lib.analysis/validate!)))
 
 (defn ^:export analysis-to-js-analysis
-  "Turn an analysis into a plain JS object, without the base query's metadata provider."
+  "Turn an analysis into a plain JS object, without the base query's metadata provider. Equal date ranges give equal
+  JSON, whichever call built them."
   [analysis]
-  (->> analysis
+  (->> (update analysis :date-range lib.core/remove-lib-uuids)
        (lib.core/prepare-for-serialization :metabase.lib.analysis/analysis)
        u/snake-keys
        mbql5->js))
@@ -3003,18 +3004,19 @@
 (defn ^:export analysis-from-table-metadata
   "A new analysis of an event table, with default values. The table's event settings name its role columns."
   [metadata-provider {:keys [event-settings] :as table} kind]
-  (let [base-query (lib.core/query metadata-provider table)
-        columns    (lib.core/returned-columns base-query)
-        role->key  (fn [role]
-                     (let [column-name (get (js->clj event-settings) role)]
-                       (or (some #(when (= (:name %) column-name)
-                                    (lib.metadata.column/column-unique-key %))
-                                 columns)
-                           (throw (ex-info (str "No column for " role " in the event table") {:role role})))))]
+  (let [base-query   (lib.core/query metadata-provider table)
+        columns      (lib.core/returned-columns base-query)
+        role->column (fn [role]
+                       (let [column-name (get (js->clj event-settings) role)]
+                         (or (m/find-first #(= (:name %) column-name) columns)
+                             (throw (ex-info (str "No column for " role " in the event table") {:role role})))))
+        timestamp    (role->column "columns.timestamp")]
     (doto (merge (analysis-defaults (keyword kind))
-                 {:columns.person (role->key "columns.person")
-                  :columns.timestamp (role->key "columns.timestamp")
-                  :base-query base-query})
+                 {:columns.person    (lib.metadata.column/column-unique-key (role->column "columns.person"))
+                  :columns.timestamp (lib.metadata.column/column-unique-key timestamp)
+                  ;; The previous 90 days.
+                  :date-range        (lib.core/relative-date-filter-clause timestamp -90 :day nil nil nil)
+                  :base-query        base-query})
       (lib.analysis/validate!))))
 
 (defn ^:export analysis-display-info

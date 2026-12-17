@@ -15,7 +15,6 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.analysis :as lib.analysis]
    [metabase.lib.core :as lib]
-   [metabase.lib.metadata.column :as lib.metadata.column]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
@@ -36,7 +35,6 @@
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.middleware.permissions :as qp.perms]
-   [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.schema :as qp.schema]
    [metabase.query-processor.streaming :as qp.streaming]
@@ -517,31 +515,12 @@
       (queries.card/place-new-dashboard-questions! [created] [card])
       created)))
 
-;; TODO: this belongs in the planner, because it's modifying the base query, but
-;; presently it depends on a JVM-specific namespace of params.dates. we should
-;; factor out the jvm-specific bits because they aren't relevant to what we need
-;; and move this functionality into lib.analysis.
-(defn- add-date-range-filter [base-query date-range timestamp-key]
-  (let [mp (lib-be/application-database-metadata-provider (:database base-query))
-        query (lib/query mp base-query)
-        timestamp (api/check-400 (lib.metadata.column/column-with-unique-key query
-                                                                             timestamp-key)
-                                 (tru "columns.timestamp must refer to column in query"))
-        filter (api/check-400 (try
-                                (params.dates/date-string->filter date-range
-                                                                  (lib/ref timestamp))
-                                (catch Exception _))
-                              (tru "unsupported date_range"))]
-    (lib/filter query filter)))
-
 (defn- maybe-update-analysis-query [{analysis :product_analysis :as card-update} old-card]
   (if (and analysis (= :product-analysis (or (:type card-update) (:type old-card))))
     (let [analysis (-> analysis
                        (dissoc :drill) ; should never be saved
-                       (update :base-query
-                               add-date-range-filter
-                               (:date-range analysis)
-                               (:columns.timestamp analysis)))]
+                       (update :base-query #(lib/query (lib-be/application-database-metadata-provider (:database %)) %))
+                       lib.analysis/validate!)]
       (assoc card-update :dataset_query (lib.analysis/->mbql analysis)))
     card-update))
 

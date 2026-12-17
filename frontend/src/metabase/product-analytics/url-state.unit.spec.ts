@@ -14,7 +14,7 @@ describe("url state", () => {
       EVENTS_PROVIDER,
       {
         granularity: "week",
-        date_range: "past30days",
+        date_range: { type: "relative", value: -30, unit: "day" },
       },
     );
 

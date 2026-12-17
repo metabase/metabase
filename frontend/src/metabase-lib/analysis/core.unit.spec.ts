@@ -11,6 +11,7 @@ import type {
 } from "metabase-types/api";
 import { createMockSegment } from "metabase-types/api/mocks";
 import {
+  ORDERS,
   ORDERS_ID,
   PEOPLE_ID,
   createOrdersTable,
@@ -24,6 +25,7 @@ import * as LibAnalysis from "./core";
 import type {
   Analysis,
   AnalysisChanges,
+  AnalysisDateRange,
   AnalysisDrill,
   AnalysisEvent,
 } from "./types";
@@ -87,6 +89,20 @@ const findColumn = (query: Lib.Query, name: string): Lib.ColumnMetadata =>
 
 const getColumnKey = (query: Lib.Query, name: string): Lib.ColumnUniqueKey =>
   Lib.columnUniqueKey(findColumn(query, name));
+
+const PAST_30_DAYS: AnalysisDateRange = {
+  type: "relative",
+  value: -30,
+  unit: "day",
+  options: {},
+};
+
+const PAST_90_DAYS: AnalysisDateRange = {
+  type: "relative",
+  value: -90,
+  unit: "day",
+  options: {},
+};
 
 const ORDERS_QUERY = LibAnalysis.eventQuery(setup());
 const PEOPLE_QUERY = LibAnalysis.eventQuery(setup({ tableId: PEOPLE_ID }));
@@ -200,7 +216,7 @@ describe("fromTableMetadata", () => {
   it("gives every setting its default, with the table's role columns", () => {
     expect(LibAnalysis.displayInfo(setup())).toEqual({
       kind: "habit",
-      date_range: "past90days",
+      date_range: PAST_90_DAYS,
       counting: "person",
       granularity: "day",
       "columns.person": getColumnKey(ORDERS_QUERY, "USER_ID"),
@@ -224,6 +240,7 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
     const analysis = setup({
       changes: {
         granularity: "week",
+        date_range: PAST_30_DAYS,
         filters: [getFilter(100)],
         breakout: getBreakout("Product → Category"),
         "habit.active": getEvent(200),
@@ -330,6 +347,23 @@ describe("toJsAnalysis and fromJsAnalysis", () => {
 
   it("keep the kind readable on the JSON", () => {
     expect(LibAnalysis.toJsAnalysis(setup()).kind).toBe("habit");
+  });
+
+  it("throw on JSON whose date range the date picker can't read", () => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup()),
+      date_range: [
+        "during",
+        {},
+        ["field", { "base-type": "type/DateTime" }, ORDERS.CREATED_AT],
+        "2024-01-15",
+        "month",
+      ],
+    };
+
+    expect(() => LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis)).toThrow(
+      "A date range must be",
+    );
   });
 
   it("throw on JSON with a value the kind doesn't allow", () => {
@@ -501,6 +535,79 @@ describe("updateAnalysis", () => {
   });
 });
 
+describe("date range", () => {
+  it.each<[string, AnalysisDateRange]>([
+    ["relative dates", PAST_30_DAYS],
+    [
+      "relative dates with an offset",
+      {
+        type: "relative",
+        value: -30,
+        unit: "day",
+        offsetValue: -1,
+        offsetUnit: "year",
+        options: {},
+      },
+    ],
+    [
+      "specific dates",
+      {
+        type: "specific",
+        operator: "between",
+        values: [new Date(2024, 0, 1), new Date(2024, 0, 31)],
+        hasTime: false,
+      },
+    ],
+    [
+      "specific dates with a time",
+      {
+        type: "specific",
+        operator: "between",
+        values: [new Date(2024, 0, 1, 10, 30), new Date(2024, 0, 31, 12, 0)],
+        hasTime: true,
+      },
+    ],
+  ])("gives back %s", (_name, dateRange) => {
+    const analysis = setup({ changes: { date_range: dateRange } });
+
+    expect(LibAnalysis.displayInfo(analysis).date_range).toEqual(dateRange);
+    expect(
+      LibAnalysis.displayInfo(
+        LibAnalysis.fromJsAnalysis(
+          PROVIDER,
+          toJsonText(LibAnalysis.toJsAnalysis(analysis)),
+        ),
+      ).date_range,
+    ).toEqual(dateRange);
+  });
+
+  it("reads a date range whose field ref has no types", () => {
+    const jsAnalysis = {
+      ...LibAnalysis.toJsAnalysis(setup()),
+      date_range: [
+        "time-interval",
+        {},
+        ["field", {}, ORDERS.CREATED_AT],
+        -30,
+        "day",
+      ],
+    };
+
+    expect(
+      LibAnalysis.displayInfo(LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis))
+        .date_range,
+    ).toEqual(PAST_30_DAYS);
+  });
+
+  it("gives the same JSON for the same date range, however it's set", () => {
+    expect(
+      LibAnalysis.toJsAnalysis(
+        setup({ changes: { date_range: PAST_90_DAYS } }),
+      ),
+    ).toEqual(LibAnalysis.toJsAnalysis(setup()));
+  });
+});
+
 describe("an analysis whose event table lacks a role column", () => {
   const missingColumn = getColumnKey(PEOPLE_QUERY, "BIRTH_DATE");
 
@@ -514,12 +621,17 @@ describe("an analysis whose event table lacks a role column", () => {
 
       const analysis = LibAnalysis.updateAnalysis(
         LibAnalysis.fromJsAnalysis(PROVIDER, jsAnalysis),
-        { granularity: "week", filters: [getFilter(100)] },
+        {
+          granularity: "week",
+          date_range: PAST_30_DAYS,
+          filters: [getFilter(100)],
+        },
       );
 
       expect(LibAnalysis.displayInfo(analysis)).toMatchObject({
         ...changes,
         granularity: "week",
+        date_range: PAST_30_DAYS,
       });
       expect(getFilterNames(LibAnalysis.filterQuery(analysis))).toEqual([
         "Total is greater than 100",
@@ -594,7 +706,7 @@ describe("buildQuery", () => {
       { "columns.person": getColumnKey(ORDERS_QUERY, "PRODUCT_ID") },
     ],
     ["granularity", { granularity: "day" }, { granularity: "week" }],
-    ["date range", { date_range: "past90days" }, { date_range: "past30days" }],
+    ["date range", { date_range: PAST_90_DAYS }, { date_range: PAST_30_DAYS }],
     ["filters", { filters: [getFilter(100)] }, { filters: [] }],
     [
       "active event",
@@ -710,22 +822,17 @@ describe("buildQuery", () => {
     ).toEqual(["periods", "people"]);
   });
 
-  it("adds the date range to the analysis's filters", () => {
-    const query = LibAnalysis.buildQuery(
-      setup({ changes: { filters: [getFilter(100)] } }),
+  it("builds the date range on the Event time column it has when it's built", () => {
+    const timestamp = getColumnKey(PEOPLE_QUERY, "BIRTH_DATE");
+    const setOnBirthDate = setup({
+      tableId: PEOPLE_ID,
+      changes: { "columns.timestamp": timestamp, date_range: PAST_30_DAYS },
+    });
+    const movedToBirthDate = LibAnalysis.updateAnalysis(
+      setup({ tableId: PEOPLE_ID, changes: { date_range: PAST_30_DAYS } }),
+      { "columns.timestamp": timestamp },
     );
 
-    expect(getClauseNames(query, 0, Lib.filters(query, 0))).toEqual([
-      "Total is greater than 100",
-      "Created At is in the previous 90 days",
-    ]);
-  });
-
-  it("throws when the date range isn't one the date picker can produce", () => {
-    expect(() =>
-      LibAnalysis.buildQuery(
-        setup({ changes: { date_range: "not a date range" } }),
-      ),
-    ).toThrow("Invalid date range");
+    expect(areBuiltQueriesEqual(setOnBirthDate, movedToBirthDate)).toBe(true);
   });
 });

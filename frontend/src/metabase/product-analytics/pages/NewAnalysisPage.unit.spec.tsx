@@ -504,11 +504,15 @@ describe("NewAnalysisPage", () => {
       expect(
         await screen.findByRole("button", { name: /Previous 30 days/ }),
       ).toBeInTheDocument();
-      expect(getHashAnalysisInfo(router).date_range).toBe("past30days");
+      expect(getHashAnalysisInfo(router).date_range).toMatchObject({
+        type: "relative",
+        value: -30,
+        unit: "day",
+      });
       await waitFor(() => expect(getRunRequests()).toHaveLength(2));
     });
 
-    it("offers no date filter that can't be stored", async () => {
+    it("offers date ranges, and no exclusions", async () => {
       setup({ initialRoute: SET_UP_TABLE_ROUTE });
 
       await userEvent.click(
@@ -517,11 +521,10 @@ describe("NewAnalysisPage", () => {
       await userEvent.click(
         await screen.findByRole("button", { name: "Back" }),
       );
-      await userEvent.click(await screen.findByText("Exclude…"));
 
-      expect(await screen.findByText("Days of the week…")).toBeInTheDocument();
-      expect(screen.queryByText("Empty values")).not.toBeInTheDocument();
-      expect(screen.queryByText("Not empty values")).not.toBeInTheDocument();
+      expect(await screen.findByText("Fixed date range…")).toBeInTheDocument();
+      expect(screen.getByText("Relative date range…")).toBeInTheDocument();
+      expect(screen.queryByText("Exclude…")).not.toBeInTheDocument();
     });
 
     it("opens with the settings in the URL", async () => {
@@ -1033,7 +1036,7 @@ describe("NewAnalysisPage", () => {
         type: "product-analysis",
         product_analysis: {
           kind: "habit",
-          date_range: "past90days",
+          date_range: expect.anything(),
           granularity: "day",
           "columns.person": expect.any(String),
           "columns.timestamp": expect.any(String),

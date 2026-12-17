@@ -258,3 +258,77 @@
                               {}]]
                :filters     [[:expression {} "habit.active"]]}
               stage0)))))
+
+(deftest ^:parallel date-range-test
+  (let [{:keys [base-query] :as analysis} (make-analysis)
+        created-at (filterable-column base-query "CREATED_AT")
+        created-at-ref [:field {} (meta/id :orders :created-at)]
+        first-filters  (fn [date-range]
+                         (-> (analysis/->mbql (assoc analysis :date-range date-range)) :stages first :filters))]
+    (testing "the date range keeps the events in it"
+      (is (=? [[:time-interval {} created-at-ref -30 :day]]
+              (first-filters (lib/time-interval created-at -30 :day))))
+      (is (=? [[:between {} created-at-ref "2024-01-01" "2024-01-31"]]
+              (first-filters (lib/between created-at "2024-01-01" "2024-01-31")))))
+    (testing "the date range keeps its options, offsets, temporal unit and values as they are"
+      (is (=? [[:time-interval {:include-current true} created-at-ref :current :month]]
+              (first-filters (lib/update-options (lib/time-interval created-at :current :month)
+                                                 assoc :include-current true))))
+      (is (=? [[:relative-time-interval {} created-at-ref -30 :day -1 :year]]
+              (first-filters (lib/relative-time-interval created-at -30 :day -1 :year))))
+      (is (=? [[:> {} [:field {:temporal-unit :month} (meta/id :orders :created-at)] "2024-01-01"]]
+              (first-filters (lib/> (lib/with-temporal-bucket created-at :month) "2024-01-01"))))
+      (is (=? [[:between {} [:field {:temporal-unit :minute} (meta/id :orders :created-at)]
+                "2024-01-01T10:30:00" "2024-01-31T12:00:00"]]
+              (first-filters (lib/between (lib/with-temporal-bucket created-at :minute)
+                                          "2024-01-01T10:30:00" "2024-01-31T12:00:00")))))
+    (testing "a date range whose field ref has no types, as an API client may write it"
+      (is (=? [[:time-interval {} created-at-ref -30 :day]]
+              (first-filters (lib.normalize/normalize ::lib.schema.expression/boolean
+                                                      ["time-interval" {} ["field" {} (meta/id :orders :created-at)]
+                                                       -30 "day"])))))
+    (testing "the date range is on the event time column, whichever column it names"
+      (let [people  (lib/query meta/metadata-provider (lib.metadata/table meta/metadata-provider (meta/id :people)))
+            columns (m/index-by :name (lib/returned-columns people))]
+        (is (=? {:stages [{:filters [[:time-interval {} [:field {} (meta/id :people :created-at)] -30 :day]]}
+                          {}]}
+                (analysis/->mbql (assoc analysis
+                                        :base-query        people
+                                        :columns.person    (column/column-unique-key (columns "ID"))
+                                        :columns.timestamp (column/column-unique-key (columns "CREATED_AT"))
+                                        :date-range        (lib/time-interval (columns "BIRTH_DATE") -30 :day)))))))))
+
+(defn- validation-error!
+  "The data of the error [[analysis/validate!]] throws for `analysis`, or nil when it's valid."
+  [analysis]
+  (try
+    (analysis/validate! analysis)
+    nil
+    (catch #?(:clj clojure.lang.ExceptionInfo :cljs ExceptionInfo) e
+      (ex-data e))))
+
+(deftest ^:synchronized validate-date-range-test
+  (let [{:keys [base-query] :as analysis} (assoc (make-analysis) :counting :person)
+        created-at (filterable-column base-query "CREATED_AT")
+        error      #(validation-error! (assoc analysis :date-range %))]
+    (testing "a date range that a date picker reads is valid"
+      (doseq [date-range [(lib/time-interval created-at -30 :day)
+                          (lib/time-interval created-at :current :month)
+                          (lib/relative-time-interval created-at -30 :day -1 :year)
+                          (lib/between created-at "2024-01-01" "2024-01-31")
+                          (lib/< created-at "2024-01-01")
+                          (lib.normalize/normalize ::lib.schema.expression/boolean
+                                                   ["time-interval" {} ["field" {} (meta/id :orders :created-at)]
+                                                    -30 "day"])]]
+        (is (nil? (error date-range)))))
+    (testing "any other condition isn't a date range"
+      (doseq [date-range [(lib/exclude-date-filter-clause :!= created-at :day-of-week [1 7])
+                          (lib/= (lib/with-temporal-bucket created-at :day) (lib/relative-datetime :current))
+                          (lib/is-null created-at)
+                          (lib/> (filterable-column base-query "TOTAL") 100)
+                          (lib.normalize/normalize ::lib.schema.expression/boolean
+                                                   ["time-interval" {} ["expression" {"base-type" "type/DateTime"} "nope"]
+                                                    -30 "day"])]]
+        (is (=? {:status-code 400} (error date-range)))))
+    (testing "an analysis without a date range isn't valid"
+      (is (=? {:error {:date-range some?}} (validation-error! (dissoc analysis :date-range)))))))

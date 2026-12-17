@@ -1,35 +1,27 @@
 import { useState } from "react";
+import _ from "underscore";
 
 import {
   type DatePickerOperator,
   getDateFilterDisplayName,
-  serializeDateParameterValue,
 } from "metabase/date-filters";
 import { DatePicker } from "metabase/querying/common/components/DatePicker";
 import { Button, Icon, Popover } from "metabase/ui";
-import * as LibAnalysis from "metabase-lib/analysis";
+import type { AnalysisDateRange } from "metabase-lib/analysis";
 
 /**
- * The operators dashboard date filters offer. "Is empty" and "Not empty" have
- * no date filter string.
+ * The specific date operators. The picker always offers relative dates, and an
+ * exclusion, like weekends, isn't a date range.
  */
-const DATE_RANGE_OPERATORS: DatePickerOperator[] = [
-  "=",
-  ">",
-  "<",
-  "between",
-  "!=",
-];
+const DATE_RANGE_OPERATORS: DatePickerOperator[] = ["=", ">", "<", "between"];
 
 type DateRangeButtonProps = {
-  /** A date filter in the format dashboard date filters use. */
-  value: string;
-  onChange: (value: string) => void;
+  value: AnalysisDateRange;
+  onChange: (value: AnalysisDateRange) => void;
 };
 
 export const DateRangeButton = ({ value, onChange }: DateRangeButtonProps) => {
   const [isOpened, setIsOpened] = useState(false);
-  const dateRange = LibAnalysis.parseDateRange(value);
 
   return (
     <Popover opened={isOpened} position="bottom-end" onChange={setIsOpened}>
@@ -39,18 +31,15 @@ export const DateRangeButton = ({ value, onChange }: DateRangeButtonProps) => {
           leftSection={<Icon name="calendar" />}
           onClick={() => setIsOpened(!isOpened)}
         >
-          {dateRange !== undefined
-            ? getDateFilterDisplayName(dateRange)
-            : value}
+          {getDateFilterDisplayName(value)}
         </Button>
       </Popover.Target>
       <Popover.Dropdown>
         <DatePicker
-          value={dateRange}
+          value={value}
           availableOperators={DATE_RANGE_OPERATORS}
-          onChange={(newDateRange) => {
-            const newValue = serializeDateParameterValue(newDateRange);
-            if (newValue !== value) {
+          onChange={(newValue) => {
+            if (newValue.type !== "exclude" && !_.isEqual(newValue, value)) {
               onChange(newValue);
             }
             setIsOpened(false);

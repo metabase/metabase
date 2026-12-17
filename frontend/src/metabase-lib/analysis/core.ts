@@ -1,18 +1,32 @@
 /* eslint-disable @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return -- the cljs module has no types */
-import { t } from "ttag";
 
 import * as ML from "cljs/metabase.lib.js";
-import { getDateFilterClause } from "metabase/date-filters";
+import { getDateFilterClause, getDatePickerValue } from "metabase/date-filters";
 import * as Lib from "metabase-lib";
 import type {
   JsProductAnalysis,
   ProductAnalyticsKind,
 } from "metabase-types/api";
 
-import { parseDateRange } from "./date-range";
-import type { Analysis, AnalysisChanges, AnalysisDisplayInfo } from "./types";
+import type {
+  Analysis,
+  AnalysisChanges,
+  AnalysisDateRange,
+  AnalysisDisplayInfo,
+} from "./types";
 
 const STAGE_INDEX = -1;
+
+/**
+ * What the cljs gives for `displayInfo`. Its date range is a filter clause,
+ * which `getDatePickerValue` reads, so the cljs doesn't know the date picker's
+ * types.
+ */
+type LibAnalysisDisplayInfo = {
+  [K in ProductAnalyticsKind]: Omit<AnalysisDisplayInfo<K>, "date_range"> & {
+    date_range: Lib.FilterClause;
+  };
+}[ProductAnalyticsKind];
 
 /** A new analysis of an event table, with every default. */
 export function fromTableMetadata(
@@ -34,15 +48,25 @@ export function toJsAnalysis(analysis: Analysis): JsProductAnalysis {
   return ML.analysis_to_js_analysis(analysis);
 }
 
-export function displayInfo(analysis: Analysis): AnalysisDisplayInfo {
+function libDisplayInfo(analysis: Analysis): LibAnalysisDisplayInfo {
   return ML.analysis_display_info(analysis);
+}
+
+export function displayInfo(analysis: Analysis): AnalysisDisplayInfo {
+  const { date_range: dateRangeFilter, ...info } = libDisplayInfo(analysis);
+  return { ...info, date_range: getDateRangeValue(analysis, dateRangeFilter) };
 }
 
 export function updateAnalysis(
   analysis: Analysis,
-  changes: AnalysisChanges,
+  { date_range: dateRange, ...changes }: AnalysisChanges,
 ): Analysis {
-  return ML.analysis_update(analysis, changes);
+  return ML.analysis_update(
+    analysis,
+    dateRange === undefined
+      ? changes
+      : { ...changes, date_range: getDateRangeFilter(analysis, dateRange) },
+  );
 }
 
 /** The query whose filters are the analysis's, for the filter pickers. */
@@ -60,22 +84,43 @@ export function eventQuery(analysis: Analysis): Lib.Query {
   return ML.analysis_event_query(analysis);
 }
 
-function getDateRangeFilter(
-  query: Lib.Query,
-  timestampColumnKey: Lib.ColumnUniqueKey,
-  dateRange: string,
-): Lib.ExpressionClause {
-  const timestampColumn = Lib.returnedColumns(query, STAGE_INDEX).find(
-    (column) => Lib.columnUniqueKey(column) === timestampColumnKey,
+function getDateRangeValue(
+  analysis: Analysis,
+  dateRangeFilter: Lib.FilterClause,
+): AnalysisDateRange {
+  const value = getDatePickerValue(
+    filterQuery(analysis),
+    STAGE_INDEX,
+    dateRangeFilter,
   );
-  if (timestampColumn === undefined) {
-    throw new Error(t`Couldn't find the Event time column`);
+  // Lib only accepts relative and specific dates, which the date picker reads.
+  if (value === undefined || value.type === "exclude") {
+    throw new Error("The date picker can't read the analysis's date range");
   }
-  const value = parseDateRange(dateRange);
-  if (value === undefined) {
-    throw new Error(`Invalid date range ${dateRange}`);
+  return value;
+}
+
+/**
+ * `dateRange` as a filter on the column of the analysis's current date range,
+ * which the planner moves to the Event time column. So the analysis takes a new
+ * date range even when its query lacks the Event time column.
+ */
+function getDateRangeFilter(
+  analysis: Analysis,
+  dateRange: AnalysisDateRange,
+): Lib.ExpressionClause {
+  const query = filterQuery(analysis);
+  const currentFilter = libDisplayInfo(analysis).date_range;
+  const parts =
+    Lib.relativeDateFilterParts(query, STAGE_INDEX, currentFilter) ??
+    Lib.specificDateFilterParts(query, STAGE_INDEX, currentFilter);
+  // Lib only accepts relative and specific dates.
+  if (parts === null) {
+    throw new Error(
+      "The analysis's date range isn't relative or specific dates",
+    );
   }
-  return getDateFilterClause(timestampColumn, value);
+  return getDateFilterClause(parts.column, dateRange);
 }
 
 /**
@@ -83,19 +128,5 @@ function getDateRangeFilter(
  * in the drill's cell. Throws when it can't build one.
  */
 export function buildQuery(analysis: Analysis): Lib.Query {
-  const info = displayInfo(analysis);
-  const query = filterQuery(analysis);
-  // A stopgap: this belongs in Lib's planner, but the backend's date range
-  // parser doesn't run in cljs. Here the date picker's parser makes the filter,
-  // and when a card is saved, the backend adds its own.
-  const dateFilteredQuery = Lib.filter(
-    query,
-    STAGE_INDEX,
-    getDateRangeFilter(query, info["columns.timestamp"], info.date_range),
-  );
-  return ML.analysis_compile_to_query(
-    updateAnalysis(analysis, {
-      filters: Lib.filters(dateFilteredQuery, STAGE_INDEX),
-    }),
-  );
+  return ML.analysis_compile_to_query(analysis);
 }

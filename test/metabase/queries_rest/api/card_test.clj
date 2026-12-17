@@ -6687,13 +6687,13 @@
   []
   (let [mp         (mt/metadata-provider)
         base-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-        column-key (fn [column-name]
-                     (lib.metadata.column/column-unique-key
-                      (m/find-first (comp #{column-name} :name) (lib/returned-columns base-query))))]
+        column     (fn [column-name]
+                     (m/find-first (comp #{column-name} :name) (lib/returned-columns base-query)))
+        column-key (comp lib.metadata.column/column-unique-key column)]
     {:kind              "habit"
      :counting "person"
      :base_query        base-query
-     :date_range        "past100years"
+     :date_range        (lib/time-interval (column "CREATED_AT") -100 :year)
      :columns.person    (column-key "USER_ID")
      :columns.timestamp (column-key "CREATED_AT")
      :habit.values      "count"
@@ -6708,13 +6708,13 @@
               user-id-column (m/find-first (comp #{"USER_ID"} :name)
                                            (lib/returned-columns base-query))
               user-id-field (lib.metadata.column/column-unique-key user-id-column)
-              created-at-field (lib.metadata.column/column-unique-key
-                                (m/find-first (comp #{"CREATED_AT"} :name)
-                                              (lib/returned-columns base-query)))
+              created-at-column (m/find-first (comp #{"CREATED_AT"} :name)
+                                              (lib/returned-columns base-query))
+              created-at-field (lib.metadata.column/column-unique-key created-at-column)
               analysis {:kind "habit"
                         :counting "person"
                         :base_query base-query
-                        :date_range "past100years"
+                        :date_range (lib/time-interval created-at-column -100 :year)
                         :columns.person user-id-field
                         :columns.timestamp created-at-field
                         :habit.values "count"
@@ -6769,7 +6769,19 @@
                                   (assoc-in card [:product_analysis :kind] "determination"))
             (mt/user-http-request :rasta :post 400 "card"
                                   (assoc-in card [:product_analysis :date_range]
-                                            "since the dawn of time")))
+                                            "since the dawn of time"))
+            (testing "with a date condition that isn't a date range"
+              (mt/user-http-request :rasta :post 400 "card"
+                                    (assoc-in card [:product_analysis :date_range]
+                                              (lib/is-null created-at-column))))
+            (testing "with a date range whose field ref has no types"
+              (mt/user-http-request :rasta :post 200 "card"
+                                    (assoc-in card [:product_analysis :date_range]
+                                              ["time-interval" {} ["field" {} (mt/id :orders :created_at)] -30 "day"])))
+            (testing "with an Event time column the table doesn't have"
+              (mt/user-http-request :rasta :post 400 "card"
+                                    (assoc-in card [:product_analysis :columns.timestamp]
+                                              "column-unique-key-v1$NOT_A_COLUMN"))))
           (testing "running a card's query"
             (is (=? {:row_count 35
                      :status "completed"}
@@ -6782,7 +6794,7 @@
                                                 {:format_rows true})))))
           (testing "updating date range affects results"
             (mt/user-http-request :crowberto :put 200 (str "card/" (:id response))
-                                  {:product_analysis (assoc analysis :date_range "past1days")})
+                                  {:product_analysis (assoc analysis :date_range (lib/time-interval created-at-column -1 :day))})
             (is (=? {:row_count 0
                      :status "completed"}
                     (mt/user-http-request :crowberto :post 202
@@ -6879,7 +6891,7 @@
           (is (=? {:kind              :habit
                    :granularity       :day
                    :habit.values      :count
-                   :date-range        "past100years"
+                   :date-range        [:time-interval {} [:field {} (mt/id :orders :created_at)] -100 :year]
                    :columns.person    (:columns.person first-analysis)
                    :columns.timestamp (:columns.timestamp first-analysis)
                    :display.settings  {:graph.show_values true}

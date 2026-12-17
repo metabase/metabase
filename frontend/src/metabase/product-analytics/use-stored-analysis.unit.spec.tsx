@@ -6,12 +6,14 @@ import * as Lib from "metabase-lib";
 import type * as LibAnalysis from "metabase-lib/analysis";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { JsProductAnalysis } from "metabase-types/api";
+import { PEOPLE_ID } from "metabase-types/api/mocks/presets";
 
 import { findReturnedColumn } from "./columns";
 import {
   EVENTS_PROVIDER,
   ORDERS_EVENT_TABLE,
   createJsHabitAnalysis,
+  getColumnUniqueKey,
   getHabitDrill,
   getHabitQuery,
   getTableQuery,
@@ -227,7 +229,14 @@ describe("useStoredAnalysis", () => {
   it("stops running the saved query when the changed one can't be built", () => {
     const { result } = setup();
 
-    act(() => result.current.onChangeAnalysis({ date_range: "2026-04" }));
+    act(() =>
+      result.current.onChangeAnalysis({
+        "columns.timestamp": getColumnUniqueKey(
+          getTableQuery(EVENTS_PROVIDER, PEOPLE_ID),
+          "BIRTH_DATE",
+        ),
+      }),
+    );
 
     expect(result.current.shouldRunSavedQuery).toBe(false);
   });

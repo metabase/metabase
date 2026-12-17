@@ -176,6 +176,12 @@ const getAnalysis = (changes: LibAnalysis.AnalysisChanges = {}) =>
 
 const ANALYSIS = getAnalysis();
 
+const PAST_30_DAYS: LibAnalysis.AnalysisDateRange = {
+  type: "relative",
+  value: -30,
+  unit: "day",
+};
+
 /** The settings of the analysis in the URL hash. */
 const getHashAnalysisInfo = (hash: string) =>
   LibAnalysis.displayInfo(
@@ -651,7 +657,7 @@ describe("SavedAnalysisPage", () => {
     fetchMock.modifyRoute(`card-${CARD.id}-get`, {
       response: {
         ...CARD,
-        product_analysis: getAnalysis({ date_range: "past30days" }),
+        product_analysis: getAnalysis({ date_range: PAST_30_DAYS }),
       },
     });
     act(() => {
@@ -681,7 +687,7 @@ describe("SavedAnalysisPage", () => {
     fetchMock.modifyRoute(`card-${CARD.id}-get`, {
       response: {
         ...CARD,
-        product_analysis: getAnalysis({ date_range: "past30days" }),
+        product_analysis: getAnalysis({ date_range: PAST_30_DAYS }),
       },
     });
 
@@ -871,6 +877,33 @@ describe("SavedAnalysisPage", () => {
       await screen.findByText(
         "Person column changed from a deleted column to User ID",
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("changes the date range of an analysis whose Event time column the table no longer has", async () => {
+    setup({
+      card: {
+        ...CARD,
+        product_analysis: getAnalysis({
+          // A column of another table, which the event table doesn't have.
+          "columns.timestamp": getColumnUniqueKey(
+            getTableQuery(SAMPLE_PROVIDER, PRODUCTS_ID),
+            "CREATED_AT",
+          ),
+        }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Previous 90 days/ }),
+    );
+    const interval = await screen.findByLabelText("Interval");
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "30");
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(
+      await screen.findByRole("button", { name: /Previous 30 days/ }),
     ).toBeInTheDocument();
   });
 

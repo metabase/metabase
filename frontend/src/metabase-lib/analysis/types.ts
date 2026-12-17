@@ -1,4 +1,8 @@
 import type {
+  RelativeDatePickerValue,
+  SpecificDatePickerValue,
+} from "metabase/date-filters";
+import type {
   HabitAnalysisValues,
   ProductAnalysisCounting,
   ProductAnalysisGranularity,
@@ -36,9 +40,14 @@ export type AnalysisDrillDimension = {
   value: RowValue;
 };
 
+/** A date picker value for one span of time: relative or specific dates. */
+export type AnalysisDateRange =
+  | RelativeDatePickerValue
+  | SpecificDatePickerValue;
+
 type CommonAnalysisDisplayInfo = {
-  /** A date filter in the format dashboard date filters use, e.g. "past90days". */
-  date_range: string;
+  /** The events the analysis looks at, by the time in their Event time column. */
+  date_range: AnalysisDateRange;
   counting: ProductAnalysisCounting;
   granularity: ProductAnalysisGranularity;
   "columns.person": ColumnUniqueKey;
@@ -66,10 +75,9 @@ type AnalysisDisplayInfoByKind = {
 };
 
 /**
- * What an analysis holds. The keys are the ones it's stored with, like
- * `date_range` and `"habit.active"`, not camelCase. MBQL values, like the
- * breakout and an event's conditions, are Lib clauses. The filters aren't among
- * them: `filterQuery` has them.
+ * What an analysis holds. MBQL values, like the breakout and an event's
+ * conditions, are Lib clauses, but the date range is a date picker value.
+ * The filters aren't among them: `filterQuery` has them.
  */
 export type AnalysisDisplayInfo<
   K extends ProductAnalyticsKind = ProductAnalyticsKind,
