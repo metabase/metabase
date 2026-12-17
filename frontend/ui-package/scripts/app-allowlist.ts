@@ -6,6 +6,7 @@ const src = resolve(repoRoot, "frontend/src");
 
 // The only app files /ui may import (exact specifier -> file). Anything else fails the build.
 export const APP_ALLOWLIST: Record<string, string> = {
+  "assets/img/dashboard-empty.svg?component": `${repoRoot}/resources/frontend_client/app/assets/img/dashboard-empty.svg?component`,
   "metabase-types/api/color-settings": `${src}/metabase-types/api/color-settings.ts`,
   "metabase-types/api/icon": `${src}/metabase-types/api/icon.ts`,
   "metabase/utils/formatting/format-duration-long": `${src}/metabase/utils/formatting/format-duration-long.ts`,

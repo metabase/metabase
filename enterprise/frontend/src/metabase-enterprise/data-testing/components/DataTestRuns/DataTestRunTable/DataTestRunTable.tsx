@@ -109,23 +109,30 @@ function getColumns<R extends DataTestRunRow>(
       id: "start-time",
       header: () => <TimeHeader name={t`Started at`} />,
       width: "auto",
-      accessorFn: (run) => formatTime(run.start_time),
-      cell: ({ getValue }) => <Ellipsified>{String(getValue())}</Ellipsified>,
+      accessorFn: (run) => Date.parse(run.start_time),
+      cell: ({ row }) => (
+        <Ellipsified>{formatTime(row.original.start_time)}</Ellipsified>
+      ),
     },
     {
       id: "end-time",
       header: () => <TimeHeader name={t`Ended at`} />,
       width: "auto",
-      accessorFn: (run) => formatTime(run.end_time),
-      cell: ({ getValue }) => <Ellipsified>{String(getValue())}</Ellipsified>,
+      accessorFn: (run) =>
+        run.end_time ? Date.parse(run.end_time) : undefined,
+      sortUndefined: "last",
+      cell: ({ row }) => (
+        <Ellipsified>{formatTime(row.original.end_time)}</Ellipsified>
+      ),
     },
     {
       id: "duration",
       header: t`Duration`,
       width: 120,
-      accessorFn: (run) => getRunDurationMs(run),
+      accessorFn: (run) => getRunDurationMs(run) ?? undefined,
+      sortUndefined: "last",
       cell: ({ getValue }) => {
-        const durationMs = getValue<number | null>();
+        const durationMs = getValue<number | undefined>();
         return durationMs != null
           ? formatDurationLong(durationMs)
           : EMPTY_CELL_PLACEHOLDER;

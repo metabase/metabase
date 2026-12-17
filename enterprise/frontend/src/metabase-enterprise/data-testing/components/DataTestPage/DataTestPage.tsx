@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
-import { Center } from "metabase/ui";
+import { usePageTitle } from "metabase/hooks/use-page-title";
+import { Center, TestDetailPage } from "metabase/ui";
 import type { DataTestRunDetail, DataTestType } from "metabase-types/api";
 
 import type { DataTestByType } from "../../types";
@@ -35,6 +36,8 @@ export function DataTestPage<K extends DataTestType, S>({
   const isLoaded = subject !== undefined && test !== undefined && !isMissingRun;
   const isReady = isLoaded && !isLoading && !error;
 
+  usePageTitle(isReady ? test.name : "");
+
   if (!isReady) {
     return (
       <Center h="100%">
@@ -45,14 +48,18 @@ export function DataTestPage<K extends DataTestType, S>({
 
   return (
     <PageContainer data-testid={`${testType}-test-${view}`}>
-      {renderHeader(subject, test)}
-      {view === "overview" && (
-        <DataTestOverview testType={testType} testId={test.id} />
-      )}
-      {view === "runs" && <DataTestRuns testType={testType} testId={test.id} />}
-      {view === "run" && run !== undefined && (
-        <DataTestRun testType={testType} test={test} run={run} />
-      )}
+      <TestDetailPage density="regular">
+        {renderHeader(subject, test)}
+        {view === "overview" && (
+          <DataTestOverview testType={testType} testId={test.id} />
+        )}
+        {view === "runs" && (
+          <DataTestRuns key={test.id} testType={testType} testId={test.id} />
+        )}
+        {view === "run" && run !== undefined && (
+          <DataTestRun testType={testType} test={test} run={run} />
+        )}
+      </TestDetailPage>
     </PageContainer>
   );
 }

@@ -127,6 +127,46 @@ describe("TestSuiteRunsPage", () => {
     expect(getCell(row, "Tests passed")).toHaveTextContent("1 of 6");
   });
 
+  it("sorts suite timestamps chronologically and keeps unfinished runs last", async () => {
+    setup({
+      runs: [
+        createMockTestSuiteRun({
+          id: 3,
+          status: "started",
+          start_time: "2026-04-01T21:00:12Z",
+          end_time: null,
+        }),
+        createMockTestSuiteRun({
+          id: 2,
+          status: "failed",
+          start_time: "2026-04-01T21:00:07Z",
+          end_time: "2026-04-01T21:00:41Z",
+        }),
+        createMockTestSuiteRun({
+          id: 1,
+          status: "passed",
+          start_time: "2025-12-16T21:00:07Z",
+          end_time: "2025-12-16T21:00:41Z",
+        }),
+      ],
+    });
+    const rows = await findDataRows();
+    expect(getCell(rows[1], "Started at")).toHaveTextContent(/:00:07/);
+    expect(getCell(rows[1], "Ended at")).toHaveTextContent(/:00:41/);
+    const header = screen.getByRole("columnheader", { name: /Ended at/ });
+    const statuses = () =>
+      getDataRows().map((row) => getCell(row, "Status").textContent);
+    await userEvent.click(header);
+    const first = statuses();
+    await userEvent.click(header);
+    const second = statuses();
+    expect(first[2]).toBe("In progress");
+    expect(second[2]).toBe("In progress");
+    const ascending =
+      header.getAttribute("aria-sort") === "ascending" ? second : first;
+    expect(ascending.slice(0, 2)).toEqual(["Passed", "Failed"]);
+  });
+
   it("shows a placeholder for a run that ended without results", async () => {
     setup({
       runs: [createMockTestSuiteRun({ status: "timeout", members: null })],

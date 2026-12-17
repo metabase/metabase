@@ -1,12 +1,10 @@
-import { useEffect } from "react";
 import { t } from "ttag";
 
-import { useLocation } from "metabase/router";
+import { TestDataSection, getTestExpectationAnchor } from "metabase/ui";
 import type { DataTestData, DataTestExpectation } from "metabase-types/api";
 
-import { getExpectationAnchor } from "../../utils";
-import { DataTestDataCard } from "../DataTestDataCard";
-import { DataTestSection } from "../DataTestSection";
+import { useScrollToExpectation } from "../../hooks/use-scroll-to-expectation";
+import { getDataCardProps } from "../data-card";
 
 type DataTestOutputSectionProps = {
   label?: string;
@@ -19,28 +17,19 @@ export function DataTestOutputSection({
   description,
   expectations,
 }: DataTestOutputSectionProps) {
-  const { hash } = useLocation();
-
-  useEffect(() => {
-    const card = document.getElementById(hash.slice(1));
-    if (hash.length > 1 && card !== null) {
-      card.scrollIntoView({ block: "center" });
-    }
-  }, [hash]);
+  useScrollToExpectation();
 
   return (
-    <DataTestSection label={label} description={description}>
-      {expectations.map((expectation) => (
-        <DataTestDataCard
-          key={expectation.name}
-          id={getExpectationAnchor(expectation.name)}
-          name={expectation.name}
-          icon="list"
-          description={getExpectationDescription(expectation)}
-          data={getExpectationData(expectation)}
-        />
-      ))}
-    </DataTestSection>
+    <TestDataSection
+      title={label}
+      description={description}
+      cards={expectations.map((expectation) => ({
+        ...getDataCardProps(expectation.name, getExpectationData(expectation)),
+        id: getTestExpectationAnchor(expectation.name),
+        icon: "list",
+        description: getExpectationDescription(expectation),
+      }))}
+    />
   );
 }
 

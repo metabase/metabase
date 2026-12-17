@@ -292,24 +292,26 @@ describe.each(TABLE_ITEM_FIXTURES)("$kind test overview page", (fixture) => {
     ).toBeInTheDocument();
   });
 
-  it("shows a failed last run as failed and links to all runs", async () => {
+  it("links the failure to its exact run and keeps history in the Runs tab", async () => {
     setup({
       test: fixture.createTest({
-        last_run: createMockDataTestRun({ test_type: kind, status: "failed" }),
+        last_run: createMockDataTestRun({
+          id: 7,
+          test_type: kind,
+          status: "failed",
+        }),
       }),
     });
 
-    const runsUrl = Urls.dataTestRuns(
-      Urls.dataTest(fixture.getPublishedItemUrl(), TEST_ID),
-    );
+    const testUrl = Urls.dataTest(fixture.getPublishedItemUrl(), TEST_ID);
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute(
       "href",
-      runsUrl,
+      Urls.dataTestRun(testUrl, 7),
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      runsUrl,
+      Urls.dataTestRuns(testUrl),
     );
   });
 

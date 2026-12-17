@@ -209,12 +209,13 @@ describe("ActionTestOverviewPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a failed last run as failed and links to all runs", async () => {
+  it("links the failure to its exact run and keeps history in the Runs tab", async () => {
     setup({
       test: createMockActionTest({
         id: 2,
         action_id: 1,
         last_run: createMockDataTestRun({
+          id: 7,
           test_type: "action",
           status: "failed",
         }),
@@ -222,9 +223,9 @@ describe("ActionTestOverviewPage", () => {
     });
 
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute(
       "href",
-      "/data-studio/actions/1/tests/2/runs",
+      "/data-studio/actions/1/tests/2/runs/7",
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",

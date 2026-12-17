@@ -14,7 +14,6 @@ import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
 import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { CardLink } from "./CardLink";
-import { CardTestDefinition } from "./CardTestDefinition";
 
 function useListCardTestsBySubjectQuery(cardId: CardId | typeof skipToken) {
   return useListCardTestsQuery(
@@ -48,8 +47,6 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   icon: modelIconMap.metric,
   getTypeLabel: () => t`Metric test`,
   getListLabel: () => t`Tests`,
-  getRunDescription: () =>
-    t`Runs the query on the test data and checks the rows it returns. The real tables aren't touched.`,
   SubjectLink: CardLink,
-  TestDefinition: CardTestDefinition,
+  overview: "query",
 };

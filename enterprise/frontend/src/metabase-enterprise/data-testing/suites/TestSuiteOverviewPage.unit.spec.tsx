@@ -351,15 +351,15 @@ describe("TestSuiteOverviewPage", () => {
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
   });
 
-  it("says when the last run failed and links to the runs", async () => {
+  it("links a failed suite run to its exact result", async () => {
     setup({ suite: SUITE, lastRun: LAST_RUN });
 
     expect(
       await screen.findByText(/Last run failed a few seconds ago/),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute(
       "href",
-      Urls.dataStudioTestSuiteRuns(SUITE.id),
+      Urls.dataStudioTestSuiteRun(SUITE.id, LAST_RUN.id),
     );
   });
 

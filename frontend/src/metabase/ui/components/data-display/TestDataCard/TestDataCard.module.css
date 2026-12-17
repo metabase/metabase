@@ -1,0 +1,18 @@
+.heading {
+  padding: var(--test-cell-padding, var(--mantine-spacing-md))
+    var(--test-card-padding, var(--mantine-spacing-lg));
+  overflow-wrap: anywhere;
+}
+
+.heading > svg {
+  flex: none;
+}
+
+.toggle:focus-visible {
+  outline: 2px solid var(--mb-color-text-brand);
+  outline-offset: -2px;
+}
+
+.sql {
+  overflow-x: auto;
+}

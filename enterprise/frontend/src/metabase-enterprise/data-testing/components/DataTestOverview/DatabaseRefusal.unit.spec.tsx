@@ -9,7 +9,7 @@ import {
   createMockUser,
 } from "metabase-types/api/mocks";
 
-import { DataTestRunSection } from "./DataTestRunSection";
+import { DatabaseRefusal } from "./DatabaseRefusal";
 
 const DATABASE_ID = 7;
 
@@ -40,14 +40,7 @@ function setup({
     createMockDatabase({ id: DATABASE_ID, name: "Analytics" }),
   );
   renderWithProviders(
-    <DataTestRunSection
-      lastRun={null}
-      databaseRefusal={databaseRefusal}
-      description=""
-      runsUrl="/runs"
-      runButton={null}
-      testType="transform"
-    />,
+    <DatabaseRefusal databaseRefusal={databaseRefusal} testType="transform" />,
     {
       storeInitialState: createMockState({
         currentUser: createMockUser({ is_superuser: isAdmin }),
@@ -61,7 +54,7 @@ function setup({
   );
 }
 
-describe("DataTestRunSection", () => {
+describe("DatabaseRefusal", () => {
   it("links an admin to the database's writable connection, naming the database, when the database has none", async () => {
     setup({ databaseRefusal: NO_WRITABLE_CONNECTION, isAdmin: true });
 

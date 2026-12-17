@@ -1,1 +1,0 @@
-export { DataTestDataCard } from "./DataTestDataCard";

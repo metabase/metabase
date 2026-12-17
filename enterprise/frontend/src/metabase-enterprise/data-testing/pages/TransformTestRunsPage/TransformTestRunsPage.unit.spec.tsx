@@ -207,6 +207,35 @@ describe("TransformTestRunsPage", () => {
     expect(url.searchParams.get("start-time")).toBe("past7days");
   });
 
+  it.each([
+    ["Started at", "start-time"],
+    ["Ended at", "end-time"],
+  ])(
+    "applies and clears %s while keeping the active status",
+    async (label, parameter) => {
+      const { router } = setup({
+        initialRoute: Urls.transformTestRuns(1, 2, {
+          statuses: ["failed"],
+          page: 1,
+        }),
+      });
+      await userEvent.click(await screen.findByLabelText(label));
+      await userEvent.click(await screen.findByText("Previous 7 days"));
+      await waitFor(() => {
+        const params = getLastRunsRequestUrl().searchParams;
+        expect(params.get(parameter)).toBe("past7days");
+        expect(params.get("offset")).toBe("0");
+        expect(params.getAll("statuses")).toEqual(["failed"]);
+      });
+      const activeFilter = screen.getByLabelText(label);
+      expect(activeFilter).toHaveTextContent("Previous 7 days");
+      await userEvent.click(
+        screen.getByRole("button", { name: `Clear filter: ${label}` }),
+      );
+      expect(router?.location.search).toBe("?statuses=failed");
+    },
+  );
+
   it("filters by status and goes back to the first page", async () => {
     const { router } = setup({
       initialRoute: Urls.transformTestRuns(1, 2, { page: 1 }),

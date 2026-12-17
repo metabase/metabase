@@ -1,13 +1,21 @@
 import { t } from "ttag";
 
-import { Box, Flex, Stack, Text, Title } from "metabase/ui";
+import { useSetting } from "metabase/settings";
+import { ErrorSection } from "metabase/transforms/components/ErrorSection";
+import {
+  TestRunDetail,
+  type TestRunDetailProps,
+  getTestExpectationAnchor,
+} from "metabase/ui";
 import { DataAppTestRunActions } from "metabase-enterprise/data-apps/data-studio/components/DataAppTestRunActions";
 import type { DataTestRunDetail, DataTestType } from "metabase-types/api";
 
+import { useTestLink } from "../../hooks/use-test-link";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type { DataTestByType } from "../../types";
-import { DataTestRunInfo } from "../DataTestRunInfo";
-import { DataTestRunResultSection } from "../DataTestRunResultSection";
+import { getRunInfo } from "../run-info";
+
+import { getRunFinding } from "./findings";
 
 type DataTestRunProps<K extends DataTestType> = {
   testType: K;
@@ -24,28 +32,42 @@ export function DataTestRun<K extends DataTestType>({
   const { getTestUrl } = definition.useTestUrls();
   const { SubjectLink } = definition;
 
+  const systemTimezone = useSetting("system-timezone");
+  const getLink = useTestLink();
+  const testUrl = getTestUrl(test);
+  const result = getRunResult(run, testUrl, getLink);
+
   return (
-    <Flex gap="xl" align="start" wrap="wrap" data-testid="data-test-run">
-      <Box flex="1 1 30rem" miw={0}>
-        {run.can_read_result && run.result !== null ? (
-          <DataTestRunResultSection
-            result={run.result}
-            testUrl={getTestUrl(test)}
-          />
-        ) : (
-          <Stack component="section" aria-label={t`Result`} gap="lg">
-            <Title order={4}>{t`Result`}</Title>
-            <Text c="text-secondary">{getMissingResultMessage(run)}</Text>
-          </Stack>
-        )}
-      </Box>
-      <Stack flex="0 1 20rem" gap="lg">
-        <SubjectLink test={test} />
-        <DataTestRunInfo run={run} />
+    <TestRunDetail
+      title={t`Result`}
+      infoTitle={t`Info`}
+      info={getRunInfo(run, systemTimezone)}
+      subject={<SubjectLink test={test} />}
+      actions={
         <DataAppTestRunActions testType={testType} test={test} run={run} />
-      </Stack>
-    </Flex>
+      }
+      {...result}
+    />
   );
+}
+
+function getRunResult(
+  run: DataTestRunDetail,
+  testUrl: string,
+  getLink: ReturnType<typeof useTestLink>,
+): Pick<TestRunDetailProps, "message" | "findings"> {
+  if (!run.can_read_result || run.result === null) {
+    return { message: getMissingResultMessage(run) };
+  }
+  if (!("expectations" in run.result)) {
+    return { message: <ErrorSection run={run.result} showTitle={false} /> };
+  }
+  return {
+    findings: run.result.expectations.map((expectation) => ({
+      ...getRunFinding(expectation),
+      ...getLink(`${testUrl}#${getTestExpectationAnchor(expectation.name)}`),
+    })),
+  };
 }
 
 function getMissingResultMessage(run: DataTestRunDetail) {

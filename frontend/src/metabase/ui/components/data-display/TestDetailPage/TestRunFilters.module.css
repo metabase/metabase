@@ -1,0 +1,34 @@
+.filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  background: var(--mb-color-background_page-primary);
+  border: 2px solid var(--mb-color-border-neutral);
+  border-radius: var(--default-border-radius, 0.5rem);
+
+  &:hover,
+  &:focus-within {
+    border-color: var(--mb-color-core-brand);
+  }
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  min-height: var(--test-filter-height, 2.5rem);
+  gap: var(--mantine-spacing-sm);
+  padding-inline: var(--test-card-padding, var(--mantine-spacing-lg));
+  overflow-wrap: anywhere;
+  color: var(--mb-color-text-primary);
+}
+
+.legend {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: var(--mantine-spacing-md);
+  transform: translateY(-50%);
+  background: var(--mb-color-background_page-primary);
+  padding-inline: var(--mantine-spacing-xxs);
+  font-size: var(--mantine-font-size-sm);
+}

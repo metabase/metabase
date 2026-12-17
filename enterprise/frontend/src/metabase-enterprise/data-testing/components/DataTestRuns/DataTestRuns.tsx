@@ -1,69 +1,73 @@
-import { useState } from "react";
+import { t } from "ttag";
 
-import { skipToken } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useLocation, useNavigate } from "metabase/router";
+import { useSetting } from "metabase/settings";
+import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
-import { Group, Stack } from "metabase/ui";
+import { getRunDurationMs } from "metabase/transforms/utils";
+import { type TestRunRow, TestRuns } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { useListDataTestRunsQuery } from "metabase-enterprise/api";
+import { EMPTY_CELL_PLACEHOLDER } from "metabase/utils/constants";
+import { formatDurationLong } from "metabase/utils/formatting";
+import {
+  dataTestRunApi,
+  useListDataTestRunsQuery,
+} from "metabase-enterprise/api";
 import type {
   DataTestId,
   DataTestRunWithUser,
   DataTestType,
+  ListDataTestRunsRequest,
 } from "metabase-types/api";
 
 import { PAGE_SIZE } from "../../constants";
 import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
+import { useTestLink } from "../../hooks/use-test-link";
 import { getDataTestTypeDefinition } from "../../test-types";
-import { getRunDataTestCacheKey } from "../../utils";
+import {
+  formatDataTestRunStatus,
+  formatDataTestRunTime,
+  getRunDataTestCacheKey,
+  isFailedDataTestRunStatus,
+} from "../../utils";
 import { DataTestRunButton } from "../DataTestRunButton";
 
-import { DataTestRunFilterBar } from "./DataTestRunFilterBar";
-import { DataTestRunTable } from "./DataTestRunTable";
-import S from "./DataTestRuns.module.css";
+import { getRunFilters } from "./filters";
 import { getParsedParams } from "./utils";
-
-const EMPTY_RUNS: DataTestRunWithUser[] = [];
 
 type DataTestRunsProps<K extends DataTestType> = {
   testType: K;
   testId: DataTestId;
 };
 
-/**
- * The run history of one test: filters and a paginated table of runs, each
- * opening the page of its run.
- */
 export function DataTestRuns<K extends DataTestType>({
   testType,
   testId,
 }: DataTestRunsProps<K>) {
   const definition = getDataTestTypeDefinition(testType);
   const {
-    data: test,
-    isLoading: isLoadingTest,
+    test,
+    readOnly,
+    isLoading,
     error: testError,
   } = useDataTestWithPolling(definition, testId);
-  const {
-    readOnly,
-    isLoading: isLoadingReadOnly,
-    error: readOnlyError,
-  } = definition.useReadOnly({
-    subjectId: test !== undefined ? definition.getSubjectId(test) : skipToken,
-    tests: test !== undefined ? [test] : [],
-  });
   const { getTestUrl, getTestRunsUrl } = definition.useTestUrls();
   const [, { isLoading: isRunning }] = definition.useRunTestMutation({
     fixedCacheKey: getRunDataTestCacheKey(testType, testId),
   });
+  const systemTimezone = useSetting("system-timezone");
+  const getLink = useTestLink();
   const location = useLocation();
   const navigate = useNavigate();
   const params = getParsedParams(location);
   const { page = 0 } = params;
-  const [isPolling, setIsPolling] = useState(false);
-
-  const { data, isLoading, error } = useListDataTestRunsQuery(
+  const {
+    currentData: data,
+    isFetching,
+    error,
+  } = useRunHistory(
     {
       "test-type": testType,
       "test-id": testId,
@@ -73,81 +77,106 @@ export function DataTestRuns<K extends DataTestType>({
       "start-time": params.startTime,
       "end-time": params.endTime,
     },
-    { pollingInterval: isPolling ? POLLING_INTERVAL : undefined },
+    isRunning,
   );
-  const runs = data?.data ?? EMPTY_RUNS;
+
+  if (test === undefined || isLoading || testError != null) {
+    return <LoadingAndErrorWrapper loading={isLoading} error={testError} />;
+  }
+
   const hasFilters =
     params.statuses != null ||
     params.startTime != null ||
     params.endTime != null;
-
-  const shouldPoll = isRunning || runs.some((run) => run.status === "started");
-  if (isPolling !== shouldPoll) {
-    setIsPolling(shouldPoll);
-  }
-
-  const isLoadingPage = isLoadingTest || isLoadingReadOnly;
-  const isReady = test !== undefined && !isLoadingPage && readOnlyError == null;
-
-  if (!isReady) {
-    return (
-      <LoadingAndErrorWrapper
-        loading={isLoadingPage}
-        error={testError ?? readOnlyError}
-      />
-    );
-  }
-
-  const handleFilterOptionsChange = (
-    filterOptions: Omit<Urls.DataTestRunListParams, "page">,
-  ) => {
-    navigate(getTestRunsUrl(test, filterOptions), {
-      replace: true,
-    });
-  };
-
-  const handlePageChange = (page: number) => {
-    navigate(getTestRunsUrl(test, { ...params, page }), {
-      replace: true,
-    });
-  };
+  const runs = data?.data ?? [];
+  const setParams = (params: Urls.DataTestRunListParams) =>
+    navigate(getTestRunsUrl(test, params), { replace: true });
+  const testUrl = getTestUrl(test);
+  const rows = runs.map((run) =>
+    getRunRow(run, systemTimezone, getLink(Urls.dataTestRun(testUrl, run.id))),
+  );
 
   return (
-    <Stack
-      className={S.main}
-      flex={1}
-      mih={0}
-      gap="lg"
-      data-testid="data-test-runs"
-    >
-      <Group justify="space-between" align="center" wrap="nowrap">
-        <DataTestRunFilterBar
-          filterOptions={{
-            statuses: params.statuses,
-            startTime: params.startTime,
-            endTime: params.endTime,
-          }}
-          onFilterOptionsChange={handleFilterOptionsChange}
-        />
-        <DataTestRunButton
-          testType={testType}
-          test={test}
-          readOnly={readOnly}
-          triggeredFrom="test_runs"
-        />
-      </Group>
-      {data == null || isLoading || error != null ? (
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
-      ) : (
-        <DataTestRunTable
-          runs={runs}
-          total={data.total}
-          page={page}
-          onPageChange={handlePageChange}
-          hasFilters={hasFilters}
-          getRunUrl={(runId) => Urls.dataTestRun(getTestUrl(test), runId)}
-        />
-      )}
-    </Stack>
+    <TestRuns
+      rows={rows}
+      labels={{
+        startedAt: t`Started at`,
+        endedAt: t`Ended at`,
+        duration: t`Duration`,
+        status: t`Status`,
+        runBy: t`Run by`,
+        table: t`Test runs`,
+        empty: hasFilters ? t`No runs found` : t`No runs yet`,
+        addFilter: t`Add filter`,
+        updateFilter: t`Update filter`,
+        clearFilter: t`Clear filter`,
+      }}
+      timezone={<TimezoneIndicator />}
+      filters={getRunFilters(params, setParams)}
+      runAction={{
+        button: (
+          <DataTestRunButton
+            testType={testType}
+            test={test}
+            readOnly={readOnly}
+            triggeredFrom="test_runs"
+          />
+        ),
+      }}
+      pending={
+        data == null || error != null ? (
+          <LoadingAndErrorWrapper loading={isFetching} error={error} />
+        ) : undefined
+      }
+      pagination={
+        data && data.total > PAGE_SIZE ? (
+          <PaginationControls
+            page={page}
+            pageSize={PAGE_SIZE}
+            itemsLength={runs.length}
+            total={data.total}
+            showTotal
+            onPreviousPage={() => setParams({ ...params, page: page - 1 })}
+            onNextPage={() => setParams({ ...params, page: page + 1 })}
+          />
+        ) : undefined
+      }
+    />
   );
+}
+
+function useRunHistory(request: ListDataTestRunsRequest, isRunning: boolean) {
+  const { currentData } =
+    dataTestRunApi.endpoints.listDataTestRuns.useQueryState(request);
+  const shouldPoll =
+    isRunning || currentData?.data.some((run) => run.status === "started");
+  return useListDataTestRunsQuery(request, {
+    pollingInterval: shouldPoll ? POLLING_INTERVAL : undefined,
+  });
+}
+
+function getRunRow(
+  run: DataTestRunWithUser,
+  systemTimezone: string | undefined,
+  link: Pick<TestRunRow, "href" | "onNavigate">,
+): TestRunRow {
+  const durationMs = getRunDurationMs(run);
+  return {
+    id: run.id,
+    startedAt: formatDataTestRunTime(run.start_time, systemTimezone),
+    startedAtMs: Date.parse(run.start_time),
+    endedAt: run.end_time
+      ? formatDataTestRunTime(run.end_time, systemTimezone)
+      : EMPTY_CELL_PLACEHOLDER,
+    endedAtMs: run.end_time ? Date.parse(run.end_time) : null,
+    durationMs,
+    duration:
+      durationMs != null
+        ? formatDurationLong(durationMs)
+        : EMPTY_CELL_PLACEHOLDER,
+    status: formatDataTestRunStatus(run.status),
+    failed: isFailedDataTestRunStatus(run.status),
+    runBy: run.initiated_by_user?.common_name ?? EMPTY_CELL_PLACEHOLDER,
+    ...link,
+  };
 }

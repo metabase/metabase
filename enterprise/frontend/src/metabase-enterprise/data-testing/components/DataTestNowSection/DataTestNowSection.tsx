@@ -1,10 +1,7 @@
-import { t } from "ttag";
-
 import { useSetting } from "metabase/settings";
-import { Card, Group, Text } from "metabase/ui";
+import { TestCurrentTime } from "metabase/ui";
 
 import { formatDataTestNow } from "../../utils";
-import { DataTestSection } from "../DataTestSection";
 
 type DataTestNowSectionProps = {
   readonly description: string;
@@ -21,16 +18,10 @@ export function DataTestNowSection({
     return null;
   }
 
-  const { time, timezone } = formatDataTestNow(now, systemTimezone);
-
   return (
-    <DataTestSection label={t`Current time`} description={description}>
-      <Card withBorder px="lg" py="md">
-        <Group gap="sm">
-          <Text>{time}</Text>
-          {timezone != null && <Text c="text-secondary">{timezone}</Text>}
-        </Group>
-      </Card>
-    </DataTestSection>
+    <TestCurrentTime
+      {...formatDataTestNow(now, systemTimezone)}
+      description={description}
+    />
   );
 }

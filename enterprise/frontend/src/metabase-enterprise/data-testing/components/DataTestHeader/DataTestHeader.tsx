@@ -1,16 +1,11 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import {
-  type PillTab,
-  PillTabNavigation,
-} from "metabase/common/components/PillTabNavigation";
-import {
-  PaneHeader,
-  PanelHeaderTitle,
-} from "metabase/common/data-studio/components/PaneHeader";
+import { AppSwitcher } from "metabase/nav/components/AppSwitcher";
+import { TestDetailHeader } from "metabase/ui";
 import type { DataTestRun } from "metabase-types/api";
 
+import { useTestLink } from "../../hooks/use-test-link";
 import type { DataTest, DataTestTab } from "../../types";
 import {
   DataTestRunTitle,
@@ -36,32 +31,27 @@ export function DataTestHeader({
   renderBreadcrumbs,
   "data-testid": dataTestId,
 }: DataTestHeaderProps) {
-  const tabs: PillTab[] = [
-    {
-      label: t`Overview`,
-      to: testUrl,
-      isSelected: selectedTab === "overview",
-    },
-    {
-      label: t`Runs`,
-      to: runsUrl,
-      isSelected: selectedTab === "runs",
-    },
-  ];
-
+  const getLink = useTestLink();
   return (
-    <PaneHeader
+    <TestDetailHeader
       title={
-        <PanelHeaderTitle>
-          {run !== undefined ? (
-            <DataTestRunTitle startTime={run.start_time} />
-          ) : (
-            test.name
-          )}
-        </PanelHeaderTitle>
+        run !== undefined ? (
+          <DataTestRunTitle startTime={run.start_time} />
+        ) : (
+          test.name
+        )
       }
       icon="test_tube"
-      tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
+      actions={<AppSwitcher />}
+      navigation={
+        run === undefined
+          ? {
+              active: selectedTab,
+              overview: { label: t`Overview`, ...getLink(testUrl) },
+              runs: { label: t`Runs`, ...getLink(runsUrl) },
+            }
+          : undefined
+      }
       breadcrumbs={renderBreadcrumbs(
         run !== undefined
           ? getDataTestRunBreadcrumbs({

@@ -30,10 +30,10 @@ export function TestSuiteRunsPage() {
     suite !== undefined
       ? { id: suite.id, offset: page * PAGE_SIZE, limit: PAGE_SIZE }
       : skipToken;
-  const { data: cachedRuns } = useListTestSuiteRunsQuery(runsRequest);
+  const { currentData: cachedRuns } = useListTestSuiteRunsQuery(runsRequest);
   const {
-    data,
-    isLoading: isLoadingRuns,
+    currentData: data,
+    isFetching: isLoadingRuns,
     error: runsError,
   } = useListTestSuiteRunsQuery(runsRequest, {
     pollingInterval: cachedRuns?.data.some(isRunInProgress)
@@ -59,7 +59,7 @@ export function TestSuiteRunsPage() {
         <Group justify="end">
           <RunSuiteButton suite={suite} triggeredFrom="suite_runs" />
         </Group>
-        {data === undefined || isLoadingRuns || runsError != null ? (
+        {data === undefined || runsError != null ? (
           <LoadingAndErrorWrapper loading={isLoadingRuns} error={runsError} />
         ) : (
           <DataTestRunTable

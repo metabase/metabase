@@ -68,8 +68,10 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   icon: modelIconMap.segment,
   getTypeLabel: () => t`Segment test`,
   getListLabel: () => t`Tests`,
-  getRunDescription: () =>
-    t`Runs the segment on the test data and checks the rows it matches. The real tables aren't touched.`,
   SubjectLink: SegmentLink,
-  TestDefinition: SegmentTestDefinition,
+  overview: {
+    getRunDescription: () =>
+      t`Runs the segment on the test data and checks the rows it matches. The real tables aren't touched.`,
+    TestDefinition: SegmentTestDefinition,
+  },
 };
