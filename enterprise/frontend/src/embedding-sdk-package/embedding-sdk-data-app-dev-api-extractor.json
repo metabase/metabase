@@ -3,8 +3,9 @@
   "mainEntryPointFilePath": "<projectFolder>/resources/embedding-sdk/dist/enterprise/frontend/src/embedding-sdk-package/data-app-dev.d.ts",
   "compiler": {
     "overrideTsconfig": {
-      "extends": "./tsconfig.base.json",
-      "files": []
+      "extends": "./tsconfig.json",
+      "files": [],
+      "include": []
     }
   },
   "bundledPackages": [],

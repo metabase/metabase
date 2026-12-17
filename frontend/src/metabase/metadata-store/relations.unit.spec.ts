@@ -1,5 +1,7 @@
+import { getStore } from "__support__/entities-store";
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
+import { generateSchemaId } from "metabase-lib/v1/metadata/utils/schema";
 import {
   createMockDatabase,
   createMockField,
@@ -12,6 +14,8 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import { databaseFetched, updateMetadata } from "./actions";
+import { SchemaSchema, TableSchema } from "./schema";
 import {
   getShallowDatabaseSchemas,
   getShallowDatabaseTables,
@@ -103,6 +107,30 @@ describe("store relation selectors", () => {
       entities.tables[ORDERS_ID].fields,
     );
     expect(tableFields(ORDERS_ID).length).toBeGreaterThan(0);
+  });
+
+  it("should list the tables of a schema-less database after its schema list loads", () => {
+    const databaseId = 3;
+    const schemaId = generateSchemaId(databaseId, "");
+    const store = getStore();
+    store.dispatch(
+      databaseFetched(createMockDatabase({ id: databaseId, tables: [] })),
+    );
+    store.dispatch(
+      updateMetadata(
+        [{ ...createMockTable({ id: 301, db_id: databaseId }), schema: null }],
+        [TableSchema],
+      ),
+    );
+    store.dispatch(
+      updateMetadata(
+        [{ id: schemaId, name: "", database: { id: databaseId } }],
+        [SchemaSchema],
+      ),
+    );
+    const schemaTables = getShallowSchemaTables(store.getState());
+
+    expect(ids(schemaTables(schemaId))).toEqual([301]);
   });
 
   it("should leave out hidden tables", () => {

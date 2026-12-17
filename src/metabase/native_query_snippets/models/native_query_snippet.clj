@@ -349,6 +349,7 @@
                          :creator_id    serialization/user-transform
                          :content       native-query-snippets.serialization/content-transform
                          :template_tags native-query-snippets.serialization/template-tags-transform}
+   :defaults            {:archived false, :archived_directly false}
    :storage-paths       native-query-snippets.serialization/storage-paths
    :import-dependencies native-query-snippets.serialization/import-dependencies
    :export-dependencies native-query-snippets.serialization/export-dependencies

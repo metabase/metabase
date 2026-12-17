@@ -33,6 +33,7 @@
    [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.recent-views :as warehouse-schema.recent-views]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
+   [metabase.warehouse-schema.serialization :as warehouse-schema.serialization]
    [metabase.warehouse-schema.xrays :as warehouse-schema.xrays]
    [metabase.xrays.spec :as xrays]
    [methodical.core :as methodical]
@@ -635,14 +636,14 @@
         values))
 
 (defn- keep-configured-data-authorities
-  "The load `items` of Tables, where an entity holding the retired `authoritative` keeps the stored Table's
-  configured data authority.
-  A configured data authority can't go back to `unconfigured`, which an authoritative non-upload imports as."
+  "The load `items` of Tables, where an entity holding no data authority, or the retired `authoritative`, keeps the
+  stored Table's configured one.
+  A configured data authority can't go back to `unconfigured`, which both can import as."
   [items]
   (mapv (fn [{:keys [entity local] :as item}]
           (let [stored (keyword (:data_authority local :unconfigured))]
             (cond-> item
-              (and (retired-data-authority? (:data_authority entity))
+              (and (or (nil? (:data_authority entity)) (retired-data-authority? (:data_authority entity)))
                    (not= :unconfigured stored))
               (assoc-in [:row :data_authority] stored))))
         items))
@@ -690,8 +691,11 @@
                          :db_id          serialization/database-transform
                          :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
+   :defaults            {:is_upload               false
+                         :show_in_getting_started false}
    :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
+   :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)

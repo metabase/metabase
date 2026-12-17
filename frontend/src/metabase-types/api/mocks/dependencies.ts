@@ -1,9 +1,13 @@
 import type {
   ActionDependencyNode,
   ActionDependencyNodeData,
+  ActionTestDependencyNode,
+  ActionTestDependencyNodeData,
   AnalysisFindingError,
   CardDependencyNode,
   CardDependencyNodeData,
+  CardTestDependencyNode,
+  CardTestDependencyNodeData,
   DashboardDependencyNode,
   DashboardDependencyNodeData,
   DataAppDependencyNode,
@@ -19,16 +23,24 @@ import type {
   ListUnreferencedGraphNodesResponse,
   MeasureDependencyNode,
   MeasureDependencyNodeData,
+  MeasureTestDependencyNode,
+  MeasureTestDependencyNodeData,
   SandboxDependencyNode,
   SandboxDependencyNodeData,
   SegmentDependencyNode,
   SegmentDependencyNodeData,
+  SegmentTestDependencyNode,
+  SegmentTestDependencyNodeData,
   SnippetDependencyNode,
   SnippetDependencyNodeData,
   TableDependencyNode,
   TableDependencyNodeData,
+  TestFixtureDependencyNode,
+  TestFixtureDependencyNodeData,
   TransformDependencyNode,
   TransformDependencyNodeData,
+  TransformTestDependencyNode,
+  TransformTestDependencyNodeData,
 } from "metabase-types/api";
 
 import { createMockUserInfo } from "./user";
@@ -348,6 +360,166 @@ export function createMockDataAppDependencyNode(
     id: 1,
     type: "data-app",
     data: createMockDataAppDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+const MOCK_SAVED_TEST_NODE_DATA = {
+  name: "Test",
+  description: null,
+  created_at: "2020-01-01T00:00:00Z",
+  creator_id: 1,
+  last_run: null,
+};
+
+export function createMockTransformTestDependencyNodeData(
+  opts?: Partial<TransformTestDependencyNodeData>,
+): TransformTestDependencyNodeData {
+  return {
+    ...MOCK_SAVED_TEST_NODE_DATA,
+    creator: createMockUserInfo(),
+    transform_id: 1,
+    transform: { id: 1, name: "Transform" },
+    ...opts,
+  };
+}
+
+export function createMockTransformTestDependencyNode(
+  opts?: Partial<TransformTestDependencyNode>,
+): TransformTestDependencyNode {
+  return {
+    id: 1,
+    type: "transform-test",
+    data: createMockTransformTestDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockCardTestDependencyNodeData(
+  opts?: Partial<CardTestDependencyNodeData>,
+): CardTestDependencyNodeData {
+  return {
+    ...MOCK_SAVED_TEST_NODE_DATA,
+    creator: createMockUserInfo(),
+    card_id: 1,
+    card: { id: 1, name: "Question", type: "question" },
+    ...opts,
+  };
+}
+
+export function createMockCardTestDependencyNode(
+  opts?: Partial<CardTestDependencyNode>,
+): CardTestDependencyNode {
+  return {
+    id: 1,
+    type: "card-test",
+    data: createMockCardTestDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockSegmentTestDependencyNodeData(
+  opts?: Partial<SegmentTestDependencyNodeData>,
+): SegmentTestDependencyNodeData {
+  return {
+    ...MOCK_SAVED_TEST_NODE_DATA,
+    creator: createMockUserInfo(),
+    segment_id: 1,
+    segment: {
+      id: 1,
+      name: "Segment",
+      table: { id: 1, db_id: 1, schema: "PUBLIC" },
+    },
+    ...opts,
+  };
+}
+
+export function createMockSegmentTestDependencyNode(
+  opts?: Partial<SegmentTestDependencyNode>,
+): SegmentTestDependencyNode {
+  return {
+    id: 1,
+    type: "segment-test",
+    data: createMockSegmentTestDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockMeasureTestDependencyNodeData(
+  opts?: Partial<MeasureTestDependencyNodeData>,
+): MeasureTestDependencyNodeData {
+  return {
+    ...MOCK_SAVED_TEST_NODE_DATA,
+    creator: createMockUserInfo(),
+    measure_id: 1,
+    measure: {
+      id: 1,
+      name: "Measure",
+      table: { id: 1, db_id: 1, schema: "PUBLIC" },
+    },
+    ...opts,
+  };
+}
+
+export function createMockMeasureTestDependencyNode(
+  opts?: Partial<MeasureTestDependencyNode>,
+): MeasureTestDependencyNode {
+  return {
+    id: 1,
+    type: "measure-test",
+    data: createMockMeasureTestDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockActionTestDependencyNodeData(
+  opts?: Partial<ActionTestDependencyNodeData>,
+): ActionTestDependencyNodeData {
+  return {
+    ...MOCK_SAVED_TEST_NODE_DATA,
+    creator: createMockUserInfo(),
+    action_id: 1,
+    action: { id: 1, name: "Action", model_id: null },
+    ...opts,
+  };
+}
+
+export function createMockActionTestDependencyNode(
+  opts?: Partial<ActionTestDependencyNode>,
+): ActionTestDependencyNode {
+  return {
+    id: 1,
+    type: "action-test",
+    data: createMockActionTestDependencyNodeData(),
+    dependents_count: {},
+    ...opts,
+  };
+}
+
+export function createMockTestFixtureDependencyNodeData(
+  opts?: Partial<TestFixtureDependencyNodeData>,
+): TestFixtureDependencyNodeData {
+  return {
+    name: "Fixture",
+    created_at: "2020-01-01T00:00:00Z",
+    creator_id: 1,
+    creator: createMockUserInfo(),
+    ...opts,
+  };
+}
+
+export function createMockTestFixtureDependencyNode(
+  opts?: Partial<TestFixtureDependencyNode>,
+): TestFixtureDependencyNode {
+  return {
+    id: 1,
+    type: "test-fixture",
+    data: createMockTestFixtureDependencyNodeData(),
     dependents_count: {},
     ...opts,
   };

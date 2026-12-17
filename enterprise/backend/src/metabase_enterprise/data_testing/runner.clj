@@ -504,32 +504,57 @@
       (check-own-write-connection database))
     workspace?))
 
+(mr/def ::checks
+  "The checks of the current user that [[validated-plan]] makes: `:check-user`, called with the id of a Database or
+  nil, and `:check-fixtures`, called with the test's inputs. Each throws when the current user may not go on."
+  [:map {:closed true}
+   [:check-user     ifn?]
+   [:check-fixtures ifn?]])
+
+(def ^:private no-user-checks
+  "The [[::checks]] of a validation that no user asked for: none."
+  {:check-user     (constantly nil)
+   :check-fixtures (constantly nil)})
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
-  read them, and the labels a message renders them as. `check-user` is called with the id of the database, or nil,
-  after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
-  not go on. `privilege-verdicts` is nil, or an atom that [[check-read-only-default-login]] keeps its results in.
+  read them, and the labels a message renders them as. `check-fixtures` runs on the inputs before their fixtures are
+  read. `check-user` runs on the Database that [[data-testing.subject/database-checked-before-compile]] names, before
+  the subject's query is compiled, and on the compiled plan's Database, unless that is the same one, before its SQL
+  is parsed or checked. With `check-setup?`, the plan also checks how the Database is set up to run tests:
+  [[data-testing.subject/check-database]] and the Database's connections after the subject's query is compiled, and,
+  last, unless the Database has a workspace schema, the default login's table privileges, the one check that queries
+  the warehouse, keeping its results in `privilege-verdicts`, nil or an atom.
 
   Throws a typed refusal of [[metabase-enterprise.data-testing.errors]] for every reason a run would refuse the test,
   so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it.
-  Throws a 403 when no current user is bound.
+  The checks of a current user throw a 403 when none is bound.
 
   An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
   it, and the subject's plan reads it as those rows."
   [subject-type                          :- ::data-testing.subject/subject-type
    subject                               :- ::data-testing.subject/subject
    {:keys [expectations] :as definition} :- ::definition
-   check-user                            :- ifn?
-   privilege-verdicts                    :- [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]
+   {:keys [check-user check-fixtures]}   :- ::checks
+   {:keys [check-setup? privilege-verdicts]} :- [:map {:closed true}
+                                                 [:check-setup? :boolean]
+                                                 [:privilege-verdicts {:optional true}
+                                                  [:maybe (ms/InstanceOfClass clojure.lang.Atom)]]]]
   (data-testing.subject/check-not-archived subject-type subject)
+  (check-fixtures (:inputs definition))
   (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+        checked-db-id  (data-testing.subject/database-checked-before-compile subject-type subject)
+        _              (some-> checked-db-id check-user)
         {:keys [database compiled writes? output-tables output-token output-label]}
         (subject-plan subject-type subject (assoc definition :inputs inputs))
-        _              (check-user (:id database))
+        _              (when-not (= checked-db-id (:id database))
+                         (check-user (:id database)))
         writes?        (boolean writes?)
         driver         (keyword (:engine database))
-        workspace?     (check-database-connections database)
+        workspace?     (when check-setup?
+                         (data-testing.subject/check-database subject-type (:id database))
+                         (check-database-connections database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
         _              (data-testing.validator/check-statements driver nil (:query compiled))
@@ -556,7 +581,7 @@
                                              (:query compiled))
           :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
     ;; Last, since it is the one check that queries the warehouse.
-    (when-not workspace?
+    (when (and check-setup? (not workspace?))
       (check-read-only-default-login driver database privilege-verdicts))
     {:driver             driver
      :database           database
@@ -577,7 +602,22 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated nil)
+  (validated-plan subject-type subject definition
+                  {:check-user     data-testing.subject/check-not-impersonated
+                   :check-fixtures data-testing.fixture/check-readable}
+                  {:check-setup? true})
+  nil)
+
+(mu/defn validate-test-for-no-user :- :nil
+  "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run, as [[validate-test]] does, but
+  without the checks of the current user (whether the user may read the fixtures it names, whether the user's
+  connection to the database is impersonated, and the user's sandboxes, which `validate-test` applies when it compiles
+  the subject) and without the checks of how the Database is set up to run tests, so that a refusal for the setup
+  hides no other refusal."
+  [subject-type :- ::data-testing.subject/subject-type
+   subject      :- ::data-testing.subject/subject
+   definition   :- ::definition]
+  (validated-plan subject-type subject definition no-user-checks {:check-setup? false})
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
@@ -601,14 +641,15 @@
     nil))
 
 (mu/defn database-refusal :- [:maybe ::data-testing.schema/database-refusal]
-  "The refusal that [[check-database]] throws for `subject-type` and `db-id`, as a message and an `:error-code`, or nil."
+  "The refusal that [[check-database]] throws for `subject-type` and `db-id`, as a message and an `:error_code`, or nil."
   [subject-type :- ::data-testing.subject/subject-type
    db-id        :- ::lib.schema.id/database]
   (try
     (check-database subject-type db-id)
     (catch clojure.lang.ExceptionInfo e
-      (or (run-refusal subject-type e)
-          (throw e)))))
+      (if-let [{:keys [message error-code]} (run-refusal subject-type e)]
+        {:message message :error_code error-code :database_id db-id}
+        (throw e)))))
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and
@@ -633,7 +674,11 @@
                                                                   (ms/InstanceOfClass clojure.lang.Atom)]]]
    (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
          (try
-           (validated-plan subject-type subject (test-definition saved-test) check-runnable privilege-verdicts)
+           (validated-plan subject-type subject (test-definition saved-test)
+                           {:check-user     check-runnable
+                            :check-fixtures data-testing.fixture/check-readable}
+                           {:check-setup?       true
+                            :privilege-verdicts privilege-verdicts})
            (catch clojure.lang.ExceptionInfo e
              ;; A privilege query that failed is recorded as a run with the status `error`, like a run whose query
              ;; fails.

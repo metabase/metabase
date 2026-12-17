@@ -7,6 +7,12 @@ summary: Changes to the Metabase driver interface, listed by release.
 
 ## Metabase 0.67.0
 
+- `metabase.driver.sql/unqualified-names-only-in-default-schema?` `[driver details default-schema]` -- new multimethod
+  that says whether a table name without a schema, in SQL that runs on a connection opened with `details`, can name only
+  a table of `default-schema`. The default is `false`, and a workspace then refuses native SQL with a name that may be a
+  copied table of another schema. Override it for a warehouse that looks for such a name in one schema only, and return
+  `true` only when the connection is certain to use `default-schema`. ClickHouse does.
+
 - New driver feature `:percentile-aggregations/discrete`: the driver can compute discrete percentiles, i.e.
   `:percentile` and `:median` clauses whose options carry `:percentile-type :discrete`, which return an actual value
   from the column instead of interpolating between the two nearest values. It defaults to false for every driver,

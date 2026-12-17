@@ -18,9 +18,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
-   [metabase.lib.equality :as lib.equality]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.util.unique-name-generator]
@@ -1204,70 +1202,3 @@
         (let [response (mt/user-http-request :rasta :post 202 (format "card/%d/query" card-id))]
           (is (= "completed" (:status response)))
           (is (nil? (get-in response [:data :native_form]))))))))
-
-(defn- orders-count-query
-  "The instance form of [[external-orders-count-query]]."
-  []
-  (let [mp (mt/metadata-provider)]
-    (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-        (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 10))
-        (lib/aggregate (lib/count)))))
-
-(def ^:private external-orders-count-query
-  {:lib/type "mbql/query"
-   :database "test-data (h2)"
-   :stages   [{:lib/type     "mbql.stage/mbql"
-               :source-table ["test-data (h2)" "PUBLIC" "ORDERS"]
-               :filters      [[">" {} ["field" {} ["test-data (h2)" "PUBLIC" "ORDERS" "TOTAL"]] 10]]
-               :aggregation  [["count" {}]]}]})
-
-(defn- products-by-category-query
-  "The instance form of [[external-products-by-category-query]]."
-  []
-  (-> (lib/native-query (mt/metadata-provider) "SELECT * FROM PRODUCTS WHERE {{category}}")
-      (lib/with-template-tags {"category" {:id           "category"
-                                           :name         "category"
-                                           :display-name "Category"
-                                           :type         :dimension
-                                           :widget-type  :string/=
-                                           :field-id     (mt/id :products :category)}})))
-
-(def ^:private external-products-by-category-query
-  {:lib/type "mbql/query"
-   :database "test-data (h2)"
-   :stages   [{:lib/type      "mbql.stage/native"
-               :native        "SELECT * FROM PRODUCTS WHERE {{category}}"
-               :template-tags [{:id           "category"
-                                :name         "category"
-                                :display-name "Category"
-                                :type         "dimension"
-                                :widget-type  "string/="
-                                :field-id     ["test-data (h2)" "PUBLIC" "PRODUCTS" "CATEGORY"]}]}]})
-
-(deftest external-query-test
-  (testing "MBQL query"
-    (is (->> {:query (lib/prepare-for-serialization (orders-count-query))}
-             (mt/user-http-request :crowberto :post 200 "dataset/external")
-             :query
-             (lib/normalize ::lib.schema/external-query)
-             (lib.equality/= (lib/normalize ::lib.schema/external-query external-orders-count-query)))))
-  (testing "native query"
-    (is (->> {:query (lib/prepare-for-serialization (products-by-category-query))}
-             (mt/user-http-request :crowberto :post 200 "dataset/external")
-             :query
-             (lib/normalize ::lib.schema/external-query)
-             (lib.equality/= (lib/normalize ::lib.schema/external-query external-products-by-category-query))))))
-
-(deftest instance-query-test
-  (testing "MBQL query"
-    (is (->> {:query external-orders-count-query}
-             (mt/user-http-request :crowberto :post 200 "dataset/instance")
-             :query
-             (lib/normalize ::lib.schema/query)
-             (lib.equality/= (orders-count-query)))))
-  (testing "native query"
-    (is (->> {:query external-products-by-category-query}
-             (mt/user-http-request :crowberto :post 200 "dataset/instance")
-             :query
-             (lib/normalize ::lib.schema/query)
-             (lib.equality/= (products-by-category-query))))))

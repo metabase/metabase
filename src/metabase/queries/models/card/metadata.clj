@@ -208,21 +208,15 @@ saved later when it is ready."
                  (->> (remove (comp old-names :name) new-metadata)
                       (map update-fn))))))
 
-(mr/def ::unsaved-card
-  "A new Card, or a stored one with the changes of an update applied, before the write fills in the columns given as nil."
-  [:merge
-   ::queries.schema/card
-   ::queries.schema/card.create])
-
 (mu/defn populate-result-metadata :- [:map
                                       [:result_metadata {:optional true} [:maybe [:sequential ::lib.schema.metadata/lib-or-legacy-column]]]]
   "When inserting/updating a Card, populate the result metadata column if not already populated by inferring the
   metadata from the query."
-  ([card :- ::unsaved-card]
+  ([card :- ::queries.schema/card]
    (populate-result-metadata card nil))
 
-  ([{query :dataset_query metadata :result_metadata :as card} :- ::unsaved-card
-    changes :- [:maybe ::queries.schema/card.create]]
+  ([{query :dataset_query metadata :result_metadata :as card} :- ::queries.schema/card
+    changes :- [:maybe ::queries.schema/card]]
    (-> (cond
          ;; not updating the query => no-op
          (and (not-empty changes)

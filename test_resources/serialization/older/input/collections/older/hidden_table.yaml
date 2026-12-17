@@ -1,0 +1,11 @@
+# A Table hidden by `visibility_type`, now by `data_layer`.
+name: OLDER
+display_name: Older
+active: true
+db_id: Fixture Database
+schema: PUBLIC
+visibility_type: cruft
+serdes/meta:
+- {id: Fixture Database, model: Database}
+- {id: PUBLIC, model: Schema}
+- {id: OLDER, model: Table}

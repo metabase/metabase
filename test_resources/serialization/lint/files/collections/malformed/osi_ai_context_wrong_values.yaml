@@ -1,0 +1,10 @@
+ai_context:
+  unexpected: true
+entity_id:
+  unexpected: true
+entity_local_id:
+  unexpected: true
+entity_type:
+  unexpected: true
+serdes/meta:
+- model: OsiAiContext

@@ -23,6 +23,7 @@
    [environ.core :as env]
    [medley.core :as m]
    [metabase.app-db.connection :as mdb.connection]
+   [metabase.app-db.custom-migrations.curated-dimensions :as curated-dimensions]
    [metabase.app-db.custom-migrations.llm-providers :as llm-providers]
    [metabase.app-db.custom-migrations.metrics-v2 :as metrics-v2]
    [metabase.app-db.custom-migrations.pulse-to-notification :as pulse-to-notification]
@@ -2555,3 +2556,6 @@
         (t2/query {:insert-into :setting :values [(assoc row :key type-key)]}))
       (t2/query {:delete-from :setting
                  :where       [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))
+
+(define-migration ConvertMetricDimensionsToCuratedDimensions
+  (curated-dimensions/migrate-up!))

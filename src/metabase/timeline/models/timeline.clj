@@ -34,13 +34,13 @@
   ;; We used to have a "balloons" icon but we removed it.
   ;; Use the default icon instead. (metabase#34586, metabase#35129)
   (update timeline :icon (fn [icon]
-                           (if (= icon "balloons") timeline.schema/default-icon icon))))
+                           (if (= icon "balloons") timeline-event/default-icon icon))))
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
 (t2/define-before-insert :model/Timeline
   [row]
-  (cond-> row (nil? (:icon row)) (assoc :icon timeline.schema/default-icon)))
+  (cond-> row (nil? (:icon row)) (assoc :icon timeline-event/default-icon)))
 
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
@@ -218,6 +218,7 @@
    :transform           {:collection_id (serialization/fk-transform :model/Collection)
                          :creator_id    serialization/user-transform}
    :children            {:events :model/TimelineEvent}
+   :defaults            {:archived false :archived_directly false :default false}
    :insert!             create-timelines!
    :update!             #(do (update-timelines! % {:writer :import}) %)
    :delete!             delete-timelines!
