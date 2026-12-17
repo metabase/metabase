@@ -663,6 +663,8 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
             - unquoted_case: "lower" or "exact", how the database reads an unquoted table name (see `_stored_name`).
               The keys of `tables` are then stored names, and match only the references that name them. Without it, an
               unquoted name matches a key in any case.
+            - quoted_case: "any", for a database that may ignore case in a quoted table name: a quoted name then
+              matches a key in any case too. Without it, a quoted name matches only a key written as it is.
         dialect: SQL dialect string
 
     Returns:
@@ -679,6 +681,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
     schemas = replacements.get("schemas") or {}
     table_map = _table_map(replacements)
     unquoted_case = replacements.get("unquoted_case")
+    quoted_any_case = replacements.get("quoted_case") == "any"
     # Columns: (schema, table, column) -> new name. `table` is None for a key that matches any table.
     column_map = {(key.get("schema"), key.get("table"), key["column"]): new_name
                   for key, new_name in replacements.get("columns") or []}
@@ -695,6 +698,10 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
             """The name under `arg` of `node`, equal for two names that refer to the same thing."""
             name = node.text(arg)
             return _stored_name(name, _quoted_parts(node, arg)[-1], unquoted_case) if unquoted_case else name.lower()
+
+        def exact_parts(node, table_arg):
+            """Which parts of a table reference match a key only as written."""
+            return (False, False, False) if quoted_any_case else _quoted_parts(node, table_arg)
 
         def expose(node, name, replacement):
             names = exposed.setdefault(id(node.find_ancestor(*_SCOPES)), {})
@@ -740,7 +747,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 replacement = None
                 if db or schema or resolved_name(node, dialect) not in shadowing_cte_names(node, dialect):
                     replacement = _find_table_replacement(
-                        table_map, db, schema, table, _quoted_parts(node, "this"), unquoted_case
+                        table_map, db, schema, table, exact_parts(node, "this"), unquoted_case
                     )
                 if not node.alias:
                     expose(node, folded_name(node, "this"), replacement)
@@ -755,7 +762,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # It may name an alias, a nested column or a T-SQL temp table instead, which is left alone.
                 if table and node.db:
                     replacement = _find_table_replacement(
-                        table_map, node.catalog or None, node.db, table, _quoted_parts(node, "table"), unquoted_case
+                        table_map, node.catalog or None, node.db, table, exact_parts(node, "table"), unquoted_case
                     )
                     if replacement:
                         _replace_table(node, replacement, "catalog", "db", "table", dialect)
@@ -791,7 +798,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
             else:
                 replacement = _find_table_replacement(
                     table_map, lock_target.catalog or None, lock_target.db, lock_target.name,
-                    _quoted_parts(lock_target, "this"), unquoted_case
+                    exact_parts(lock_target, "this"), unquoted_case
                 )
                 if replacement:
                     _replace_table(lock_target, replacement, "catalog", "db", "this", dialect)

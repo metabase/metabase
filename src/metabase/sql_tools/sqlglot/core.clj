@@ -191,13 +191,14 @@
   (sql-parsing/add-insert-clause (sql-parsing/parser backend) (driver->dialect driver) sql table-name))
 
 (defmethod sql-tools/replace-names-impl :sqlglot
-  [backend driver sql-string replacements {:keys [unquoted-case]}]
+  [backend driver sql-string replacements {:keys [unquoted-case quoted-case]}]
   ;; Convert map keys to list-of-pairs for JSON serialization
   ;; {:tables {{:table "a"} "b"}} -> {:tables [[{:table "a"} "b"]]}
   (let [replacements' (-> replacements
                           (update :tables #(when % (vec %)))
                           (update :columns #(when % (vec %)))
-                          (cond-> unquoted-case (assoc :unquoted_case (name unquoted-case))))]
+                          (cond-> unquoted-case (assoc :unquoted_case (name unquoted-case)))
+                          (cond-> quoted-case (assoc :quoted_case (name quoted-case))))]
     (sql-parsing/replace-names (sql-parsing/parser backend) (driver->dialect driver) sql-string replacements')))
 
 (defmethod sql-tools/transpile-sql-impl :sqlglot

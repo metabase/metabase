@@ -292,7 +292,7 @@
 
 (defn- rewrite-statement
   "Port of `rewrite` and `rename_fn` in `replace_names`."
-  [stmt {:keys [schemas folded-schemas table-map column-map unquoted-case]} dialect]
+  [stmt {:keys [schemas folded-schemas table-map column-map unquoted-case exact-parts]} dialect]
   ;; `exposed` holds what a column qualifier without a schema can name in each scope: scope -> folded name -> the
   ;; replacement, or nil, of each table or alias of that name.
   (let [exposed             (IdentityHashMap.)
@@ -350,7 +350,7 @@
                                            (contains? (references/shadowing-cte-names table dialect)
                                                       (references/resolved-name table dialect)))
                               (usable (find-table-replacement table-map db schema table-name
-                                                              (quoted-parts table "this") unquoted-case)))]
+                                                              (exact-parts table "this") unquoted-case)))]
             (when (empty? (ast/node-alias table))
               (expose! table (folded-name table "this") replacement))
             (when replacement
@@ -360,7 +360,7 @@
         (rename-unqualified! lock-target "this")
         (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text lock-target "catalog"))
                                                                (ast/text lock-target "db") (ast/node-name lock-target)
-                                                               (quoted-parts lock-target "this") unquoted-case))]
+                                                               (exact-parts lock-target "this") unquoted-case))]
           (replace-table! lock-target replacement "this" dialect))))
     (doseq [column (vec (ast/find-all stmt Expressions$Column))]
       (let [column-name (ast/node-name column)
@@ -375,7 +375,7 @@
 
           (seq column-db)
           (when-let [replacement (usable (find-table-replacement table-map (not-empty (ast/text column "catalog"))
-                                                                 column-db table-ref (quoted-parts column "table")
+                                                                 column-db table-ref (exact-parts column "table")
                                                                  unquoted-case))]
             (replace-table! column replacement "table" dialect))
 
@@ -412,18 +412,21 @@
     {:schemas {old new}
      :tables  [[{:db? :schema? :table} new-name-or-parts] ...]
      :columns [[{:schema? :table? :column} new-name] ...]
-     :unquoted_case \"lower\" or \"exact\", how the database reads an unquoted table name}
+     :unquoted_case \"lower\" or \"exact\", how the database reads an unquoted table name
+     :quoted_case   \"any\", for a database that may ignore case in a quoted table name}
 
   with string keys, as `sql_tools.py` reads them. With an `:unquoted_case`, the keys of `:tables` are stored names, and
   match only the references that name them (see [[stored-name]]). Without it, an unquoted name matches a key in any case.
+  With `:quoted_case` \"any\", a quoted name matches a key in any case too; without it, only a key written as it is.
   Replacement values become identifiers, and one that is not a single identifier is quoted whole (see
   [[set-identifier!]]). Callers still pass system-generated names: the GraalPy backend does not quote them.
   Port of `replace_names`."
   [dialect sql replacements]
-  (let [{:strs [schemas columns unquoted_case]} replacements
+  (let [{:strs [schemas columns unquoted_case quoted_case]} replacements
         schemas  (or schemas {})
         context  {:schemas        schemas
                   :unquoted-case  unquoted_case
+                  :exact-parts    (if (= quoted_case "any") (constantly [false false false]) quoted-parts)
                   :folded-schemas (fold-keys (map (fn [[k v]] [[k] v]) schemas))
                   :table-map      (table-replacement-map replacements)
                   ;; (schema table column) -> new name, in the order the keys came: the first matching key wins

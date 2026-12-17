@@ -507,6 +507,8 @@
      - :columns - seq of [[{:schema s :table t :column c} new-name] ...]
      - :unquoted_case - \"lower\" or \"exact\", how the database reads an unquoted table name. The keys of :tables are
        then stored names, and match only the references that name them.
+     - :quoted_case - \"any\", for a database that may ignore case in a quoted table name: a quoted name then matches a
+       key in any case too.
 
    Returns modified SQL string.
 
