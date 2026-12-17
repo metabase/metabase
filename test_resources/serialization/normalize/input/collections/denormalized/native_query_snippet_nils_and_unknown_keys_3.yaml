@@ -1,8 +1,0 @@
-name: Native query snippet archived
-entity_id: denormalized_00000065
-archived: null
-archived_directly: null
-content: text
-creator_id: user@example.com
-serdes/meta:
-- model: NativeQuerySnippet

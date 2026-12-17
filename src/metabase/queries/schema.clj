@@ -520,15 +520,23 @@
   "A StoredResultUse as selected from the app DB: every column of `:stored_result_use`."
   ::stored-result-use.update)
 
+(defn- fix-model-display
+  "The serialized `card` with the table display that an import gives a model, unless it is a list."
+  [{card-type :type, :keys [display], :as card}]
+  (cond-> card
+    (and (contains? #{:model "model"} card-type) (not (contains? #{:list "list"} display))) (assoc :display :table)))
+
 (mr/def ::external-card
   "A Card as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib-be.schema/external-registry}
-   (mu/map-of
-    (assoc properties
-           :dimensions      ::lib-metric.schema/persisted-dimensions
-           :result_metadata ::external-result-metadata)
-    {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
-                :type :visualization_settings :parameters :parameter_mappings]
-     :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
-                :result_metadata :collection_position :dashboard_id :document_id :embedding_type
-                :card_schema :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})])
+   [:merge
+    [:map {:closed true, :decode/normalize {:leave fix-model-display}}]
+    (mu/map-of
+     (assoc properties
+            :dimensions      ::lib-metric.schema/persisted-dimensions
+            :result_metadata ::external-result-metadata)
+     {:required [:name :dataset_query :creator_id :archived :enable_embedding :entity_id :archived_directly :display
+                 :type :visualization_settings :parameters :parameter_mappings]
+      :optional [:description :database_id :collection_id :public_uuid :made_public_by_id :embedding_params
+                 :result_metadata :collection_position :dashboard_id :document_id :embedding_type
+                 :card_schema :dimensions :dimension_mappings :curated_dimensions :serdes/meta]})]])

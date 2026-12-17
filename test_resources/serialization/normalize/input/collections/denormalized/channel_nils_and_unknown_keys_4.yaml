@@ -1,6 +1,0 @@
-details:
-  channel: null
-name: Denormalized 60
-type: channel/slack
-serdes/meta:
-- model: Channel

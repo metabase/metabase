@@ -1,8 +1,0 @@
-allowed_hosts: []
-entity_id: denormalized_00000036
-name: Data app every key
-path: text
-slug: data-app-1
-version: 1
-serdes/meta:
-- model: DataApp

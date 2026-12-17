@@ -1,8 +1,0 @@
-action_id: action_00000000000000
-creator_id: user@example.com
-entity_id: denormalized_00000022
-expectations: []
-inputs: []
-name: Action test every key
-serdes/meta:
-- model: ActionTest

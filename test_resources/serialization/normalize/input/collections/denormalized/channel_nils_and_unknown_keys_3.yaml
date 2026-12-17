@@ -1,7 +1,0 @@
-details:
-  host: null
-  port: null
-name: Denormalized 59
-type: channel/email
-serdes/meta:
-- model: Channel

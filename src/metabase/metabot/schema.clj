@@ -311,7 +311,7 @@
    :use_verified_content [:boolean {:default false}]
    :collection_id        ::lib.schema.id/collection
    :serdes/meta          ::models.schema/external-meta
-   :prompts              [:sequential [:ref ::external-metabot-prompt]]})
+   :prompts              [:sequential {:default []} [:ref ::external-metabot-prompt]]})
 
 (mr/def ::metabot.update
   "What an update of a Metabot takes: its `:id` and the columns to change, each optional."
@@ -652,13 +652,13 @@
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
     metabot-properties
-    {:required [:name :entity_id :use_verified_content]
-     :optional [:description :collection_id :serdes/meta :prompts]})])
+    {:required [:name :entity_id :use_verified_content :prompts]
+     :optional [:description :collection_id :serdes/meta]})])
 
 (mr/def ::external-metabot-prompt
   "A MetabotPrompt as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
-    metabot-prompt-properties
-    {:required [:model :card_id :prompt]
-     :optional [:entity_id :serdes/meta]})])
+    (assoc metabot-prompt-properties :entity_id ::models.schema/external-child-entity-id)
+    {:required [:model :card_id :prompt :entity_id]
+     :optional [:serdes/meta]})])

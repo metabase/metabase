@@ -1,6 +1,0 @@
-content_type: application/json+vnd.prose-mirror
-creator_id: user@example.com
-entity_id: denormalized_00000041
-name: Document every key
-serdes/meta:
-- model: Document
