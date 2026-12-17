@@ -1,4 +1,5 @@
 import { match } from "ts-pattern";
+import { t } from "ttag";
 
 import type { FilterOperator, ValueKind } from "metabase/filter-bar";
 import { parseNumber } from "metabase/utils/number";
@@ -13,8 +14,10 @@ import * as StringPicker from "../FilterPicker/StringFilterPicker/utils";
 import { getBooleanOperatorGroups } from "./booleans";
 import { getDateOperatorGroups } from "./dates";
 
-type OperatorOption = { operator: Lib.ExpressionOperator; displayName: string };
+type OperatorOption = { operator: Lib.ExpressionOperator };
+type DisplayVariant = "default" | "number";
 type ColumnOperator = OperatorOption & {
+  displayName: string;
   symbol?: string;
   valueKind: ValueKind;
 };
@@ -51,38 +54,63 @@ const getValueKind = (operator: string) =>
     .with("is-empty", "not-empty", "is-null", "not-null", () => "none")
     .otherwise(() => "single");
 
-const toColumnOperator = ({
+// Own lower case labels: Lib.describeFilterOperator labels are still needed for legacy filters in embedding and dashboards
+const getDisplayName = (operator: string, variant: DisplayVariant) =>
+  match(operator)
+    .with("=", () => (variant === "number" ? t`equal to` : t`is`))
+    .with("!=", () => (variant === "number" ? t`not equal to` : t`is not`))
+    .with("contains", () => t`contains`)
+    .with("does-not-contain", () => t`does not contain`)
+    .with("starts-with", () => t`starts with`)
+    .with("ends-with", () => t`ends with`)
+    .with(">", () => t`greater than`)
+    .with(">=", () => t`greater than or equal to`)
+    .with("<", () => t`less than`)
+    .with("<=", () => t`less than or equal to`)
+    .with("between", () => t`between`)
+    .with("is-empty", "is-null", () => t`empty`)
+    .with("not-empty", "not-null", () => t`not empty`)
+    .otherwise(() => operator);
+
+const toColumnOperator = (
+  { operator }: OperatorOption,
+  variant: DisplayVariant = "default",
+): ColumnOperator => ({
   operator,
-  displayName,
-}: OperatorOption): ColumnOperator => ({
-  operator,
-  displayName,
+  displayName: getDisplayName(operator, variant),
   valueKind: getValueKind(operator),
 });
 
-const toNumberOperator = (option: OperatorOption): ColumnOperator => ({
-  ...toColumnOperator(option),
+const toNumberOperator = (
+  option: OperatorOption,
+  variant: DisplayVariant,
+): ColumnOperator => ({
+  ...toColumnOperator(option, variant),
   symbol: NUMBER_SYMBOLS.get(option.operator),
 });
+
+const getNumberVariant = (column: Lib.ColumnMetadata): DisplayVariant =>
+  Lib.isPrimaryKey(column) || Lib.isForeignKey(column) ? "default" : "number";
 
 const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
   if (Lib.isBoolean(column) || Lib.isTemporal(column)) {
     return [];
   }
   if (Lib.isCoordinate(column)) {
-    return CoordinatePicker.getAvailableOptions().flatMap(
-      ({ operator, displayName }) =>
-        operator === "inside"
-          ? []
-          : [toNumberOperator({ operator, displayName })],
+    return CoordinatePicker.getAvailableOptions().flatMap(({ operator }) =>
+      operator === "inside" ? [] : [toNumberOperator({ operator }, "default")],
     );
   }
   if (Lib.isNumeric(column)) {
-    return NumberPicker.getAvailableOptions(column).map(toNumberOperator);
+    const variant = getNumberVariant(column);
+    return NumberPicker.getAvailableOptions(column).map((option) =>
+      toNumberOperator(option, variant),
+    );
   }
-  return Lib.isStringOrStringLike(column)
-    ? StringPicker.getAvailableOptions(column).map(toColumnOperator)
-    : DefaultPicker.getAvailableOptions().map(toColumnOperator);
+  const options = Lib.isStringOrStringLike(column)
+    ? StringPicker.getAvailableOptions(column)
+    : DefaultPicker.getAvailableOptions();
+  return options.map((option) => toColumnOperator(option));
 };
 
 export const getOperators = (

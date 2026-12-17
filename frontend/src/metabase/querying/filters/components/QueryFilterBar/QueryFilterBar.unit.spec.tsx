@@ -180,11 +180,11 @@ describe("QueryFilterBar", () => {
     await userEvent.keyboard("{Enter}");
     expect(screen.getByText("Product → Category")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByText("Is", { exact: true }));
+    await userEvent.click(screen.getByText("is", { exact: true }));
     await userEvent.click(await screen.findByRole("option", { name: "Gizmo" }));
     await userEvent.keyboard("{Enter}");
 
-    expect(getPillTexts()).toEqual(["Product → CategoryIsGizmo"]);
+    expect(getPillTexts()).toEqual(["Product → CategoryisGizmo"]);
   });
 
   it("does not add a number filter with a text value", async () => {
@@ -532,7 +532,7 @@ describe("QueryFilterBar", () => {
       it("shows the row count of each value", async () => {
         setupStats();
         await setup({ query: createAutoRunQuery() });
-        await goToValues("category", "Is");
+        await goToValues("category", "is");
 
         expect(await screen.findByText("53")).toBeInTheDocument();
         expect(screen.getByText("54")).toBeInTheDocument();
@@ -618,7 +618,7 @@ describe("QueryFilterBar", () => {
         );
         await setup({ query });
 
-        await goToValues("category", "Is");
+        await goToValues("category", "is");
 
         expect(await getStatsRequest()).toContain("Acme");
       });
@@ -665,7 +665,7 @@ describe("QueryFilterBar", () => {
         const { getNewQuery } = await setup({
           query: createAutoRunQuery(),
         });
-        await goToValues("category", "Is");
+        await goToValues("category", "is");
 
         await userEvent.click(await getValueOption("Gadget"));
         await userEvent.keyboard("{Enter}");
@@ -676,7 +676,7 @@ describe("QueryFilterBar", () => {
       it("does not ask for stats of a column with search", async () => {
         setupStats();
         await setup({ query: createAutoRunQuery() });
-        await goToValues("email", "Is");
+        await goToValues("email", "is");
 
         expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
         expect(fetchMock.callHistory.called(STATS_PATH)).toBe(false);
@@ -685,7 +685,7 @@ describe("QueryFilterBar", () => {
 
     it("adds the checked values on Enter", async () => {
       const { onChange, getNewQuery } = await setup();
-      await goToValues("category", "Is");
+      await goToValues("category", "is");
 
       expect(await getValueOption("Select all")).toBeInTheDocument();
       await userEvent.click(await getValueOption("Gadget"));
@@ -702,7 +702,7 @@ describe("QueryFilterBar", () => {
 
     it("checks the first match of the typed text on Enter", async () => {
       const { onChange, getNewQuery } = await setup();
-      await goToValues("category", "Is not");
+      await goToValues("category", "is not");
       await getValueOption("Gadget");
 
       await typeText("wid");
@@ -720,7 +720,7 @@ describe("QueryFilterBar", () => {
 
     it("adds a typed value the list does not have", async () => {
       const { getNewQuery } = await setup();
-      await goToValues("category", "Is");
+      await goToValues("category", "is");
       await getValueOption("Gadget");
 
       await typeText("Gear");
@@ -733,7 +733,7 @@ describe("QueryFilterBar", () => {
     it("does not show a list for an operator that matches part of a value", async () => {
       await setup();
 
-      await goToValues("category", "Contains");
+      await goToValues("category", "contains");
 
       expect(screen.queryByRole("option")).not.toBeInTheDocument();
     });
@@ -744,7 +744,7 @@ describe("QueryFilterBar", () => {
         ["bobby@example.com"],
       ]);
       const { onChange, getNewQuery } = await setup();
-      await goToValues("email", "Is");
+      await goToValues("email", "is");
 
       expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
 
@@ -759,7 +759,7 @@ describe("QueryFilterBar", () => {
     it("adds a typed value the search does not find", async () => {
       setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "zed");
       const { getNewQuery } = await setup();
-      await goToValues("email", "Is");
+      await goToValues("email", "is");
 
       await typeText("zed");
 
@@ -782,7 +782,7 @@ describe("QueryFilterBar", () => {
         ["Nolan Inc"],
       ]);
       const { getNewQuery } = await setup();
-      await goToValues("vendor", "Is");
+      await goToValues("vendor", "is");
 
       expect(await getValueOption("Acme")).toBeInTheDocument();
       expect(
@@ -808,7 +808,7 @@ describe("QueryFilterBar", () => {
         ["Nolan Inc"],
       ]);
       await setup();
-      await goToValues("vendor", "Is");
+      await goToValues("vendor", "is");
       await getValueOption("Acme");
 
       await typeText("nol");
@@ -823,7 +823,7 @@ describe("QueryFilterBar", () => {
 
     it("offers the typed text for a column without values to list or search", async () => {
       const { getNewQuery } = await setup();
-      await goToValues("password", "Is");
+      await goToValues("password", "is");
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -839,7 +839,7 @@ describe("QueryFilterBar", () => {
     it("offers the typed text when the values fail to load", async () => {
       setupFieldValuesErrorEndpoint(PRODUCTS.VENDOR);
       const { getNewQuery } = await setup();
-      await goToValues("vendor", "Is");
+      await goToValues("vendor", "is");
 
       expect(await screen.findByText("An error occurred.")).toBeInTheDocument();
 
@@ -855,7 +855,7 @@ describe("QueryFilterBar", () => {
     it("offers the typed text when the search fails", async () => {
       setupFieldSearchValuesErrorEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL);
       const { getNewQuery } = await setup();
-      await goToValues("email", "Is");
+      await goToValues("email", "is");
 
       await typeText("bob");
 
@@ -868,7 +868,7 @@ describe("QueryFilterBar", () => {
 
     it("keeps the picker open when its message is clicked", async () => {
       await setup();
-      await goToValues("email", "Is");
+      await goToValues("email", "is");
 
       await userEvent.click(screen.getByText(/^Search by .*Email$/));
 
@@ -933,7 +933,7 @@ describe("QueryFilterBar", () => {
           }),
         );
         const { getNewQuery } = await setup(createRemappedProductId("list"));
-        await goToValues("product id", "Is");
+        await goToValues("product id", "is");
 
         await userEvent.click(await getValueOption("Small Marble Shoes"));
         await userEvent.keyboard("{Enter}");
@@ -949,7 +949,7 @@ describe("QueryFilterBar", () => {
           [[1, "Rustic Paper Wallet"]],
         );
         const { getNewQuery } = await setup(createRemappedProductId("search"));
-        await goToValues("product id", "Is");
+        await goToValues("product id", "is");
 
         expect(
           screen.getByText("Search by Title or enter an ID"),
