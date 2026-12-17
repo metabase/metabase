@@ -68,15 +68,15 @@ An email about a sign-in from a new device: `send-email-on-first-login-from-new-
 On Metabase Cloud, the account for the Metabase Store (billing and plans) is separate from the accounts of this instance.
 
 Docs pages for this problem:
-- troubleshooting-guide/cant-log-in.md
-- troubleshooting-guide/saml.md
-- troubleshooting-guide/ldap.md
-- people-and-groups/managing.md
-- people-and-groups/two-factor-authentication.md
-- people-and-groups/changing-session-expiration.md
-- people-and-groups/user-provisioning.md
-- people-and-groups/authenticating-with-saml.md
-- people-and-groups/authenticating-with-jwt.md
-- people-and-groups/authenticating-with-oidc.md
-- people-and-groups/ldap.md
-- people-and-groups/google-sign-in.md
+- https://www.metabase.com/docs/latest/troubleshooting-guide/cant-log-in.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/saml.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/ldap.html
+- https://www.metabase.com/docs/latest/people-and-groups/managing.html
+- https://www.metabase.com/docs/latest/people-and-groups/two-factor-authentication.html
+- https://www.metabase.com/docs/latest/people-and-groups/changing-session-expiration.html
+- https://www.metabase.com/docs/latest/people-and-groups/user-provisioning.html
+- https://www.metabase.com/docs/latest/people-and-groups/authenticating-with-saml.html
+- https://www.metabase.com/docs/latest/people-and-groups/authenticating-with-jwt.html
+- https://www.metabase.com/docs/latest/people-and-groups/authenticating-with-oidc.html
+- https://www.metabase.com/docs/latest/people-and-groups/ldap.html
+- https://www.metabase.com/docs/latest/people-and-groups/google-sign-in.html
