@@ -25,7 +25,7 @@
     :hosting-env          (analytics/environment-type)
     :application-database (mdb/db-type)}
    (when-not (premium-features/is-hosted?)
-     {:application-database-details (bug-reporting.db/application-database-details)})
+     {:application-database-details (mdb/application-database-details)})
    (when (premium-features/airgap-enabled)
      {:airgap-token       :enabled
       :max-users          (premium-features/max-users-allowed)

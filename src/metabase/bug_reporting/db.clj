@@ -5,22 +5,7 @@
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (mu/defn database-engines
   "The set of engines of all Databases."
   []
   (t2/select-fn-set :engine :model/Database))
-
-(mu/defn application-database-details :- [:map
-                                          [:database    [:map [:name :string] [:version :string]]]
-                                          [:jdbc-driver [:map [:name :string] [:version :string]]]]
-  "The product and the JDBC driver of the application database, with their versions, from the JDBC metadata of a
-  connection to it."
-  []
-  (t2/with-connection [^java.sql.Connection conn]
-    (let [metadata (.getMetaData conn)]
-      {:database    {:name    (.getDatabaseProductName metadata)
-                     :version (.getDatabaseProductVersion metadata)}
-       :jdbc-driver {:name    (.getDriverName metadata)
-                     :version (.getDriverVersion metadata)}})))

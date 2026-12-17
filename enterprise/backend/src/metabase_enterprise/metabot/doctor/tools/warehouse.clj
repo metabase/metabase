@@ -130,9 +130,7 @@
   "Whether the connection detail value `v` turns its flag on. A driver can store a flag as the string \"true\", and
   the Presto driver reads that string as true (`Boolean/parseBoolean`), so this function does the same."
   [v]
-  (if (string? v)
-    (Boolean/parseBoolean v)
-    (true? v)))
+  (Boolean/parseBoolean (str v)))
 
 (def ^:private conn-uri-replaced-keys
   "The connection details that the form fields give and that a connection string replaces. When `:use-conn-uri` is on,
@@ -144,24 +142,13 @@
   `:use-conn-uri`."
   #{:host :port :user :ssl :ssl-use-client-auth})
 
-(defn- conn-uri?
-  "Whether a connection string gives the connection of a database with `details`. The MongoDB driver tests the value
-  as a Clojure truthy value, so this function does the same."
-  [details]
-  (boolean (:use-conn-uri details)))
-
-(defn- active-details
-  "The connection `details` that the driver uses: without [[conn-uri-replaced-keys]] when a connection string gives
-  the connection."
-  [details]
-  (if (conn-uri? details)
-    (apply dissoc details conn-uri-replaced-keys)
-    details))
-
 (defn- connection-detail-lines
-  "One line for each non-secret connection detail of `db` that is set and that the driver uses."
+  "One line for each non-secret connection detail of `db` that is set and that the driver uses: when a connection
+  string gives the connection, without the [[conn-uri-replaced-keys]]."
   [{:keys [details]}]
-  (let [details (active-details details)]
+  (let [details (if (:use-conn-uri details)
+                  (apply dissoc details conn-uri-replaced-keys)
+                  details)]
     (for [k     connection-detail-keys
           :let  [v (get details k)]
           :when (some? v)]
@@ -173,8 +160,7 @@
   of a secret as a Secret, keeps only its `-id` in the details, and removes the other parts (`-value`, `-path`) when it
   reads them. The tool does not read the Secret."
   [details prop]
-  (some #(let [v (get details (keyword (str prop %)))]
-           (if (string? v) (not (str/blank? v)) (some? v)))
+  (some #(not (str/blank? (str (get details (keyword (str prop %))))))
         ["" "-id"]))
 
 (defn- certificate-lines
@@ -245,7 +231,7 @@
      "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
     ;; With a connection string, the MongoDB driver does not use the certificates of the form.
-    (if (conn-uri? (:details db))
+    (if (:use-conn-uri (:details db))
       (connection-string-lines db)
       (certificate-lines db))
     [(str "Initial sync: " (or initial_sync_status "unknown"))]
