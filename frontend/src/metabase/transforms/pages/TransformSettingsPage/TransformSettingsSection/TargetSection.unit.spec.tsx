@@ -56,8 +56,9 @@ function setup({
       path={Urls.transform(transform.id)}
       element={
         <TransformSettingsSection
-          transform={transform}
-          readOnly={remoteSyncReadOnly}
+          transform={
+            remoteSyncReadOnly ? { ...transform, can_write: false } : transform
+          }
           remoteSyncReadOnly={remoteSyncReadOnly}
         />
       }
@@ -165,7 +166,7 @@ describe("TargetSection", () => {
   it("should link you to a page where you can edit the target tables metadata", async () => {
     setup({
       transform: createMockTransform({
-        table: createMockTable(),
+        table: createMockTable({ can_write: true }),
       }),
     });
 
@@ -178,5 +179,36 @@ describe("TargetSection", () => {
       "href",
       expect.stringContaining("/data-studio/data/database"),
     );
+  });
+
+  it("hides Edit this table link when user cannot change target table metadata", async () => {
+    setup({
+      transform: createMockTransform({
+        table: createMockTable({ can_write: false }),
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Change target/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Edit this table/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("links to target table metadata when user can change it but not transform", async () => {
+    setup({
+      transform: createMockTransform({
+        can_write: false,
+        table: createMockTable({ can_write: true }),
+      }),
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Edit this table/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Change target/ }),
+    ).not.toBeInTheDocument();
   });
 });

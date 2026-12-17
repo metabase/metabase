@@ -1,6 +1,7 @@
 ---
 title: Database feature support
 summary: Which Metabase features each officially supported database can use, from joins and custom expressions to uploads, actions, and permissions.
+generated: true
 ---
 
 # Database feature support
@@ -35,7 +36,7 @@ Metabase supports these features on every database on this page:
 | --------------------------------------------------------------------------------------------------------------- | ------------- | --------------- | -------- | ---------- | ---------- | ---------- | ------- | ------- | ---------- | ----- | ------ | ---------- | ------ | --------- | --------- | ---------- | ------ | ----------------- | ------- |
 | [Right outer join](../questions/query-builder/join.md)                                                          | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ❌      | ✅                 | ✅       |
 | [Full outer join](../questions/query-builder/join.md)                                                           | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ❌       | ❌       | ✅          | ❌     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ❌      | ✅                 | ✅       |
-| [Binning numbers and coordinates](../questions/query-builder/summarizing-and-grouping.md#grouping-your-metrics) | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ✅      | ✅                 | ✅       |
+| [Binning numbers and coordinates](../questions/query-builder/summarizing-and-grouping.md#groupings-breakouts) | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ✅       | ❌       | ✅          | ✅     | ✅      | ✅          | ✅      | ✅         | ✅         | ✅          | ✅      | ✅                 | ✅       |
 | Case-sensitive text filters                                                                                     | ✅             | ✅               | ✅        | ✅          | ✅          | ✅          | ❌       | ✅       | ✅          | ❌     | ✅      | ✅          | ✅      | ✅         | ✅         | ❌          | ❌      | ✅                 | ✅       |
 
 ## Aggregations

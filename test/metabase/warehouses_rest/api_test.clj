@@ -66,6 +66,7 @@
   (:import
    (java.sql Connection)
    (java.util.concurrent CountDownLatch Executors)
+   (org.apache.logging.log4j ThreadContext)
    (org.quartz JobDetail TriggerKey)))
 
 (set! *warn-on-reflection* true)
@@ -2220,19 +2221,19 @@
 (deftest can-rescan-fieldvalues-for-a-db
   (testing "Can we RESCAN all the FieldValues for a DB?"
     (mt/with-premium-features #{:audit-app}
-      (let [update-field-values-called? (promise)
+      (let [rescan-called? (promise)
             ;; Isolated pool, for the same reasons as in `sync-schema-executes-when-executor-busy-test`.
-            pool                        (Executors/newSingleThreadExecutor)]
+            pool           (Executors/newSingleThreadExecutor)]
         (try
           (mt/with-temp [:model/Database db {:engine "h2", :details (:details (mt/db))}]
             (with-redefs [quick-task/executor (delay pool)]
-              (mt/with-dynamic-fn-redefs [sync.field-values/update-field-values! (fn [synced-db]
+              (mt/with-dynamic-fn-redefs [sync.field-values/rescan-field-values! (fn [synced-db]
                                                                                    (when (= (u/the-id synced-db) (u/the-id db))
-                                                                                     (deliver update-field-values-called? :sync-called)))]
+                                                                                     (deliver rescan-called? :sync-called)))]
                 (snowplow-test/with-fake-snowplow-collector
                   (mt/user-http-request :crowberto :post 200 (format "database/%d/rescan_values" (u/the-id db)))
                   (is (= :sync-called
-                         (deref update-field-values-called? long-timeout :sync-never-called)))
+                         (deref rescan-called? long-timeout :sync-never-called)))
                   (is (= (:id db) (:model_id (mt/latest-audit-log-entry "database-manual-scan"))))
                   (is (= (:id db) (-> (mt/latest-audit-log-entry "database-manual-scan")
                                       :details :id)))
@@ -2491,6 +2492,17 @@
         (testing "Non-admins don't have permission to see syncable schemas"
           (is (= "You don't have permissions to do that."
                  (mt/user-http-request :rasta :get 403 (format "database/%d/syncable_schemas" (mt/id))))))))))
+
+(mt/when-ee-evailable
+ (deftest get-syncable-schemas-transforms-permission-test
+   (testing "GET /api/database/:id/syncable_schemas accepts the transforms permission only from an entitled data analyst"
+     (with-redefs [driver/syncable-schemas (constantly #{"PUBLIC"})]
+       (mt/with-premium-features #{:advanced-permissions :transforms-basic}
+         (mt/with-data-analyst-role! (mt/user->id :lucky)
+           (mt/with-db-perm-for-group! (perms-group/all-users) (mt/id) :perms/transforms :yes
+             (mt/user-http-request :rasta :get 403 (format "database/%d/syncable_schemas" (mt/id)))
+             (is (= ["PUBLIC"]
+                    (mt/user-http-request :lucky :get 200 (format "database/%d/syncable_schemas" (mt/id))))))))))))
 
 (deftest get-syncable-schemas-checks-permissions-correctly
   (testing "GET /api/database/:id/syncable_schemas"
@@ -4039,3 +4051,31 @@
                          (request-statement-count :get 200 path)))]
           (is (= (counts ["S0" "S1"])
                  (counts ["S0" "S1" "S2" "S3" "S4" "S5" "S6" "S7"]))))))))
+
+(deftest connection-test-log-context-test
+  (testing "each connection test of an endpoint runs with the database in the log context"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Remote" :engine :h2 :details {:db "mem:remote"}}]
+      (let [seen    (atom [])
+            in-db   {"mb-db-id" (str db-id), "mb-db-name" "Remote"}
+            request (fn [& args]
+                      (reset! seen [])
+                      (mt/with-dynamic-fn-redefs [driver.u/can-connect-with-details?
+                                                  (fn [& _]
+                                                    (swap! seen conj (select-keys (ThreadContext/getImmutableContext)
+                                                                                  ["mb-db-id" "mb-db-name"]))
+                                                    (throw (Exception. "connection refused")))]
+                        (apply mt/user-http-request :crowberto args))
+                      (distinct @seen))]
+        (testing "GET /api/database/:id/healthcheck"
+          (is (= [in-db] (request :get 200 (format "database/%d/healthcheck" db-id)))))
+        (testing "POST /api/database/:id/sync_schema"
+          (is (= [in-db] (request :post 422 (format "database/%d/sync_schema" db-id)))))
+        (testing "POST /api/database/validate with the id of a database"
+          (is (= [in-db] (request :post 200 "database/validate"
+                                  {:details {:engine "h2", :details {:db "mem:other"}, :id db-id}}))))
+        (testing "PUT /api/database/:id with new details"
+          (is (= [in-db] (request :put 400 (format "database/%d" db-id) {:details {:db "mem:other"}}))))
+        (testing "POST /api/database, before the database has an id"
+          (mt/with-model-cleanup [:model/Database]
+            (is (= [{"mb-db-name" "New"}]
+                   (request :post 400 "database" {:name "New", :engine "h2", :details {:db "mem:new"}})))))))))

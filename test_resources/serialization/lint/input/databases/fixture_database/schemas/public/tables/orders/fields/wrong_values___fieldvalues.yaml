@@ -1,0 +1,12 @@
+field_id:
+  unexpected: true
+hash_key:
+  unexpected: true
+human_readable_values:
+  unexpected: true
+type:
+  unexpected: true
+values:
+  unexpected: true
+serdes/meta:
+- model: FieldValues
