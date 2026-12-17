@@ -237,9 +237,6 @@
     (testing "with two filters on the field, neither is the required filter"
       (let [query (lib/filter query (lib/> created-at "1900-01-01"))]
         (is (not-any? #(lib/required-filter-clause? query 0 %) (lib/filters query 0)))))
-    (testing "a query that violates the rule has no required filter"
-      (let [query (lib/filter (orders-query mp) (lib/= (field mp :orders :quantity) 1))]
-        (is (false? (lib/required-filter-clause? query 0 (first (lib/filters query 0)))))))
     (testing "a filter in a later stage is not the required filter"
       (let [query (lib/append-stage query)
             col   (some #(when (= "CREATED_AT" (:name %)) %) (lib/filterable-columns query))

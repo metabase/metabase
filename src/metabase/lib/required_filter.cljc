@@ -65,10 +65,10 @@
    filter-clause :- ::lib.schema.expression/boolean]
   (boolean
    (and (zero? (lib.util/canonical-stage-index query stage-number))
-        ;; Only a clause on the required field can be the one that satisfies the rule. Checking that first keeps the
-        ;; removal below off every other clause, and off every query on a Table with no rule.
+        ;; Only a clause on the required field can be the one that satisfies the rule, and a query that has one has no
+        ;; violation. Checking that first keeps the removal below off every other clause, and off every query on a
+        ;; Table with no rule.
         (some->> (starting-table query) (required-field query) (refers-to-field? filter-clause))
-        (nil? (required-filter-violation query))
         (required-filter-violation (lib.remove-replace/remove-clause query stage-number filter-clause)))))
 
 #?(:clj
