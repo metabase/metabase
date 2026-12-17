@@ -4,6 +4,7 @@
    and only when the SQL is a single read-only SELECT statement."
   (:require
    [clojure.string :as str]
+   [metabase.agent-lib.native-sql :as native-sql]
    [metabase.api.common :as api]
    [metabase.audit-app.core :as audit]
    [metabase.driver.util :as driver.u]
@@ -361,39 +362,10 @@
   (and (pos-int? database-id)
        (boolean (some-> (metabot.db/database database-id) (t2/hydrate :can_read) mi/can-read?))))
 
-(defn- token
-  "`x`'s name as the query normalizer reads a key or marker: namespace kept, lowercased, `_` read as `-`. nil for
-   anything but a keyword or string."
-  [x]
-  (when (or (keyword? x) (string? x))
-    (-> x u/qualified-name u/lower-case-en (str/replace \_ \-))))
-
-(defn- native-query?
-  "Whether `query`, as state holds it, holds SQL anywhere along its nesting: an MBQL 4 query of type native or with a
-   native source query, or an MBQL 5 native stage, in the query itself or in a join."
-  [query]
-  ;; The stored form is read because normalizing needs the query's database, and a SQL query must be refused as SQL
-  ;; even when that database is gone.
-  ;; Only the nesting keys are followed, since template tags and expressions are keyed by names a user picks.
-  ;; Keys and markers are read through [[token]], as the normalizer reads them, so `source_query`, `"Joins"` and
-  ;; `NATIVE` count.
-  (letfn [(sql? [node]
-            (and (map? node)
-                 (some (fn [[k v]]
-                         (case (token k)
-                           "native"                 (some? v)
-                           "type"                   (= "native" (token v))
-                           "lib/type"               (= "mbql.stage/native" (token v))
-                           ("query" "source-query") (sql? v)
-                           ("stages" "joins")       (and (sequential? v) (some sql? v))
-                           false))
-                       node)))]
-    (boolean (sql? query))))
-
 (defn- raw-database-id
-  "The database id of `query` as state holds it, under any key spelling [[native-query?]] reads."
+  "The database id of `query` as state holds it, under any key spelling [[native-sql/native-query?]] reads."
   [query]
-  (some (fn [[k v]] (when (= "database" (token k)) v)) query))
+  (some (fn [[k v]] (when (= "database" (native-sql/key-token k)) v)) query))
 
 (defn- check-sql-runnable!
   "Refuse a SQL query unless Metabot may run SQL for the current user ([[scope/sql-execution-allowed?]]) and the user
@@ -520,7 +492,7 @@
    Permission to run it is left to the QP, which refuses a query the current user may not run.
    `allow-non-sql?` words the refusals: see [[recovery-hint]]."
   [query-id query allow-non-sql?]
-  (let [native? (native-query? query)]
+  (let [native? (native-sql/native-query? query)]
     (when native?
       (check-sql-runnable! query-id (raw-database-id query) false allow-non-sql?))
     (let [normalized  (lib-be/normalize-query query)
@@ -532,7 +504,7 @@
         (if (readable-database? (raw-database-id query))
           (unreadable-query! {:query-id query-id, :hint (recovery-hint allow-non-sql?)})
           (database-not-found! {:query-id query-id})))
-      ;; Normalizing can surface a native stage under a spelling [[native-query?]] does not follow.
+      ;; Normalizing can surface a native stage under a spelling [[native-sql/native-query?]] does not follow.
       (when (and inline-sql? (not native?))
         (check-sql-runnable! query-id (:database normalized) false allow-non-sql?))
       ;; Normalizing doesn't check whether the database exists, and the QP treats a deleted one as an internal error
