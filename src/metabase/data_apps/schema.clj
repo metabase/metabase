@@ -2,10 +2,7 @@
   "Malli schemas for the data-apps module."
   (:require
    [clojure.string :as str]
-   [malli.util :as mut]
-   [metabase.actions.schema :as actions.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.test-spec :as lib.schema.test-spec]
    [metabase.models.schema :as models.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -20,6 +17,14 @@
 (def ^:private reserved-slugs
   "Slugs that collide with literal `/api/ee/apps/*` sub-routes, so an app with one would be unreachable."
   #{"repo-status" "generate"})
+
+(def ^:private reserved-export-names
+  "The names a generated file cannot export: the reserved words of JavaScript, and the functions the file imports. The
+  CLI keeps a copy of this list."
+  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "defineAction"
+    "defineQuery" "delete" "do" "else" "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if"
+    "implements" "import" "in" "instanceof" "interface" "let" "new" "null" "package" "private" "protected" "public"
+    "return" "static" "super" "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
 
 (defn- trim [x]
   (cond-> x (string? x) str/trim))
@@ -43,6 +48,12 @@
    [:string {:max 100}]
    [:re #"^[a-z0-9]+(?:-[a-z0-9]+)*(?![\s\S])"]
    [:fn {:error/message "must not be a reserved slug"} (complement reserved-slugs)]])
+
+(mr/def ::export-name
+  "A name that a generated TypeScript file can export."
+  [:and
+   [:re {:error/message "must be a JavaScript identifier"} #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"]
+   [:fn {:error/message "must not be a reserved name"} (complement reserved-export-names)]])
 
 (mr/def ::name
   "A data app's name, which people see."
@@ -151,26 +162,6 @@
    {:required [:slug :name :bundle_path]
     :optional [:entity_id :allowed_hosts :bundle :enabled :created_at :updated_at :description :version
                :resource_collection_id]}))
-
-(mr/def ::query-stage-spec
-  "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table
-  source, and no joins or custom expressions."
-  [:merge
-   (mut/select-keys ::lib.schema.test-spec/test-stage-spec [:fields :filters :aggregations :breakouts :order-bys :limit])
-   [:map {:closed true}
-    [:source [:ref ::lib.schema.test-spec/test-table-source-spec]]]])
-
-(mr/def ::query-spec
-  "A Lib test query spec of a data app's question: one stage."
-  [:map {:closed true}
-   [:stages [:tuple [:ref ::query-stage-spec]]]])
-
-(mr/def ::action-spec
-  "An action of a data app: an implicit action of `kind` on a table."
-  [:map {:closed true}
-   [:kind  ::actions.schema/implicit-action.kind]
-   [:table [:map {:closed true}
-            [:id ::lib.schema.id/table]]]])
 
 (mr/def ::external-data-app
   "A DataApp as serialization writes it, with portable references in place of ids, its bundle path under the key of its
