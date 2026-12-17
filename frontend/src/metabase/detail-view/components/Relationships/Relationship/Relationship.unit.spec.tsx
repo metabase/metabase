@@ -10,6 +10,7 @@ import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
 import { getFirstStageFilters } from "metabase/detail-view/test-utils";
+import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import type { Table } from "metabase-types/api";
 import { createMockForeignKey } from "metabase-types/api/mocks";
@@ -19,6 +20,7 @@ import {
 } from "metabase-types/api/mocks/dataset";
 import {
   ORDERS,
+  ORDERS_ID,
   PRODUCTS,
   createOrdersProductIdField,
   createOrdersTable,
@@ -178,15 +180,10 @@ describe("Relationship", () => {
   });
 
   describe("on a related Table with a required filter", () => {
-    const RULE = {
-      required_filter_field_id: ORDERS.CREATED_AT,
-      required_filter_default: {
-        type: "relative-date",
-        value: -30,
-        unit: "day",
-      },
-      required_filter_set_at: "2026-12-11T10:00:00Z",
-    } satisfies Partial<Table>;
+    const RULE = createRequiredFilterRule({
+      tableId: ORDERS_ID,
+      fieldId: ORDERS.CREATED_AT,
+    });
 
     it("counts within the related Table's default filter and names it", async () => {
       setup({ table: createOrdersTable(RULE) });

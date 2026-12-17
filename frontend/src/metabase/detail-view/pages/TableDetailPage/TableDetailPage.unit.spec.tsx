@@ -19,6 +19,7 @@ import {
   getFirstStageFilters,
   getPkFilterValue,
 } from "metabase/detail-view/test-utils";
+import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { Dataset, RowValues, Table } from "metabase-types/api";
@@ -85,15 +86,10 @@ const RELATED_ROW_COUNTS: Record<number, number> = {
 
 const PRODUCT_ROWS: RowValues[] = [PRODUCT_ROW];
 
-const RULE = {
-  required_filter_field_id: PRODUCTS.CREATED_AT,
-  required_filter_default: {
-    type: "relative-date",
-    value: -30,
-    unit: "day",
-  },
-  required_filter_set_at: "2026-12-11T10:00:00Z",
-} satisfies Partial<Table>;
+const RULE = createRequiredFilterRule({
+  tableId: PRODUCTS_ID,
+  fieldId: PRODUCTS.CREATED_AT,
+});
 
 interface SetupOpts {
   rowId: number;

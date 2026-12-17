@@ -20,6 +20,7 @@ import {
   within,
 } from "__support__/ui";
 import { Api } from "metabase/api";
+import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
 import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
 import type { RowValues, Table } from "metabase-types/api";
@@ -697,15 +698,13 @@ describe("EditTableDataContainer", () => {
   });
 
   describe("on a Table with a required filter", () => {
-    const RULE = {
-      required_filter_field_id: 105,
-      required_filter_default: {
-        type: "relative-date",
-        value: -30,
-        unit: "day",
-      },
-      required_filter_set_at: "2026-12-11T10:00:00Z",
-    } satisfies Partial<Table>;
+    const UPDATED_AT_ID = checkNotNull(
+      COLUMNS.find(({ name }) => name === "updated_at"),
+    ).id;
+    const RULE = createRequiredFilterRule({
+      tableId: TABLE_ID,
+      fieldId: UPDATED_AT_ID,
+    });
 
     it("adds the default filter, which can't be removed", async () => {
       await setupGrid({ tableOpts: RULE });
@@ -717,7 +716,7 @@ describe("EditTableDataContainer", () => {
         [
           "time-interval",
           expect.anything(),
-          ["field", expect.anything(), 105],
+          ["field", expect.anything(), UPDATED_AT_ID],
           -30,
           "day",
         ],

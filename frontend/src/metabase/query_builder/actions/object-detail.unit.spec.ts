@@ -9,6 +9,7 @@ import {
 import { createMockQueryBuilderState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { getFirstStageFilters } from "metabase/detail-view/test-utils";
+import { createRequiredFilterRule } from "metabase/querying/required-filter/test-utils";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type { Table } from "metabase-types/api";
@@ -19,6 +20,7 @@ import {
 } from "metabase-types/api/mocks";
 import {
   ORDERS,
+  ORDERS_ID,
   PRODUCTS,
   PRODUCTS_ID,
   createOrdersProductIdField,
@@ -31,11 +33,10 @@ import {
 
 import { loadObjectDetailFKReferences } from "./object-detail";
 
-const RULE = {
-  required_filter_field_id: ORDERS.CREATED_AT,
-  required_filter_default: { type: "relative-date", value: -30, unit: "day" },
-  required_filter_set_at: "2026-12-11T10:00:00Z",
-} satisfies Partial<Table>;
+const RULE = createRequiredFilterRule({
+  tableId: ORDERS_ID,
+  fieldId: ORDERS.CREATED_AT,
+});
 
 type SetupOpts = {
   ordersOpts?: Partial<Table>;
