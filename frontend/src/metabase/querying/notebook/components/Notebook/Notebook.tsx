@@ -4,6 +4,7 @@ import { useDispatch } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Box } from "metabase/ui";
 import type Question from "metabase-lib/v1/Question";
+import type { CardId } from "metabase-types/api";
 
 import type { NotebookDataPickerOptions } from "../../types";
 import { NotebookStepList } from "../NotebookStepList";
@@ -25,6 +26,7 @@ export type NotebookProps = {
   modelsFilterList?: DataPickerValue["model"][];
   dataPickerOptions?: NotebookDataPickerOptions;
   requiredFilter?: RequiredFilterState;
+  editedQuestionId?: CardId;
 };
 
 export const Notebook = ({
@@ -41,6 +43,7 @@ export const Notebook = ({
   modelsFilterList,
   dataPickerOptions,
   requiredFilter,
+  editedQuestionId,
 }: NotebookProps) => {
   const dispatch = useDispatch();
 
@@ -54,6 +57,7 @@ export const Notebook = ({
       modelsFilterList={modelsFilterList}
       dataPickerOptions={dataPickerOptions}
       requiredFilter={requiredFilter}
+      editedQuestionId={editedQuestionId}
     >
       <Box pos="relative" p={{ base: "1rem", sm: "2rem" }}>
         <NotebookStepList

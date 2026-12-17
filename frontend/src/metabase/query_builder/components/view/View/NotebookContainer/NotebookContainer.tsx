@@ -15,6 +15,7 @@ import { Box, Flex, rem } from "metabase/ui";
 
 import { setNotebookNativePreviewSidebarWidth } from "../../../../actions";
 import {
+  getOriginalQuestion,
   getRequiredFilterState,
   getUiControls,
 } from "../../../../store/selectors";
@@ -55,6 +56,7 @@ export const NotebookContainer = ({
   const { isShowingNotebookNativePreview, notebookNativePreviewSidebarWidth } =
     useSelector(getUiControls);
   const requiredFilter = useSelector(getRequiredFilterState);
+  const originalQuestion = useSelector(getOriginalQuestion);
 
   const renderNativePreview =
     isShowingNotebookNativePreview &&
@@ -143,6 +145,7 @@ export const NotebookContainer = ({
             isDirty={isDirty}
             isRunnable={isRunnable}
             requiredFilter={requiredFilter}
+            editedQuestionId={originalQuestion?.id()}
             isResultDirty={isResultDirty}
             reportTimezone={reportTimezone}
             readOnly={readOnly}
