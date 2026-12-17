@@ -225,7 +225,7 @@
       search-item)))
 
 (defn- default-results-with-collection []
-  (on-search-types #{"dashboard" "pulse" "card" "dataset" "metric" "action"}
+  (on-search-types #{"dashboard" "card" "dataset" "metric" "action"}
                    #(assoc % :collection {:id true,
                                           :name (if (= (:model %) "action") nil true)
                                           :authority_level nil
@@ -1203,19 +1203,6 @@
           (is (mt/ordered-subset? (default-archived-results)
                                   (search-request-data :crowberto :archived "true"))))))))
 
-(deftest alerts-test
-  (testing "Search should not return alerts"
-    (with-search-items-in-root-collection "test"
-      (mt/with-temp [:model/Pulse pulse {:alert_condition  "rows"
-                                         :alert_first_only false
-                                         :alert_above_goal nil
-                                         :name             nil}]
-        (is (= []
-               (filter (fn [{:keys [model id]}]
-                         (and (= id (u/the-id pulse))
-                              (= "pulse" model)))
-                       (:data (mt/user-http-request :crowberto :get 200 "search")))))))))
-
 (defn- default-table-search-row [table-name]
   (clean-result
    (merge
@@ -1451,38 +1438,6 @@
          (mt/with-premium-features #{}
            (testing "Without the audit app, broad search leaves them out as well"
              (is (= #{} (found :context "command-palette"))))))))))
-
-(deftest no-dashboard-subscription-pulses-test
-  (testing "Pulses used for Dashboard subscriptions should not be returned by search results (#14190)"
-    (letfn [(search-for-pulses [{pulse-id :id}]
-              (->> (:data (mt/user-http-request :crowberto :get "search?q=electro"))
-                   (filter #(and (= (:model %) "pulse")
-                                 (= (:id %) pulse-id)))
-                   first))]
-      (mt/with-temp [:model/Pulse pulse {:name "Electro-Magnetic Pulse"}]
-        (testing "Pulses are not searchable"
-          (is (= nil (search-for-pulses pulse))))
-        (mt/with-model-cleanup [:model/Card]
-          (let [[card-1] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                               :database_id (mt/id)
-                                               :display :table
-                                               :visualization_settings {}
-                                               :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                               :name (mt/random-name)}])]
-            (mt/with-temp [:model/PulseCard _ {:pulse_id (:id pulse), :card_id (:id card-1)}]
-              (let [[card-2] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                   :database_id (mt/id)
-                                                   :display :table
-                                                   :visualization_settings {}
-                                                   :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                   :name (mt/random-name)}])]
-                (mt/with-temp [:model/PulseCard _ {:pulse_id (:id pulse), :card_id (:id card-2)}]
-                  (testing "Create some Pulse Cards: we should not find them."
-                    (is (= nil (search-for-pulses pulse))))
-                  (testing "Even as a dashboard subscription, the pulse is not found."
-                    (mt/with-temp [:model/Dashboard dashboard {}]
-                      (t2/update! :model/Pulse :id (:id pulse) {:dashboard_id (:id dashboard)})
-                      (is (= nil (search-for-pulses pulse))))))))))))))
 
 (deftest filter-by-creator-test
   (let [search-term "Created by Filter"]

@@ -60,7 +60,7 @@
 (deftest subscribes-a-slack-channel-test
   (mt/with-temp-scheduler!
     (task/init! ::task.notification/SendNotifications)
-    (mt/with-model-cleanup [:model/Notification :model/Pulse]
+    (mt/with-model-cleanup [:model/Notification]
       (mt/with-dynamic-fn-redefs [channel.settings/slack-configured?                  (constantly true)
                                   channel.settings/slack-cached-channels-and-usernames (constantly fake-channels)]
         (mt/with-current-user (mt/user->id :crowberto)
@@ -104,9 +104,7 @@
                         notification))
                 (is (= 2 (count (get-in notification [:payload :dashboard_subscription_dashcards])))))
               (testing "it is scheduled"
-                (is (= 1 (count (notification.tu/notification-triggers (:id notification))))))
-              (testing "no pulse is created"
-                (is (not (t2/exists? :model/Pulse :dashboard_id dash-id)))))))))))
+                (is (= 1 (count (notification.tu/notification-triggers (:id notification)))))))))))))
 
 (deftest unknown-slack-channel-test
   (testing "a channel that Metabase has never seen is for the model to sort out with the user"

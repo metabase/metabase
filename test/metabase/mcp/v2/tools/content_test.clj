@@ -21,6 +21,7 @@
    [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
@@ -1018,21 +1019,17 @@
             (is (= good-id (:id good)))
             (is (= "Still readable" (str/trim (:content_markdown good))))))))))
 
-(deftest get-content-subscription-ignores-pulses-test
-  (testing "a subscription id is a notification id: a pulse that shares it is not read, and an entity_id is refused"
+(deftest get-content-subscription-by-id-test
+  (testing "a subscription id is a notification id, and an entity_id is refused"
     (notification.tu/with-dashboard-notification
       [notification {}]
-      (mt/with-temp [:model/Dashboard {pulse-dash-id :id} {}
-                     :model/Pulse     {pulse-eid :entity_id} {:id           (:id notification)
-                                                              :name         "Pulse sharing the id"
-                                                              :dashboard_id pulse-dash-id}]
-        (mt/with-test-user :crowberto
-          (let [row (content-one {:items           [{:type "subscription" :id (:id notification)}]
-                                  :response_format "detailed"})]
-            (is (= "notification/dashboard" (:payload_type row)))
-            (is (= (-> notification :payload :dashboard_id) (-> row :payload :dashboard_id))))
-          (is (str/includes? (:error (content-one {:items [{:type "subscription" :id pulse-eid}]}))
-                             "numeric id")))))))
+      (mt/with-test-user :crowberto
+        (let [row (content-one {:items           [{:type "subscription" :id (:id notification)}]
+                                :response_format "detailed"})]
+          (is (= "notification/dashboard" (:payload_type row)))
+          (is (= (-> notification :payload :dashboard_id) (-> row :payload :dashboard_id))))
+        (is (str/includes? (:error (content-one {:items [{:type "subscription" :id (u/generate-nano-id)}]}))
+                           "numeric id"))))))
 
 (deftest get-content-include-mixed-batch-test
   (testing "GHY-4140: include sections apply to the items whose type supports them and are
