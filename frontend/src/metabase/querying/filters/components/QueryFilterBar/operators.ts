@@ -97,8 +97,8 @@ const getColumnOperators = (column: Lib.ColumnMetadata): ColumnOperator[] => {
     return [];
   }
   if (Lib.isCoordinate(column)) {
-    return CoordinatePicker.getAvailableOptions().flatMap((option) =>
-      option.operator === "inside" ? [] : [toNumberOperator(option, "default")],
+    return CoordinatePicker.getAvailableOptions().flatMap(({ operator }) =>
+      operator === "inside" ? [] : [toNumberOperator({ operator }, "default")],
     );
   }
   if (Lib.isNumeric(column)) {
