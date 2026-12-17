@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.config.core :as config]
    [metabase.security-center.schema :as schema]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu])
   (:import
    (org.semver4j Semver)))
@@ -60,11 +61,21 @@
       (:error :unknown)   :not_affected
       match_status)))
 
+(defn effective-match-status-or-stored
+  "[[effective-match-status]], or the stored match status when `advisory`'s affected versions are malformed."
+  [advisory version]
+  (try
+    (effective-match-status advisory version)
+    (catch Exception e
+      (log/warnf e "Cannot check advisory %s against the running version" (:advisory_id advisory))
+      (:match_status advisory))))
+
 (defn- effective-match-statuses-xf
-  "Transducer replacing each advisory's `:match_status` with [[effective-match-status]] for the running version."
+  "Transducer replacing each advisory's `:match_status` with [[effective-match-status-or-stored]] for the running
+  version."
   []
   (let [version (instance-version)]
-    (map #(assoc % :match_status (effective-match-status % version)))))
+    (map #(assoc % :match_status (effective-match-status-or-stored % version)))))
 
 (defn impacting-advisories-xf
   "Transducer keeping the advisories whose effective match status for the running version is one of

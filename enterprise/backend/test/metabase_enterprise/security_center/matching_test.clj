@@ -559,3 +559,30 @@
                 (matching/evaluate-all-advisories!)
                 (is (= :error (status "SC-3584-THROW-OUT")))
                 (is (= :error (status "SC-3584-THROW-IN")))))))))))
+
+(deftest evaluate-all-advisories!-malformed-ranges-test
+  (testing "an advisory whose ranges make the version check throw does not stop the evaluation of the next one"
+    (let [advisory (fn [advisory-id ranges]
+                     {:advisory_id       advisory-id
+                      :severity          "high"
+                      :title             "Test"
+                      :description       "Test"
+                      :remediation       "Upgrade"
+                      :affected_versions ranges
+                      :matching_query    nil
+                      :match_status      "unknown"
+                      :published_at      #t "2026-03-24T00:00:00Z"
+                      :updated_at        #t "2026-03-24T00:00:00Z"})]
+      (mt/with-temp [:model/SecurityAdvisory bad  (advisory "SC-MALFORMED-BAD" [{:min 165 :fixed "1.65.6"}])
+                     :model/SecurityAdvisory good (advisory "SC-MALFORMED-GOOD" [{:min "1.65.0" :fixed "1.65.6"}])]
+        (let [status (fn [id] (t2/select-one-fn :match_status :model/SecurityAdvisory :advisory_id id))]
+          (with-redefs [config/mb-version-info {:tag "v1.65.5"}]
+            (testing "without the malformed advisory, the well-formed one is evaluated"
+              (mt/with-dynamic-fn-redefs [security-center.db/advisories-reducible (constantly [good])]
+                (matching/evaluate-all-advisories!)
+                (is (= :active (status "SC-MALFORMED-GOOD")))))
+            (t2/update! :model/SecurityAdvisory :id (:id good) {:match_status "unknown"})
+            (testing "after the malformed advisory, the well-formed one is still evaluated"
+              (mt/with-dynamic-fn-redefs [security-center.db/advisories-reducible (constantly [bad good])]
+                (is (nil? (matching/evaluate-all-advisories!)))
+                (is (= :active (status "SC-MALFORMED-GOOD")))))))))))

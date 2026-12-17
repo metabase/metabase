@@ -11,6 +11,7 @@
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase.api.macros :as api.macros]
    [metabase.config.core :as config]
    [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
@@ -134,6 +135,27 @@
             (is (= #{:active :error :unknown :not_affected}
                    (t2/select-fn-set :match_status :model/SecurityAdvisory
                                      :advisory_id [:like "SC-3584-%"])))))))))
+
+(deftest list-advisories-survives-one-malformed-advisory-test
+  (testing (str "GET /api/ee/security-center/advisories still lists the other advisories when one stored advisory's "
+                "affected_versions fail the version check")
+    (mt/with-premium-features #{:admin-security-center}
+      ;; response validation is off in prod, so a malformed row only reaches the per-row version check there
+      (with-redefs [config/mb-version-info                 {:tag "v1.65.5"}
+                    api.macros/enable-response-validation false]
+        (mt/with-temp [:model/SecurityAdvisory _ (stored-advisory "SC-MALFORMED-GOOD" "active")]
+          (let [good-status (fn []
+                              (some (fn [{:keys [advisory_id match_status]}]
+                                      (when (= "SC-MALFORMED-GOOD" advisory_id)
+                                        match_status))
+                                    (:advisories (mt/user-http-request :crowberto :get 200
+                                                                       "ee/security-center/advisories"))))]
+            (testing "without the malformed advisory, the in-range advisory reads active"
+              (is (= "active" (good-status))))
+            (mt/with-temp [:model/SecurityAdvisory _ (assoc (stored-advisory "SC-MALFORMED-BAD" "active")
+                                                            :affected_versions [{"min" 165 "fixed" "1.65.6"}])]
+              (testing "with a malformed advisory beside it, the in-range advisory still reads active"
+                (is (= "active" (good-status)))))))))))
 
 (deftest acknowledge-reads-status-for-running-version-test
   (testing (str "acknowledging an out-of-range advisory with a stored active status responds and audits it "
