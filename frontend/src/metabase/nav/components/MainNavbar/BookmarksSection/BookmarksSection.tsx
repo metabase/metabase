@@ -81,6 +81,8 @@ function getBookmarkModel(bookmark: Bookmark) {
       return "dataset";
     case "metric":
       return "metric";
+    case "product-analysis":
+      return "product-analysis";
     default:
       return bookmark.type;
   }

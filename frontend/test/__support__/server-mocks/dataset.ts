@@ -152,7 +152,10 @@ export function setupCardDatasetResponse(
 }
 
 export function setupNativeDatasetEndpoint(
-  response: NativeDatasetResponse = { query: "SELECT 1", params: null },
+  response: MockResponse<NativeDatasetResponse | Response> = {
+    query: "SELECT 1",
+    params: null,
+  },
 ) {
   fetchMock.post("path:/api/dataset/native", response);
 }

@@ -4,6 +4,7 @@ type MoveToTrashEventDetail =
   | "question"
   | "model"
   | "metric"
+  | "product-analysis"
   | "dashboard"
   | "collection"
   | "dataset"

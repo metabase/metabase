@@ -311,7 +311,9 @@ describe("SavedAnalysisPage", () => {
     ).toBeInTheDocument();
     await waitFor(() => expect(getCardRuns()).toHaveLength(1));
     expect(getQueryRuns()).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     expect(router.location.hash).toBe("");
   });
 
@@ -392,7 +394,9 @@ describe("SavedAnalysisPage", () => {
     expect(screen.queryByTestId("save-question-modal")).not.toBeInTheDocument();
     await waitFor(() => expect(router.location.hash).toBe(""));
     expect(screen.getByRole("button", { name: "by day" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     // The result on screen is already the saved card's.
     expect(getCardRuns()).toHaveLength(1);
     expect(getQueryRuns()).toHaveLength(1);
@@ -436,7 +440,9 @@ describe("SavedAnalysisPage", () => {
       name: "People active in 6 weeks",
     });
     await waitFor(() => expect(getCardRuns()).toHaveLength(1));
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Close" }),
@@ -520,7 +526,9 @@ describe("SavedAnalysisPage", () => {
         ]),
       );
       await waitFor(() => expect(router.location.hash).toBe(""));
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
       expect(await findShowValuesToggle()).toBeChecked();
     });
 
@@ -541,7 +549,9 @@ describe("SavedAnalysisPage", () => {
 
       expect(await findShowValuesToggle()).toBeChecked();
       expect(within(panel).getByLabelText("#EF8C8C")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
     });
 
     it("saves a picked color with the analysis", async () => {
@@ -694,7 +704,9 @@ describe("SavedAnalysisPage", () => {
       await screen.findByRole("button", { name: /Previous 30 days/ }),
     ).toBeInTheDocument();
     expect(router.location.hash).toBe("");
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     await waitFor(() => expect(getCardRuns()).toHaveLength(2));
     expect(getQueryRuns()).toHaveLength(0);
   });
@@ -1000,7 +1012,9 @@ describe("SavedAnalysisPage", () => {
     expect(
       screen.getByText("Person column changed from Device ID to User ID"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Use new settings" }),
@@ -1027,7 +1041,9 @@ describe("SavedAnalysisPage", () => {
         name: "The event settings for Events have changed",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Save" }),
+    ).not.toBeInTheDocument();
     expect(router.location.hash).toBe("");
   });
 

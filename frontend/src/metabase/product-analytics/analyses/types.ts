@@ -97,6 +97,10 @@ export type AnalysisConfig<K extends ProductAnalyticsKind> = {
   getVizSettings: (
     settings: AnalysisSettingsByKind[K],
   ) => VisualizationSettings;
+  /** Display settings the analysis starts with, which the user can change. */
+  getDefaultDisplaySettings: (
+    settings: AnalysisSettingsByKind[K],
+  ) => VisualizationSettings;
   /** The colors the user can pick, in the order the display panel lists them. */
   getColorSlots: (settings: AnalysisSettingsByKind[K]) => ColorSlot[];
   /**

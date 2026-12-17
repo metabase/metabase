@@ -20,7 +20,10 @@ import { computeAnalysisSettings, getAnalysisConfig } from "./analyses/config";
 import type { AnalysisSettingsByKind, ColorSlot } from "./analyses/types";
 import { getProductAnalysis } from "./analysis-card";
 import { getAnalysisState } from "./analysis-state";
-import { applyDisplaySettings } from "./display-settings";
+import {
+  type AnalysisChartSettings,
+  applyDisplaySettings,
+} from "./display-settings";
 import { useAnalysisRun } from "./use-analysis-run";
 import { useStableQuery } from "./use-stable-value";
 
@@ -34,7 +37,7 @@ type AnalysisBuild<K extends ProductAnalyticsKind> =
       baseQuery: Lib.Query;
       title: string;
       display: CardDisplayType;
-      derivedVizSettings: VisualizationSettings;
+      analysisVizSettings: AnalysisChartSettings;
       vizSettings: VisualizationSettings;
       colorSlots: ColorSlot[];
       productAnalysis: ProductAnalysis;
@@ -48,7 +51,7 @@ type AnalysisBuild<K extends ProductAnalyticsKind> =
       baseQuery?: Lib.Query;
       title?: never;
       display?: never;
-      derivedVizSettings?: never;
+      analysisVizSettings?: never;
       vizSettings?: never;
       colorSlots?: never;
       productAnalysis?: never;
@@ -100,15 +103,18 @@ function buildAnalysis<K extends ProductAnalyticsKind>({
       settings,
       baseQuery,
     });
-    const derivedVizSettings = config.getVizSettings(settings);
+    const analysisVizSettings: AnalysisChartSettings = {
+      defaultSettings: config.getDefaultDisplaySettings(settings),
+      derivedSettings: config.getVizSettings(settings),
+    };
     return {
       settings,
       baseQuery,
       title: config.getTitle(settings),
       display: config.getDisplay(settings),
-      derivedVizSettings,
+      analysisVizSettings,
       vizSettings: applyDisplaySettings(
-        derivedVizSettings,
+        analysisVizSettings,
         settings["display.settings"],
       ),
       colorSlots: config.getColorSlots(settings),
@@ -148,9 +154,9 @@ type UseAnalysisResult<K extends ProductAnalyticsKind> = {
   /** The title, display, viz settings and color slots are undefined along with `query`. */
   title: string | undefined;
   display: CardDisplayType | undefined;
-  /** The chart settings the analysis derives, before the user's changes. */
-  derivedVizSettings: VisualizationSettings | undefined;
-  /** The user's display settings, with the derived chart settings over them. */
+  /** The chart settings the analysis gives, before the user's changes. */
+  analysisVizSettings: AnalysisChartSettings | undefined;
+  /** The analysis's chart settings, with the user's display settings. */
   vizSettings: VisualizationSettings | undefined;
   colorSlots: ColorSlot[] | undefined;
   /** The analysis to save. Undefined along with the query. */
@@ -217,6 +223,7 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
         {
           card: {
             id: cardId,
+            type: "product-analysis",
             name: build.title,
             display: build.display,
             visualization_settings: build.vizSettings,
@@ -238,7 +245,7 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
     baseQuery: build?.baseQuery,
     title: build?.title,
     display: build?.display,
-    derivedVizSettings: build?.derivedVizSettings,
+    analysisVizSettings: build?.analysisVizSettings,
     vizSettings: build?.vizSettings,
     colorSlots: build?.colorSlots,
     productAnalysis: build?.productAnalysis,

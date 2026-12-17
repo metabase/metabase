@@ -426,6 +426,48 @@ describe("LinkViz", () => {
       });
     });
 
+    it("finds product analyses when searching", async () => {
+      const analysisSearchDashcard = createMockLinkDashboardCard({
+        url: "Weekly",
+      });
+      const analysisSearchSettings: LinkCardVizSettings = {
+        ...analysisSearchDashcard.visualization_settings,
+        link: { url: "Weekly" },
+      };
+      const searchAnalysisItem = createMockCollectionItem({
+        id: 3,
+        model: "product-analysis",
+        name: "Weekly habit",
+        collection: searchCardCollection,
+      });
+      setupSearchEndpoints([searchAnalysisItem]);
+      setupUserRecipientsEndpoint({ users: [createMockUser()] });
+      setupCollectionByIdEndpoint({
+        collections: [searchCardCollection],
+      });
+
+      const { changeSpy } = setup({
+        isEditing: true,
+        dashcard: analysisSearchDashcard,
+        settings: analysisSearchSettings,
+      });
+
+      await userEvent.click(screen.getByPlaceholderText("https://example.com"));
+      await waitForLoaderToBeRemoved();
+
+      await userEvent.click(await screen.findByText("Weekly habit"));
+
+      expect(changeSpy).toHaveBeenCalledWith({
+        link: {
+          entity: expect.objectContaining({
+            id: 3,
+            name: "Weekly habit",
+            model: "product-analysis",
+          }),
+        },
+      });
+    });
+
     it("clicking a recent item should update the entity", async () => {
       const recentTableItem = createMockRecentTableItem({
         model: "table",

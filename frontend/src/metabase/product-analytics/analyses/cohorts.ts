@@ -183,6 +183,7 @@ export const COHORTS_CONFIG: AnalysisConfig<"cohorts"> = {
       },
     },
   }),
+  getDefaultDisplaySettings: () => ({}),
   // The cohort table has its own base color, among its display settings.
   getColorSlots: () => [],
   getDrillVizSettings: (settings, baseQuery) => {

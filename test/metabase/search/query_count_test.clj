@@ -88,6 +88,7 @@
    "card"           (insert-rows :model/Card (in-collection {:type :question}))
    "dataset"        (insert-rows :model/Card (in-collection {:type :model}))
    "metric"         (insert-rows :model/Card (in-collection {:type :metric}))
+   "product-analysis" (insert-rows :model/Card (in-collection {:type :product-analysis}))
    "document"       (insert-rows :model/Document (in-collection {}))
    "exploration"    (insert-rows :model/Exploration)
    "segment"        (fn [_collection names row-attrs]

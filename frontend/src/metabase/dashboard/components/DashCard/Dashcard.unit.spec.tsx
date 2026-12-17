@@ -1055,12 +1055,18 @@ describe("DashCard", () => {
 
       afterEach(() => mockIsEmbeddingSdk(false));
 
-      it("should link the title", async () => {
+      it("should link the title to its analysis page", async () => {
         setupAnalysis();
 
-        expect(
-          await screen.findByRole("link", { name: "Weekly habit" }),
-        ).toBeInTheDocument();
+        const getTitle = () =>
+          screen.getByRole("link", { name: "Weekly habit" });
+        await waitFor(() => expect(getTitle()).toHaveAttribute("href", "#"));
+
+        act(() => getTitle().focus());
+        expect(getTitle()).toHaveAttribute(
+          "href",
+          "/product-analysis/7-weekly-habit",
+        );
       });
 
       it("should not open the analysis from its title in the SDK", async () => {

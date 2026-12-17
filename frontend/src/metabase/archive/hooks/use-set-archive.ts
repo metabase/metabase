@@ -42,6 +42,7 @@ export type ArchivableItem =
   | Archivable<"card", Card>
   | Archivable<"dataset", Card>
   | Archivable<"metric", Card>
+  | Archivable<"product-analysis", Card>
   | Archivable<"dashboard", Dashboard>
   | Archivable<"collection", Collection>
   | Archivable<"snippet-collection", Collection>
@@ -75,6 +76,11 @@ const LABELS = {
   },
   metric: {
     subject: () => t`metric`,
+    archived: () => t`trashed`,
+    unarchived: () => t`restored`,
+  },
+  "product-analysis": {
+    subject: () => t`product analysis`,
     archived: () => t`trashed`,
     unarchived: () => t`restored`,
   },
@@ -167,6 +173,7 @@ export function useSetArchive() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           ({ id }) => updateCard({ id, archived }),
         )
         .with({ model: "dashboard" }, ({ id }) =>

@@ -28,7 +28,7 @@ import {
 } from "metabase-types/api/mocks/presets";
 
 import { getTableQuery } from "./base-query";
-import { getColumnUniqueKey, getHabitDrill } from "./test-utils";
+import { getColumnUniqueKey, getHabitDrill, getJsBreakout } from "./test-utils";
 import { useAnalysis } from "./use-analysis";
 
 const EVENT_TABLE = createOrdersTable({
@@ -377,18 +377,47 @@ describe("useAnalysis", () => {
       },
     });
 
-    const derivedVizSettings = checkNotNull(result.current.derivedVizSettings);
-    expect(derivedVizSettings).toMatchObject({
+    const { derivedSettings } = checkNotNull(
+      result.current.analysisVizSettings,
+    );
+    expect(derivedSettings).toMatchObject({
       "graph.metrics": ["people"],
       "graph.y_axis.title_text": "People",
     });
-    expect(derivedVizSettings).not.toHaveProperty("graph.show_values");
-    const vizSettings = { ...derivedVizSettings, "graph.show_values": true };
+    expect(derivedSettings).not.toHaveProperty("graph.show_values");
+    const vizSettings = { ...derivedSettings, "graph.show_values": true };
     expect(result.current.vizSettings).toEqual(vizSettings);
     await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
     expect(result.current.rawSeries?.[0].card.visualization_settings).toEqual(
       vizSettings,
     );
+  });
+
+  it.each([
+    { name: "a chart per group", displaySettings: {}, column: "breakout" },
+    {
+      name: "one chart when the user turns that off",
+      displaySettings: { "small_multiples.column": null },
+      column: null,
+    },
+  ])("draws a breakout as $name", async ({ displaySettings, column }) => {
+    const { result } = setup({
+      storedSettings: {
+        breakout: getJsBreakout(
+          getTableQuery(SAMPLE_PROVIDER, ORDERS_ID),
+          "Product → Category",
+        ),
+        "display.settings": displaySettings,
+      },
+    });
+
+    await waitFor(() => expect(result.current.rawSeries).not.toBeNull());
+    expect(
+      result.current.rawSeries?.[0].card.visualization_settings,
+    ).toMatchObject({
+      "graph.dimensions": ["periods", "breakout"],
+      "small_multiples.column": column,
+    });
   });
 
   it("derives the chart settings with the picked colors, and gives the color slots", () => {
@@ -397,7 +426,8 @@ describe("useAnalysis", () => {
     });
 
     expect(
-      result.current.derivedVizSettings?.series_settings?.people,
+      result.current.analysisVizSettings?.derivedSettings.series_settings
+        ?.people,
     ).toMatchObject({ color: "#EF8C8C" });
     expect(result.current.vizSettings?.series_settings?.people).toMatchObject({
       color: "#EF8C8C",

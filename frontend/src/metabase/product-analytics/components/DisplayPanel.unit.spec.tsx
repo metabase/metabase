@@ -6,10 +6,13 @@ import { registerVisualizations } from "metabase/visualizations/register";
 import type { RawSeries, VisualizationSettings } from "metabase-types/api";
 import {
   createMockCard,
+  createMockColumn,
+  createMockDatasetData,
   createMockHabitDatasetData,
 } from "metabase-types/api/mocks";
 
 import type { ColorSlot } from "../analyses/types";
+import { applyDisplaySettings } from "../display-settings";
 
 import { DisplayPanel, type DisplayPanelChart } from "./DisplayPanel";
 
@@ -46,9 +49,55 @@ const createChart = ({
 } = {}): DisplayPanelChart => ({
   series: SERIES,
   settings: { ...displaySettings, ...DERIVED_SETTINGS },
-  derivedSettings: DERIVED_SETTINGS,
+  analysisSettings: {
+    defaultSettings: {},
+    derivedSettings: DERIVED_SETTINGS,
+  },
   colorSlots,
 });
+
+const BROKEN_OUT_DERIVED_SETTINGS: VisualizationSettings = {
+  ...DERIVED_SETTINGS,
+  "graph.dimensions": ["periods", "breakout"],
+};
+
+const createBrokenOutChart = (
+  displaySettings: VisualizationSettings = {},
+): DisplayPanelChart => {
+  const analysisSettings = {
+    defaultSettings: { "small_multiples.column": "breakout" },
+    derivedSettings: BROKEN_OUT_DERIVED_SETTINGS,
+  };
+  const settings = applyDisplaySettings(analysisSettings, displaySettings);
+  return {
+    series: [
+      {
+        card: createMockCard({
+          type: "product-analysis",
+          display: "bar",
+          visualization_settings: settings,
+        }),
+        data: createMockDatasetData({
+          cols: [
+            createMockColumn({ name: "breakout", base_type: "type/Text" }),
+            createMockColumn({ name: "periods", base_type: "type/Integer" }),
+            createMockColumn({ name: "people", base_type: "type/Integer" }),
+          ],
+          rows: [
+            ["Free", 1, 10],
+            ["Pro", 1, 5],
+          ],
+        }),
+      },
+    ],
+    settings,
+    analysisSettings,
+    colorSlots: [],
+  };
+};
+
+const getStackSeriesToggle = () =>
+  screen.getByRole("switch", { name: "Stack series" });
 
 type SetupOpts = {
   chart?: DisplayPanelChart | null;
@@ -171,6 +220,34 @@ describe("DisplayPanel", () => {
 
     expect(screen.queryByText("Color")).not.toBeInTheDocument();
     expect(getShowValuesToggle()).toBeInTheDocument();
+  });
+
+  it("puts a broken-out analysis's groups in one chart", async () => {
+    const { onChangeSettings } = setup({ chart: createBrokenOutChart() });
+
+    expect(getStackSeriesToggle()).toBeChecked();
+    expect(screen.queryByText("Stacking")).not.toBeInTheDocument();
+
+    await userEvent.click(getStackSeriesToggle());
+
+    expect(onChangeSettings).toHaveBeenCalledTimes(1);
+    expect(onChangeSettings).toHaveBeenCalledWith({
+      "small_multiples.column": null,
+    });
+  });
+
+  it("goes back to a chart per group, as the analysis started", async () => {
+    const { onChangeSettings } = setup({
+      chart: createBrokenOutChart({ "small_multiples.column": null }),
+    });
+
+    expect(getStackSeriesToggle()).not.toBeChecked();
+    expect(screen.getByText("Stacking")).toBeInTheDocument();
+
+    await userEvent.click(getStackSeriesToggle());
+
+    expect(onChangeSettings).toHaveBeenCalledTimes(1);
+    expect(onChangeSettings).toHaveBeenCalledWith({});
   });
 
   it("closes", async () => {

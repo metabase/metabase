@@ -12,7 +12,10 @@ import type { Widget } from "metabase/viz-core";
 import type { RawSeries, VisualizationSettings } from "metabase-types/api";
 
 import type { ColorSlot } from "../analyses/types";
-import { getDisplaySettings } from "../display-settings";
+import {
+  type AnalysisChartSettings,
+  getDisplaySettings,
+} from "../display-settings";
 
 import { SidePanel } from "./SidePanel";
 
@@ -23,8 +26,7 @@ export type DisplayPanelChart = {
   series: RawSeries;
   /** The settings the chart is drawn with. */
   settings: VisualizationSettings;
-  /** The settings the analysis derives, which can't be changed here. */
-  derivedSettings: VisualizationSettings;
+  analysisSettings: AnalysisChartSettings;
   /** The colors the analysis lets the user pick, listed first. */
   colorSlots: ColorSlot[];
 };
@@ -32,7 +34,7 @@ export type DisplayPanelChart = {
 type DisplayPanelProps = {
   /** `null` until the chart has a result. */
   chart: DisplayPanelChart | null;
-  /** Gets the user's display settings, without the derived ones. */
+  /** Gets only the display settings the user changed. */
   onChangeSettings: (displaySettings: VisualizationSettings) => void;
   onChangeColor: (key: string, color: string) => void;
   onClose: () => void;
@@ -79,14 +81,14 @@ type DisplaySettingsProps = Pick<
 };
 
 const DisplaySettings = ({
-  chart: { series, settings, derivedSettings, colorSlots },
+  chart: { series, settings, analysisSettings, colorSlots },
   onChangeSettings,
   onChangeColor,
 }: DisplaySettingsProps) => {
   const handleChange = useCallback(
     (newSettings: VisualizationSettings) =>
-      onChangeSettings(getDisplaySettings(newSettings, derivedSettings)),
-    [derivedSettings, onChangeSettings],
+      onChangeSettings(getDisplaySettings(newSettings, analysisSettings)),
+    [analysisSettings, onChangeSettings],
   );
   const { chartSettings, handleChangeSettings, transformedSeries } =
     useChartSettingsState({ series, settings, onChange: handleChange });

@@ -2,13 +2,13 @@ import cx from "classnames";
 import { c, t } from "ttag";
 
 import { FormCollectionAndDashboardPicker } from "metabase/common/collections/containers/FormCollectionAndDashboardPicker";
-import { getEntityTypeFromCardType } from "metabase/common/collections/utils";
+import {
+  canSaveToDashboard,
+  getEntityTypeFromCardType,
+} from "metabase/common/collections/utils";
 import { FormDashboardTabSelect } from "metabase/common/components/FormDashboardTabSelect";
 import { FormFooter } from "metabase/common/components/FormFooter";
-import {
-  getPlaceholder,
-  isQuestionOrAnalysis,
-} from "metabase/common/components/SaveQuestionForm/util";
+import { getPlaceholder } from "metabase/common/components/SaveQuestionForm/util";
 import {
   Form,
   FormErrorMessage,
@@ -60,9 +60,8 @@ export const SaveQuestionForm = ({
     ? t`Save as new analysis`
     : t`Save as new question`;
 
-  const models: OmniPickerItem["model"][] = isQuestionOrAnalysis(
-    question.type(),
-  )
+  const entityType = getEntityTypeFromCardType(question.type());
+  const models: OmniPickerItem["model"][] = canSaveToDashboard(entityType)
     ? ["collection", "dashboard"]
     : ["collection"];
 
@@ -117,7 +116,7 @@ export const SaveQuestionForm = ({
                 collectionIdFieldName="collection_id"
                 dashboardIdFieldName="dashboard_id"
                 title={t`Where do you want to save this?`}
-                entityType={getEntityTypeFromCardType(question.type())}
+                entityType={entityType}
                 collectionPickerModalProps={{
                   models,
                 }}

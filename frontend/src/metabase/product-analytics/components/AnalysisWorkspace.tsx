@@ -156,7 +156,7 @@ export const AnalysisWorkspace = ({
     baseQuery,
     title,
     display,
-    derivedVizSettings,
+    analysisVizSettings,
     vizSettings,
     colorSlots,
     productAnalysis,
@@ -223,17 +223,17 @@ export const AnalysisWorkspace = ({
   const displayChart = useMemo(
     (): DisplayPanelChart | null =>
       shownRawSeries !== null &&
-      derivedVizSettings !== undefined &&
+      analysisVizSettings !== undefined &&
       vizSettings !== undefined &&
       colorSlots !== undefined
         ? {
             series: shownRawSeries,
             settings: vizSettings,
-            derivedSettings: derivedVizSettings,
+            analysisSettings: analysisVizSettings,
             colorSlots,
           }
         : null,
-    [shownRawSeries, derivedVizSettings, vizSettings, colorSlots],
+    [shownRawSeries, analysisVizSettings, vizSettings, colorSlots],
   );
 
   const mode = useMemo(

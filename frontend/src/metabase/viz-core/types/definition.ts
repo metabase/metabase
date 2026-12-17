@@ -321,6 +321,7 @@ export type VisualizationSettingsDefinitions = {
   "graph.show_trendline"?: SeriesSettingDefinition<Value, Props>;
   "graph.show_values"?: SeriesSettingDefinition<Value, Props>;
   "graph.split_panels"?: SeriesSettingDefinition<Value, Props>;
+  "small_multiples.column"?: SeriesSettingDefinition<Value, Props>;
   "graph.stack_value_format"?: SeriesSettingDefinition<
     Value,
     ChartSettingSegmentedControlProps

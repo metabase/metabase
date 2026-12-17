@@ -192,7 +192,7 @@ describe("useSaveAnalysis", () => {
   it("doesn't save a saved analysis without unsaved changes", () => {
     const { result } = setup({ savedCard: SAVED_CARD });
 
-    expect(result.current.isSaveDisabled).toBe(true);
+    expect(result.current.canSave).toBe(false);
   });
 
   it("saves a saved analysis with unsaved changes", () => {
@@ -201,12 +201,14 @@ describe("useSaveAnalysis", () => {
       hasUnsavedChanges: true,
     });
 
+    expect(result.current.canSave).toBe(true);
     expect(result.current.isSaveDisabled).toBe(false);
   });
 
   it("lets a viewer who can't edit the card save a copy, but not rename it", () => {
     const { result } = setup({
       savedCard: { ...SAVED_CARD, can_write: false },
+      hasUnsavedChanges: true,
     });
 
     expect(result.current.canSave).toBe(true);
@@ -222,6 +224,7 @@ describe("useSaveAnalysis", () => {
   it("doesn't save or rename an archived analysis", () => {
     const { result } = setup({
       savedCard: { ...SAVED_CARD, archived: true },
+      hasUnsavedChanges: true,
     });
 
     expect(result.current.canSave).toBe(false);
