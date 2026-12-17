@@ -1553,10 +1553,10 @@
                (is (str/includes? (get-in response [:headers "WWW-Authenticate"] "")
                                   "error=\"invalid_token\""))))))))))
 
-(deftest removed-agent-api-scopes-reach-nothing-test
-  (testing "BOT-2656: a stored OAuth client or token can still hold a scope that an endpoint of the Agent API declared.
-            The API was removed in 0.67. No REST endpoint declares one of these scopes and the MCP surface accepts
-            none, so such a scope gives no access.
+(deftest retired-scopes-reach-nothing-test
+  (testing "BOT-2656: a stored OAuth client or token can still hold a scope that the Agent API (removed in 0.67) or MCP
+            v1 declared. No REST endpoint declares one of these scopes and the MCP surface accepts none, so such a
+            scope gives no access.
             These names are never used again for a new scope: a stored token that still holds the name would get the
             access of the new scope without a new consent. If this test fails, give the new scope another name."
     (require 'metabase.api-routes.routes)
@@ -1572,7 +1572,9 @@
       (doseq [scope ["agent:collection:create" "agent:dashboard:create" "agent:dashboard:update" "agent:metric:create"
                      "agent:metric:update" "agent:query" "agent:query:construct" "agent:query:execute"
                      "agent:question:create" "agent:question:execute" "agent:question:update" "agent:resource:read"
-                     "agent:search" "agent:sql:construct" "agent:sql:execute"]]
+                     "agent:search" "agent:sql:construct" "agent:sql:execute"
+                     ;; MCP v1
+                     "agent:viz:mcp-ui:drill-through" "agent:viz:mcp-ui:query" "agent:viz:navigate"]]
         (testing scope
           (is (= [] (filterv #(api-scope/scope-matches? #{scope} %) endpoint-scopes))
               "no REST endpoint declares a scope this one satisfies")
