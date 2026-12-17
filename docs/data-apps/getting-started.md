@@ -35,7 +35,7 @@ You do these steps once.
 
 ### 1. Install Node.js
 
-Install [Node.js](https://nodejs.org/) 22.12 or later. To check which version you have, run:
+Install [Node.js](https://nodejs.org/): version 22 (22.22.2 or later), version 24 (24.15 or later), or version 26 or later. To check which version you have, run:
 
 ```sh
 node --version
@@ -134,6 +134,7 @@ The agent:
 
 - Writes the app's code in `data_apps/<slug>/`, where `<slug>` is the app's short name. The code includes the questions that the app runs.
 - Starts a preview of the app.
+- Writes [tests for the app](./build.md#test-the-app), which check that its pages and charts work.
 
 Ask for an app that uses the tables and metrics that are already in your semantic layer. If the app needs a table or a metric that isn't in your semantic layer, the agent stops and tells you what's missing.
 
@@ -161,6 +162,7 @@ Ship the app to my Metabase.
 
 The agent:
 
+- Runs the app's tests.
 - Builds the app.
 - Commits the app to the branch that your production Metabase pulls from.
 - Pushes the branch to your repository.
@@ -213,7 +215,7 @@ People in those groups can now open the app at `/apps/<slug>`. The app runs with
 
 An app can also add, edit, and delete rows in your database, with actions. Actions only work on tables in [PostgreSQL and MySQL](../data-modeling/data-actions.md#databases-that-support-data-actions) databases.
 
-> **The preview changes production data:** The preview runs the app's actions against the database that your production Metabase connects to. Try out the form on rows that you add for testing.
+> **The preview changes production data:** The preview runs the app's actions against the database that your production Metabase connects to. Try out the form on rows that you add for testing. The app's [end-to-end tests](./build.md#test-the-app) use the same database, so don't let your agent submit the form in a test unless you can afford to change that data.
 
 1. On your production Metabase, [turn on data actions](../data-modeling/data-actions.md#turn-on-data-actions-for-a-database) for the database.
 2. Do the steps in [Edit the app](#edit-the-app), and ask your agent for the form. For example:
