@@ -18,6 +18,7 @@ import {
 import {
   act,
   getConfig,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
@@ -201,6 +202,11 @@ const click = (element: Element) => userEvent.click(element);
 const blur = () => click(document.body);
 
 describe("FilterBar", () => {
+  beforeAll(() => {
+    process.env.OVERSCAN = "100";
+    mockGetBoundingClientRect();
+  });
+
   describe("pills", () => {
     it("shows a comparison operator by its key", async () => {
       await setup({ value: [leaf(mockFilter("id", ">=", "10"))] });

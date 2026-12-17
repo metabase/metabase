@@ -2,6 +2,42 @@
   overflow-y: auto;
 }
 
+.rows {
+  position: relative;
+}
+
+.row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: 0 var(--mantine-spacing-lg);
+
+  &[data-after-option] {
+    padding-top: 1px;
+  }
+
+  &[data-expanded-header] {
+    padding-bottom: var(--mantine-spacing-sm);
+  }
+
+  &[data-group-start] {
+    padding-top: var(--mantine-spacing-md);
+  }
+
+  &[data-divider] {
+    border-top: 0.5px solid var(--mb-color-border-neutral-strong);
+  }
+
+  &[data-group-end] {
+    padding-bottom: var(--mantine-spacing-md);
+  }
+
+  &[data-group-end][data-open-with-header] {
+    padding-bottom: var(--mantine-spacing-xl);
+  }
+}
+
 .groupIcon {
   color: var(--mb-color-icon-brand);
 }

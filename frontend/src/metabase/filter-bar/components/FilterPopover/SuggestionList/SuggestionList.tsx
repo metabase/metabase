@@ -8,7 +8,7 @@ import {
 import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 
-import { Box, Combobox, useCombobox } from "metabase/ui";
+import { Box, Combobox, useVirtualizedCombobox } from "metabase/ui";
 
 import type { KeyHandler } from "../../../types";
 
@@ -36,16 +36,16 @@ export const SuggestionList = <T,>({
   selectFirstByDefault = true,
   onPick,
 }: SuggestionListProps<T>) => {
-  const store = useCombobox();
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(
     new Set(),
   );
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const visibleGroups = getVisibleGroups(groups, collapsedKeys, query);
   const options = getOptions(visibleGroups);
   const optionsRef = useLatest(options);
-
-  const selectByKey = (key: string) =>
-    store.selectOption(options.findIndex((option) => option.key === key));
+  const selectedIndex = options.findIndex(
+    (option) => option.key === selectedKey,
+  );
 
   const toggle = (key: string) => {
     const next = new Set(collapsedKeys);
@@ -65,10 +65,21 @@ export const SuggestionList = <T,>({
     }
   };
 
+  const store = useVirtualizedCombobox({
+    totalOptionsCount: options.length,
+    getOptionId: (index) => options[index]?.key ?? null,
+    selectedOptionIndex: selectedIndex,
+    setSelectedOptionIndex: (index) =>
+      setSelectedKey(options[index]?.key ?? null),
+    onSelectedOptionSubmit: (index) => submit(options[index].key),
+  });
+
   const pickSelected = () => {
-    const hasSelected = store.getSelectedOptionIndex() >= 0;
+    if (selectedIndex < 0) {
+      return false;
+    }
     store.clickSelectedOption();
-    return hasSelected;
+    return true;
   };
 
   const pickExact = () => {
@@ -84,25 +95,15 @@ export const SuggestionList = <T,>({
     return true;
   };
 
-  const { selectOption, resetSelectedOption } = store;
   useEffect(() => {
-    const firstItemIndex = optionsRef.current.findIndex(
-      ({ type }) => type === "item",
-    );
     const shouldStartUnselected = query === "" && !selectFirstByDefault;
-    if (firstItemIndex < 0 || shouldStartUnselected) {
-      resetSelectedOption();
+    if (shouldStartUnselected) {
+      setSelectedKey(null);
       return;
     }
-    selectOption(firstItemIndex);
-  }, [
-    selectOption,
-    resetSelectedOption,
-    query,
-    groups,
-    optionsRef,
-    selectFirstByDefault,
-  ]);
+    const firstItem = optionsRef.current.find(({ type }) => type === "item");
+    setSelectedKey(firstItem?.key ?? null);
+  }, [query, groups, optionsRef, selectFirstByDefault]);
 
   useImperativeHandle(
     keys,
@@ -124,7 +125,11 @@ export const SuggestionList = <T,>({
         mah="27.5rem"
         onMouseDownCapture={(event) => event.preventDefault()}
       >
-        <SuggestionRows groups={visibleGroups} onHover={selectByKey} />
+        <SuggestionRows
+          groups={visibleGroups}
+          selectedKey={selectedKey}
+          onHover={setSelectedKey}
+        />
         {footer && <Box className={S.footer}>{footer}</Box>}
       </Box>
     </Combobox>

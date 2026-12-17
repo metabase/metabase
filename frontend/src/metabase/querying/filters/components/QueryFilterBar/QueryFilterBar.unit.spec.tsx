@@ -24,6 +24,7 @@ import { createMockEntitiesState } from "__support__/store";
 import {
   act,
   fireEvent,
+  mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
@@ -133,6 +134,11 @@ const getFilterNames = (query: Lib.Query, stageIndex: number) =>
   );
 
 describe("QueryFilterBar", () => {
+  beforeAll(() => {
+    process.env.OVERSCAN = "100";
+    mockGetBoundingClientRect();
+  });
+
   it("shows a number operator as a math symbol", async () => {
     const { query } = createQueryWithNumberFilter({
       operator: "!=",
