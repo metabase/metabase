@@ -1,4 +1,5 @@
 name: TABLE_DATA_AUTHORITY_INGESTED
+display_name: Table Data Authority Ingested
 db_id: Fixture Database
 active: false
 field_order: custom

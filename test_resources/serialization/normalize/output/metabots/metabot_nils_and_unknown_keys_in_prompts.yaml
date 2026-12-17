@@ -4,5 +4,6 @@ serdes/meta:
 - model: Metabot
 prompts:
 - card_id: card_0000000000000000
+  entity_id: generated_00000000000
   model: keyword
   prompt: text

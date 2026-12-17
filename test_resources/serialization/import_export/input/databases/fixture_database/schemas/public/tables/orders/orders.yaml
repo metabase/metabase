@@ -1,4 +1,5 @@
 name: ORDERS
+display_name: Orders
 db_id: Fixture Database
 schema: PUBLIC
 active: true

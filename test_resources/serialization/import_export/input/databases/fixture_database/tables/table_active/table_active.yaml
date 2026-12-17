@@ -1,4 +1,5 @@
 name: TABLE_ACTIVE
+display_name: Table Active
 db_id: Fixture Database
 active: true
 is_upload: true

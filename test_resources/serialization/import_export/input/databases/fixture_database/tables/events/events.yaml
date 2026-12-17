@@ -1,4 +1,5 @@
 name: EVENTS
+display_name: Events
 db_id: Fixture Database
 active: true
 field_order: database

@@ -23,9 +23,11 @@ source:
     type: checkpoint
   type: query
 tags:
-- position: 0
+- entity_id: generated_00000000000
+  position: 0
   tag_id: tag_00000000000000000
 target:
+  database: null
   name: text
   target-incremental-strategy:
     type: merge

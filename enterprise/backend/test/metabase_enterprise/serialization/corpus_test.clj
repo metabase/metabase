@@ -274,6 +274,16 @@
           (testing file
             (is (= results (get actual file)))))))))
 
+(defn- normalized-input
+  "The normalized files of `normalize/input`, with `generated_00000000000` for the ids that their inputs lack."
+  []
+  (let [input (read-files "normalize/input")]
+    (into (sorted-map)
+          (map (fn [[path text]]
+                 [path (str/replace text #"(?m)(?<=id: )[^\s@]+$"
+                                    #(if (str/includes? (get input path "") %) % "generated_00000000000"))]))
+          (normalized input))))
+
 (defn- drop-empty-children
   "`entity`, an entity of `model`, and its nested children without the keys of children that hold an empty list."
   [model entity]
@@ -287,7 +297,7 @@
 (deftest normalize-corpus-test
   (let [output (read-files "normalize/output")]
     (testing "every form of a file is normalized to the one that an export writes"
-      (check-files output (normalized (read-files "normalize/input"))))
+      (check-files output (normalized-input)))
     (testing "normalized files stay as they are"
       (check-files output (normalized output))
       (let [exported (read-files "import_export/input")]
@@ -296,6 +306,27 @@
           (let [smaller (update-entities exported (fn [model entities] (map #(drop-empty-children model %) entities)))]
             (is (not= exported smaller))
             (check-files exported (normalized smaller))))))))
+
+(defn- entities-by-key
+  "The entities in `files` by their `[model ref]` key."
+  [files]
+  (into {}
+        (comp (filter (comp serialization/entity-file-path? key))
+              (map (comp serialization/parse-entity-yaml val))
+              (map (juxt serialization.entity/key-of identity)))
+        files))
+
+(deftest normalize-fills-in-defaults-test
+  (testing "normalization fills in every default of an import that a file determines"
+    (let [minimal  (minimal-files (read-files "import_export/input"))
+          imported (entities-by-key (round-trip! minimal))]
+      (doseq [[[model :as k] entity] (entities-by-key (normalized minimal))
+              ;; user settings without a value are not exported
+              :when                  (not (#{:model/FieldUserSettings :model/TableUserSettings} model))]
+        (testing k
+          ;; the app DB has the built-in jobs with their tags already
+          (is (= (dissoc (get imported k) :job_tags)
+                 (dissoc entity :job_tags))))))))
 
 (deftest older-corpus-test
   (let [valid  (read-files "import_export/input")

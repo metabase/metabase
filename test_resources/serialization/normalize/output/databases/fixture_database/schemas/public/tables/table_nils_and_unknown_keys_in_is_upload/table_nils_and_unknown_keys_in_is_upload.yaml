@@ -1,4 +1,5 @@
 name: DENORMALIZED_70
+display_name: Denormalized 70
 db_id: Fixture Database
 active: true
 field_order: database

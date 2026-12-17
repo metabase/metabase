@@ -26,8 +26,10 @@ source:
       value: 1
     type: checkpoint
   type: query
+source_database_id: Fixture Database
 tags: []
 target:
+  database: Fixture Database
   name: text
   schema: null
   target-incremental-strategy:

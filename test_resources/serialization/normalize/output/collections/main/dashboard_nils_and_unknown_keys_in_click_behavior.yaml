@@ -5,7 +5,8 @@ parameters: []
 serdes/meta:
 - model: Dashboard
 dashcards:
-- row: 0
+- entity_id: generated_00000000000
+  row: 0
   col: 1
   size_x: 2
   size_y: 2
@@ -13,7 +14,8 @@ dashcards:
   parameter_mappings: []
   series: []
   visualization_settings: {}
-- row: 4
+- entity_id: generated_00000000000
+  row: 4
   col: 0
   size_x: 1
   size_y: 1
@@ -24,7 +26,8 @@ dashcards:
     click_behavior:
       card_id: null
       database: null
-- row: 44
+- entity_id: generated_00000000000
+  row: 44
   col: 0
   size_x: 1
   size_y: 1

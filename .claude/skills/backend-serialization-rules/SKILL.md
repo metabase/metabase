@@ -14,8 +14,8 @@ endpoints read or write it, and all of them follow from the spec of the model an
   references and calls the write functions of the model. A column whose key the file lacks is
   reset to the default of its schema, or to nil.
 - **Lint** reports every schema error and missing reference without writing. It must never throw on a malformed file.
-- **Normalize** rewrites a file as an export would: decoded by the external schema, without defaults and unknown keys, and
-  with an empty list for each key of children it lacks.
+- **Normalize** rewrites a file as an export after its import would: decoded by the external schema, which fills in what
+  an import sets and the file alone determines, without the `:defaults` and unknown keys.
 
 | What | Where |
 |---|---|
@@ -60,6 +60,7 @@ is dropped on export.
 | New format of a value, also in JSON | change the property schema and add `:decode/normalize` from the old format. The migration fixes rows, never files |
 | New key or clause in JSON | add it to the schema; a walker and dependencies if it holds an id |
 | New exported model | spec, `::external-x`, `metabase-enterprise.serialization.v2.models`, then the rows of `backend-model-rules` |
+| Column a hook fills in from the row | the same value from the external schema: a `:default` under `:required`, or a `:decode/normalize` `{:leave f}` on the map when it comes from other keys, as the slug of a Collection; `f` also runs in lint, so it must take malformed values |
 | New default | a file without the key now means the new default: avoid it |
 
 **Old files.** Every format that a release exported stays importable.

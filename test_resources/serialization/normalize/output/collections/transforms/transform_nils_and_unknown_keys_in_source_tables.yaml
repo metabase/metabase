@@ -17,8 +17,10 @@ source:
     - PUBLIC
     - ORDERS
   type: python
+source_database_id: Fixture Database
 tags: []
 target:
+  database: null
   name: text
   target-incremental-strategy:
     type: merge
