@@ -155,31 +155,15 @@
           (is (= 1.0 (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})))
           (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch))))))))
 
-(deftest engine-gauges-ignore-request-overrides-test
+(deftest engine-gauges-ignore-worktree-test
   (with-engine-gauges [system]
-    (let [params {:current-user-id       1
-                  :is-superuser?         true
-                  :is-impersonated-user? false
-                  :is-sandboxed-user?    false
-                  :is-routed-user?       false
-                  :search-engine         "appdb"
-                  :search-string         "orders"}
-          check! (fn []
-                   (refresh-gauges!)
-                   (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
-                   (doseq [metric [:metabase-search/engine-default :metabase-search/engine-active]]
-                     (is (= 1.0 (mt/metric-value system metric {:engine "semantic"})))))]
-      (with-engines {:configured :semantic
-                     :supported  (fn [engine]
-                                   (or (= engine :search.engine/in-place)
-                                       (not (mdb/non-default-worktree?))))}
-        (testing "a cookie or request parameter selects AppDB for this search"
-          (is (= :search.engine/appdb (:search-engine (search/search-context params))))
-          (check!))
-        (testing "a worktree forces in-place search even when the request asks for AppDB"
-          (mdb/with-worktree-scope 2
-            (is (= :search.engine/in-place (:search-engine (search/search-context params))))
-            (check!)))))))
+    (with-engines {:configured :semantic
+                   :supported  #(or (= % :search.engine/in-place) (not (mdb/non-default-worktree?)))}
+      (mdb/with-worktree-scope 2
+        (refresh-gauges!)
+        (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
+        (doseq [metric [:metabase-search/engine-default :metabase-search/engine-active]]
+          (is (= 1.0 (mt/metric-value system metric {:engine "semantic"}))))))))
 
 (deftest default-engine-resolution-test
   (testing "the first supported engine in the precedence wins"

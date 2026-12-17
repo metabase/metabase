@@ -111,15 +111,11 @@
           (analytics/set-gauge! :metabase-search/engine-default labels default?)
           (analytics/set-gauge! :metabase-search/engine-active labels active?))))))
 
-(defn- stop-engine-refresh! [slot]
-  (when-let [job @slot]
-    (future-cancel job)))
-
 ;; Checking pgvector support can hit the app DB. Keep it off the scrape thread and bound it to one probe per pod.
 (defn- request-engine-refresh! []
   (when (mdb/db-is-set-up?)
     (mc/with-slot-lock engine-refresh
-      (let [slot (system/ensure-started! engine-refresh #(volatile! nil) stop-engine-refresh!)]
+      (let [slot (system/ensure-started! engine-refresh #(volatile! nil) #(some-> @% future-cancel))]
         (when (or (nil? @slot) (realized? @slot))
           (vreset! slot
                    (future
