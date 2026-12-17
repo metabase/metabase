@@ -375,7 +375,7 @@
   "Observe initial values. Some values need a baseline otherwise their first observed value won't register as a
   deviation from that baseline. See #52834. It's possible that before setting these baselines, some of these values
   will be observed. Most initial values are 0 and `(inc r m ls 0)` is a no-op as to the value, but ensures the metric
-  will be scraped. Gauges set by pull collectors, such as the search engine gauges, are not seeded here."
+  will be scraped."
   []
   (let [registry (:registry system)]
     (if-not registry
