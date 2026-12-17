@@ -57,6 +57,7 @@ import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
 import { TestConnectionButton } from "./TestConnectionButton";
 import { TokenInput } from "./TokenInput";
+import { TransformsSwitch } from "./TransformsSwitch";
 import { TurnOffButton } from "./TurnOffButton";
 import { UnsyncedDependenciesModal } from "./UnsyncedDependenciesModal";
 import { UrlInput } from "./UrlInput";
@@ -435,6 +436,7 @@ function CollectionsSection({
       {isTenantsEnabled && (
         <TenantCollectionList collections={tenantCollections} />
       )}
+      <TransformsSwitch />
     </>
   );
 }

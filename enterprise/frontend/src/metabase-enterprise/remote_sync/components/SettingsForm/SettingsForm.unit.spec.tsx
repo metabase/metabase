@@ -812,7 +812,7 @@ describe("SettingsForm", () => {
     });
 
     await userEvent.click(await screen.findByLabelText("Library"));
-    await userEvent.click(screen.getByLabelText("Transforms"));
+    await userEvent.click(screen.getByLabelText("Sync transforms"));
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     const body = await getSettingsRequestBody();

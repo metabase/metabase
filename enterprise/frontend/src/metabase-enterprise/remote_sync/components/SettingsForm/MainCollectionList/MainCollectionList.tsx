@@ -1,6 +1,6 @@
 import { t } from "ttag";
 
-import { FormSwitch } from "metabase/forms";
+import { Text } from "metabase/ui";
 import type { CollectionItem } from "metabase-types/api";
 
 import { CollectionList } from "../CollectionList";
@@ -16,8 +16,12 @@ export function MainCollectionList({ collections }: MainCollectionListProps) {
 
   return (
     <CollectionList title={t`Collections to sync`}>
+      {collections.length === 0 && (
+        <Text c="text-secondary">
+          {t`There are no top-level collections yet.`}
+        </Text>
+      )}
       {library && <CollectionSwitch collection={library} />}
-      <FormSwitch name="syncTransforms" label={t`Transforms`} />
       {otherCollections.map((collection) => (
         <CollectionSwitch key={collection.id} collection={collection} />
       ))}
