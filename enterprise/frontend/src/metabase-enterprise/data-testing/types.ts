@@ -77,7 +77,7 @@ export type DataTestReadOnlyResult = {
 export type DataTestTypeDefinition<T extends DataTest> = {
   useGetTestQuery: (
     testId: DataTestId | SkipToken,
-    options?: { pollingInterval?: number },
+    options?: { pollingInterval?: number; refetchOnMountOrArgChange?: boolean },
   ) => DataTestQueryResult<T>;
   useListTestsQuery: (
     subjectId: DataTestSubjectId | SkipToken,
