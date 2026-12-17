@@ -157,6 +157,27 @@
               (is (string? rendered-content))
               (is (str/includes? rendered-content "http://example.com/dashboard/42?state=CA&amp;state=NY&amp;state=NJ#scrollTo=456")))))))))
 
+(deftest dashboard-email-unsubscribe-link-needs-a-handler-test
+  (testing "an external recipient gets an unsubscribe link only when it names its notification handler"
+    (let [notification {:payload_type :notification/dashboard
+                        :payload      {:dashboard              {:id 1 :name "Test Dashboard"}
+                                       :parameters             []
+                                       :dashboard_parts        []
+                                       :dashboard_subscription {:id 9 :dashboard_subscription_dashcards []}}}
+          recipient    {:type    :notification-recipient/raw-value
+                        :details {:value "external@example.com"}}
+          content      (fn [recipient]
+                         (-> (render-email! notification {:recipients [recipient]}) first :message first :content))]
+      (mt/with-temporary-setting-values [site-url "http://example.com"]
+        (testing "with a handler: a notification unsubscribe link"
+          (let [body (content (assoc recipient :notification_handler_id 5))]
+            (is (str/includes? body "Unsubscribe"))
+            (is (str/includes? body "notification-handler-id"))))
+        (testing "without one, as on an unsaved notification: no link, and no pulse link from the subscription's id"
+          (let [body (content recipient)]
+            (is (not (str/includes? body "Unsubscribe")))
+            (is (not (str/includes? body "pulse-id")))))))))
+
 (deftest dashboard-subscription-part-error-isolation-test
   (testing "One card failing to render does not break the whole dashboard subscription; the failed
             card degrades to an error placeholder and the remaining cards still render (#74007)"

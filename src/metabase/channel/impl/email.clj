@@ -88,18 +88,6 @@
                            :email                   non-user-email
                            :notification-handler-id notification-handler-id})))
 
-(defn- pulse-unsubscribe-url-for-non-user
-  "Given a `dashboard-subscription-id` and a `non-user-email`, returns a URL that can be used to unsubscribe from a
-  pulse for a non-logged in user. If `dashboard-subscription-id` is `nil`, returns `nil`, since
-  there is nothing to unsubscribe from."
-  [dashboard-subscription-id non-user-email]
-  (when dashboard-subscription-id
-    (str (urls/unsubscribe-url)
-         "?"
-         (codec/form-encode {:hash     (messages/generate-pulse-unsubscribe-hash dashboard-subscription-id non-user-email)
-                             :email    non-user-email
-                             :pulse-id dashboard-subscription-id}))))
-
 (defn- render-part
   [timezone part options]
   (case (:type part)
@@ -360,12 +348,10 @@
                                                                           "Unsubscribe")
                                                     :management_url     (if (nil? non-user-email)
                                                                           (urls/notification-management-url)
-                                                                          ;; a stored notification's recipients know their handler; a pulse-built one's don't
-                                                                          (if-let [handler-id (:notification_handler_id
-                                                                                               (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
-                                                                            (notification-unsubscribe-url-for-non-user handler-id non-user-email)
-                                                                            ;; serves pulse-built notifications; goes at cutover (GDGT-3668)
-                                                                            (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email)))
+                                                                          ;; an unsaved notification's recipients have no handler, so no link
+                                                                          (when-let [handler-id (:notification_handler_id
+                                                                                                 (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
+                                                                            (notification-unsubscribe-url-for-non-user handler-id non-user-email)))
                                                     :filters            (when-not attachment_only
                                                                           (some-> (seq top_level_parameters)
                                                                                   (render.util/render-parameters)))})
