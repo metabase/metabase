@@ -4831,6 +4831,29 @@
             (t2/delete! :metabase_database :id db-id)
             (is (not (t2/exists? :table_remapping :id rm-id)))))))))
 
+(deftest delete-schemaless-table-remappings-test
+  (testing "g9wk4h deletes the remappings of a MySQL workspace, whose copies have no schema, and no others"
+    (impl/test-migrations "g9wk4h" [migrate!]
+      (let [db-id (t2/insert-returning-pk! :metabase_database {:name       "Remapped DB"
+                                                               :engine     "mysql"
+                                                               :created_at [:now]
+                                                               :updated_at [:now]
+                                                               :details    "{}"})
+            row   (fn [to-db from-schema from-table to-schema]
+                    {:database_id     db-id
+                     :from_db         ""
+                     :from_schema     from-schema
+                     :from_table_name from-table
+                     :to_db           to-db
+                     :to_schema       to-schema
+                     :to_table_name   from-table})]
+        (t2/insert! :table_remapping [(row "ws_shop" "" "orders" "")
+                                      (row "" "" "people" "ws")
+                                      (row "" "public" "products" "ws")])
+        (migrate!)
+        (is (= #{"people" "products"}
+               (t2/select-fn-set :from_table_name :table_remapping :database_id db-id)))))))
+
 (deftest drop-table-remapping-catalog-columns-test
   (testing "yybk6d..hqgt41 drop from_db and to_db, and make (schema, table) alone unique on each side"
     (impl/test-migrations ["yybk6d" "hqgt41"] [migrate!]
