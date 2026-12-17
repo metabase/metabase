@@ -462,7 +462,8 @@
  [{:detail "Invalid resource file path: null", :message "Failed to read file: data_apps/data_app_bad_properties/data_app.yaml", :rule_id "read-error"}]
 
  "data_apps/data_app_missing_references/data_app.yaml"
- [{:detail nil, :message "Collection \"missing_0000000000310\" was not found", :rule_id "missing-entity"}]
+ [{:detail nil, :message "Action \"missing_0000000000330\" was not found", :rule_id "missing-entity"}
+  {:detail nil, :message "Collection \"missing_0000000000310\" was not found", :rule_id "missing-entity"}]
 
  "data_apps/data_app_wrong_values/data_app.yaml"
  [{:detail "Invalid resource file path: {:unexpected true}", :message "Failed to read file: data_apps/data_app_wrong_values/data_app.yaml", :rule_id "read-error"}]
