@@ -4,6 +4,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
    [malli.core :as mc]
    [metabase.api.macros :as api.macros]
    [metabase.collections.models.collection :as collection]
@@ -134,6 +135,77 @@
               (testing "Fetch the saved Dashboard"
                 (is (=? {:id (u/the-id saved-dashboard)}
                         (mt/user-http-request :crowberto :get 200 (format "dashboard/%d" (u/the-id saved-dashboard)))))))))))))
+
+;;; ------------------- Required filter and default segment -------------------
+
+(defn- orders-card-filters
+  "The first-stage filters of each card of `dashboard` whose query starts from orders."
+  [dashboard]
+  (for [{{query :dataset_query} :card} (:dashcards dashboard)
+        :let  [stage (first (:stages query))]
+        :when (= (mt/id :orders) (:source-table stage))]
+    (:filters stage)))
+
+(defn- created-at-filters
+  "The filters among `filters` that refer to orders.created_at."
+  [filters]
+  (let [created-at (mt/id :orders :created_at)]
+    (filter (fn [clause]
+              (some #(and (sequential? %) (= "field" (first %)) (= created-at (last %)))
+                    (tree-seq sequential? seq clause)))
+            filters)))
+
+(defn- has-segment? [filters segment-id]
+  (boolean (some #(= ["segment" segment-id] [(first %) (last %)]) filters)))
+
+(defn- set-orders-rule!
+  [rule]
+  (mt/user-http-request :crowberto :put 200 (str "table/" (mt/id :orders)) rule))
+
+(defn- question-xray-filters
+  "How often each list of first-stage filters, without uuids, occurs among the orders cards of the x-ray of `card-id`."
+  [card-id]
+  (->> (mt/user-http-request :crowberto :get 200 (format "automagic-dashboards/question/%d" card-id))
+       orders-card-filters
+       (walk/postwalk #(cond-> % (map? %) (dissoc :lib/uuid)))
+       frequencies))
+
+(deftest required-filter-defaults-xray-test
+  (with-rollback-only-transaction
+    (let [mp          (mt/metadata-provider)
+          created-at  (lib.metadata/field mp (mt/id :orders :created_at))
+          table-xray! #(mt/user-http-request :crowberto :get %1 (format "automagic-dashboards/table/%d" (mt/id :orders)))]
+      (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}
+                     :model/Card    {card-id :id}    {:dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                                         (lib/filter (lib/> created-at "2016-01-01"))
+                                                                         (lib/aggregate (lib/count))
+                                                                         (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
+        (let [question-filters-with-no-rule (question-xray-filters card-id)]
+          (testing "a Table with no rule: cards get no default filter and no segment"
+            (let [card-filters (orders-card-filters (table-xray! 200))]
+              (is (some #(empty? (created-at-filters %)) card-filters))
+              (is (not-any? #(has-segment? % segment-id) card-filters))))
+          (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                             :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                             :default_segment_id       segment-id})
+          (testing "a Table x-ray: every card on orders gets the default filter and the default segment"
+            (let [dashboard    (table-xray! 200)
+                  card-filters (orders-card-filters dashboard)]
+              (is (seq card-filters))
+              (doseq [filters card-filters]
+                (is (=? [["time-interval" {} ["field" {} (mt/id :orders :created_at)] -30 "day"]]
+                        (created-at-filters filters)))
+                (is (has-segment? filters segment-id)))
+              (testing "saving the dashboard succeeds"
+                (is (=? {:id pos-int?}
+                        (mt/user-http-request :crowberto :post 200 "dashboard/save" dashboard))))))
+          (testing "a question x-ray of a question with a filter on created_at: no filter or segment is added"
+            (is (seq question-filters-with-no-rule))
+            (is (= question-filters-with-no-rule (question-xray-filters card-id))))
+          (testing "no default value: a 400 that names the Table and the field"
+            (set-orders-rule! {:required_filter_default nil})
+            (is (= "Queries on Orders need a filter on Created At."
+                   (table-xray! 400)))))))))
 
 (deftest segment-xray-test
   (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]

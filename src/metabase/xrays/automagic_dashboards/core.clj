@@ -208,6 +208,7 @@
      :source                     table
      :database                   (:db_id table)
      :query-filter               [(lib/segment (u/the-id segment))]
+     :query-defaults             :required-filter
      :url                        (format "%ssegment/%s" public-endpoint (u/the-id segment))
      :dashboard-templates-prefix ["table"]}))
 
@@ -293,6 +294,7 @@
      :source                     source
      :database                   (:database_id card)
      :query-filter               (lib/filters (:dataset_query card))
+     :query-defaults             :required-filter
      :full-name                  (tru "\"{0}\"" (:name card))
      :short-name                 (names/source-name {:source source})
      :url                        (format "%s%s/%s" public-endpoint (name (:type source :question)) (u/the-id card))
@@ -309,6 +311,7 @@
      :source                     source
      :database                   (:database-id query)
      :query-filter               (lib/filters (:dataset_query query))
+     :query-defaults             :required-filter
      :full-name                  (cond
                                    (native-query? query) (tru "Native query")
                                    (table-like? query)   (-> source ->root :full-name)
@@ -734,7 +737,8 @@
     [:comparison?        {:optional true} [:maybe :boolean]]
     [:rules-prefix       {:optional true} [:maybe [:sequential :string]]]
     ;; TODO -- use [[metabase.xrays.api.automagic-dashboards/DashboardTemplate]] (move it somewhere first)
-    [:dashboard-template {:optional true} [:maybe [:sequential :string]]]]])
+    [:dashboard-template {:optional true} [:maybe [:sequential :string]]]
+    [:query-defaults     {:optional true} ::ads/query-defaults]]])
 
 (defmulti ^:private automagic-analysis-method
   {:arglists '([entity opts])}
@@ -803,9 +807,10 @@
               (automagic-analysis
                (assoc x :xrays/database-id (:database root))
                (assoc opts
-                      :source       (:source root)
-                      :query-filter (:query-filter root)
-                      :database     (:database root)))
+                      :source         (:source root)
+                      :query-filter   (:query-filter root)
+                      :database       (:database root)
+                      :query-defaults (:query-defaults root)))
               (catch Throwable e
                 (throw (ex-info (tru "Error decomposing question: {0}" (ex-message e))
                                 {:root root, :question question, :object x}

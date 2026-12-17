@@ -54,6 +54,12 @@
   form, with strings for the keywords."
   ::lib.schema.common/possibly-unnormalized-clause)
 
+(mr/def ::query-defaults
+  "Which of the starting Table's defaults the card queries get. `:new-query`, the default, adds the default segment and
+  the required filter, as for a new question. `:required-filter` adds only the required filter, for an x-ray of a
+  subject with its own filters: a segment, a question or an ad-hoc query."
+  [:enum :new-query :required-filter])
+
 (mr/def ::root
   [:map {:closed true}
    [:database                   ::lib.schema.id/database]
@@ -69,7 +75,8 @@
    [:comparison?                {:optional true} [:maybe :boolean]]
    [:rules-prefix               {:optional true} [:maybe [:sequential :string]]]
    [:dashboard-template         {:optional true} [:maybe [:sequential :string]]]
-   [:show                       {:optional true} [:maybe [:or pos-int? [:= :all]]]]])
+   [:show                       {:optional true} [:maybe [:or pos-int? [:= :all]]]]
+   [:query-defaults             {:optional true} ::query-defaults]])
 
 (mr/def ::source
   [:or

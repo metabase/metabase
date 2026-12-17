@@ -3935,7 +3935,8 @@
            metabase.xrays.init
            metabase.xrays.related
            metabase.xrays.spec}
-   :uses #{api
+   :uses #{analytics.interface
+           api
            app-db
            appearance
            collections

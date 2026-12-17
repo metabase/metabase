@@ -19,6 +19,7 @@
    [clojure.math.combinatorics :as math.combo]
    [clojure.string :as str]
    [medley.core :as m]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -84,7 +85,7 @@
   "Add the `:dataset_query` key to this metric. Requires both the current metric-definition (from the grounded metric)
   and the database and table ids (from the source object)."
   [{:keys [metric-definition] :as ground-metric-with-dimensions} :- ::ads/grounded-metric
-   {{:keys [database]} :root :keys [source query-filter]} :- ::ads/context]
+   {{:keys [database query-defaults]} :root :keys [source query-filter]} :- ::ads/context]
   (let [model? (and (mi/instance-of? :model/Card source)
                     (queries/model? source))
         mp     (lib-be/application-database-metadata-provider database)
@@ -94,7 +95,14 @@
                  (reduce lib/aggregate $query (:xrays/aggregations metric-definition))
                  (reduce lib/breakout  $query (:xrays/breakouts metric-definition))
                  (reduce lib/filter    $query (:xrays/filters metric-definition))
-                 (reduce lib/filter    $query (when (not model?) query-filter)))]
+                 (reduce lib/filter    $query (when (not model?) query-filter)))
+        {query       :query
+         needs-value :needs-value} (case (or query-defaults :new-query)
+                                     :new-query       (lib/apply-new-query-defaults query)
+                                     :required-filter (lib/apply-required-filter-default query))]
+    (when needs-value
+      (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
+      (throw (lib/required-filter-violation-error needs-value)))
     (assoc ground-metric-with-dimensions :dataset_query query)))
 
 (defn- instantiate-visualization
