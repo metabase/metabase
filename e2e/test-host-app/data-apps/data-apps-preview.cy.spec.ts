@@ -675,18 +675,20 @@ describe("Embedding SDK: data-app dev preview", () => {
     let originalAppSrc: string;
 
     before(() => {
-      cy.task<string[] | null>("readDirectory", DATA_APP_DEV_APP_SRC_DIR).then(
-        (files) => {
-          const hasBackup = files?.includes(APP_SRC_BACKUP_NAME) ?? false;
+      // The task resolves a relative path from the Cypress config process's directory.
+      cy.task<string[] | null>(
+        "readDirectory",
+        `${Cypress.config("projectRoot")}/${DATA_APP_DEV_APP_SRC_DIR}`,
+      ).then((files) => {
+        const hasBackup = files?.includes(APP_SRC_BACKUP_NAME) ?? false;
 
-          cy.readFile(
-            hasBackup ? APP_SRC_BACKUP_PATH : DATA_APP_DEV_APP_SRC_PATH,
-          ).then((content: string) => {
-            originalAppSrc = content;
-            cy.writeFile(APP_SRC_BACKUP_PATH, content);
-          });
-        },
-      );
+        cy.readFile(
+          hasBackup ? APP_SRC_BACKUP_PATH : DATA_APP_DEV_APP_SRC_PATH,
+        ).then((content: string) => {
+          originalAppSrc = content;
+          cy.writeFile(APP_SRC_BACKUP_PATH, content);
+        });
+      });
       cy.writeFile(
         `${DATA_APP_DEV_COLLECTIONS_PATH}/dev_preview/orders_count.yaml`,
         [
