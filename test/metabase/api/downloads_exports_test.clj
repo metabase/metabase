@@ -25,8 +25,6 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.send :as pulse.send]
-   [metabase.pulse.test-util :as pulse.test-util]
    [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
    [metabase.query-processor.settings :as qp.settings]
    [metabase.test :as mt]
@@ -155,23 +153,26 @@
                                                       :card_id      (:id card-or-dashcard)}]
           (public-dashcard-download* dashcard))))))
 
-(defn- run-pulse-and-return-attached-csv-data!
-  "Simulate sending the pulse email, get the attached text/csv content, and parse into a map of
-  attachment name -> column name -> column data"
-  [pulse export-format]
-  (let [m    (update
-              (mt/with-test-user nil
-                (pulse.test-util/with-captured-channel-send-messages!
-                  (pulse.send/send-pulse! pulse)))
-              :channel/email vec)
-        msgs (get-in m [:channel/email 0 :message])]
-    (first (keep
-            (fn [{:keys [type content-type content]}]
-              (when (and
-                     (= :attachment type)
-                     (= (format "text/%s" (name export-format)) content-type))
-                (slurp content)))
-            msgs))))
+(defn- subscription-attached-data!
+  "Send a stored dashboard notification of the dashcard `subscription-dashcard` on Dashboard `dashboard-id`, emailed
+  to Rasta, as the scheduled job does, and return the content of its `export-format` attachment."
+  [dashboard-id subscription-dashcard export-format]
+  (notification.tu/with-dashboard-notification
+    [notification {:dashboard-id           dashboard-id
+                   :notification-dashboard {:dashboard_subscription_dashcards [subscription-dashcard]}
+                   :notification           {:creator_id (mt/user->id :rasta)}
+                   :subscriptions          [notification.tu/default-cron-subscription]
+                   :handlers               [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+    (let [msgs (-> (mt/with-test-user nil
+                     (notification.tu/send-dashboard-notification! notification))
+                   (get-in [:channel/email 0 :message]))]
+      (first (keep
+              (fn [{:keys [type content-type content]}]
+                (when (and
+                       (= :attachment type)
+                       (= (format "text/%s" (name export-format)) content-type))
+                  (slurp content)))
+              msgs)))))
 
 (defn- alert-attachment!
   "The csv attached to the email of a card notification for `card`."
@@ -194,49 +195,25 @@
 
 (defn- subscription-attachment!
   [card-or-dashcard {:keys [export-format format-rows pivot]}]
-  (letfn [(subscription-attachment* [pulse]
-            (->> (run-pulse-and-return-attached-csv-data! pulse export-format)
+  (letfn [(subscription-attachment* [dashboard-id card-id dashcard-id]
+            (->> (subscription-attached-data! dashboard-id
+                                              (merge
+                                               (when (= :csv  export-format) {:include_csv true})
+                                               (when (= :xlsx export-format) {:include_xls true})
+                                               {:format_rows       format-rows
+                                                :pivot_results     pivot
+                                                :card_id           card-id
+                                                :dashboard_card_id dashcard-id})
+                                              export-format)
                  (process-results export-format)))]
     (if (= :model/DashboardCard (t2/model card-or-dashcard))
       ;; dashcard
-      (mt/with-temp [:model/Pulse {pulse-id :id
-                                   :as      pulse} {:name         "Test Pulse"
-                                                    :dashboard_id (:dashboard_id card-or-dashcard)}
-                     :model/PulseCard _ (merge
-                                         (when (= :csv  export-format) {:include_csv true})
-                                         (when (= :xlsx export-format) {:include_xls true})
-                                         {:format_rows format-rows}
-                                         {:pivot_results pivot}
-                                         {:pulse_id          pulse-id
-                                          :card_id           (:card_id card-or-dashcard)
-                                          :dashboard_card_id (:id card-or-dashcard)})
-                     :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                 :pulse_id     pulse-id
-                                                                 :enabled      true}
-                     :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                     :user_id          (mt/user->id :rasta)}]
-        (subscription-attachment* pulse))
+      (subscription-attachment* (:dashboard_id card-or-dashcard) (:card_id card-or-dashcard) (:id card-or-dashcard))
       ;; card
       (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
                      :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
-                                                             :card_id      (:id card-or-dashcard)}
-                     :model/Pulse {pulse-id :id
-                                   :as      pulse} {:name         "Test Pulse"
-                                                    :dashboard_id dashboard-id}
-                     :model/PulseCard _ (merge
-                                         (when (= :csv  export-format) {:include_csv true})
-                                         (when (= :xlsx export-format) {:include_xls true})
-                                         {:format_rows format-rows}
-                                         {:pivot_results pivot}
-                                         {:pulse_id          pulse-id
-                                          :card_id           (:id card-or-dashcard)
-                                          :dashboard_card_id dashcard-id})
-                     :model/PulseChannel {pulse-channel-id :id} {:channel_type :email
-                                                                 :pulse_id     pulse-id
-                                                                 :enabled      true}
-                     :model/PulseChannelRecipient _ {:pulse_channel_id pulse-channel-id
-                                                     :user_id          (mt/user->id :rasta)}]
-        (subscription-attachment* pulse)))))
+                                                             :card_id      (:id card-or-dashcard)}]
+        (subscription-attachment* dashboard-id (:id card-or-dashcard) dashcard-id)))))
 
 (defn- all-downloads
   [card-or-dashcard opts]
