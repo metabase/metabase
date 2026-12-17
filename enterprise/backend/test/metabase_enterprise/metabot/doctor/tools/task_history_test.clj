@@ -10,10 +10,12 @@
    [metabase.notification.core :as notification]
    [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
+   [metabase.pulse.send :as pulse.send]
    [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -294,6 +296,30 @@
                  {:task "notification-send" :status "success"}]
                 (send-with-channel-off! slack-handler {:display       :scalar
                                                        :dataset_query (mt/native-query {:query "SELECT 7 AS plovers"})})))))))
+
+(deftest notification-task-history-subscription-with-no-slack-token-test
+  (testing "with no Slack app token, a dashboard subscription with a table shows success although nothing went out"
+    (mt/with-temporary-setting-values [slack-app-token nil]
+      (notification.tu/with-notification-testing-setup!
+        (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+          (mt/with-temp [:model/Card          {card-id :id}      {:name          "Plover counts"
+                                                                  :display       :table
+                                                                  :dataset_query (mt/native-query {:query "SELECT 7 AS plovers, 2 AS nests"})}
+                         :model/Dashboard     {dashboard-id :id} {:name "Plover board"}
+                         :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id :card_id card-id}
+                         :model/Pulse         {pulse-id :id}     {:name "Plover report" :dashboard_id dashboard-id}
+                         :model/PulseCard     _                  {:pulse_id          pulse-id
+                                                                  :card_id           card-id
+                                                                  :dashboard_card_id dashcard-id
+                                                                  :position          0}
+                         :model/PulseChannel  _                  {:pulse_id     pulse-id
+                                                                  :channel_type "slack"
+                                                                  :details      {:channel "#plovers"}}]
+            (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))
+            (is (=? [{:task "channel-send" :status "success" :task_details {:channel_type "channel/slack"}}
+                     {:task "notification-send" :status "success"}]
+                    (rows (run-tool doctor.task-history/notification-task-history-tool
+                                    {:run_type "subscription" :notification_id pulse-id}))))))))))
 
 (deftest ^:parallel url-secrets-test
   (testing "the user info of a webhook URL is a secret as written and decoded, also with an underscore in the host"

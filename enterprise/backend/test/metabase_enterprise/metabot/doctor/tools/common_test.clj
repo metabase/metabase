@@ -59,6 +59,23 @@
   (testing "a value is trimmed, and it also matches a part of a word"
     (is (= "[redacted]istrator" (redact "administrator" [" admin "])))))
 
+(deftest ^:parallel redactor-overlapping-values-test
+  (testing "no part of a value stays when it overlaps with another value"
+    (is (= "login [redacted] refused" (redact "login admin-secret-pw refused" ["admin" "min-secret-pw"])))
+    (is (= "login [redacted] refused" (redact "login abcdefgh refused" ["abcd" "cdef" "efgh"]))))
+  (testing "a value that overlaps with itself is replaced whole"
+    (is (= "key [redacted] refused" (redact "key abababa refused" ["ababa"]))))
+  (testing "two values next to each other are replaced one by one"
+    (is (= "login [redacted][redacted]" (redact "login bobS3CRET" ["bob" "s3cret"])))))
+
+(deftest ^:parallel redactor-value-across-the-cut-test
+  (testing "a whole value that the start of another value at the cut overlaps is replaced whole"
+    (let [url "https://prod:pw@hooks.example.com/SECRET/prod"]
+      (is (= "[redacted]..." (redact (str url ":...") [url "prod:pw"]))))
+    (is (= "login [redacted]..." (redact "login admin-secret-p..." ["admin" "min-secret-pw"]))))
+  (testing "a value that holds the `...` is replaced whole"
+    (is (= "login [redacted]" (redact "login s3cret..." ["s3cret..."])))))
+
 (deftest ^:parallel redactor-cut-text-test
   (testing "at the end of a text cut with `...`, the start of a value is replaced"
     (is (= "connect to [redacted]..." (redact "connect to hooks.exa..." ["hooks.example.com"]))))

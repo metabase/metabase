@@ -80,39 +80,55 @@
   matches the end of many texts that do not quote the value."
   4)
 
-(defn- cut-start
-  "The index in `text`, which ends with `...`, where the earliest start of one of the `values` ends the text before the
-  `...`: a start of [[min-cut-length]] characters or more, compared with no regard to case. It is nil when there is
-  none."
-  [^String text values]
-  (let [end (- (count text) 3)]
-    (reduce (fn [found ^String value]
-              (if-let [length (some #(when (.regionMatches text true (- end ^long %) value 0 ^long %) %)
-                                    (range (min (count value) end) (dec min-cut-length) -1))]
-                (min (or found end) (- end ^long length))
-                found))
-            nil
-            values)))
+(defn- cut-span
+  "The `[start end]` of the longest start of `value` that ends `text` before its last `...`, from [[min-cut-length]]
+  characters on, compared with no regard to case. It is nil when there is none, or when `text` does not end with `...`."
+  [^String text ^String value]
+  (when (str/ends-with? text "...")
+    (let [end (- (count text) 3)]
+      (some (fn [^long length]
+              (let [start (- end length)]
+                (when (.regionMatches text true start value 0 length)
+                  [start end])))
+            (range (min (count value) end) (dec min-cut-length) -1)))))
+
+(defn- match-spans
+  "The `[start end]` of each match of `pattern` in `text`, also of the matches that overlap."
+  [^Pattern pattern ^String text]
+  (let [matcher (.matcher pattern text)]
+    (loop [from 0, spans []]
+      (if (.find matcher from)
+        (recur (inc (.start matcher)) (conj spans [(.start matcher) (.end matcher)]))
+        spans))))
+
+(defn- merge-spans
+  "The `spans` in order, with those that overlap joined to one."
+  [spans]
+  (reduce (fn [merged [start end :as span]]
+            (let [[last-start last-end] (peek merged)]
+              (if (and last-end (< start last-end))
+                (conj (pop merged) [last-start (max last-end end)])
+                (conj merged span))))
+          []
+          (sort spans)))
 
 (mu/defn redactor :- ifn?
-  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles one pattern
+  "A function that gives a text with each match of the `values` replaced with `[redacted]`. It compiles the patterns
   once, so a tool that redacts many texts with the same values calls it once. It trims each value and skips nil and
   blank values. A match ignores case and can be a part of a word, so a short value also changes the words that hold it.
 
-  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is replaced
-  first, from [[min-cut-length]] characters on. The pattern then replaces in one pass from the start of the text, and
-  at each place it tries the longest value first. So a user name does not break up a URL that holds it, also when the
-  URL is cut, and no value matches inside an earlier `[redacted]`."
+  When a text ends with `...`, as a text that [[u.str/elide]] cut does, the start of a value at that end is a match
+  too, from [[min-cut-length]] characters on. Matches that overlap are replaced as one, so no part of a value stays."
   [values :- [:maybe [:sequential [:maybe :string]]]]
-  (let [values (->> values (keep u/trimmed-string) distinct (sort-by count >))]
-    (if (empty? values)
-      identity
-      (let [pattern (Pattern/compile (str/join "|" (map #(Pattern/quote %) values)) Pattern/CASE_INSENSITIVE)
-            replace #(str/replace % pattern "[redacted]")]
-        (fn [text]
-          (if-let [cut (when (str/ends-with? text "...") (cut-start text values))]
-            (str (replace (subs text 0 cut)) "[redacted]...")
-            (replace text)))))))
+  (let [values   (into [] (comp (keep u/trimmed-string) (distinct)) values)
+        patterns (mapv #(Pattern/compile (Pattern/quote %) Pattern/CASE_INSENSITIVE) values)]
+    (fn [text]
+      ;; all matches are found in the original text, before a replacement changes it
+      (let [spans (merge-spans (concat (mapcat #(match-spans % text) patterns)
+                                       (keep #(cut-span text %) values)))]
+        (str/join "[redacted]" (map (fn [[_ end] [start _]] (subs text end start))
+                                    (cons [0 0] spans)
+                                    (concat spans [[(count text) nil]])))))))
 
 (mu/defn parse-url :- [:maybe (ms/InstanceOfClass URL)]
   "`url` as a `java.net.URL`, or nil when it is not a URL. It reads a host that `java.net.URI` refuses, such as one with
