@@ -42,11 +42,14 @@ export function getInitialValues(
     markOfficial: settings["git-sync-enabled"]
       ? Boolean(settings["git-sync-mark-official"])
       : true,
-    syncTransforms: Boolean(settings["git-sync-transforms"]),
+    syncTransforms: settings["git-sync-enabled"]
+      ? Boolean(settings["git-sync-transforms"])
+      : true,
     collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
-        Boolean(collection.is_remote_synced),
+        Boolean(collection.is_remote_synced) ||
+          (!settings["git-sync-enabled"] && collection.type === "library"),
       ]),
     ),
   };

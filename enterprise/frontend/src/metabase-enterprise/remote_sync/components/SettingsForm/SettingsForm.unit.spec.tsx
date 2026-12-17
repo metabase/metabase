@@ -334,8 +334,8 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("sets up git integration for chosen collections without creating a Library", async () => {
-    const { onSaved } = setup();
+  it("sets up git integration for Library, transforms, and chosen collections", async () => {
+    const { onSaved } = setup({ collections: [LIBRARY, MARKETING] });
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
@@ -367,12 +367,9 @@ describe("SettingsForm", () => {
       "git-sync-auto-import": true,
       "git-sync-branch-read-only": false,
       "git-sync-mark-official": true,
-      "git-sync-transforms": false,
-      collections: { [MARKETING.id]: true },
+      "git-sync-transforms": true,
+      collections: { [LIBRARY.id]: true, [MARKETING.id]: true },
     });
-    expect(
-      fetchMock.callHistory.called("path:/api/ee/library", { method: "POST" }),
-    ).toBe(false);
   });
 
   it("protects main branch of new setups when asked", async () => {
