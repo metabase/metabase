@@ -52,7 +52,7 @@
       (is (str/includes? xml "type=\"integer\""))
       (is (str/includes? xml "database_type=\"INTEGER\""))
       (is (str/includes? xml "## Description"))
-      (is (str/includes? xml "The user identifier"))))
+      (is (str/includes? xml "\"The user identifier\""))))
   (testing "handles missing optional attributes with defaults"
     (let [field {:field_id "f1" :name "test"}
           xml (llm-shape/field->xml field)]
@@ -77,6 +77,13 @@
           xml (llm-shape/field->xml field)]
       (is (not (str/includes? xml "fk_target_fully_qualified_name"))))))
 
+(deftest ^:parallel resource-description-quoting-test
+  (let [entity   {:type :database :id 1 :name "Finance" :description "Revenue & expenses\nAnnual totals"}
+        expected "\"Revenue &amp; expenses\\nAnnual totals\""]
+    (is (str/includes? (llm-shape/metabot-entity->xml entity) expected))
+    (is (str/includes? (llm-shape/metabot-list->xml {:list-type :databases :items [entity] :total 1 :page 1 :pages 1})
+                       expected))))
+
 (deftest ^:parallel collection->xml-test
   (testing "formats collection with name"
     (let [collection {:name "Finance" :description "Finance reports" :authority_level "official"}
@@ -84,7 +91,10 @@
       (is (str/includes? xml "<collection"))
       (is (str/includes? xml "name=\"Finance\""))
       (is (str/includes? xml "authority_level=\"official\""))
-      (is (str/includes? xml "<description>Finance reports</description>"))))
+      (is (str/includes? xml "<description>\"Finance reports\"</description>"))))
+  (testing "quotes multiline descriptions and preserves XML text"
+    (let [xml (llm-shape/collection->xml {:name "Finance" :description "Revenue & expenses\nProfit < budget"})]
+      (is (str/includes? xml "<description>\"Revenue &amp; expenses\\nProfit &lt; budget\"</description>"))))
   (testing "uses default name for nil"
     (let [collection {:name nil}
           xml (llm-shape/collection->xml collection)]
@@ -518,7 +528,7 @@
       (is (str/includes? xml "id=\"100\""))
       (is (str/includes? xml "is_verified=\"true\""))
       (is (str/includes? xml "<name>Revenue Report</name>"))
-      (is (str/includes? xml "<description>Monthly revenue breakdown</description>"))
+      (is (str/includes? xml "<description>\"Monthly revenue breakdown\"</description>"))
       (is (str/includes? xml "The question is stored in the following collection"))
       (is (str/ends-with? (str/trim xml) "</metabase_question>"))))
   (testing "includes display_type when present"
@@ -593,7 +603,7 @@
       (is (str/includes? xml "id=\"50\""))
       (is (str/includes? xml "is_verified=\"true\""))
       (is (str/includes? xml "<name>Sales Dashboard</name>"))
-      (is (str/includes? xml "<description>Overview of sales metrics</description>"))
+      (is (str/includes? xml "<description>\"Overview of sales metrics\"</description>"))
       (is (str/includes? xml "The dashboard is stored in the following collection"))
       (is (str/includes? xml "<tabs>"))
       (is (str/includes? xml "<tab id=\"0\">"))
@@ -906,11 +916,18 @@
     (let [metadata {:field_values []}
           xml (llm-shape/field-values-metadata->xml metadata)]
       (is (str/includes? xml "This field hasn't been sampled yet"))))
-  (testing "a pipe or line break in a sample value can't break the table, and other text is kept as written"
-    (let [values ["a|b" "line 1\r\nline 2" "CORP\\jsmith" "Acme  \"Ltd\""]
+  (testing "sample values remain distinct and fit on one table line"
+    (let [values ["a|b" "line 1\r\nline 2" "line 3\u2028line 4" "line 3 line 4" "para 1\u2029para 2" "line 5\u0085line 6"
+                  "CORP\\jsmith" "Acme  \"Ltd\""]
           xml    (llm-shape/field-values-metadata->xml {:field_values values})]
       (is (str/includes? xml "| a\\|b |"))
-      (is (str/includes? xml "| line 1 line 2 |"))
+      (is (str/includes? xml "| \"line 1\\r\\nline 2\" |"))
+      (testing "Unicode line and paragraph separators are preserved without breaking the table"
+        (is (str/includes? xml "| line 3 line 4 |"))
+        (is (str/includes? xml "| \"line 3\\u2028line 4\" |"))
+        (is (str/includes? xml "| \"para 1\\u2029para 2\" |"))
+        (is (str/includes? xml "| \"line 5\\u0085line 6\" |"))
+        (is (not (re-find #"[\u0085\u2028\u2029]" xml))))
       (is (str/includes? xml "| CORP\\jsmith |"))
       (is (str/includes? xml "| Acme  \"Ltd\" |"))))
   (testing "a partial list says how many values the field has, and a complete one doesn't"
