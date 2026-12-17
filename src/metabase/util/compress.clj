@@ -26,8 +26,8 @@
       (TarArchiveInputStream.)))
 
 (defn tgz
-  "Compress directory `src` to a tar+gzip file `dst`."
-  [^File src ^File dst]
+  "Compress directory `src` to tar+gzip written to `dst`, a file or an output stream."
+  [^File src dst]
   (when-not (.exists src)
     (throw (ex-info (format "Path is not readable or does not exist: %s" src)
                     {:path src})))

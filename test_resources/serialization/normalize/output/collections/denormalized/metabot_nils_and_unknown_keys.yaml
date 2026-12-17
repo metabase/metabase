@@ -1,0 +1,4 @@
+name: Metabot every key
+entity_id: denormalized_00000079
+serdes/meta:
+- model: Metabot

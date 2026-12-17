@@ -1,0 +1,4 @@
+name: Collection tenant specific root collection
+entity_id: denormalized_00000035
+serdes/meta:
+- model: Collection

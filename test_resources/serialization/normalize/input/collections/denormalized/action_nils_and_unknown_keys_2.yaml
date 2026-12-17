@@ -1,0 +1,25 @@
+entity_id: denormalized_00000077
+implicit:
+- kind: row/create
+  table_id: null
+  unexpected: true
+model_id: null
+name: Action implicit
+query:
+- database_id: Fixture Database
+  dataset_query:
+    database: Fixture Database
+    stages:
+    - native: SELECT * FROM {{#card}}
+      template-tags:
+      - card-id: card_0000000000000000
+        display-name: Card
+        name: '#card'
+        type: card
+      lib/type: mbql.stage/native
+    unexpected: true
+    lib/type: mbql/query
+  unexpected: true
+type: implicit
+serdes/meta:
+- model: Action

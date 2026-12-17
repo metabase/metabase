@@ -1,0 +1,15 @@
+bundle: null
+display_name: null
+enabled: null
+icon: null
+identifier: denormalized-18
+manifest:
+  icon: null
+  metabase: null
+  name: null
+  sdk:
+    unexpected: true
+    version: null
+  unexpected: true
+serdes/meta:
+- model: CustomVizPlugin

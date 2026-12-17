@@ -1,0 +1,10 @@
+field_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+- DENORMALIZED_68
+settings:
+  unexpected: true
+visibility_type: null
+serdes/meta:
+- model: FieldUserSettings

@@ -1,0 +1,22 @@
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content:
+  - content:
+    - marks:
+      - type: bold
+        unexpected: true
+      type: text
+    type: paragraph
+  - attrs:
+      _id: text
+      id:
+      - id: null
+        model: Card
+        unexpected: true
+    type: cardEmbed
+  type: doc
+entity_id: denormalized_00000040
+name: Document every key
+serdes/meta:
+- model: Document

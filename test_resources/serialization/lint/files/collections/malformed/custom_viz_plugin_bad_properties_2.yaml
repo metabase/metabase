@@ -1,0 +1,12 @@
+identifier: malformed-24
+manifest:
+  metabase:
+    unexpected: true
+    version:
+      unexpected: true
+  sdk:
+    unexpected: true
+    version:
+      unexpected: true
+serdes/meta:
+- model: CustomVizPlugin

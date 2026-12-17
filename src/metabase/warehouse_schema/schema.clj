@@ -21,7 +21,7 @@
   (when (and (map? dimension)
              (contains? dimension :type)
              (contains? dimension :human_readable_field_id)
-             (= "external" (some-> dimension-type name))
+             (contains? #{:external "external"} dimension-type)
              (nil? human_readable_field_id))
     (throw (ex-info (tru "Foreign key based remappings require a human readable field id") {:status-code 400})))
   dimension)
@@ -234,8 +234,8 @@
   neither empty nor one for each value."
   [{values :values, human-readable-values :human_readable_values, :as field-values}]
   (when (and (map? field-values)
-             (contains? field-values :values)
-             (contains? field-values :human_readable_values)
+             (sequential? values)
+             (sequential? human-readable-values)
              (seq human-readable-values)
              (not= (count human-readable-values) (count values)))
     (throw (ex-info (tru "If remapped values are specified, they must be specified for all field values")

@@ -530,7 +530,7 @@
                      :model/Exploration e {:name "x"}
                      :model/ExplorationThread t {:exploration_id (:id e)}]
         (let [cid      (:id metric)
-              filters  [{:operator "=" :field_ref ["field" {} (mt/id :venues :name)] :value "foo"}]
+              filters  [{:operator "=" :field_ref [:field {} (mt/id :venues :name)] :value "foo"}]
               mappings [{:dimension-id "d1" :table-id (mt/id :venues)
                          :target ["field" {} (mt/id :venues :name)]}]
               page-id  (insert-block-page-row!

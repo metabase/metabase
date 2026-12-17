@@ -1,0 +1,22 @@
+creator_id: user@example.com
+definition:
+  database: Fixture Database
+  stages:
+  - filters:
+    - - segment
+      - {}
+      - cyclesegm_00000000002
+    source-table:
+    - Fixture Database
+    - PUBLIC
+    - ORDERS
+    lib/type: mbql.stage/mbql
+  lib/type: mbql/query
+entity_id: cyclesegm_00000000001
+name: Cycle 1
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+serdes/meta:
+- model: Segment

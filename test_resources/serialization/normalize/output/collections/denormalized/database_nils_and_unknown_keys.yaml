@@ -1,0 +1,21 @@
+name: Denormalized 53
+details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+  unexpected: true
+serdes/meta:
+- model: Database
+admin_details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+  unexpected: true
+write_data_details:
+  card_id: null
+  database: null
+  field: null
+  source-table: null
+  unexpected: true

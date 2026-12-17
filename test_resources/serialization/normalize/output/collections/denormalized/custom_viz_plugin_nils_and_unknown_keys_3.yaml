@@ -1,0 +1,3 @@
+identifier: denormalized-20
+serdes/meta:
+- model: CustomVizPlugin

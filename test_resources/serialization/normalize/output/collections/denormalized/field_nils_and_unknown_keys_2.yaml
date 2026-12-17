@@ -1,0 +1,21 @@
+name: DENORMALIZED_49
+visibility_type: normal
+table_id:
+- Fixture Database
+- null
+- EVENTS
+database_type: text
+base_type: type/Integer
+dimensions:
+- entity_id: any_00000000000000000
+  name: text
+  type: internal
+parent_id:
+- Fixture Database
+- null
+- EVENTS
+- PAYLOAD
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

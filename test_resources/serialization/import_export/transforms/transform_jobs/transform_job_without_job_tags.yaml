@@ -1,0 +1,7 @@
+entity_id: transformjob_00000003
+job_tags: []
+name: Transform job without job tags
+schedule: 0 0 0 * * ? *
+ui_display_type: cron/raw
+serdes/meta:
+- model: TransformJob

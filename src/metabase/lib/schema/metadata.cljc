@@ -976,7 +976,7 @@
   "Status of a dimension indicating whether it's active or has issues.
    - :status/active   - Column exists, dimension is usable
    - :status/orphaned - Column was removed from schema, dimension preserved for reference"
-  [:enum :status/active :status/orphaned])
+  [:enum {:decode/normalize lib.schema.common/normalize-keyword} :status/active :status/orphaned])
 
 (mr/def ::persisted-dimension
   "Schema for a persisted dimension definition with status tracking.

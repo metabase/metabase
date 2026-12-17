@@ -77,6 +77,21 @@
           (is (= "changed again" (t2/select-one-fn :name :model/Card :id (:id card)))))
         (is (some? coll))))))
 
+(deftest import-malformed-references-test
+  (testing "an entity whose references can't be read is left out with its error, and the rest loads"
+    (mt/with-temp [:model/Card card {:name "card"}]
+      (let [[exported-card] (export-all :model/Card [card])]
+        (doseq [[k malformed] {:dataset_query          {:lib/type :mbql/query, :stages "x"}
+                               :parameters             "x"
+                               :parameter_mappings     1
+                               :visualization_settings "x"}]
+          (testing k
+            (t2/update! :model/Card :id (:id card) {:name "changed"})
+            (is (= 1 (count (load-all [(assoc exported-card :entity_id (eid \x) k malformed) exported-card]
+                                      :continue-on-error true))))
+            (is (= "card" (t2/select-one-fn :name :model/Card :id (:id card))))
+            (is (not (t2/exists? :model/Card :entity_id (eid \x))))))))))
+
 (defn- max-id [table]
   (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [table]})) 0))
 
@@ -227,3 +242,26 @@
             (let [new-id (t2/select-one-pk :model/Dashboard :entity_id (eid \j))
                   tab-id (t2/select-one-pk :model/DashboardTab :dashboard_id new-id)]
               (is (=? {:targetId new-id :tabId tab-id} (link-of new-id))))))))))
+
+(deftest dashboard-import-resolves-detail-dashcard-test
+  (testing "importing a new Dashboard whose dashcard names another of its dashcards stores the id of that dashcard"
+    (mt/with-temp [:model/Collection    {coll-id :id}              {:name "serdes detail dashcard"}
+                   :model/Dashboard     {dash-id :id :as dash}     {:collection_id coll-id :name "dash"}
+                   :model/DashboardCard {detail-id :id}            {:dashboard_id dash-id :entity_id (eid \b) :row 1}
+                   :model/DashboardCard _                          {:dashboard_id dash-id
+                                                                    :entity_id    (eid \a)
+                                                                    :row          0
+                                                                    :visualization_settings
+                                                                    {:click_behavior {:type                   "action"
+                                                                                      :actionType             "update"
+                                                                                      :objectDetailDashCardId detail-id}}}]
+      (let [[exported]  (export-all :model/Dashboard [dash])
+            detail-of   #(t2/select-one-fn (comp :objectDetailDashCardId :click_behavior :visualization_settings)
+                                           :model/DashboardCard :entity_id (eid \a))]
+        (is (= (eid \b)
+               (get-in exported [:dashcards 0 :visualization_settings :click_behavior :objectDetailDashCardId])))
+        (t2/delete! :model/DashboardCard :dashboard_id dash-id)
+        (is (= [] (load-all [(dissoc exported :collection_id)])))
+        (is (= (t2/select-one-pk :model/DashboardCard :entity_id (eid \b))
+               (detail-of)))
+        (is (pos-int? (detail-of)))))))

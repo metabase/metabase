@@ -1,0 +1,28 @@
+name: Card question
+description: text
+entity_id: malformed_00000000013
+creator_id: user@example.com
+display: table
+collection_id: collection_0000000000
+collection_position: 1
+database_id: Fixture Database
+embedding_params: {}
+made_public_by_id: user@example.com
+public_uuid: text
+parameters: []
+parameter_mappings: []
+dataset_query:
+  database: Fixture Database
+  lib/type: mbql/query
+result_metadata: []
+visualization_settings: {}
+card_schema: 0
+serdes/meta:
+- model: Card
+curated_dimensions: []
+dashboard_id: dashboard_00000000000
+dimension_mappings: []
+dimensions: []
+document_id: document_000000000000
+embedding_type: static-legacy
+type: question

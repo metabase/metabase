@@ -1,0 +1,6 @@
+name: Denormalized 54
+settings:
+  persist-models-enabled: null
+  unexpected: true
+serdes/meta:
+- model: Database

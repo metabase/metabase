@@ -619,6 +619,18 @@
         values
         (serialization/column-ids store :model/User (map #(when-not (int? %) %) values) opts)))
 
+(defn- keep-configured-data-authorities
+  "The load `items` of Tables, where an entity holding no data authority keeps the stored Table's configured one.
+  A configured data authority can't go back to `unconfigured`, the default."
+  [items]
+  (mapv (fn [{:keys [entity local] :as item}]
+          (let [stored (keyword (:data_authority local :unconfigured))]
+            (cond-> item
+              (and (nil? (:data_authority entity))
+                   (not= :unconfigured stored))
+              (assoc-in [:row :data_authority] stored))))
+        items))
+
 (defn- storage-paths
   "The storage path of each of the Table `entities`, in the directory of its Database and schema."
   [entities _ctx]
@@ -664,6 +676,7 @@
                          :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
+   :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
    :import-dependencies warehouse-schema.serialization/table-import-dependencies
    :loaded-entities     loaded-entities

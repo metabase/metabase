@@ -120,7 +120,7 @@
                                 (m/filter-kv (fn [k v]
                                                (case k
                                                  :collection    (some? v)
-                                                 :template-tags (seq v)
+                                                 :template-tags (if (coll? v) (seq v) (some? v))
                                                  true))))
       :encode/for-hashing #'common/encode-map-for-hashing}
      [:lib/type [:= {:decode/normalize common/normalize-keyword} :mbql.stage/native]]
@@ -259,7 +259,8 @@
         (lib.schema.util/matching-locations form pred)))))
 
 (defn- aggregation-ref-errors-for-stage [stage]
-  (let [uuids (into #{} (map (comp :lib/uuid second)) (:aggregation stage))
+  (let [uuids (when (sequential? (:aggregation stage))
+                (into #{} (comp (filter sequential?) (map (comp :lib/uuid second))) (:aggregation stage)))
         pred #(bad-ref-clause? :aggregation uuids %)
         form (stage-with-joins-and-namespaced-keys-removed stage)]
     (when (lib.schema.util/pred-matches-form? form pred)

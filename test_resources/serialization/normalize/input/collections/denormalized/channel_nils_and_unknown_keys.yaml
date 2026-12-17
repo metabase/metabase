@@ -1,0 +1,14 @@
+active: null
+description: null
+details:
+  auth-info:
+    text: null
+    unexpected: true
+  auth-method: null
+  fe-form-type: null
+  method: null
+  url: null
+name: Denormalized 57
+type: channel/http
+serdes/meta:
+- model: Channel

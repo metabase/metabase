@@ -1,0 +1,25 @@
+collection_id: null
+collection_position: null
+content_type: application/json+vnd.prose-mirror
+creator_id: user@example.com
+document:
+  content:
+  - content: null
+    type: paragraph
+    unexpected: true
+  - attrs: null
+    type: cardEmbed
+  - attrs:
+      card_id: null
+      database: null
+      field: null
+      source-table: null
+    type: cardEmbed
+  - attrs:
+      entityId: null
+    type: smartLink
+  type: doc
+entity_id: denormalized_00000037
+name: Document every key
+serdes/meta:
+- model: Document

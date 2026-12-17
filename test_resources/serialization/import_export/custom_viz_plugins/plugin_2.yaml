@@ -1,0 +1,7 @@
+display_name: Plugin 2
+identifier: plugin-2
+manifest:
+  metabase: {}
+  sdk: {}
+serdes/meta:
+- model: CustomVizPlugin

@@ -1,0 +1,12 @@
+manifest:
+  icon:
+    unexpected: true
+  metabase:
+    unexpected: true
+  name:
+    unexpected: true
+  sdk:
+    unexpected: true
+  unexpected: true
+serdes/meta:
+- model: CustomVizPlugin

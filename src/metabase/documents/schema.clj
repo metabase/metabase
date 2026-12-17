@@ -108,9 +108,11 @@
 
 (def ^:private external-registry
   "[[lib.schema.id/external-registry]], plus the serdes paths serialization writes in place of the ids a document's
-  nodes refer to, or the id it keeps when the entity is gone."
+  nodes refer to, or the id it keeps when the entity is gone, and any host data, which only older exports hold and an
+  import drops."
   (assoc lib.schema.id/external-registry
-         ::prose-mirror/node.entity-id [:maybe [:or :int :string ::external-path]]))
+         ::prose-mirror/card-embed.host-data :any
+         ::prose-mirror/node.entity-id       [:maybe [:or :int :string ::external-path]]))
 
 (mr/def ::external-document
   "A Document as serialization writes it, with portable references in place of ids."
