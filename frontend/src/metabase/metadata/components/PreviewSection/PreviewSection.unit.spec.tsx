@@ -9,8 +9,9 @@ import {
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
-import type { DatasetColumn, RowValue } from "metabase-types/api";
+import type { Database, DatasetColumn, RowValue } from "metabase-types/api";
 import { createMockColumn, createMockDataset } from "metabase-types/api/mocks";
 import {
   ORDERS,
@@ -146,7 +147,9 @@ function setupWithData({ hasRows }: { hasRows: boolean }) {
   return renderPreviewSection();
 }
 
-function renderPreviewSection() {
+function renderPreviewSection({
+  database = createSampleDatabase(),
+}: { database?: Database } = {}) {
   const onPreviewTypeChange = jest.fn();
 
   renderWithProviders(
@@ -156,7 +159,7 @@ function renderPreviewSection() {
       // means no request is ever issued
       storeInitialState: createMockState({
         entities: createMockEntitiesState({
-          databases: [createSampleDatabase()],
+          databases: [database],
         }),
       }),
     },
@@ -223,6 +226,7 @@ describe("PreviewSection", () => {
       );
       expect(fetchMock.callHistory.calls("preview-table")).toHaveLength(1);
       expect(screen.queryByText("No data to show")).not.toBeInTheDocument();
+      expect(screen.queryByText(/default filter/)).not.toBeInTheDocument();
 
       await userEvent.click(screen.getByLabelText("Detail"));
 
@@ -232,5 +236,60 @@ describe("PreviewSection", () => {
       expect(await screen.findByText(String(TOTAL_VALUE))).toBeVisible();
       expect(screen.queryByText("No data to show")).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("PreviewSection on a Table with a required filter", () => {
+  function getFirstStageFilters(callLog: CallLog): unknown {
+    const body: unknown = JSON.parse(String(callLog.options.body));
+    return isObject(body) &&
+      Array.isArray(body.stages) &&
+      isObject(body.stages[0])
+      ? body.stages[0].filters
+      : undefined;
+  }
+
+  it("adds the default filter, and no segment, to the table and detail previews and says so", async () => {
+    setupCardDataset({
+      dataset: { data: { cols: [TOTAL_COLUMN], rows: [[TOTAL_VALUE]] } },
+    });
+    renderPreviewSection({ database: createRequiredFilterDatabase() });
+    const note =
+      "Showing rows where Created At is in the previous 30 days, the default filter for this table.";
+
+    expect(await screen.findByText(note)).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Detail"));
+    expect(await screen.findByText(note)).toBeInTheDocument();
+
+    const calls = fetchMock.callHistory.calls("dataset-post");
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(getFirstStageFilters(call)).toEqual([
+        [
+          "time-interval",
+          expect.anything(),
+          ["field", expect.anything(), ORDERS.CREATED_AT],
+          -30,
+          "day",
+        ],
+        [
+          "not-null",
+          expect.anything(),
+          ["field", expect.anything(), ORDERS.TOTAL],
+        ],
+      ]);
+    }
+  });
+
+  it("shows that the table needs a filter and sends no query when the rule has no default value", async () => {
+    setupCardDataset();
+    renderPreviewSection({
+      database: createRequiredFilterDatabase({ required_filter_default: null }),
+    });
+
+    expect(screen.getByText("This table needs a filter")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Detail"));
+    expect(screen.getByText("This table needs a filter")).toBeInTheDocument();
+    expect(fetchMock.callHistory.calls("dataset-post")).toHaveLength(0);
   });
 });

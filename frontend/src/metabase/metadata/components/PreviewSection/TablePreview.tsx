@@ -10,7 +10,13 @@ import {
 import { getErrorMessage } from "metabase/api/utils";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { useMetadataProviderUnfiltered } from "metabase/metadata-store";
-import { Repeat, Skeleton, Stack } from "metabase/ui";
+import {
+  DefaultFilterNote,
+  RequiredFilterEmptyState,
+  type TableQueryWithRequiredFilter,
+  withRequiredFilterDefault,
+} from "metabase/querying/required-filter";
+import { Box, Repeat, Skeleton, Stack } from "metabase/ui";
 import Visualization from "metabase/visualizations/components/Visualization";
 import * as Lib from "metabase-lib";
 import type {
@@ -38,11 +44,20 @@ interface Props {
 
 const TablePreviewBase = (props: Props) => {
   const { field } = props;
-  const { error, isFetching, rawSeries } = useDataSample(props);
+  const { error, isFetching, rawSeries, previewQuery } = useDataSample(props);
   const data = rawSeries?.[0]?.data?.rows;
 
   if (isFieldHidden(field)) {
     return <HiddenFieldEmptyStateBlock />;
+  }
+
+  if (previewQuery?.type === "needs-value") {
+    return (
+      <RequiredFilterEmptyState
+        query={previewQuery.query}
+        violation={previewQuery.violation}
+      />
+    );
   }
 
   if (isFetching) {
@@ -69,13 +84,26 @@ const TablePreviewBase = (props: Props) => {
     );
   }
 
-  return (
+  const visualization = (
     <Visualization
       // Setting queryBuilderMode to dataset will hide the object detail
       // expander column, which we don't want in this case
       queryBuilderMode="dataset"
       rawSeries={rawSeries}
     />
+  );
+
+  if (previewQuery?.defaultFilterName == null) {
+    return visualization;
+  }
+
+  return (
+    <Stack h="100%" gap="sm">
+      <Box flex={1} mih={0}>
+        {visualization}
+      </Box>
+      <DefaultFilterNote filterName={previewQuery.defaultFilterName} />
+    </Stack>
   );
 };
 
@@ -90,13 +118,14 @@ function useDataSample({
   const metadataProvider = useMetadataProviderUnfiltered(databaseId);
   const metadataProviderRef = useRef(metadataProvider);
   metadataProviderRef.current = metadataProvider;
-  const query = useMemo(
+  const previewQuery = useMemo(
     () =>
       getPreviewQuery(metadataProviderRef.current, tableId, fieldId, pkFields),
     // databaseId is not read above, but it selects the provider held in the ref
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [databaseId, tableId, fieldId, pkFields],
   );
+  const query = previewQuery?.type === "query" ? previewQuery.query : undefined;
 
   const { data, refetch, ...rest } = useGetAdhocQueryQuery(
     query == null || isFieldHidden(field)
@@ -111,6 +140,7 @@ function useDataSample({
     ...rest,
     error: rest.error ? getErrorMessage(rest.error) : undefined,
     rawSeries: undefined,
+    previewQuery,
   };
 
   if (rest?.status === "rejected" && is403Error(rest.error)) {
@@ -151,7 +181,7 @@ function getPreviewQuery(
   tableId: TableId,
   fieldId: FieldId,
   pkFields: Field[],
-): Lib.Query | undefined {
+): TableQueryWithRequiredFilter | undefined {
   const table = Lib.tableOrCardMetadata(metadataProvider, tableId);
   const field = Lib.fieldMetadata(metadataProvider, fieldId);
   if (table == null || field == null) {
@@ -159,8 +189,12 @@ function getPreviewQuery(
   }
 
   const tableQuery = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+  const withDefault = withRequiredFilterDefault(tableQuery);
+  if (withDefault.type === "needs-value") {
+    return withDefault;
+  }
   const stageIndex = 0;
-  const fieldQuery = Lib.withFields(tableQuery, stageIndex, [field]);
+  const fieldQuery = Lib.withFields(withDefault.query, stageIndex, [field]);
   const filterQuery = Lib.filter(
     fieldQuery,
     stageIndex,
@@ -172,7 +206,7 @@ function getPreviewQuery(
     return pkField ? Lib.orderBy(query, stageIndex, pkField, "asc") : query;
   }, filterQuery);
   // fetch more rows to increase probability of getting at least 5 unique values
-  return Lib.limit(orderByQuery, stageIndex, 50);
+  return { ...withDefault, query: Lib.limit(orderByQuery, stageIndex, 50) };
 }
 
 export const TablePreview = memo(TablePreviewBase);
