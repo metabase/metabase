@@ -11,7 +11,7 @@ import {
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useLocation, useParams } from "metabase/router";
-import { Anchor } from "metabase/ui";
+import { Anchor, Stack } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
   dataAppApi,
@@ -31,7 +31,9 @@ import type {
 
 import { getAppItemsRequest } from "../../pages/DataAppTestsPage/use-dependency-tests";
 import { getDependencies } from "../../pages/DataAppTestsPage/utils";
+import { getFixTestPrompt } from "../../test-prompts";
 
+import { CopyFailureButton } from "./CopyFailureButton";
 import { getReadableFailure } from "./prompt-access";
 
 type DataAppTestRunActionsProps<K extends DataTestType> = {
@@ -148,13 +150,19 @@ function DependencyFailureActions({
     dependencyName: dependency.name,
     ...readableFailure,
   };
+  const prompt = getFixTestPrompt(failure);
   return (
-    <Anchor
-      component={Link}
-      to={Urls.dataStudioDataAppTests(app.slug)}
-      size="sm"
-    >
-      {t`Back to ${failure.appName} tests`}
-    </Anchor>
+    <Stack gap="sm">
+      <Anchor
+        component={Link}
+        to={Urls.dataStudioDataAppTests(app.slug)}
+        size="sm"
+      >
+        {t`Back to ${failure.appName} tests`}
+      </Anchor>
+      {typeof navigator.clipboard?.writeText === "function" && (
+        <CopyFailureButton text={prompt} />
+      )}
+    </Stack>
   );
 }
