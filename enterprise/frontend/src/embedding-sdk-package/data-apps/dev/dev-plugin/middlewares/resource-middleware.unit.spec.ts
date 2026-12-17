@@ -12,9 +12,9 @@ const mockedReadRepositoryResource = jest.mocked(readRepositoryResource);
 
 const RESOURCES_PATH = "/repo/collections/data_apps/data_app__teams";
 const ENTITY_ID = "teamListQuestion00001";
-const QUESTION_YAML = `entity_id: ${ENTITY_ID}\n`;
+const QUESTION = { name: "Team list", entity_id: ENTITY_ID };
 
-const setup = (url = `/__data-app/resources/${ENTITY_ID}.yaml`) => {
+const setup = (url = `/__data-app/resources/${ENTITY_ID}`) => {
   const res = { statusCode: 0, setHeader: jest.fn(), end: jest.fn() };
   const next = jest.fn();
 
@@ -32,8 +32,8 @@ const setup = (url = `/__data-app/resources/${ENTITY_ID}.yaml`) => {
 describe("getResourceMiddleware", () => {
   afterEach(() => jest.resetAllMocks());
 
-  it("serves the file with the entity ID as it is", () => {
-    mockedReadRepositoryResource.mockReturnValue(QUESTION_YAML);
+  it("serves the file with the entity ID as JSON", () => {
+    mockedReadRepositoryResource.mockReturnValue(QUESTION);
 
     const { res, next } = setup();
 
@@ -44,9 +44,9 @@ describe("getResourceMiddleware", () => {
     expect(res.statusCode).toBe(200);
     expect(res.setHeader).toHaveBeenCalledWith(
       "Content-Type",
-      "application/yaml",
+      "application/json",
     );
-    expect(res.end).toHaveBeenCalledWith(QUESTION_YAML);
+    expect(res.end).toHaveBeenCalledWith(JSON.stringify(QUESTION));
     expect(next).not.toHaveBeenCalled();
   });
 

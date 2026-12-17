@@ -48,7 +48,10 @@ describe("repository-resource", () => {
       "data_app__teams/lists/team_list.yaml": QUESTION_YAML,
     });
 
-    expect(readResource()).toBe(QUESTION_YAML);
+    expect(readResource()).toEqual({
+      name: "Team list",
+      entity_id: ENTITY_ID,
+    });
   });
 
   it("does not take a file that only refers to the entity ID", () => {

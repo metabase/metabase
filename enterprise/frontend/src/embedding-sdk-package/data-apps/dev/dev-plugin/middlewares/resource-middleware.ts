@@ -5,10 +5,10 @@ import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data
 import { readRepositoryResource } from "../repository-resource";
 
 const RESOURCE_URL = new RegExp(
-  `^${DATA_APP_DEV_RESOURCES_PATH}/([\\w-]+)\\.yaml(?:\\?|$)`,
+  `^${DATA_APP_DEV_RESOURCES_PATH}/([\\w-]+)(?:\\?|$)`,
 );
 
-/** Serves the YAML files of the app's collection, each by its entity ID. */
+/** Serves the content of the YAML files of the app's collection as JSON, each by its entity ID. */
 export const getResourceMiddleware =
   (resourcesPath: string): Connect.NextHandleFunction =>
   (req, res, next) => {
@@ -28,16 +28,16 @@ export const getResourceMiddleware =
     };
 
     try {
-      const contents = readRepositoryResource(resourcesPath, entityId);
+      const resource = readRepositoryResource(resourcesPath, entityId);
 
-      if (contents === undefined) {
+      if (resource === undefined) {
         respond(
           404,
           "text/plain",
           `No YAML file in ${resourcesPath} has the entity_id ${entityId}.`,
         );
       } else {
-        respond(200, "application/yaml", contents);
+        respond(200, "application/json", JSON.stringify(resource));
       }
     } catch (error) {
       respond(
