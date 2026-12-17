@@ -174,6 +174,10 @@
                              [:troubleshoot-filters (str "If a card's column is a custom column or a column of a SQL "
                                                          "question's results, Metabase gets the values by running the "
                                                          "card, and the locked parameter doesn't narrow them")]
+                             [:troubleshoot-filters (str "When some cards map it to a table column and others to "
+                                                         "such a column, the values come only from the table columns")]
+                             [:troubleshoot-filters (str "A guest embed is a modular embed or a React SDK component, "
+                                                         "such as StaticDashboard, that loads with a signed token")]
                              [:troubleshoot-filters (str "When the values come from the connected columns, "
                                                          "\"Dropdown list\" and \"Search box\" don't decide")]
                              [:troubleshoot-cant-see-data (str "has no Metabase user, so groups, permissions and "
