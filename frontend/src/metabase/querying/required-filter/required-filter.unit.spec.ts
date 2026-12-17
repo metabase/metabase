@@ -6,13 +6,17 @@ import type { Card, Table } from "metabase-types/api";
 import { createMockCard } from "metabase-types/api/mocks";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
-import { createRequiredFilterDatabase } from "./test-utils";
+import { RULE_SET_AT, createRequiredFilterDatabase } from "./test-utils";
 
 import {
   getRequiredColumnName,
   getRequiredFilterState,
   isLockedRequiredFilter,
 } from ".";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const BEFORE_RULE = new Date(Date.parse(RULE_SET_AT) - DAY_MS).toISOString();
+const AFTER_RULE = new Date(Date.parse(RULE_SET_AT) + DAY_MS).toISOString();
 
 type SetupOpts = {
   ordersOpts?: Partial<Table>;
@@ -47,20 +51,27 @@ describe("getRequiredFilterState", () => {
     );
   });
 
-  it("locks the default filter and not the default segment", () => {
-    const { query, newQuestion } = setup();
+  it("does not lock the required filter in an edit of a question that predates the rule", () => {
+    const { query, originalQuestion } = setup({
+      savedCard: { created_at: BEFORE_RULE },
+    });
     const { query: defaulted } = Lib.applyNewQueryDefaults(query);
-    const state = getRequiredFilterState(newQuestion.setQuery(defaulted), null);
-    const locks = Lib.filters(defaulted, 0).map((filter) =>
-      isLockedRequiredFilter(state, defaulted, 0, filter),
+    const filter = checkNotNull(
+      Lib.filters(defaulted, 0).find((filter) =>
+        Lib.isRequiredFilterClause(defaulted, 0, filter),
+      ),
     );
-    expect(state.violation).toBeNull();
-    expect(locks).toEqual([false, true]);
+    const state = getRequiredFilterState(
+      originalQuestion.setQuery(defaulted),
+      originalQuestion,
+    );
+    expect(state.isEnforced).toBe(false);
+    expect(isLockedRequiredFilter(state, defaulted, 0, filter)).toBe(false);
   });
 
   it("does not apply to an edit of a question that predates the rule", () => {
     const { query, originalQuestion } = setup({
-      savedCard: { created_at: "2026-12-01T00:00:00Z" },
+      savedCard: { created_at: BEFORE_RULE },
     });
     const edit = originalQuestion.setQuery(Lib.limit(query, 0, 10));
     expect(getRequiredFilterState(edit, originalQuestion)).toEqual({
@@ -71,7 +82,7 @@ describe("getRequiredFilterState", () => {
 
   it("applies to an edit of a question created after the rule", () => {
     const { query, originalQuestion } = setup({
-      savedCard: { created_at: "2026-12-12T00:00:00Z" },
+      savedCard: { created_at: AFTER_RULE },
     });
     const edit = originalQuestion.setQuery(Lib.limit(query, 0, 10));
     expect(getRequiredFilterState(edit, originalQuestion).violation).not.toBe(
@@ -81,7 +92,7 @@ describe("getRequiredFilterState", () => {
 
   it("does not block a saved question that runs as stored", () => {
     const { originalQuestion } = setup({
-      savedCard: { created_at: "2026-12-12T00:00:00Z" },
+      savedCard: { created_at: AFTER_RULE },
     });
     expect(getRequiredFilterState(originalQuestion, originalQuestion)).toEqual({
       isEnforced: true,

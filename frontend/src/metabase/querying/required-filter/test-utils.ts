@@ -48,10 +48,7 @@ export function createRequiredFilterDatabase(
   });
 }
 
-/**
- * A new question on Orders in {@link createRequiredFilterDatabase}, with the Table's defaults applied. `tableQuery`
- * is the plain query on Orders.
- */
+/** A new question on Orders in {@link createRequiredFilterDatabase}, with the Table's defaults applied. */
 export function createNewRequiredFilterQuestion(ordersOpts?: Partial<Table>) {
   const database = createRequiredFilterDatabase(ordersOpts);
   const metadata = createMockMetadata({ databases: [database] });
@@ -64,5 +61,5 @@ export function createNewRequiredFilterQuestion(ordersOpts?: Partial<Table>) {
     createMockCard({ id: undefined }),
     metadata,
   ).setQuery(Lib.applyNewQueryDefaults(tableQuery).query);
-  return { metadata, tableQuery, question };
+  return { question };
 }
