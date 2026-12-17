@@ -271,9 +271,7 @@ function getStringPosition(
   }
   // in `"Sa and [City] = "Boston"`, the quote before Boston opens a value, it doesn't close one
   const isOpeningQuoteOfNextValue =
-    nextToken !== undefined &&
-    nextToken.start === token.end &&
-    WORD_TOKENS.has(nextToken.type);
+    nextToken !== undefined && WORD_TOKENS.has(nextToken.type);
   const isClosed =
     isClosedString(token.text, quote) && !isOpeningQuoteOfNextValue;
   if (isClosed && pos === token.end) {

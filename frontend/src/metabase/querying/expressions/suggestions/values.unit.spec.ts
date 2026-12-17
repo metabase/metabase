@@ -168,6 +168,11 @@ describe("suggestColumnValues", () => {
       '[Product → Category] = "Gi| and [Product → Category] = "Widget"',
       '"Gi',
     ],
+    [
+      "an unclosed text before the opening quote of a later value and a space, up to the cursor",
+      '[Product → Category] = "Gi| and [Product → Category] = " Widget"',
+      '"Gi',
+    ],
   ])("should replace %s", async (_, doc, replacedText) => {
     const { getResult } = setup({ values: ["Gizmo"] });
 
