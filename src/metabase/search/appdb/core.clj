@@ -177,6 +177,9 @@
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
 
+(defmethod search.engine/has-index? :search.engine/appdb [_]
+  (search.index/has-index?))
+
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try

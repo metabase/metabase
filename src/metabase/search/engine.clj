@@ -26,6 +26,14 @@
   (throw (ex-info (format "Unknown search engine: %s" engine)
                   {:engine engine})))
 
+(defmulti has-index?
+  "Whether `engine` currently has an initialized index (active or pending) that can accept updates or needs cleanup."
+  {:arglists '([engine])}
+  identity
+  :hierarchy #'search.hierarchy/hierarchy)
+
+(defmethod has-index? :default [_] true)
+
 (defmulti dependencies
   "Engines whose indexes this engine needs in order to serve queries.
   Semantic, for example, mixes appdb results into its own and falls back to appdb when its index is unavailable."
@@ -233,6 +241,11 @@
          distinct
          (remove #{:search.engine/in-place}))
     []))
+
+(defn any-indexed?
+  "Whether any active search engine currently has an initialized index."
+  []
+  (boolean (some has-index? (active-engines))))
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
