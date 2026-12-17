@@ -10,6 +10,7 @@ import {
 import { useLatest } from "react-use";
 import { t } from "ttag";
 
+import { UNDO_HISTORY_PASSTHROUGH_PROPS } from "metabase/common/undo-history";
 import { Box, Combobox, Icon, PillsInput, useCombobox } from "metabase/ui";
 
 import { useIsFormulaBarOpen } from "../../../FormulaBar";
@@ -279,6 +280,7 @@ export function SummaryWellInput({
               readOnly={isGenerating}
               aria-label={texts.label}
               data-testid={`summary-well-input-${wellId}`}
+              {...UNDO_HISTORY_PASSTHROUGH_PROPS}
               onChange={(event) =>
                 handleSearchChange(event.currentTarget.value)
               }

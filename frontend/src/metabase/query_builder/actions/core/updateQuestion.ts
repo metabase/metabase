@@ -15,16 +15,25 @@ import type {
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 
-import { UPDATE_QUESTION, onCloseQuestionInfo } from "../../store/actions";
+import {
+  UPDATE_QUESTION,
+  onCloseQuestionInfo,
+  resetQuestionHistory,
+} from "../../store/actions";
 import {
   getIsShowingTemplateTagsEditor,
   getQueryBuilderMode,
   getQuestion,
+  getQuestionHistorySnapshot,
   getRawSeries,
   getSummaryGeneratedExpressions,
 } from "../../store/selectors";
 import { reconcileSummaryFormulas } from "../../utils/summary-formulas";
 import { getAdHocQuestionWithVizSettings } from "../../utils/viz-settings";
+import {
+  type QuestionHistoryRecordOptions,
+  recordQuestionChange,
+} from "../history/record";
 import { runQuestionQuery } from "../querying";
 import { setQueryBuilderMode } from "../ui";
 import { updateUrl } from "../url";
@@ -73,6 +82,11 @@ export type UpdateQuestionOpts = {
   shouldUpdateUrl?: boolean;
   replaceState?: boolean;
   shouldStartAdHocQuestion?: boolean;
+  history?: "record" | "skip" | QuestionHistoryRecordOptions;
+};
+
+const DEFAULT_HISTORY_RECORD_OPTIONS: QuestionHistoryRecordOptions = {
+  source: "query-builder",
 };
 
 /**
@@ -86,9 +100,11 @@ export const updateQuestion = (
     shouldStartAdHocQuestion = true,
     shouldUpdateUrl = false,
     replaceState,
+    history = "record",
   }: UpdateQuestionOpts = {},
 ) => {
   return async (dispatch: Dispatch, getState: GetState) => {
+    const snapshotBeforeChange = getQuestionHistorySnapshot(getState());
     const currentQuestion = getQuestion(getState());
     const queryBuilderMode = getQueryBuilderMode(getState());
 
@@ -172,6 +188,24 @@ export const updateQuestion = (
       }
     }
 
+    // A change to the query of a native question is not an undo step: the SQL editor has its own undo.
+    // This includes the settings of SQL variables.
+    const isNativeQueryEdit =
+      isCurrentQuestionNative &&
+      isNewQuestionNative &&
+      !Lib.areQueriesEqual(
+        currentQuestion.datasetQuery(),
+        newQuestion.datasetQuery(),
+      );
+    if (history !== "skip" && !isNativeQueryEdit) {
+      dispatch(
+        recordQuestionChange(
+          snapshotBeforeChange,
+          history === "record" ? DEFAULT_HISTORY_RECORD_OPTIONS : history,
+        ),
+      );
+    }
+
     const currentDependencies = currentQuestion
       ? Lib.dependentMetadata(
           currentQuestion.query(),
@@ -219,12 +253,14 @@ export const setArchivedQuestion = createThunkAction(
           {
             shouldUpdateUrl: false,
             shouldStartAdHocQuestion: false,
+            history: "skip",
             // results can change after entering/leaving the trash
             // due to references to questions in the trash or, so rerun after change
             run: true,
           },
         ),
       );
+      dispatch(resetQuestionHistory());
 
       if (archived) {
         dispatch(
