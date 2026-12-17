@@ -31,7 +31,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      # No registry-url: with it, setup-node writes a placeholder auth token to .npmrc.
+      # No registry-url: with it, setup-node sets a placeholder NODE_AUTH_TOKEN.
       # dist-tag with trusted publishing requires npm >= 11.21.0, which
       # Node >= 24.23.0 bundles. check-latest avoids an older cached Node 24.
       - name: Setup Node.js
@@ -43,7 +43,7 @@ jobs:
       # The registry can take a moment to show a version that was just published.
       - name: Verify version exists on npm
         run: |
-          for attempt in 1 2 3 4 5; do
+          for _ in 1 2 3 4 5; do
             npm view "@metabase/embedding-sdk-react@$VERSION" version && exit 0
             sleep 15
           done
