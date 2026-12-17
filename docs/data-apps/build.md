@@ -122,7 +122,7 @@ Delete the key when you no longer need the preview.
 
 ## Test the app
 
-Your agent writes tests for the app while it builds the app, and runs them before it ships. An app has two kinds of tests:
+Your agent writes tests for the app while it builds the app, and runs them before it ships. The tests live with the app's source code in your repository, but they aren't part of the bundle that Metabase runs. An app has two kinds of tests:
 
 | Tests            | What they check                                                                                      | What they need                                                      |
 | ---------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
