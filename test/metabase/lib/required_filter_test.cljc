@@ -225,3 +225,45 @@
           (is (nil? (lib/required-filter-violation (:query once))))
           (testing "applying the defaults twice is the same as once"
             (is (= once (lib/apply-new-query-defaults (:query once))))))))))
+
+(deftest ^:parallel required-filter-clause?-test
+  (let [mp                      (provider)
+        created-at              (field mp :orders :created-at)
+        query                   (:query (lib/apply-new-query-defaults (orders-query mp)))
+        [segment default-range] (lib/filters query 0)]
+    (testing "the default filter is the required filter, the segment is not"
+      (is (true? (lib/required-filter-clause? query 0 default-range)))
+      (is (false? (lib/required-filter-clause? query 0 segment))))
+    (testing "with two filters on the field, neither is the required filter"
+      (let [query (lib/filter query (lib/> created-at "1900-01-01"))]
+        (is (not-any? #(lib/required-filter-clause? query 0 %) (lib/filters query 0)))))
+    (testing "a query that violates the rule has no required filter"
+      (let [query (lib/filter (orders-query mp) (lib/= (field mp :orders :quantity) 1))]
+        (is (false? (lib/required-filter-clause? query 0 (first (lib/filters query 0)))))))
+    (testing "a filter in a later stage is not the required filter"
+      (let [query (lib/append-stage query)
+            col   (some #(when (= "CREATED_AT" (:name %)) %) (lib/filterable-columns query))
+            query (lib/filter query (lib/> col "1900-01-01"))]
+        (is (false? (lib/required-filter-clause? query 1 (first (lib/filters query 1)))))))
+    (testing "the Table has no rule"
+      (let [mp    (provider {:required-filter-field-id nil, :required-filter-default nil})
+            query (lib/filter (orders-query mp) (lib/> created-at "1900-01-01"))]
+        (is (false? (lib/required-filter-clause? query 0 (first (lib/filters query 0)))))))))
+
+(deftest ^:parallel pre-existing-question?-test
+  (let [set-at "2026-12-11T10:00:00Z"
+        mp     (provider {:required-filter-set-at set-at})
+        orders (orders-query mp)]
+    (testing "created before the rule, and the stored query starts from the Table"
+      (is (true? (lib/pre-existing-question? orders "2026-12-10T10:00:00Z" orders))))
+    (testing "created after the rule"
+      (is (false? (lib/pre-existing-question? orders "2026-12-12T10:00:00Z" orders))))
+    (testing "the stored query starts from another Table"
+      (is (false? (lib/pre-existing-question? orders "2026-12-10T10:00:00Z"
+                                              (lib/query mp (lib.metadata/table mp (meta/id :products)))))))
+    (testing "the edit starts from a Table with no rule"
+      (let [products (lib/query mp (lib.metadata/table mp (meta/id :products)))]
+        (is (false? (lib/pre-existing-question? products "2026-12-10T10:00:00Z" products)))))
+    (testing "the Table has no required-filter-set-at"
+      (let [orders (orders-query (provider))]
+        (is (false? (lib/pre-existing-question? orders "2026-12-10T10:00:00Z" orders)))))))

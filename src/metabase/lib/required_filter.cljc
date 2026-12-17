@@ -6,14 +6,17 @@
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.lib.remove-replace :as lib.remove-replace]
    [metabase.lib.schema :as lib.schema]
+   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.util :as lib.util]
    [metabase.util.i18n :as i18n]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :as perf]))
+   [metabase.util.performance :as perf]
+   [metabase.util.time :as u.time]))
 
 (mr/def ::violation
   "A query that starts from `:table` has no first-stage filter on `:field`, the Table's required field."
@@ -52,6 +55,40 @@
     (when-let [field (required-field query table)]
       (when-not (perf/some #(refers-to-field? % field) (lib.filter/filters query 0))
         {:table table, :field field}))))
+
+(mu/defn required-filter-clause? :- :boolean
+  "Whether `filter-clause` in stage `stage-number` of `query` is the required filter: `query` has no violation, and
+  removing the clause gives one."
+  [query         :- ::lib.schema/query
+   stage-number  :- :int
+   filter-clause :- ::lib.schema.expression/boolean]
+  (boolean
+   (and (zero? (lib.util/canonical-stage-index query stage-number))
+        (nil? (required-filter-violation query))
+        (required-filter-violation (lib.remove-replace/remove-clause query stage-number filter-clause)))))
+
+(defn- before?
+  "Whether `a` is before `b`, two ISO-8601 timestamps."
+  [a b]
+  (let [a (u.time/coerce-to-timestamp a)
+        b (u.time/coerce-to-timestamp b)]
+    #?(:clj  (.isBefore ^java.time.OffsetDateTime a ^java.time.OffsetDateTime b)
+       :cljs (.isBefore a b))))
+
+(mu/defn pre-existing-question? :- :boolean
+  "Whether a saved question created at `created-at`, with the stored query `stored-query`, is pre-existing for the
+  Table that the first stage of `query`, an edit of the question, reads from: the Table has a
+  `:required-filter-set-at`, the question was created before it, and the first stage of `stored-query` reads from the
+  same Table."
+  [query        :- ::lib.schema/query
+   created-at   :- [:maybe :string]
+   stored-query :- ::lib.schema/query]
+  (boolean
+   (when-let [{set-at :required-filter-set-at, table-id :id} (starting-table query)]
+     (and set-at
+          created-at
+          (before? created-at set-at)
+          (= table-id (lib.util/source-table-id stored-query))))))
 
 (mu/defn required-filter-violation-error
   "Returns an exception with status code 400 that names the Table and the field of `violation`."
