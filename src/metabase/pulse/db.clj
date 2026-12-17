@@ -157,12 +157,15 @@
 
 (mu/defn pulses
   "The dashboard-subscription Pulses (unarchived unless `archived?`), optionally narrowed to `dashboard-id` and/or
-  those with a recipient or creator `user-id`, ordered by lower-cased name."
-  [archived?    :- :boolean
-   dashboard-id :- [:maybe ::lib.schema.id/dashboard]
-   user-id      :- [:maybe ::lib.schema.id/user]]
+  those with a recipient or creator `user-id`, ordered by lower-cased name. With `dashboard-name?`, each Pulse also has
+  the `:dashboard_name` of its Dashboard, nil when it has none."
+  [archived?       :- :boolean
+   dashboard-id    :- [:maybe ::lib.schema.id/dashboard]
+   user-id         :- [:maybe ::lib.schema.id/user]
+   dashboard-name? :- :boolean]
   (t2/select :model/Pulse
-             {:select-distinct [:p.* [[:lower :p.name] :lower-name]]
+             {:select-distinct (cond-> [:p.* [[:lower :p.name] :lower-name]]
+                                 dashboard-name? (conj [:d.name :dashboard_name]))
               :from            [[(t2/table-name :model/Pulse) :p]]
               :left-join       (into
                                 [[(t2/table-name :model/Dashboard) :d] [:= :p.dashboard_id :d.id]]

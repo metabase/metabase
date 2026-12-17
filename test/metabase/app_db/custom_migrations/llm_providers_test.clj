@@ -52,7 +52,7 @@
           (is (= {"llm-metabot-provider" "anthropic/claude-opus-4-1"}
                  (llm-setting-values ["llm-metabot-provider"]))))))))
 
-(deftest migrate-llm-provider-settings-azure-test
+(deftest ^:parallel migrate-llm-provider-settings-azure-test
   (testing "v64.7qmx3p : Azure's deployment is recovered from the model reference it used to live in"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
       (insert-llm-settings! {"llm-azure-api-key"      "azure-key"
@@ -68,7 +68,7 @@
                         :deployment-name "gpt-4.1-mini"}}]
              (llm-connections))))))
 
-(deftest migrate-llm-provider-settings-google-test
+(deftest ^:parallel migrate-llm-provider-settings-google-test
   (testing "v64.7qmx3p : either Google credential on its own is enough"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
       (insert-llm-settings! {"llm-google-oauth-access-token" "ya29.stored-token"
@@ -82,7 +82,7 @@
                         :project-id         "my-project"}}]
              (llm-connections))))))
 
-(deftest migrate-llm-provider-settings-managed-test
+(deftest ^:parallel migrate-llm-provider-settings-managed-test
   (testing "v64.7qmx3p : an instance already on the managed provider gets the connection its reference names"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
       (insert-llm-settings! {"llm-metabot-provider" "metabase/anthropic/claude-sonnet-4-6"})
@@ -90,7 +90,7 @@
       (is (= [{:key "metabase" :type "metabase" :name "Metabase AI service" :config {}}]
              (llm-connections))))))
 
-(deftest migrate-llm-provider-settings-keeps-an-existing-list-test
+(deftest ^:parallel migrate-llm-provider-settings-keeps-an-existing-list-test
   (testing "v64.7qmx3p : a connection list that already exists is what the instance runs on, and wins"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
       (insert-llm-settings! {"llm-providers"         (json/encode [{:key    "anthropic-evals"
@@ -126,7 +126,7 @@
         (testing "and the list is dropped, so upgrading again re-reads the settings"
           (is (= {} (llm-setting-values ["llm-providers"]))))))))
 
-(deftest rollback-llm-provider-settings-drops-what-settings-cannot-hold-test
+(deftest ^:parallel rollback-llm-provider-settings-drops-what-settings-cannot-hold-test
   (testing "v64.7qmx3p : a connection keyed by anything but its provider type has nowhere to go on rollback"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
       (insert-llm-settings! {"llm-anthropic-api-key" "sk-ant-stored"})
@@ -146,7 +146,7 @@
         (is (= {"llm-metabot-provider" "anthropic/claude-opus-4-1"}
                (llm-setting-values ["llm-metabot-provider"])))))))
 
-(deftest rollback-llm-provider-settings-drops-a-post-migration-type-test
+(deftest ^:parallel rollback-llm-provider-settings-drops-a-post-migration-type-test
   (testing "v64.7qmx3p : a provider type added after this migration is not in its frozen table, so a rollback has
             nowhere to put it — the versions this rolls back to cannot serve that provider either"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
@@ -189,7 +189,7 @@
             (is (= "https://self-hosted.example" (get raw "llm-anthropic-api-base-url")))
             (is (= "anthropic/claude-opus-4-1" (get raw "llm-metabot-provider")))))))))
 
-(deftest rollback-llm-provider-settings-managed-round-trip-test
+(deftest ^:parallel rollback-llm-provider-settings-managed-round-trip-test
   (testing "v64.7qmx3p : a managed-AI instance survives the round trip — the connection holds no credentials, so
             rolling back only needs to keep the model reference that names it"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
@@ -204,7 +204,7 @@
       (testing "and the list is dropped, so upgrading again re-materializes the connection"
         (is (= {} (llm-setting-values ["llm-providers"])))))))
 
-(deftest rollback-llm-provider-settings-drops-a-blank-config-connection-test
+(deftest ^:parallel rollback-llm-provider-settings-drops-a-blank-config-connection-test
   (testing "v64.7qmx3p : a known-type connection with nothing in its config writes no settings on rollback"
     (impl/test-migrations ["v64.7qmx3p"] [migrate!]
       (migrate!)

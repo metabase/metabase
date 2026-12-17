@@ -110,6 +110,6 @@
     (mapv (fn [mapping]
             (cond-> (cond-> mapping
                       (vector? (:table-id mapping)) (update :table-id #(serialization/visit-some :model/Table % visit))
-                      (:target mapping)             (update :target (partial serialization/walk-import visit)))
+                      (:target mapping)             (update :target (partial serialization/walk-import-clause visit)))
               (not (serialization/collecting? visit)) normalize-dimension-mapping))
           mappings)))

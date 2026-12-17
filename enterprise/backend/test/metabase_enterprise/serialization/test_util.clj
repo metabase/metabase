@@ -1,30 +1,23 @@
 (ns metabase-enterprise.serialization.test-util
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.serialization.v2.ingest :as serdes.ingest]
    [metabase.app-db.core :as mdb]
    [metabase.app-db.schema-migrations-test.impl :as schema-migrations-test.impl]
-   [metabase.collections.models.collection :as collection]
    [metabase.native-query-snippets.models.native-query-snippet :as native-query-snippet]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.test.data.impl :as data.impl]
+   [metabase.util.compress :as u.compress]
    [metabase.util.files :as u.files]
    [next.jdbc]
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-;;; TODO -- this is a bad name, how is anyone supposed to know what this does without reading the docstring?
-(defmacro with-temp-dpc
-  "Wraps with-temp*, but binding `*allow-deleting-personal-collections*` to true so that temporary personal collections
-  can still be deleted."
-  [model-bindings & body]
-  `(binding [collection/*allow-deleting-personal-collections* true]
-     (mt/with-temp ~model-bindings ~@body)))
 
 (defn create! [model & {:as properties}]
   (let [row (merge (mt/with-temp-defaults model) properties)
@@ -38,6 +31,7 @@
     (first (t2/insert-returning-instances! model row))))
 
 ;; TODO (Cam 2026-03-30) -- give this a clearer name, like `with-current-h2-app-db`
+
 (defmacro with-db
   "Run `body` with one of the H2 application databases created by [[with-dbs]]."
   [app-db & body]
@@ -122,3 +116,24 @@
       (ingest-many [_ ks] (mapv by-key ks))
       (ingest-errors [_] [])
       (ingest-path [_ _k] nil))))
+
+(defn post-bytes
+  "The response to the bytes `archive` that `user` sends to the SerDes `endpoint`."
+  [user status endpoint archive]
+  (mt/user-http-request user :post status (str "ee/serialization/" endpoint)
+                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
+                        {:file archive}))
+
+(defn post-archive
+  "The response to `files`, a map from paths to texts, that an admin sends to the SerDes `endpoint` as an archive."
+  [status endpoint files]
+  (post-bytes :crowberto status endpoint
+              (u.compress/tgz-bytes
+               (into {} (map (fn [[path text]] [(str "export/" path) (.getBytes ^String text "UTF-8")])) files))))
+
+(defn unpacked
+  "The text of each file of the `archive` of a response, by path under its one directory."
+  [archive]
+  (into (sorted-map)
+        (for [[path content] (u.compress/untgz-files archive)]
+          [(subs path (inc (str/index-of path "/"))) (String. ^bytes content "UTF-8")])))

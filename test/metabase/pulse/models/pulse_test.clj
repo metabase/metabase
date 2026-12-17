@@ -111,6 +111,14 @@
                                                         (m/dissoc-in [:details :emails])))))
                  mt/derecordize))))))
 
+(deftest retrieve-pulses-dashboard-name-test
+  (testing "a subscription has the name of its dashboard only when the caller asks for it"
+    (mt/with-temp [:model/Dashboard {dash-id :id}  {:name "Heron dashboard"}
+                   :model/Pulse     {pulse-id :id} {:name "Heron report" :dashboard_id dash-id}]
+      (let [by-id #(m/find-first (comp #{pulse-id} :id) (models.pulse/retrieve-pulses %))]
+        (is (= "Heron dashboard" (:dashboard_name (by-id {:dashboard-name? true}))))
+        (is (not (contains? (by-id {}) :dashboard_name)))))))
+
 (deftest update-pulse-cards-test
   (mt/with-temp [:model/Pulse pulse {}
                  :model/Card  card-1 {:name "card1"}
