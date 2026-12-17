@@ -161,38 +161,62 @@
       (mt/with-model-cleanup [:model/Notification]
         (mt/with-user-in-groups [group {:name "New Group"}
                                  user [group]]
-          (notification.tu/with-dashboard-notification
-            [notification {:notification {:creator_id (u/the-id user)}
-                           :subscriptions [{:type          :notification-subscription/cron
-                                            :cron_schedule "0 0 8 * * ?"}]}]
-            (let [body         (-> (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id notification)))
-                                   (dissoc :creator_id))
-                  create-body  {:payload_type  "notification/dashboard"
-                                :payload       (select-keys (:payload body) [:dashboard_id :dashboard_subscription_dashcards])
-                                :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 8 * * ?"}]
-                                :handlers      [{:channel_type "channel/email"
-                                                 :recipients   [{:type "notification-recipient/user" :user_id (u/the-id user)}]}]}
-                  create!      (fn [status]
-                                 (testing "create"
-                                   (mt/user-http-request user :post status "notification" create-body)))
-                  update!      (fn [status]
-                                 (testing "update"
-                                   (mt/user-http-request user :put status (format "notification/%d" (:id notification)) body)))]
-              (testing "user's group has no subscription permissions"
-                (perms/revoke-application-permissions! group :subscription)
-                (testing "should succeed if `advanced-permissions` is disabled"
-                  (mt/with-premium-features #{}
-                    (create! 200)
-                    (update! 200)))
-                (testing "should fail if `advanced-permissions` is enabled"
+          (notification.tu/with-channel-fixtures [:channel/email]
+            (notification.tu/with-dashboard-notification
+              [notification {:notification {:creator_id (u/the-id user)}
+                             :subscriptions [{:type          :notification-subscription/cron
+                                              :cron_schedule "0 0 8 * * ?"}]
+                             :handlers      [{:channel_type :channel/email
+                                              :recipients   [{:type    :notification-recipient/user
+                                                              :user_id (u/the-id user)}]}]}]
+              (let [body          (-> (mt/user-http-request :crowberto :get 200 (format "notification/%d" (:id notification)))
+                                      (dissoc :creator_id))
+                    create-body   {:payload_type  "notification/dashboard"
+                                   :payload       (select-keys (:payload body) [:dashboard_id :dashboard_subscription_dashcards])
+                                   :subscriptions [{:type "notification-subscription/cron" :cron_schedule "0 0 8 * * ?"}]
+                                   :handlers      [{:channel_type "channel/email"
+                                                    :recipients   [{:type "notification-recipient/user" :user_id (u/the-id user)}]}]}
+                    create!       (fn [status]
+                                    (testing "create"
+                                      (mt/user-http-request user :post status "notification" create-body)))
+                    update!       (fn [status]
+                                    (testing "update"
+                                      (mt/user-http-request user :put status (format "notification/%d" (:id notification)) body)))
+                    send!         (fn [status url & request-body]
+                                    (let [result (volatile! nil)
+                                          sent   (notification.tu/with-captured-channel-send!
+                                                   (vreset! result (apply mt/user-http-request user :post status url request-body)))]
+                                      (if (= 200 status)
+                                        (do (is (= {:status "sent"} @result))
+                                            (is (=? {:channel/email [{:recipients [(:email user)]}]} sent)))
+                                        (is (empty? sent)))))
+                    send-unsaved! (fn [status]
+                                    (testing "test send of an unsaved notification"
+                                      (send! status "notification/send" create-body)))
+                    send-saved!   (fn [status]
+                                    (testing "test send of a saved notification"
+                                      (send! status (format "notification/%d/send" (:id notification)))))]
+                (testing "user's group has no subscription permissions"
+                  (perms/revoke-application-permissions! group :subscription)
+                  (testing "should succeed if `advanced-permissions` is disabled"
+                    (mt/with-premium-features #{}
+                      (create! 200)
+                      (update! 200)
+                      (send-unsaved! 200)
+                      (send-saved! 200)))
+                  (testing "should fail if `advanced-permissions` is enabled"
+                    (mt/with-premium-features #{:advanced-permissions}
+                      (create! 403)
+                      (update! 403)
+                      (send-unsaved! 403)
+                      (send-saved! 403)
+                      (testing "update that changes the payload type"
+                        (mt/user-http-request user :put 403 (format "notification/%d" (:id notification))
+                                              (assoc body :payload_type "notification/system-event"))))))
+                (testing "user's group with subscription permission"
+                  (perms/grant-application-permissions! group :subscription)
                   (mt/with-premium-features #{:advanced-permissions}
-                    (create! 403)
-                    (update! 403)
-                    (testing "update that changes the payload type"
-                      (mt/user-http-request user :put 403 (format "notification/%d" (:id notification))
-                                            (assoc body :payload_type "notification/system-event"))))))
-              (testing "user's group with subscription permission"
-                (perms/grant-application-permissions! group :subscription)
-                (mt/with-premium-features #{:advanced-permissions}
-                  (create! 200)
-                  (update! 200))))))))))
+                    (create! 200)
+                    (update! 200)
+                    (send-unsaved! 200)
+                    (send-saved! 200)))))))))))
