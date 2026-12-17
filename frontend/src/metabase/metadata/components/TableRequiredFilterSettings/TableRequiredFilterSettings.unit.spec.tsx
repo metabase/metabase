@@ -83,9 +83,10 @@ const LAST_30_DAYS = {
 type SetupOpts = {
   table?: Partial<Table>;
   inactiveField?: Field;
+  layout?: "rows" | "stacked";
 };
 
-function setup({ table: tableOpts, inactiveField }: SetupOpts = {}) {
+function setup({ table: tableOpts, inactiveField, layout }: SetupOpts = {}) {
   const table = createMockTable({
     id: TABLE_ID,
     fields: [CREATED_AT, UPDATED_AT, NAME, OPENS_AT, PASSWORD, LEGACY_ID],
@@ -99,7 +100,7 @@ function setup({ table: tableOpts, inactiveField }: SetupOpts = {}) {
 
   renderWithProviders(
     <>
-      <TableRequiredFilterSettings table={table} />
+      <TableRequiredFilterSettings table={table} layout={layout} />
       <UndoListing />
     </>,
   );
@@ -353,5 +354,27 @@ describe("TableRequiredFilterSettings", () => {
 
       await expectPutBody({ default_segment_id: null });
     });
+  });
+
+  it("describes each input in the stacked layout and labels the default value only for assistive technology", () => {
+    setup({
+      table: { required_filter_field_id: CREATED_AT.id },
+      layout: "stacked",
+    });
+
+    expect(
+      screen.getByText(
+        "New questions on this table must filter on this field. Existing questions are not changed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "New questions start with this segment. People can remove it.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Default value" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Default value")).not.toBeInTheDocument();
   });
 });

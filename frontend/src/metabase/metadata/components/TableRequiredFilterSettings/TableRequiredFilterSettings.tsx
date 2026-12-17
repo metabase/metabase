@@ -10,13 +10,15 @@ import {
   DATE_PICKER_TRUNCATION_UNITS,
 } from "metabase/querying/common/constants";
 import { getDateFilterDisplayName } from "metabase/querying/common/utils/dates";
-import { Icon, Input, Popover, Select } from "metabase/ui";
+import { Flex, Icon, Input, Popover, Select, Stack, rem } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type {
   Field,
   Table,
   TableRequiredFilterDefault,
 } from "metabase-types/api";
+
+import SubInputIllustration from "../SemanticTypeAndTargetPicker/illustrations/sub-input.svg?component";
 
 import { useRequiredFilterUpdateHandlers } from "./use-required-filter-update-handlers";
 import {
@@ -39,6 +41,12 @@ type RowClassNames = { input?: string; label?: string };
 interface Props {
   table: Table;
   disabled?: boolean;
+  /**
+   * `rows`: a label and an input per row, styled by the caller.
+   * `stacked`: each input under its label and description, with the default
+   * value under the required field.
+   */
+  layout?: "rows" | "stacked";
   /** Applied to each row. */
   className?: string;
   classNames?: RowClassNames;
@@ -52,6 +60,7 @@ interface Props {
 export function TableRequiredFilterSettings({
   table,
   disabled,
+  layout = "rows",
   className,
   classNames,
   onUpdate,
@@ -73,46 +82,86 @@ export function TableRequiredFilterSettings({
     (fieldState.type === "on" || fieldState.type === "off") &&
     canHaveDefaultValue(fieldState.field);
 
+  const isStacked = layout === "stacked";
+
+  const fieldSelect = (
+    <RequiredFieldSelect
+      {...rowProps}
+      table={table}
+      fieldState={fieldState}
+      description={
+        isStacked
+          ? t`New questions on this table must filter on this field. Existing questions are not changed.`
+          : undefined
+      }
+      onChange={handleFieldChange}
+    />
+  );
+  const defaultValueInput = hasDefaultValueRow && (
+    <DefaultValueInput
+      {...rowProps}
+      label={isStacked ? undefined : t`Default value`}
+      value={table.required_filter_default ?? null}
+      onChange={handleDefaultValueChange}
+    />
+  );
+  const segmentSelect = (
+    <Select
+      {...rowProps}
+      label={t`Default segment`}
+      description={
+        isStacked
+          ? t`New questions start with this segment. People can remove it.`
+          : undefined
+      }
+      allowDeselect={false}
+      data={[
+        { value: NONE, label: t`No default segment` },
+        ...(table.segments ?? []).map((segment) => ({
+          value: String(segment.id),
+          label: segment.name,
+        })),
+      ]}
+      value={
+        table.default_segment_id != null
+          ? String(table.default_segment_id)
+          : NONE
+      }
+      leftSection={
+        table.default_segment_id != null ? <Icon name="segment" /> : undefined
+      }
+      onChange={(value) =>
+        handleDefaultSegmentChange(
+          value == null || value === NONE ? null : Number(value),
+        )
+      }
+    />
+  );
+
+  if (isStacked) {
+    return (
+      <Stack gap="xl">
+        <Stack gap={0}>
+          {fieldSelect}
+          {defaultValueInput && (
+            <>
+              <Flex ml={rem(12)}>
+                <SubInputIllustration />
+              </Flex>
+              {defaultValueInput}
+            </>
+          )}
+        </Stack>
+        {segmentSelect}
+      </Stack>
+    );
+  }
+
   return (
     <>
-      <RequiredFieldSelect
-        {...rowProps}
-        table={table}
-        fieldState={fieldState}
-        onChange={handleFieldChange}
-      />
-      {hasDefaultValueRow && (
-        <DefaultValueInput
-          {...rowProps}
-          value={table.required_filter_default ?? null}
-          onChange={handleDefaultValueChange}
-        />
-      )}
-      <Select
-        {...rowProps}
-        label={t`Default segment`}
-        allowDeselect={false}
-        data={[
-          { value: NONE, label: t`No default segment` },
-          ...(table.segments ?? []).map((segment) => ({
-            value: String(segment.id),
-            label: segment.name,
-          })),
-        ]}
-        value={
-          table.default_segment_id != null
-            ? String(table.default_segment_id)
-            : NONE
-        }
-        leftSection={
-          table.default_segment_id != null ? <Icon name="segment" /> : undefined
-        }
-        onChange={(value) =>
-          handleDefaultSegmentChange(
-            value == null || value === NONE ? null : Number(value),
-          )
-        }
-      />
+      {fieldSelect}
+      {defaultValueInput}
+      {segmentSelect}
     </>
   );
 }
@@ -126,12 +175,14 @@ interface RowProps {
 interface RequiredFieldSelectProps extends RowProps {
   table: Table;
   fieldState: RequiredFieldState;
+  description?: string;
   onChange: (field: Field | null) => void;
 }
 
 function RequiredFieldSelect({
   table,
   fieldState,
+  description,
   onChange,
   ...rowProps
 }: RequiredFieldSelectProps) {
@@ -182,6 +233,7 @@ function RequiredFieldSelect({
     <Select
       {...rowProps}
       label={t`Required field`}
+      description={description}
       data={[
         { value: NONE, label: t`No required field` },
         ...fields.map((field) => ({
@@ -207,11 +259,13 @@ function getFieldIcon(field: Field) {
 }
 
 interface DefaultValueInputProps extends RowProps {
+  label?: string;
   value: TableRequiredFilterDefault | null;
   onChange: (value: TableRequiredFilterDefault | null) => void;
 }
 
 function DefaultValueInput({
+  label,
   value,
   className,
   classNames,
@@ -226,7 +280,7 @@ function DefaultValueInput({
     <Input.Wrapper
       className={className}
       classNames={{ label: classNames?.label }}
-      label={t`Default value`}
+      label={label}
     >
       <Popover
         opened={isOpen}
