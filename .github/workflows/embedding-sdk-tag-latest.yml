@@ -25,7 +25,7 @@ jobs:
     name: Tag npm release as latest
     # npm trusted publishing accepts only GitHub-hosted runners.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       id-token: write # OIDC handshake for npm trusted publishing
     env:
