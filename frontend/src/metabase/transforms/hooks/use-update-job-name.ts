@@ -4,11 +4,11 @@ import { useUpdateTransformJobMutation } from "metabase/api";
 import { useMetadataToasts } from "metabase/common/hooks";
 import type { TransformJobId } from "metabase-types/api";
 
-export function useJobHeaderState(jobId: TransformJobId | undefined) {
+export function useUpdateJobName(jobId: TransformJobId | undefined) {
   const [updateJob] = useUpdateTransformJobMutation();
   const { sendErrorToast, sendSuccessToast } = useMetadataToasts();
 
-  const handleNameChange = async (name: string) => {
+  return async (name: string) => {
     if (jobId === undefined) {
       return;
     }
@@ -19,6 +19,4 @@ export function useJobHeaderState(jobId: TransformJobId | undefined) {
       sendSuccessToast(t`Job name updated`);
     }
   };
-
-  return { onNameChange: handleNameChange };
 }

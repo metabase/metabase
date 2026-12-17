@@ -9,7 +9,7 @@ import {
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { useParams } from "metabase/router";
-import { useJobHeaderState } from "metabase/transforms/hooks/use-job-header-state";
+import { useUpdateJobName } from "metabase/transforms/hooks/use-update-job-name";
 import { Center } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type {
@@ -48,7 +48,7 @@ export function JobPage() {
     pollingInterval: isPolling ? POLLING_INTERVAL : undefined,
   });
 
-  const { onNameChange } = useJobHeaderState(jobId);
+  const updateJobName = useUpdateJobName(jobId);
 
   if (isPolling !== isPollingNeeded(job)) {
     setIsPolling(isPollingNeeded(job));
@@ -62,7 +62,7 @@ export function JobPage() {
     );
   }
 
-  return <JobPageBody job={job} onNameChange={onNameChange} />;
+  return <JobPageBody job={job} onNameChange={updateJobName} />;
 }
 
 type JobPageBodyProps = {

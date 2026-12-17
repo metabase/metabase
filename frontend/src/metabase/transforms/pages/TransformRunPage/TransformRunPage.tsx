@@ -28,7 +28,7 @@ export const TransformRunPage = () => {
 
   return (
     <PageContainer data-testid="transforms-run-content">
-      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformHeader transform={transform} />
       <RunSection transform={transform} readOnly={!transform.can_write} />
     </PageContainer>
   );

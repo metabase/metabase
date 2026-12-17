@@ -156,6 +156,16 @@ summary: Breaking changes to the Metabase API, listed by release.
   Analysts group who holds the transforms permission on some database while the `advanced-permissions` feature is
   available.
 
+- These endpoints now return `403 Forbidden` to a user who has the transforms permission but is neither an admin nor a
+  member of the Data Analysts group while the `advanced-permissions` feature is available. Before, the transforms
+  permission alone was enough. `GET /api/database/:id/syncable_schemas` still accepts users who can manage the
+  database, and every user for the attached data warehouse.
+
+  - `GET /api/ee/transforms-python/library/:path`
+  - `PUT /api/ee/transforms-python/library/:path`
+  - `POST /api/ee/transforms-python/test-run`
+  - `GET /api/database/:id/syncable_schemas`
+
 - `GET /api/ee/dependencies/graph/breaking` without `types` now returns every type of entity that an error can name as
   its cause, such as segments, measures and transforms, not only cards and tables. To keep the old result, pass
   `types` with `card` and `table`. `GET /api/ee/dependencies/counts` without `breaking-types` counts the same way.

@@ -13,7 +13,7 @@ import {
   canCreateTransforms,
   getShouldShowPythonTransformsUpsell,
 } from "metabase/transforms/selectors";
-import { Button, Center, Icon, Loader, Menu, Tooltip } from "metabase/ui";
+import { Box, Button, Center, Icon, Loader, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 import { trackTransformCreate } from "../../../analytics";
@@ -93,49 +93,58 @@ export const CreateTransformMenu = () => {
           ) : (
             <>
               <Menu.Label>{t`Create your transform with…`}</Menu.Label>
-              <Menu.Item
-                leftSection={<Icon name="notebook" />}
-                disabled={!canCreate}
-                onClick={() => {
-                  trackTransformCreate({ creationType: "query" });
-                  navigate(Urls.newQueryTransform());
-                }}
+              <Tooltip
+                label={t`You don't have permission to create transforms`}
+                disabled={canCreate}
               >
-                {t`Query builder`}
-              </Menu.Item>
-              <Menu.Item
-                leftSection={<Icon name="sql" />}
-                disabled={!canCreate}
-                onClick={() => {
-                  trackTransformCreate({ creationType: "native" });
-                  navigate(Urls.newNativeTransform());
-                }}
-              >
-                {t`SQL query`}
-              </Menu.Item>
+                <Box>
+                  <Menu.Item
+                    leftSection={<Icon name="notebook" />}
+                    disabled={!canCreate}
+                    onClick={() => {
+                      trackTransformCreate({ creationType: "query" });
+                      navigate(Urls.newQueryTransform());
+                    }}
+                  >
+                    {t`Query builder`}
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<Icon name="sql" />}
+                    disabled={!canCreate}
+                    onClick={() => {
+                      trackTransformCreate({ creationType: "native" });
+                      navigate(Urls.newNativeTransform());
+                    }}
+                  >
+                    {t`SQL query`}
+                  </Menu.Item>
 
-              {shouldShowPythonScriptOption && (
-                <Menu.Item
-                  leftSection={<Icon name="code_block" />}
-                  rightSection={
-                    !hasPythonTransformsFeature ? <UpsellGem size={14} /> : null
-                  }
-                  disabled={!canCreate}
-                  onClick={handlePythonClick}
-                >
-                  {t`Python script`}
-                </Menu.Item>
-              )}
-              <Menu.Item
-                leftSection={<Icon name="insight" />}
-                disabled={!canCreate}
-                onClick={() => {
-                  trackTransformCreate({ creationType: "saved-question" });
-                  openPicker();
-                }}
-              >
-                {t`Copy of a saved question`}
-              </Menu.Item>
+                  {shouldShowPythonScriptOption && (
+                    <Menu.Item
+                      leftSection={<Icon name="code_block" />}
+                      rightSection={
+                        !hasPythonTransformsFeature ? (
+                          <UpsellGem size={14} />
+                        ) : null
+                      }
+                      disabled={!canCreate}
+                      onClick={handlePythonClick}
+                    >
+                      {t`Python script`}
+                    </Menu.Item>
+                  )}
+                  <Menu.Item
+                    leftSection={<Icon name="insight" />}
+                    disabled={!canCreate}
+                    onClick={() => {
+                      trackTransformCreate({ creationType: "saved-question" });
+                      openPicker();
+                    }}
+                  >
+                    {t`Copy of a saved question`}
+                  </Menu.Item>
+                </Box>
+              </Tooltip>
               <Menu.Divider />
               <Menu.Item
                 leftSection={<Icon name="folder" />}

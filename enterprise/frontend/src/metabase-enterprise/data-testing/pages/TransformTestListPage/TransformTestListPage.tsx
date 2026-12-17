@@ -31,7 +31,7 @@ export function TransformTestListPage() {
 
   return (
     <PageContainer data-testid="transform-test-list">
-      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformHeader transform={transform} />
       <DataTestList testType="transform" subjectId={transform.id} />
     </PageContainer>
   );

@@ -34,10 +34,7 @@ export function TransformInspectorUpsellPage() {
   return (
     <DottedBackground>
       <PageContainer>
-        <TransformHeader
-          transform={transform}
-          readOnly={!transform.can_write}
-        />
+        <TransformHeader transform={transform} />
         <Stack align="center" py="xl">
           <Card p={0} withBorder maw="48rem" w="100%">
             <PythonTransformsUpsell

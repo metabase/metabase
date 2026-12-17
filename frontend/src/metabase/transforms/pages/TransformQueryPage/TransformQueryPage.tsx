@@ -129,7 +129,7 @@ function TransformQueryPageBody({
 
   useEffect(() => {
     if (isEditRoute && readOnly) {
-      navigate(Urls.transform(transform.id));
+      navigate(Urls.transform(transform.id), { replace: true });
     }
   }, [readOnly, isEditRoute, transform.id, navigate]);
 
@@ -205,7 +205,6 @@ function TransformQueryPageBody({
           }
           hasMenu={!isEditMode && !isDirty}
           isEditMode={isEditMode}
-          readOnly={readOnly}
         />
         <Box
           w="100%"

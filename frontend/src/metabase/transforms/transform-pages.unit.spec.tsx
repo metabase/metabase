@@ -22,6 +22,7 @@ import {
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
   setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncHasSyncedContentEndpoint,
   setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncSettingsEndpoint,
   setupRemoteSyncWorktreesEndpoint,
@@ -356,6 +357,7 @@ describe("transform pages with read-only remote sync", () => {
     });
     setupRemoteSyncCurrentTaskEndpoint();
     setupRemoteSyncDirtyEndpoint();
+    setupRemoteSyncHasSyncedContentEndpoint();
     setupRemoteSyncIsDirtyEndpoint();
     setupRemoteSyncWorktreesEndpoint();
     setupRemoteSyncSettingsEndpoint(() => {
@@ -379,7 +381,7 @@ describe("transform pages with read-only remote sync", () => {
     ).toBeInTheDocument();
 
     await userEvent.click(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
+      await screen.findByRole("radio", { name: /Read-only/ }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
 

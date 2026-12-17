@@ -94,6 +94,11 @@ describe("CreateTransformMenu", () => {
     expect(
       screen.getByRole("menuitem", { name: /Transform folder/ }),
     ).toBeEnabled();
+
+    await userEvent.hover(screen.getByRole("menuitem", { name: /SQL query/ }));
+    expect(
+      await screen.findByText("You don't have permission to create transforms"),
+    ).toBeInTheDocument();
   });
 
   it("offers transforms and folders to data analyst who can create transforms", async () => {

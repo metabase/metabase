@@ -49,23 +49,7 @@ type NewTransformPageProps = {
 };
 
 function NewTransformPage({ initialSource }: NewTransformPageProps) {
-  const {
-    databases,
-    isLoading: isLoadingDatabases,
-    error,
-  } = useTransformSourceDatabases();
   const canCreate = useSelector(canCreateTransforms);
-
-  const isEditorLoaded = useQueryEditorChunk();
-  const isLoading = isLoadingDatabases || !isEditorLoaded;
-
-  if (isLoading || error != null || databases == null) {
-    return (
-      <Center h="100%">
-        <LoadingAndErrorWrapper loading={isLoading} error={error} />
-      </Center>
-    );
-  }
 
   if (!canCreate) {
     return (
@@ -81,6 +65,27 @@ function NewTransformPage({ initialSource }: NewTransformPageProps) {
         />
         <NotFound />
       </PageContainer>
+    );
+  }
+
+  return <NewTransformPageLoader initialSource={initialSource} />;
+}
+
+function NewTransformPageLoader({ initialSource }: NewTransformPageProps) {
+  const {
+    databases,
+    isLoading: isLoadingDatabases,
+    error,
+  } = useTransformSourceDatabases();
+
+  const isEditorLoaded = useQueryEditorChunk();
+  const isLoading = isLoadingDatabases || !isEditorLoaded;
+
+  if (isLoading || error != null || databases == null) {
+    return (
+      <Center h="100%">
+        <LoadingAndErrorWrapper loading={isLoading} error={error} />
+      </Center>
     );
   }
 

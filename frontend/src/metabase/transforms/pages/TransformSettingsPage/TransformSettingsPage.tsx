@@ -31,7 +31,7 @@ export const TransformSettingsPage = () => {
 
   return (
     <PageContainer data-testid="transforms-target-content">
-      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformHeader transform={transform} />
       <TransformSettingsSection
         transform={transform}
         remoteSyncReadOnly={remoteSyncReadOnly}

@@ -28,7 +28,7 @@ export const TransformInspectPage = () => {
 
   return (
     <PageContainer data-testid="transform-inspect-content">
-      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformHeader transform={transform} />
       {transform.last_run?.status !== "succeeded" ? (
         <>
           <Alert size="compact" color="core-brand" icon={<Icon name="info" />}>

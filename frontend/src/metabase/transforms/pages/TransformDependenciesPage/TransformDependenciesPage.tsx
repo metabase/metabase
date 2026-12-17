@@ -31,7 +31,7 @@ export function TransformDependenciesPage() {
 
   return (
     <PageContainer data-testid="transforms-dependencies-content">
-      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformHeader transform={transform} />
       <PLUGIN_DEPENDENCIES.DependencyGraphPageContext.Provider
         value={{
           baseUrl: Urls.transformDependencies(transform.id),

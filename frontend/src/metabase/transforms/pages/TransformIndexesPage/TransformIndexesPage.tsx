@@ -53,7 +53,7 @@ export function TransformIndexesPage() {
 
   return (
     <PageContainer data-testid="transforms-indexes-content">
-      <TransformHeader transform={transform} readOnly={!transform.can_write} />
+      <TransformHeader transform={transform} />
       <TransformIndexesContent
         transform={transform}
         readOnly={!transform.can_write}

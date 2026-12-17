@@ -7,8 +7,9 @@ description: Hard rule shared by the backend and the frontend for what the curre
 
 Whether the current user may do something is decided by the backend. The frontend reads it from flags and selectors,
 never from a guess in a component. An entity's flag and its endpoint never disagree: when the flag is false the
-endpoint answers 403, and when it is true the endpoint accepts the request, unless the request changes something that
-needs more than the flag covers (`mi/can-update?`, below). A user's `can_create_<entities>` flag is the exception: it
+endpoint answers 403, and when it is true the endpoint does not, unless the request changes something that needs more
+than the flag covers (`mi/can-update?`, below). An update that changes nothing, such as one that sends the stored
+description again, may succeed while `can_write` is false. A user's `can_create_<entities>` flag is the exception: it
 says whether the user may create some entity of the kind. It leaves out the read-only state of remote sync, which the
 frontend's `canCreate<X>` selector adds, and the permissions that a particular request needs, such as those on a
 transform's source and target, which `mi/can-create?` checks.
@@ -18,8 +19,9 @@ transform's source and target, which `mi/can-create?` checks.
 - Every action the UI offers on an entity has a key on the entity: `can_read`, `can_write`, `can_run`, and so on. The
   endpoint of the action checks the same hydration: `api/read-check` and `api/write-check` read `:can_read` and
   `:can_write`, and an endpoint with a flag of its own checks `(api/check-403 (:can_run (t2/hydrate row :can_run)))`.
-- A key covers every reason to refuse the action on the entity as it is stored: the user's role and permissions, a
-  read-only remote sync, a non-default worktree, a disabled feature. Only what a request changes can add a reason.
+- A key covers every reason to answer 403 for the action on the entity as it is stored: the user's role and
+  permissions, a read-only remote sync, a non-default worktree, a disabled feature. Only what a request changes can add a
+  reason. A key leaves out the reasons that answer another status, such as the 402 of a reached trial quota.
 - `mi/can-create?`, which the create endpoint checks, decides a create. `mi/can-update?` adds to `can_write` what the
   requested change needs beyond it. For example, a transform whose source changes needs query permissions on the new
   source, and one whose target database changes needs the transforms permission on the new target database.
@@ -30,8 +32,8 @@ transform's source and target, which `mi/can-create?` checks.
   leaves out the read-only state of remote sync, which the frontend's `canCreate<X>` selector adds.
 - A key is a batched hydration and answers a whole list in a fixed number of queries (`backend-model-rules`,
   "Statement counts").
-- A test pins the agreement: for each value of the key, it calls the endpoint and asserts the status (403 when the key
-  is false, not 403 when it is true).
+- A test pins the agreement: for each value of the key, it calls the endpoint with a request that changes the entity
+  and asserts the status (403 when the key is false, not 403 when it is true).
 
 ## Frontend
 
