@@ -643,7 +643,6 @@
                     :model/Permissions
                     :model/PermissionsGroup
                     :model/PermissionsGroupMembership
-                    :model/PulseChannel
                     :model/User}}
 
   channel.rest

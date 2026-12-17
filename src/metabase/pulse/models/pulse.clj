@@ -27,7 +27,6 @@
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
    [metabase.change-log.core :as change-log]
-   [metabase.channel.models.channel :as channel.models]
    [metabase.collection-items.spec :as collection-items]
    [metabase.collections.models.collection :as collection]
    [metabase.eid-translation.spec :as eid-translation]
@@ -981,10 +980,6 @@
                          with-cards)]
     (into (replace-pulse-cards! changed (or existing {}))
           (replace-pulse-channels! (into {} (comp (filter #(contains? % :channels)) (map (juxt :id :channels))) rows)))))
-
-(defmethod channel.models/delete-for-channels! :model/PulseChannel
-  [_model channel-ids opts]
-  (remove-pulse-channels! (pulse.db/pulse-channel-ids-for-channels channel-ids) opts))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
