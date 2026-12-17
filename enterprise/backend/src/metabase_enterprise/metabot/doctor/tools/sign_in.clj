@@ -177,14 +177,13 @@
                                       (str (get sso-sources source source) " SSO")))))
 
 (defn- forced-reset-line
-  "What an account needs after an admin forced a password reset. The forced reset emails no link to an account whose
-  SSO method is on, also when that account has used a password."
+  "What an account needs after an admin forced a password reset."
   [{sso-source :sso_source}]
   (str "  - Password reset forced by an admin: yes. The old password no longer works"
-       (if (and sso-source (sso/sso-source-enabled? sso-source))
-         ". The reset emailed no link, because the SSO method of this account is on: the person signs in with SSO"
+       (if (sso/forced-reset-emails-link? sso-source)
          (str ", and the person must set a new one from a reset link. `notification_channels` shows whether Metabase "
-              "can email that link"))))
+              "can email that link")
+         ". The reset emailed no link, because the SSO method of this account is on: the person signs in with SSO")))
 
 (defn- account-lines
   "The lines of one account. Of `facts`, by user id: `group-ids`, the groups of each account; `identities`, its
@@ -341,7 +340,7 @@
 (defn- duration-text
   "`minutes` as text, with the number of days or hours when it is a whole number of them."
   [minutes]
-  (let [whole (fn [n unit] (str " (" n " " unit (when (not= 1 n) "s") ")"))]
+  (let [whole (fn [n unit] (str " (" n " " (u/format-plural n unit) ")"))]
     (str minutes " minutes"
          (when (pos? minutes)
            (cond
@@ -411,7 +410,7 @@
 (defn- oidc-provider-lines
   "The lines of one OIDC provider, from its fields that are not secret. `groups` maps the id of each group to its
   name."
-  [groups {provider-key :key :keys [login-prompt enabled issuer-uri client-id client-secret group-sync] :as provider}]
+  [groups {provider-key :key :keys [login-prompt enabled issuer-uri client-id client-secret group-sync]}]
   (concat
    [(str "- " (doctor.common/quoted-name provider-key) ": " (on-off enabled)
          ", button " (doctor.common/quoted-name login-prompt)
@@ -422,7 +421,7 @@
          (when (:enabled group-sync)
            (str ", group attribute " (doctor.common/quoted-name (:group-attribute group-sync)))))]
    (when (:enabled group-sync)
-     [(str "  - " (group-mappings-line groups "Its" (synced-group-mappings provider)))])))
+     [(str "  - " (group-mappings-line groups "Its" (:group-mappings group-sync)))])))
 
 (defn- sign-in-status
   "How this instance signs people in, as text for the model."

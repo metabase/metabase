@@ -688,12 +688,6 @@
 ;;; |                         Forcing a Password Reset -- POST /api/user/force-password-reset                        |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(defn- sso-user?
-  "Whether `user` signs in through an SSO provider that is still enabled. They get no reset link: it would let them
-  bypass the provider."
-  [{:keys [sso_source]}]
-  (boolean (and sso_source (sso/sso-source-enabled? sso_source))))
-
 (def ^:private max-concurrent-reset-emails
   "How many forced-reset emails may be sent at once, so a burst of resets doesn't open a burst of SMTP connections."
   4)
@@ -755,7 +749,7 @@
         email?            (and send-email? (channel.settings/email-configured?))
         to-email          (filterv #(and email?
                                          (contains? password-user-ids (:id %))
-                                         (not (sso-user? %)))
+                                         (sso/forced-reset-emails-link? (:sso_source %)))
                                    users)]
     (run! record-forced-password-reset! users)
     (doseq [user to-email]

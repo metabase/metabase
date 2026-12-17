@@ -256,11 +256,10 @@
   [settings k]
   (let [k (u/lower-case-en (str/trim k))]
     (if (str/starts-with? k "mb_")
-      (some-> (m/find-first (fn [[setting-name {:keys [deprecated-name]}]]
-                              (some #(= k (u/lower-case-en (setting/env-var-name %)))
-                                    (remove nil? [setting-name deprecated-name])))
-                            settings)
-              val)
+      (m/find-first (fn [{setting-name :name :keys [deprecated-name]}]
+                      (some #(= k (u/lower-case-en (setting/env-var-name %)))
+                            (remove nil? [setting-name deprecated-name])))
+                    (vals settings))
       (get settings (keyword (str/replace k #"^:" ""))))))
 
 (defn- near-names
@@ -299,12 +298,6 @@
                 (when-let [near (seq (near-names settings k))]
                   (str ". Near names: " (str/join ", " near))))))))
 
-(defn- ordered
-  "The `readings` with those that are [[not-default?]] first, else in the same order."
-  [readings]
-  (let [{is-set true not-set false} (group-by not-default? readings)]
-    (concat is-set not-set)))
-
 (defn- found-settings
   "The title of the result, the [[reading]] of each setting that it has, and the names in `ks` that are not settings
   that the tool reads."
@@ -318,7 +311,9 @@
               "The settings of this instance")
             (when query
               (str " that match " (doctor.common/quoted-name query))))
-       (ordered (cond->> (map reading (cond->> (vals settings)
+       ;; The settings that are set come first. The sort is stable, so the rest of the order stays.
+       (sort-by (complement not-default?)
+                (cond->> (map reading (cond->> (vals settings)
                                         query (filter (partial matches? (query-words query)))))
                   only-set? (filter not-default?)))
        nil])))

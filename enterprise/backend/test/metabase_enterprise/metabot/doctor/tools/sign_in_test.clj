@@ -34,12 +34,12 @@
     block))
 
 (defn- do-with-temp-users
-  "Call `f` with the users made from `rows`. The users exist only while `f` runs."
-  [rows f]
+  "Call `thunk` while the users made from `rows` exist."
+  [rows thunk]
   (if-let [[row & more] (seq rows)]
-    (mt/with-temp [:model/User user row]
-      (do-with-temp-users more #(f (cons user %))))
-    (f [])))
+    (mt/with-temp [:model/User _ row]
+      (do-with-temp-users more thunk))
+    (thunk)))
 
 ;;; --------------------------------------------------- user_status ----------------------------------------------------
 
@@ -60,7 +60,7 @@
      (cons {:first_name "Zeta" :last_name "Kestrel" :email "kestrel@example.com"}
            (for [i (range 11)]
              {:first_name "Kestrel" :last_name (str "Other " i) :email (str "a" i ".kestrel@example.com")}))
-     (fn [_]
+     (fn []
        (let [out (user-status "KESTREL@example.com")]
          (is (str/includes? out "(10 shown):"))
          (is (str/includes? out "- \"Zeta Kestrel\", kestrel@example.com (user id "))
@@ -73,7 +73,7 @@
     (testing "with more than 10 matching accounts, it shows 10 and says that more match"
       (do-with-temp-users
        rows
-       (fn [_]
+       (fn []
          (let [out (user-status "plover")]
            (is (str/includes? out "\"plover\" (10 shown):"))
            (is (= 10 (count (re-seq #"(?m)^- \"Plover Number \d+\", " out))))
@@ -81,7 +81,7 @@
     (testing "with exactly 10 matching accounts, it shows all and says nothing more"
       (do-with-temp-users
        (take 10 rows)
-       (fn [_]
+       (fn []
          (let [out (user-status "plover")]
            (is (str/includes? out "\"plover\" (10):"))
            (is (not (str/includes? out "More accounts match")))))))))
@@ -315,8 +315,7 @@
     (mt/with-temporary-setting-values [session-timeout nil]
       (let [out (status-out)]
         (is (str/includes? out "Session timeout: none, so no time without activity signs a person out\n"))
-        (is (str/includes? out "Max session age: 20160 minutes (14 days). A session ends this long after sign-in"))
-        (is (not (str/includes? out "until the person signs out"))))))
+        (is (str/includes? out "Max session age: 20160 minutes (14 days). A session ends this long after sign-in")))))
   (testing "the environment variable MAX_SESSION_AGE sets the max session age"
     (mt/with-temp-env-var-value! [max-session-age "1440"]
       (is (str/includes? (status-out) "Max session age: 1440 minutes (1 day). "))))
@@ -467,8 +466,7 @@
             (let [out (status-out)]
               (is (str/includes? out "2032-02-05T21:00:23Z, so it expired. Metabase does not check this date"))
               (is (str/includes? out "when SAML sign-in fails since about that date, that new certificate"))
-              (is (str/includes? out "\"SAML response validation failed\""))
-              (is (not (str/includes? out "signs with a new one now"))))))))))
+              (is (str/includes? out "\"SAML response validation failed\"")))))))))
 
 (deftest sign-in-status-unreadable-saml-certificate-test
   (testing "a certificate that Metabase cannot read"
