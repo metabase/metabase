@@ -144,6 +144,13 @@
                   {:stages (json/encode [{:lib/type "mbql.stage/native" :native "select 1"}])})))
       (is (false? (native-sql/native-query?
                    {:stages (json/encode [{:lib/type "mbql.stage/mbql" :source-table 1}])}))))
+    (testing "JSON of the wrong shape for its edge is scanned whole, so a marker inside it still counts"
+      (are [q] (true? (native-sql/native-query? q))
+        {:stages (json/encode {:native "select 1"})}
+        {:query (json/encode [{:lib/type "mbql.stage/native" :native "select 1"}])})
+      (are [q] (false? (native-sql/native-query? q))
+        {:stages (json/encode {:source-table 1})}
+        {:query (json/encode [{:source-table 1}])}))
     (testing "a string that is not JSON at all is left to the existing fallback rather than throwing"
       (are [q] (false? (native-sql/native-query? q))
         {:query "not json at all"}

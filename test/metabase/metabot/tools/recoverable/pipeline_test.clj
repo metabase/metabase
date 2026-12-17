@@ -91,11 +91,10 @@
     (is (contains? (pipeline-codes) :unknown-table))))
 
 (def ^:private pipeline-payloads
-  "Payloads that reach every branch of the v1 recovery text.
-
-  [[metabase.metabot.tools.recoverable.pipeline/uri-in-source-table!]] and the Agent API's hint for the same code
-  pick their sentence by `:entity-type`. The card hints need `:source-card` and `:source-card-type`, and the
-  structural hint reads `:paths` in Metabot and `:humanized` in the Agent API."
+  "Payloads that reach every branch of Metabot's recovery text.
+  The recovery for [[metabase.metabot.tools.recoverable.pipeline/uri-in-source-table!]] picks its sentence by
+  `:entity-type`, the card recoveries need `:source-card` and `:source-card-type`, and the structural one reads
+  `:paths`."
   (concat
    (for [entity-type [nil "metric" "question" "model" "card" "table"]]
      (cond-> {:message "Query failed."}
@@ -103,8 +102,7 @@
    (for [card-type ["model" "question"]]
      {:message "Query failed." :source-card 12 :source-card-type card-type})
    [{:message "Invalid query."
-     :paths "stages[0].filters[0]: invalid type"
-     :humanized {"stages" [{"filters" ["invalid type"]}]}}]))
+     :paths "stages[0].filters[0]: invalid type"}]))
 
 (defn- v1-recovery-steps
   "Each Metabot recovery step paired with its pipeline error code."
@@ -319,9 +317,9 @@
 ;;; ===== Can one declaration serve both surfaces? =====
 
 ;; The pipeline is shared by Metabot (portable FKs, `read_resource`) and MCP v2 (numeric ids,
-;; `browse_data`), and each surface keeps its own hint table today — `tools/recovery_hints.clj` and
-;; `mcp/v2/recovery_hints.clj`, the same error codes written twice. These tests establish what one
-;; shared declaration could and could not replace, before anything is moved.
+;; `browse_data`). Metabot declares its recovery steps and MCP keeps a hint table, `mcp/v2/recovery_hints.clj`,
+;; so the same error codes are written twice. These tests establish what one shared declaration could and could
+;; not replace, before anything is moved.
 
 (tools.error/defrecoverable two-surface-error!
   "A stand-in for a pipeline error declared with both surfaces' recovery steps."
@@ -346,8 +344,8 @@
       (tools.error/recoverable-text tool-names)))
 
 (deftest ^:parallel one-declaration-can-carry-both-surfaces-vocabularies-test
-  (testing "`:uses` selects the right surface's step, so a single declaration can replace the two
-           per-surface hint tables for every step that names a tool"
+  (testing "`:uses` selects the right surface's step, so a single declaration can replace both surfaces' recovery
+           text for every step that names a tool"
     (let [metabot (text-for! #{"read_resource" "search"})
           mcp     (text-for! #{"browse_data" "search"})]
       (testing "the pipeline's own sentence reaches both"

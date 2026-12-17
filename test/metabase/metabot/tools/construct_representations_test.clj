@@ -695,7 +695,7 @@
               (is (= t (:entity-type d)))
               (is (re-find #"source-card" (message/render (v2-hints/recovery-hint d)))
                   (str "v2 hint for " t " points at source-card:")))))))
-    (testing "table URI - hint points at portable FK form"
+    (testing "table URI - the MCP hint asks for the numeric table id"
       (try
         (construct/resolve-database-id-from-first-stage
          {"lib/type" "mbql/query"
@@ -1969,7 +1969,7 @@
   (testing (str "A consumer query that OMITS the join (bare breakout on CAMPAIGNS.NAME) is NOT "
                 "silently repaired: it errors :no-fk-path with an actionable message that explains "
                 "the explicit join. The `metabase://` metric-dimensions URI is surface-specific "
-                "vocabulary, so it lives in the v1 recovery-hint, not the base message (BOT-1612).")
+                "vocabulary, so it stays out of the base message (BOT-1612).")
     (with-joined-metric-mp-and-stubs!
       (fn []
         (try

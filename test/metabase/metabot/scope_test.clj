@@ -155,6 +155,10 @@
                    "agent:metric:update" "agent:dashboard:update" "agent:collection:create"]]
       (testing scope
         (is (not (api-scope/registered-scope? scope))))))
+  (testing "Nothing declares the scopes of MCP v1 any more, so they are not registered either"
+    (doseq [scope ["agent:viz:mcp-ui:drill-through" "agent:viz:mcp-ui:query" "agent:viz:navigate"]]
+      (testing scope
+        (is (not (api-scope/registered-scope? scope))))))
   (testing "A Metabot tool still declares these four, so they stay registered"
     (doseq [scope ["agent:search" "agent:resource:read" "agent:question:create" "agent:dashboard:create"]]
       (testing scope

@@ -37,7 +37,7 @@ OSS (`src/metabase/`):
 Enterprise (`enterprise/backend/src/metabase_enterprise/`):
 - `metabot/` - `metabase-enterprise.metabot.permissions` (per-group permission resolution), `.provider` (managed AI add-on), group and instance limit models, `ai_usage_trimmer` task, `.db`.
 - `metabot_analytics/` - `/api/ee/metabot-analytics` (needs `:audit-app`), `.db`.
-- `mcp/`, `cli_usage/` - EE usage logging (`mcp_tool_call_log`, `agent_api_call_log`), `.db` each.
+- `mcp/`, `cli_usage/` - EE usage logging (`mcp_tool_call_log`, `agent_api_call_log`). The CLI log's queries are in the OSS `metabase.cli-usage.db`.
 - `search/entity_retrieval/` - pgvector `library_entity_index` behind the `retrieve_library_entities` tool, `.db`.
 
 ## Invariants and landmines
@@ -71,7 +71,7 @@ Enterprise (`enterprise/backend/src/metabase_enterprise/`):
    - `metabase.metabot.test-util` replays recorded LLM fixtures from `test_resources/llm/`. Warning: re-recording makes real API calls. To re-record, set `MB_TEST_LLM_LIVE=true` or bind `*live*`.
    - `metabase.llm.test-util/with-connections` stubs provider connections.
    - MCP: `metabase.mcp.v2.*-test`, `metabase.mcp.transport-test`, `metabase.mcp.query-guards-test`.
-   - EE: `metabase-enterprise.metabot.*-test`, `metabase-enterprise.mcp.*-test`, `metabase-enterprise.agent-api.*-test`.
+   - EE: `metabase-enterprise.metabot.*-test`, `metabase-enterprise.mcp.*-test`, `metabase-enterprise.cli-usage.*-test`, and the OSS `metabase.cli-usage.*-test`.
 
 ## Return
 

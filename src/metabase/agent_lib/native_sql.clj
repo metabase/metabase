@@ -90,7 +90,7 @@
               (string? node)     (let [decoded (try-decode-json node)]
                                    (if (sequential? decoded)
                                      (boolean (some scan-map decoded))
-                                     (deep-scan node)))
+                                     (deep-scan decoded)))
               :else              (deep-scan node)))
           ;; `:query` and `:source-query` hold a nested map. A JSON string is decoded first:
           ;; `POST /api/dataset/:export-format` accepts `query` that way and decodes it in Malli, after the route
@@ -102,9 +102,10 @@
               (string? node) (let [decoded (try-decode-json node)]
                                (if (map? decoded)
                                  (scan-map decoded)
-                                 (deep-scan node)))
+                                 (deep-scan decoded)))
               :else          (deep-scan node)))
-          ;; The fail-closed fallback for a malformed subtree: a marker anywhere within it counts.
+          ;; The fail-closed fallback for a malformed subtree, decoded when it was a JSON string: a marker anywhere
+          ;; within it counts. A string that is not JSON holds no marker, since `tree-seq` does not enter text.
           (deep-scan [node]
             (boolean (some native-marker? (tree-seq coll? seq node))))]
     (scan-map query-map)))
