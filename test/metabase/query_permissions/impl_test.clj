@@ -188,6 +188,13 @@
             (mt/mbql-query venues
               {:filter [:WOW 100 200]}))))))
 
+(deftest required-perms-preprocess-error-test
+  (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess (fn [_query] (throw (ex-info "error" {})))]
+    (is (= {:perms/create-queries :query-builder-and-native
+            :perms/view-data      :unrestricted}
+           (query-perms/required-perms-for-query
+            (lib/native-query (mt/metadata-provider) "SELECT 1"))))))
+
 (deftest ^:parallel joins-test
   (testing "Are permissions calculated correctly for JOINs?"
     (mt/with-temp [:model/Card {card-id :id} (qp.test-util/card-with-source-metadata-for-query
