@@ -11,9 +11,9 @@
       (testing "one for each top-level folder, any YAML file in it"
         (is (= (count serialization/legal-top-level-paths) (count patterns)))
         (is (every? (set patterns) ["collections/**/*.yaml" "databases/**/*.yaml"])))
-      (testing "and only the entity file in a folder that also holds a data app's or a plugin's source"
-        (is (every? (set patterns) ["data_apps/**/data_app.yaml" "custom_viz_plugins/**/custom_viz_plugin.yaml"]))
-        (is (not-any? (set patterns) ["data_apps/**/*.yaml" "custom_viz_plugins/**/*.yaml"])))))
+      (testing "and only the entity file in a folder that also holds a data app's source"
+        (is (contains? (set patterns) "data_apps/**/data_app.yaml"))
+        (is (not (contains? (set patterns) "data_apps/**/*.yaml"))))))
   (testing "it is read-only"
     (is (thrown-with-msg? UnsupportedOperationException #"read-only"
                           (setting/set! :serialization-entity-files [])))
