@@ -692,7 +692,8 @@
     (search.tu/with-index-disabled
       (mt/dataset test-data
         (mt/test-helpers-set-global-values!
-          (let [generated-dashboard (mt/user-http-request :crowberto :get 200 (format "automagic-dashboards/table/%d" (mt/id :orders)))
+          (let [collection-ids      (t2/select-pks-set :model/Collection)
+                generated-dashboard (mt/user-http-request :crowberto :get 200 (format "automagic-dashboards/table/%d" (mt/id :orders)))
                 saved-dashboard     (mt/user-http-request :crowberto :post 200 "dashboard/save" generated-dashboard)
                 {dash-id   :id
                  title     :name
@@ -705,7 +706,11 @@
                 (let [html-body (-> (send-and-return-rasta-email-body! notification) first :content)]
                   (is (false? (str/includes? html-body "An error occurred while displaying this card.")))))
               (finally
-                (t2/delete! :model/Dashboard :id dash-id)))))))))
+                (t2/delete! :model/Dashboard :id dash-id)
+                ;; dashboard/save creates the "Automatically Generated Dashboards" collection; a leftover one gives
+                ;; All Users perms that break collection graph tests run later
+                (when-let [new-ids (seq (remove collection-ids (t2/select-pks-set :model/Collection)))]
+                  (t2/delete! :model/Collection :id [:in new-ids]))))))))))
 
 (deftest geographic-coordinates-formatting-test
   (testing "Longitude and latitude columns should format correctly on export (#38419)"
