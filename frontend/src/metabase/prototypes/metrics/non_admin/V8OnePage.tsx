@@ -149,8 +149,49 @@ function Section({
   );
 }
 
+/**
+ * V8 sections (one pager): Definition and Overview (the editor, its cards
+ * above the chart), then Relationships: the metric tree. No menu.
+ */
+export function V8SectionsPage({
+  definition,
+  withRelationships = true,
+}: {
+  definition: ReactNode;
+  withRelationships?: boolean;
+}) {
+  const { cardId } = useParams<MetricPageParams>();
+  return (
+    <MetricPageCard cardId={cardId}>
+      {(card) => (
+        <PageContainer>
+          <MetricPageShell card={card} urls={metricUrls} />
+          <Stack gap="3rem">
+            {definition}
+            {withRelationships && (
+              <Stack gap="md">
+                <Stack gap={4}>
+                  <Text fw={700} fz="lg">
+                    Relationships
+                  </Text>
+                  <Text c="text-secondary">
+                    How other metrics feed into this one
+                  </Text>
+                </Stack>
+                <Flex h={680}>
+                  <InvestigationCanvas flex={1} mih={640} simpleBreakouts />
+                </Flex>
+              </Stack>
+            )}
+          </Stack>
+        </PageContainer>
+      )}
+    </MetricPageCard>
+  );
+}
+
 /** The real Overview page's charts, mounted (and queried) only once expanded. */
-function Breakouts({ cardId }: { cardId: CardId }) {
+export function Breakouts({ cardId }: { cardId: CardId }) {
   const { data: metric, isLoading } = useGetMetricQuery(cardId);
   if (isLoading) {
     return <Loader />;

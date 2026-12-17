@@ -8,6 +8,7 @@ import {
 } from "metabase/common/components/PillTabNavigation";
 import {
   isTabReworkVariant,
+  isV8OnePagerVariant,
   isV8Variant,
   useDefinitionVariant,
   useDimensionVariant,
@@ -62,7 +63,10 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
     !urls.hasDefinitionPrototypes && mainAppVariant === "v8-non-admin";
   // Prototype: V8 no sidebar is one page, with its own menu on the left.
   const isV8NoSidebar =
-    !urls.hasDefinitionPrototypes && mainAppVariant === "v8-no-sidebar";
+    !urls.hasDefinitionPrototypes && isV8OnePagerVariant(mainAppVariant);
+  // Prototype: V8 revised about: About (Definition and At a glance), Overview, Metric tree.
+  const isV8RevisedAbout =
+    !urls.hasDefinitionPrototypes && mainAppVariant === "v8-revised-about";
   const tabUrls = useMemo(
     () =>
       isNonAdminPrototype
@@ -79,8 +83,12 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   );
   const tabs = useMemo(
     () =>
-      isV8NonAdmin
-        ? getV8NonAdminTabs(card, tabUrls)
+      isV8NonAdmin || isV8RevisedAbout
+        ? getV8NonAdminTabs(
+            card,
+            tabUrls,
+            isV8RevisedAbout ? t`About` : undefined,
+          )
         : isV7NonAdmin
           ? getV7NonAdminTabs(card, tabUrls)
           : isTabRework
@@ -110,6 +118,7 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
       isTabRework,
       isV7NonAdmin,
       isV8NonAdmin,
+      isV8RevisedAbout,
       definitionVariant,
     ],
   );
@@ -191,10 +200,14 @@ function getTabs(
 }
 
 /** V8 non-admin: Definition (the About URL), Overview and Metric tree. */
-function getV8NonAdminTabs(card: Card, urls: MetricUrls): PillTab[] {
+function getV8NonAdminTabs(
+  card: Card,
+  urls: MetricUrls,
+  firstLabel = t`Definition`,
+): PillTab[] {
   const aboutUrl = urls.about(card.id);
   const tabs: PillTab[] = [
-    { label: t`Definition`, to: aboutUrl },
+    { label: firstLabel, to: aboutUrl },
     { label: t`Overview`, to: urls.overview(card.id) },
     { label: t`Metric tree`, to: `/metric/${card.id}/metric-tree` },
   ];

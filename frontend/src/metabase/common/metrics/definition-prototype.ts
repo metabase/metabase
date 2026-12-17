@@ -217,15 +217,32 @@ export const MAIN_APP_VARIANTS = [
   { value: "v7-non-admin", label: "V7", group: "Iteration 7 as non-admin" },
   { value: "v8-non-admin", label: "V8", group: "Iteration 8 as non-admin" },
   {
-    value: "v8-no-sidebar",
+    value: "v8-sections",
     label: "One pager",
     group: "Iteration 8 as non-admin",
   },
+  {
+    value: "v8-revised-about",
+    label: "Revised about",
+    group: "Iteration 8 as non-admin",
+  },
+  {
+    value: "v8-no-sidebar",
+    label: "One pager with menu",
+    group: "Iteration 8 as non-admin",
+    isOther: true,
+  },
 ] as const;
 
-/** V8 as a non-admin, in either variant. */
+/** V8 as a non-admin, in any variant. */
 export const isV8NonAdminVariant = (variant: string) =>
-  variant === "v8-non-admin" || variant === "v8-no-sidebar";
+  variant === "v8-non-admin" ||
+  variant === "v8-revised-about" ||
+  isV8OnePagerVariant(variant);
+
+/** V8's one-page variants: no tabs, no bar, no About panel. */
+export const isV8OnePagerVariant = (variant: string) =>
+  variant === "v8-no-sidebar" || variant === "v8-sections";
 
 /**
  * V8 no sidebar: one page. The Overview card has no bar and no About panel;
@@ -234,6 +251,14 @@ export const isV8NonAdminVariant = (variant: string) =>
 export const V8NoSidebarContext = createContext(false);
 
 export const useIsV8NoSidebar = () => useContext(V8NoSidebarContext);
+
+/**
+ * V8 sections (one pager): Definition, Overview and Relationships sections,
+ * no menu. The sidebar's cards go above the chart, not under it.
+ */
+export const V8SectionsContext = createContext(false);
+
+export const useIsV8Sections = () => useContext(V8SectionsContext);
 
 /**
  * Iteration 8 as a non-admin: the Definition keeps the read-only bar and the

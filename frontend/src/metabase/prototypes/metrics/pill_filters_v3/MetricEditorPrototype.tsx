@@ -32,6 +32,7 @@ import {
   useIsReadOnly,
   useIsV7,
   useIsV8NoSidebar,
+  useIsV8Sections,
   useMeasureCreateStyle,
   useV8NonAdminCardId,
 } from "metabase/common/metrics/definition-prototype";
@@ -646,6 +647,38 @@ function FormulaDefinition({
   );
 }
 
+/**
+ * Where the sidebar and footer go: beside and under the chart, or, in V8's one
+ * pagers, the sidebar's cards under (or, sections, above) it and, sections, the
+ * footer inside the chart's card.
+ */
+function placementOf<T>(
+  sidebar: T | undefined,
+  footer: ReactNode,
+  isNoSidebar: boolean,
+  isSections: boolean,
+) {
+  return {
+    sidebarBeside: isNoSidebar ? undefined : sidebar,
+    sidebarBelow: isNoSidebar ? sidebar : undefined,
+    footerInside: isSections ? footer : undefined,
+    footerBelow: isSections ? undefined : footer,
+  };
+}
+
+/** V8 sections: the card grows to hold Show more under the chart. */
+function chartHeightsOf(isSections: boolean, isMappingBelow: boolean) {
+  if (isSections) {
+    return { card: "auto", chart: DEFINITION_CHART_HEIGHT };
+  }
+  return {
+    card: isMappingBelow
+      ? CHART_HEIGHT_OVER_DIMENSIONS
+      : DEFINITION_CHART_HEIGHT,
+    chart: "100%",
+  };
+}
+
 /** V8 no sidebar: the editor sits in the one page's section, no padding or scroll of its own. */
 const pagePropsOf = (isNoSidebar: boolean) =>
   isNoSidebar
@@ -956,9 +989,10 @@ function MetricEditorPage({
   const shownSidebar = panel == null ? sidebar : undefined;
   /** V8 no sidebar: the sidebar's cards go under the chart, the page has no padding of its own. */
   const isNoSidebar = useIsV8NoSidebar();
-  const [sidebarBeside, sidebarBelow] = isNoSidebar
-    ? [undefined, shownSidebar]
-    : [shownSidebar, undefined];
+  /** V8 sections: the sidebar's cards (the Definition section) go above the chart. */
+  const isSections = useIsV8Sections();
+  const { sidebarBeside, sidebarBelow, footerInside, footerBelow } =
+    placementOf(shownSidebar, footer, isNoSidebar, isSections);
   const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
   const [draft, setDraft] = useSessionState(DRAFTS, `${key}:draft`, initial);
   // Remounts the name field and the bar on Cancel, so they show `base` again.
@@ -1104,6 +1138,21 @@ function MetricEditorPage({
     />
   );
 
+  const sidebarCards =
+    sidebarBelow && tab === "Definition" ? (
+      <Stack gap="lg">
+        {sidebarBelow(
+          sourceTablesOf(draft, resolver, nameOf),
+          <FormulaDefinition
+            key="definition"
+            draft={draft}
+            nameOf={nameOf}
+            segments={segments}
+          />,
+        )}
+      </Stack>
+    ) : null;
+
   const page = (
     <PageContainer
       {...(renderHeader ? {} : { pt: "md", h: "auto" })}
@@ -1198,6 +1247,7 @@ function MetricEditorPage({
           onChange={setMapping}
         />
       )}
+      {isSections ? sidebarCards : null}
       {(fixedTab == null || fixedTab === "Definition") && (
         <Flex
           gap="lg"
@@ -1208,26 +1258,35 @@ function MetricEditorPage({
             withBorder
             shadow="none"
             p={0}
-            h={
-              isMappingBelow
-                ? CHART_HEIGHT_OVER_DIMENSIONS
-                : DEFINITION_CHART_HEIGHT
-            }
+            h={chartHeightsOf(isSections, isMappingBelow).card}
             flex={1}
             miw={0}
           >
-            <EmbeddedExplorer
-              key={revision}
-              draft={draft}
-              items={items}
-              nameOf={nameOf}
-              resolver={resolver}
-              filterProblem={filterProblem}
-              segments={segments}
-              onCreateSegment={onCreateSegment}
-              onChange={setDraft}
-              autoFocus={isNew}
-            />
+            <Box h={chartHeightsOf(isSections, isMappingBelow).chart}>
+              <EmbeddedExplorer
+                key={revision}
+                draft={draft}
+                items={items}
+                nameOf={nameOf}
+                resolver={resolver}
+                filterProblem={filterProblem}
+                segments={segments}
+                onCreateSegment={onCreateSegment}
+                onChange={setDraft}
+                autoFocus={isNew}
+              />
+            </Box>
+            {footerInside && (
+              // V8 sections: Show more inside the card, under a divider.
+              <Box
+                p="sm"
+                style={{
+                  borderTop: "1px solid var(--mb-color-border-neutral)",
+                }}
+              >
+                {footerInside}
+              </Box>
+            )}
           </Card>
           {sidebarBeside && (
             <Stack flex="0 0 360px" mah={680} style={{ overflow: "auto" }}>
@@ -1244,24 +1303,12 @@ function MetricEditorPage({
           )}
         </Flex>
       )}
-      {tab === "Definition" && sidebarBelow && (
-        <Stack gap="lg">
-          {sidebarBelow(
-            sourceTablesOf(draft, resolver, nameOf),
-            <FormulaDefinition
-              key="definition"
-              draft={draft}
-              nameOf={nameOf}
-              segments={segments}
-            />,
-          )}
-        </Stack>
-      )}
-      {tab === "Definition" && footer && (
+      {isSections ? null : sidebarCards}
+      {tab === "Definition" && footerBelow && (
         // As wide as the chart above: the sidebar's column stays empty.
         <Flex gap="lg">
           <Box flex={1} miw={0}>
-            {footer}
+            {footerBelow}
           </Box>
           {shownSidebar && <Box flex="0 0 360px" />}
         </Flex>
