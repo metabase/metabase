@@ -4383,6 +4383,7 @@
            transforms.base
            transforms.schema
            util
+           enterprise/serialization
            enterprise/workspaces}
    :model-exports #{:model/ActionTest
                     :model/CardTest

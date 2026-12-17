@@ -64,9 +64,14 @@
     [:name       :string]
     [:definition ::lib.schema/query]]])
 
+(mr/def ::transform
+  "A transform a test can run: a saved Transform, or the definition of one that is not saved, which an ad hoc run reads
+  from a serialization archive."
+  [:or ::transforms.schema/transform ::transforms.schema/transform.definition])
+
 (mr/def ::subject
   "An entity a test can run, of one of the [[::subject-type]]s."
-  [:or ::transforms.schema/transform ::card ::action ::segment ::measure])
+  [:or ::transform ::card ::action ::segment ::measure])
 
 (mr/def ::subject-plan
   "What a run needs from its subject: the database it runs on, its SQL before any temp-table rewrite, compiled with

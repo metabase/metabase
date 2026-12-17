@@ -3,6 +3,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [java-time.api :as t]
+   [metabase-enterprise.serialization.archive :as archive]
    [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase-enterprise.serialization.v2.ingest :as v2.ingest]
    [metabase-enterprise.serialization.v2.lint :as v2.lint]
@@ -38,14 +39,6 @@
 (def ^:dynamic *additive-logging*
   "If custom loggers should pass logs to parent loggers (to system Metabase logs), used to clean up test output."
   true)
-
-;;; Storage
-
-(def parent-dir "Dir for storing serialization API export-in-progress and archives."
-  (let [f (io/file (System/getProperty "java.io.tmpdir") (str "serdesv2-" (u.random/random-name)))]
-    (.mkdirs f)
-    (.deleteOnExit f)
-    (.getPath f)))
 
 ;;; Request callbacks
 
@@ -132,53 +125,11 @@
      :error-message (when @error
                       (u/strip-error @error nil))}))
 
-(defn- find-serialization-dir
-  "Find an actual top-level dir with serialization data inside, instead of picking up various .DS_Store and similar
-  things."
-  ^File [^File parent]
-  (let [check-dir (fn [^File f]
-                    (and (.isDirectory f)
-                         (some serialization/legal-top-level-paths (.list f))))]
-    (if (check-dir parent)
-      parent
-      (->> (.listFiles parent)
-           (u/seek check-dir)))))
-
-(defn- delete-dir!
-  "Deletes the directory `dir` and everything in it, when it exists."
-  [^File dir]
-  (when (.exists dir)
-    (run! io/delete-file (reverse (file-seq dir)))))
-
-(def ^:private unpack-limits
-  "The [[u.compress/untgz]] limits of an uploaded archive."
-  {:max-entries            100000
-   :max-uncompressed-bytes (* 1024 1024 1024)})
-
-(defn- unpack!
-  "Unpacks the archive `file` into `dst` and returns the directory of serialization data in it, or throws a client
-  error."
-  ^File [file ^File dst]
-  (let [cnt  (try (u.compress/untgz file dst unpack-limits)
-                  (catch Exception e
-                    (throw (ex-info (cond-> "Cannot unpack archive" (ex-message e) (str ": " (ex-message e)))
-                                    {:status-code 422}
-                                    e))))
-        path (find-serialization-dir dst)]
-    (when-not path
-      (throw (ex-info "No source dir detected. Please make sure the serialization files are in the top level dir."
-                      {:status-code 400
-                       :dst         (.getPath dst)
-                       :count       cnt
-                       :files       (.listFiles dst)})))
-    (log/infof "In total %s entries unpacked, source dir detected" cnt)
-    path))
-
 (defn- unpack&import [^File file & [{:keys [size
                                             continue-on-error
                                             full-stacktrace
                                             reindex?]}]]
-  (let [dst      (io/file parent-dir (u.random/random-name))
+  (let [dst      (io/file archive/parent-dir (u.random/random-name))
         log-file (io/file dst "import.log")
         err      (atom nil)
         reindex? (if (nil? reindex?) true reindex?)
@@ -186,7 +137,7 @@
                                                     {:additive *additive-logging*})]
                    (try                 ; try/catch inside logging to log errors
                      (log/infof "Serdes import, size %s" size)
-                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (unpack! file dst)))
+                     (v2.load/load-metabase! (v2.ingest/ingest-yaml (.getPath (archive/unpack! file dst)))
                                              {:continue-on-error continue-on-error
                                               :reindex?          reindex?})
                      (catch Exception e
@@ -199,7 +150,7 @@
      :error-message (when @err
                       (u/strip-error @err nil))
      :report        report
-     :callback      #(delete-dir! dst)}))
+     :callback      #(archive/delete-dir! dst)}))
 
 (defn- track-export-event! [collection opts start {:keys [report success error-message]}]
   (analytics/track-event! :snowplow/serialization
@@ -358,17 +309,6 @@
     (finally
       (io/delete-file (:tempfile file)))))
 
-(defn- do-with-unpacked
-  "What `f` returns for the directory of serialization data in the uploaded archive `file`, which it unpacks to
-  a temporary directory that it deletes afterwards with the upload."
-  [file f]
-  (let [dst (io/file parent-dir (u.random/random-name))]
-    (try
-      (f (unpack! (:tempfile file) dst))
-      (finally
-        (delete-dir! dst)
-        (io/delete-file (:tempfile file) true)))))
-
 (api.macros/defendpoint :post "/lint" :- ::v2.schema/lint-report
   "Lint report of a serialization archive, without importing it. Only errors make `status` `failed`.
 
@@ -391,7 +331,7 @@
    {:keys [file]} :- [:map {:closed true}
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
-  (do-with-unpacked file v2.lint/lint-dir))
+  (archive/do-with-unpacked file v2.lint/lint-dir))
 
 (defn- normalized-archive
   "The bytes of the `.tar.gz` of the export directory `dir`, with its entity files normalized."
@@ -418,7 +358,7 @@
                       [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
   (api/check-superuser)
   (let [archive (try
-                  (do-with-unpacked file normalized-archive)
+                  (archive/do-with-unpacked file normalized-archive)
                   (catch Exception e
                     (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
                              (ex-info (ex-message e) {:status-code 422} e)

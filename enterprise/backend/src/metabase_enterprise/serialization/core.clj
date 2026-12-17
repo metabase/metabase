@@ -1,5 +1,6 @@
 (ns metabase-enterprise.serialization.core
   (:require
+   [metabase-enterprise.serialization.archive]
    [metabase-enterprise.serialization.db]
    [metabase-enterprise.serialization.v2.extract]
    [metabase-enterprise.serialization.v2.ingest]
@@ -10,6 +11,7 @@
    [potemkin :as p]))
 
 (comment
+  metabase-enterprise.serialization.archive/keep-me
   metabase-enterprise.serialization.db/keep-me
   metabase-enterprise.serialization.v2.extract/keep-me
   metabase-enterprise.serialization.v2.ingest/keep-me
@@ -19,6 +21,8 @@
   metabase-enterprise.serialization.v2.storage.files/keep-me)
 
 (p/import-vars
+ [metabase-enterprise.serialization.archive
+  do-with-unpacked]
  [metabase-enterprise.serialization.db
   collection-subtree-ids]
  [metabase-enterprise.serialization.v2.extract
@@ -31,6 +35,7 @@
   ingest-list
   ingest-many
   ingest-errors
+  ingest-path
   ingested]
  [metabase-enterprise.serialization.v2.load
   load-metabase!]

@@ -1,9 +1,11 @@
 (ns metabase-enterprise.data-testing.run-api
   (:require
+   [metabase-enterprise.data-testing.adhoc :as data-testing.adhoc]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -11,6 +13,7 @@
    [metabase.permissions.core :as perms]
    [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.request.core :as request]
+   [metabase.serialization.core :as serialization]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -130,6 +133,36 @@
           (t2/hydrate :initiated_by_user)
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))
+
+(api.macros/defendpoint :post "/adhoc" :- ::data-testing.schema/adhoc-run
+  "Run every transform test in a serialization archive, as `POST /api/ee/transform-test/:id/run` runs a saved one, and
+  save nothing: no test, no run, no event. Superusers only.
+
+  A test runs against the transform it names, read from the archive, or else from this instance by entity id. A
+  fixture that an input names is read the same way. The archive transform's Database, Tables and Fields resolve by
+  name on this instance, as an import resolves them, and are never created.
+
+  Each result's `status` is `passed` or `failed` when the run happened, `refused` with the `error_code` the saved
+  test's run endpoint gives, `missing` when no transform has the entity id, or `error`. `status` is `passed` when every
+  test passed.
+
+  Takes an archive that `POST /api/ee/serialization/lint` accepts: a 422 when an entity that a run reads does not read
+  or does not match the schema of its model.
+
+  Parameters:
+  - `file`: archive encoded as `multipart/form-data` (required)."
+  {:multipart true}
+  [_route-params
+   _query-params
+   {:keys [file]} :- [:map {:closed true}
+                      [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
+  (api/check-superuser)
+  (try
+    (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)))
+    (catch Exception e
+      (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
+               (ex-info (ex-message e) {:status-code 422} e)
+               e)))))
 
 (def ^{:arglists '([request respond raise])} routes
   "`/api/ee/data-test-run` routes."

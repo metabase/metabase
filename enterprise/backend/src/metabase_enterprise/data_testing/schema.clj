@@ -910,6 +910,33 @@
    [:status   [:enum :passed :failed :timeout]]
    [:members  [:sequential ::test-suite-run.member]]])
 
+(mr/def ::adhoc-run.status
+  "The outcome of one test of an ad hoc run. `:passed`, `:failed`: the run happened. `:refused`: the test's own run
+  endpoint would have refused the run, before or after it started. `:missing`: neither the archive nor the instance
+  has the subject the test names. `:error`: importing the subject, or the run, failed for any other reason."
+  [:enum :passed :failed :refused :missing :error])
+
+(mr/def ::adhoc-run.result
+  "The outcome of one test file of an ad hoc run: the test, its file in the archive, the subject it ran against and
+  whether that came from the archive or the instance, its status, and the run's result or why there is none."
+  [:map {:closed true}
+   [:test_type ::test-type]
+   [:entity_id :string]
+   [:name      :string]
+   [:file      :string]
+   [:subject   [:map {:closed true}
+                [:entity_id :string]
+                [:from      [:maybe [:enum :archive :instance]]]]]
+   [:status    ::adhoc-run.status]
+   [:result    {:optional true} ::run-result]
+   [:error     {:optional true} ::test-suite-run.error]])
+
+(mr/def ::adhoc-run
+  "The outcome of an ad hoc run: `:passed` when every test passed, and each test's result, by file."
+  [:map {:closed true}
+   [:status  [:enum :passed :failed]]
+   [:results [:sequential ::adhoc-run.result]]])
+
 (mr/def ::test-suite-runs.response
   "A page of the runs of a suite, each with the user who started it."
   [:map {:closed true}

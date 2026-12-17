@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-testing.runner
-  "Orchestrates a test run over the module's separated concerns. Callers hand the runner the saved subject, and the
-  saved test to run or the test definition to validate; the runner owns the connection lifecycle, hands
-  ordinary arguments to each concern, and owns the HTTP decisions.
+  "Orchestrates a test run over the module's separated concerns. Callers hand the runner the subject, and the saved
+  test to run, the definition of a test to run ad hoc, or the definition of a test to validate; the runner owns the
+  connection lifecycle, hands ordinary arguments to each concern, and owns the HTTP decisions.
 
     subject      — app-db: the subject's database and its query compiled to SQL, one method per subject type
     compile      — pure: referenced tables (once), then rewrites to temp tables
@@ -651,6 +651,51 @@
         {:message message :error_code error-code :database_id db-id}
         (throw e)))))
 
+(def ^:private run-checks
+  "The [[::checks]] of the current user that a run makes."
+  {:check-user     check-runnable
+   :check-fixtures data-testing.fixture/check-readable})
+
+(mu/defn- execute-plan! :- ::data-testing.schema/run-result
+  "Run the subject of `plan` on one connection: create the input temp tables, run the subject into its output temp
+  table or run its write statement, check `expectations`, and drop the temp tables on exit."
+  [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
+   :- ::plan
+   expectations :- ::data-testing.schema/expectations]
+  (driver/do-with-test-connection
+   driver database
+   (fn [conn]
+     (try
+       (create-inputs! driver conn input->table input->query labels)
+       (if writes?
+         (run-subject! labels #(data-testing.executor/execute! driver conn compiled))
+         (create-output! driver conn output-table compiled labels))
+       (let [results (check-expectations driver conn
+                                         {:driver       driver
+                                          :output-table output-table}
+                                         expectations expectation->query labels)]
+         {:status       (if (every? #(= :passed (:status %)) results) :passed :failed)
+          :expectations results
+          :tables       labels})
+       (finally
+         (doseq [table (cond->> (vals input->table) output-table (cons output-table))]
+           (data-testing.executor/drop-temp-table! driver conn table)))))))
+
+(mu/defn run-adhoc-test! :- ::data-testing.schema/run-result
+  "Run a test with `definition` against `subject`, a `subject-type`, as [[run-test!]] runs a saved test, and return
+  each expectation's result. Records nothing and sends no event. `privilege-verdicts` is an atom shared by the runs of
+  one request, so that each Database's table privileges are read once.
+
+  Throws as [[run-test!]] does."
+  [subject-type       :- ::data-testing.subject/subject-type
+   subject            :- ::data-testing.subject/subject
+   definition         :- ::definition
+   privilege-verdicts :- (ms/InstanceOfClass clojure.lang.Atom)]
+  (execute-plan! (validated-plan subject-type subject definition run-checks
+                                 {:check-setup?       true
+                                  :privilege-verdicts privilege-verdicts})
+                 (:expectations definition)))
+
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, and return each expectation's result. Records the run and
   sends the `data_test_run_completed` Snowplow event. Options: `:on-start`, called with the run's id once the run is
@@ -672,11 +717,9 @@
                                                                  [:suite-member? {:optional true} :boolean]
                                                                  [:privilege-verdicts {:optional true}
                                                                   (ms/InstanceOfClass clojure.lang.Atom)]]]
-   (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
+   (let [{:keys [database] :as plan}
          (try
-           (validated-plan subject-type subject (test-definition saved-test)
-                           {:check-user     check-runnable
-                            :check-fixtures data-testing.fixture/check-readable}
+           (validated-plan subject-type subject (test-definition saved-test) run-checks
                            {:check-setup?       true
                             :privilege-verdicts privilege-verdicts})
            (catch clojure.lang.ExceptionInfo e
@@ -698,25 +741,7 @@
      (try
        (when on-start
          (on-start run-id))
-       (let [result
-             (driver/do-with-test-connection
-              driver database
-              (fn [conn]
-                (try
-                  (create-inputs! driver conn input->table input->query labels)
-                  (if writes?
-                    (run-subject! labels #(data-testing.executor/execute! driver conn compiled))
-                    (create-output! driver conn output-table compiled labels))
-                  (let [results (check-expectations driver conn
-                                                    {:driver       driver
-                                                     :output-table output-table}
-                                                    expectations expectation->query labels)]
-                    {:status       (if (every? #(= :passed (:status %)) results) :passed :failed)
-                     :expectations results
-                     :tables       labels})
-                  (finally
-                    (doseq [table (cond->> (vals input->table) output-table (cons output-table))]
-                      (data-testing.executor/drop-temp-table! driver conn table))))))]
+       (let [result (execute-plan! plan expectations)]
          (reset! final-status (:status result))
          (reset! stored result)
          result)
