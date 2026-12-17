@@ -327,13 +327,14 @@
   "The engines for which we maintain an index, default engine first.
   The default engine and any [[settings/additional-search-engines]], plus their supported [[dependencies]].
   Excludes :search.engine/in-place, which does not use an index."
-  []
-  (if-let [default (default-engine)]
-    (->> (concat [default] (additional-engines))
-         (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
-         distinct
-         (remove #{:search.engine/in-place}))
-    []))
+  ([] (active-engines (default-engine)))
+  ([default]
+   (if default
+     (->> (concat [default] (additional-engines))
+          (mapcat #(cons % (filter supported-engine? (filter known-engine? (dependencies %)))))
+          distinct
+          (remove #{:search.engine/in-place}))
+     [])))
 
 (defn writing-engines
   "The active engines whose indexes a write in this thread's remote sync worktree updates.
