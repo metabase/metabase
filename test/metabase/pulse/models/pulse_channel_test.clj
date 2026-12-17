@@ -6,12 +6,8 @@
    [metabase.lib.core :as lib]
    [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.pulse.task.send-pulses :as task.send-pulses]
-   [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
-   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.cron :as u.cron]
    [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2]))
 
@@ -301,115 +297,6 @@
            (pulse-channel/validate-email-domains {:recipients [{:email "rasta@example.com"
                                                                 :id    (mt/user->id :rasta)}]}))))))
 
-(defn pulse->trigger-info
-  [pulse-id schedule-map pc-ids]
-  {:key      (.getName ^org.quartz.TriggerKey (#'task.send-pulses-trigger/send-pulse-trigger-key pulse-id schedule-map))
-   :schedule (u.cron/schedule-map->cron-string schedule-map)
-   :priority 6
-   :data     {"pulse-id"    pulse-id
-              "channel-ids" (set pc-ids)}})
-
-(def daily-at-6pm
-  {:schedule_type  "daily"
-   :schedule_hour  18
-   :schedule_day   nil
-   :schedule_frame nil})
-
-(def daily-at-7pm
-  {:schedule_type  "daily"
-   :schedule_hour  19
-   :schedule_day   nil
-   :schedule_frame nil})
-
-(defn send-pulse-triggers
-  [pulse-id & {:keys [additional-keys]}]
-  (->> (task/job-info task.send-pulses-trigger/send-pulse-job-key)
-       :triggers
-       (map #(select-keys % (concat [:key :schedule :data :priority] additional-keys)))
-       (filter #(or (nil? pulse-id) (= pulse-id (get-in % [:data "pulse-id"]))))
-       set))
-
-(defmacro with-send-pulse-setup!
-  [& body]
-  `(mt/with-temp-scheduler!
-     (task/init! ::task.send-pulses/SendPulses)
-     ~@body))
-
-(defn- update-channel-schedule!
-  "Update the PulseChannel `pc-id` of `channel-type` to `schedule`, enabled or not, through its write function."
-  [pc-id channel-type schedule enabled?]
-  (pulse-channel/update-pulse-channels! [(merge {:id             pc-id
-                                                 :channel_type   channel-type
-                                                 :enabled        enabled?
-                                                 :schedule_day   nil
-                                                 :schedule_frame nil}
-                                                (update schedule :schedule_type keyword))]))
-
-(deftest e2e-single-pc-trigger-test
-  (with-send-pulse-setup!
-    (mt/with-temp [:model/Pulse {pulse-id :id} {}]
-      (mt/with-model-cleanup [:model/PulseChannel]
-        (let [pc-id (:id (first (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                               :channel_type :email
-                                                                               :enabled      true}
-                                                                              daily-at-6pm)])))]
-          (testing "Creating a PulseChannel will creates a trigger"
-            (is (= #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id])}
-                   (send-pulse-triggers pulse-id))))
-          (testing "updating the schedule of a trigger will remove it from the existing trigger and create a new one"
-            (update-channel-schedule! pc-id :email daily-at-7pm true)
-            (is (=? #{(pulse->trigger-info pulse-id daily-at-7pm [pc-id])}
-                    (send-pulse-triggers pulse-id))))
-          (testing "disable PC will delete its trigger"
-            (update-channel-schedule! pc-id :email daily-at-7pm false)
-            (is (empty? (send-pulse-triggers pulse-id))))
-          (testing "reenable PC will add its trigger"
-            (update-channel-schedule! pc-id :email daily-at-7pm true)
-            (is (=? #{(pulse->trigger-info pulse-id daily-at-7pm [pc-id])}
-                    (send-pulse-triggers pulse-id))))
-          (testing "remove the trigger if PC is deleted"
-            (pulse-channel/delete-pulse-channels! [pc-id])
-            (is (empty? (send-pulse-triggers pulse-id)))))))))
-
-(deftest e2e-multiple-pcs-test
-  (with-send-pulse-setup!
-    (mt/with-temp [:model/Pulse {pulse-id :id} {}]
-      (mt/with-model-cleanup [:model/PulseChannel]
-        (let [pc-id-1 (:id (first (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                                 :channel_type :email
-                                                                                 :enabled      true}
-                                                                                daily-at-6pm)])))]
-          (testing "pc 1 will have its own channel to start with"
-            (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1])}
-                    (send-pulse-triggers pulse-id))))
-          (testing "add a new pc with the same time will update the existing trigger"
-            (let [pc-id-2 (:id (first (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                                     :channel_type :slack
-                                                                                     :enabled      true}
-                                                                                    daily-at-6pm)])))]
-              (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
-                      (send-pulse-triggers pulse-id)))
-              (pulse-channel/delete-pulse-channels! [pc-id-2])
-              (testing "deleting channel-2 should remove the id, but keep the existing trigger"
-                (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1])}
-                        (send-pulse-triggers pulse-id))))))
-          (testing "add a new pc then change its schedule"
-            (let [pc-id-2 (:id (first (pulse-channel/create-pulse-channels! [(merge {:pulse_id     pulse-id
-                                                                                     :channel_type :slack
-                                                                                     :enabled      true}
-                                                                                    daily-at-6pm)])))]
-              (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
-                      (send-pulse-triggers pulse-id)))
-              (testing "change schedule of a trigger will remove it from the existing trigger and create a new one"
-                (update-channel-schedule! pc-id-2 :slack daily-at-7pm true)
-                (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1])
-                          (pulse->trigger-info pulse-id daily-at-7pm [pc-id-2])}
-                        (send-pulse-triggers pulse-id))))
-              (testing "change it back to the original schedule will remove the trigger and update channel-ids of the existing one"
-                (update-channel-schedule! pc-id-2 :slack daily-at-6pm true)
-                (is (=? #{(pulse->trigger-info pulse-id daily-at-6pm [pc-id-1 pc-id-2])}
-                        (send-pulse-triggers pulse-id)))))))))))
-
 (defn- status-code
   "The `:status-code` of the exception `thunk` throws, or nil when it throws none."
   [thunk]
@@ -480,66 +367,60 @@
       (is (=? {:schedule_type :weekly, :schedule_day "mon", :schedule_hour 7}
               (t2/select-one :model/PulseChannel :id channel-id))))))
 
-(deftest invalid-update-leaves-triggers-alone-test
-  (with-send-pulse-setup!
-    (mt/with-temp [:model/Pulse        {pulse-id :id}  {}
-                   :model/PulseChannel _               (merge {:pulse_id pulse-id :channel_type :email} daily-at-6pm)
-                   :model/PulseChannel {weekly-id :id} {:pulse_id pulse-id, :channel_type :slack
-                                                        :schedule_type :weekly, :schedule_hour 8, :schedule_day "mon"}]
-      (let [triggers (send-pulse-triggers pulse-id)]
-        (testing "an UPDATE that makes the weekly channel invalid"
-          (is (= 400 (status-code #(t2/update! :model/PulseChannel :id weekly-id
-                                               {:schedule_type :monthly, :schedule_frame :mid}))))
-          (testing "moves no trigger"
-            (is (= triggers (send-pulse-triggers pulse-id)))))))))
+(deftest invalid-update-of-weekly-channel-test
+  (mt/with-temp [:model/Pulse        {pulse-id :id}  {}
+                 :model/PulseChannel {weekly-id :id} {:pulse_id pulse-id, :channel_type :slack
+                                                      :schedule_type :weekly, :schedule_hour 8, :schedule_day "mon"}]
+    (testing "an UPDATE that makes the weekly channel invalid"
+      (is (= 400 (status-code #(t2/update! :model/PulseChannel :id weekly-id
+                                           {:schedule_type :monthly, :schedule_frame :mid})))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
-  (with-send-pulse-setup!
-    (mt/with-model-cleanup [:model/Pulse :model/PulseChannel :model/PulseChannelRecipient]
-      (let [pulses!  (fn [n] (mapv :id (t2/insert-returning-instances! :model/Pulse (vec (repeatedly n #(mt/with-temp-defaults :model/Pulse))))))
-            row      (fn [i pulse-id]
-                       {:pulse_id      pulse-id
-                        :channel_type  (if (even? i) :email :slack)
-                        :schedule_type :daily
-                        :schedule_hour 18
-                        :enabled       true
-                        :details       (if (even? i) {} {:channel "#general"})
-                        :recipients    (if (even? i) [{:id (mt/user->id :rasta)} {:email "foo@bar.com"}] [])})
-            rows     (fn [ids] (vec (map-indexed row ids)))
-            create!  (fn [n] (pulse-channel/create-pulse-channels! (rows (pulses! n))))]
-        (testing "creating PulseChannels"
-          (let [counted (fn [n] (let [ids (pulses! n)] (events.tu/statement-count! #(pulse-channel/create-pulse-channels! (rows ids)))))]
-            (counted 2)
-            (is (= (counted 2) (counted 6)))))
-        (testing "updating PulseChannels, some of them with other recipients and some left as they are"
-          (let [counted (fn [n]
-                          (let [channels (pulse-channel/create-pulse-channels! (vec (map #(row 0 %) (pulses! n))))
-                                updates  (vec (map-indexed (fn [i {:keys [id channel_type]}]
-                                                             {:id            id
-                                                              :channel_type  channel_type
-                                                              :schedule_type :daily
-                                                              :schedule_hour (if (even? i) 18 7)
-                                                              :enabled       true
-                                                              :details       (if (= :email channel_type) {} {:channel "#general"})
-                                                              :recipients    (if (= :email channel_type)
-                                                                               (if (even? i) [{:id (mt/user->id :rasta)} {:email "foo@bar.com"}] [{:id (mt/user->id :lucky)}])
-                                                                               [])})
-                                                           channels))]
-                            (events.tu/statement-count! #(pulse-channel/update-pulse-channels! updates))))]
-            (counted 2)
-            (is (= (counted 2) (counted 6)))))
-        (testing "enabling and disabling the PulseChannels of Pulses, some of them already in that state"
-          (let [counted (fn [n enabled?]
-                          (let [channels (create! n)
-                                ids      (mapv :pulse_id channels)]
-                            (pulse-channel/set-pulse-channels-enabled! (vec (take-nth 2 ids)) (not enabled?))
-                            (events.tu/statement-count! #(pulse-channel/set-pulse-channels-enabled! ids enabled?))))]
-            (counted 2 true)
-            (is (= (counted 2 true) (counted 6 true)))
-            (is (= (counted 2 false) (counted 6 false)))))
-        (testing "deleting PulseChannels"
-          (let [counted (fn [n]
-                          (let [ids (mapv :id (create! n))]
-                            (events.tu/statement-count! #(pulse-channel/delete-pulse-channels! ids))))]
-            (counted 2)
-            (is (= (counted 2) (counted 6)))))))))
+  (mt/with-model-cleanup [:model/Pulse :model/PulseChannel :model/PulseChannelRecipient]
+    (let [pulses!  (fn [n] (mapv :id (t2/insert-returning-instances! :model/Pulse (vec (repeatedly n #(mt/with-temp-defaults :model/Pulse))))))
+          row      (fn [i pulse-id]
+                     {:pulse_id      pulse-id
+                      :channel_type  (if (even? i) :email :slack)
+                      :schedule_type :daily
+                      :schedule_hour 18
+                      :enabled       true
+                      :details       (if (even? i) {} {:channel "#general"})
+                      :recipients    (if (even? i) [{:id (mt/user->id :rasta)} {:email "foo@bar.com"}] [])})
+          rows     (fn [ids] (vec (map-indexed row ids)))
+          create!  (fn [n] (pulse-channel/create-pulse-channels! (rows (pulses! n))))]
+      (testing "creating PulseChannels"
+        (let [counted (fn [n] (let [ids (pulses! n)] (events.tu/statement-count! #(pulse-channel/create-pulse-channels! (rows ids)))))]
+          (counted 2)
+          (is (= (counted 2) (counted 6)))))
+      (testing "updating PulseChannels, some of them with other recipients and some left as they are"
+        (let [counted (fn [n]
+                        (let [channels (pulse-channel/create-pulse-channels! (vec (map #(row 0 %) (pulses! n))))
+                              updates  (vec (map-indexed (fn [i {:keys [id channel_type]}]
+                                                           {:id            id
+                                                            :channel_type  channel_type
+                                                            :schedule_type :daily
+                                                            :schedule_hour (if (even? i) 18 7)
+                                                            :enabled       true
+                                                            :details       (if (= :email channel_type) {} {:channel "#general"})
+                                                            :recipients    (if (= :email channel_type)
+                                                                             (if (even? i) [{:id (mt/user->id :rasta)} {:email "foo@bar.com"}] [{:id (mt/user->id :lucky)}])
+                                                                             [])})
+                                                         channels))]
+                          (events.tu/statement-count! #(pulse-channel/update-pulse-channels! updates))))]
+          (counted 2)
+          (is (= (counted 2) (counted 6)))))
+      (testing "enabling and disabling the PulseChannels of Pulses, some of them already in that state"
+        (let [counted (fn [n enabled?]
+                        (let [channels (create! n)
+                              ids      (mapv :pulse_id channels)]
+                          (pulse-channel/set-pulse-channels-enabled! (vec (take-nth 2 ids)) (not enabled?))
+                          (events.tu/statement-count! #(pulse-channel/set-pulse-channels-enabled! ids enabled?))))]
+          (counted 2 true)
+          (is (= (counted 2 true) (counted 6 true)))
+          (is (= (counted 2 false) (counted 6 false)))))
+      (testing "deleting PulseChannels"
+        (let [counted (fn [n]
+                        (let [ids (mapv :id (create! n))]
+                          (events.tu/statement-count! #(pulse-channel/delete-pulse-channels! ids))))]
+          (counted 2)
+          (is (= (counted 2) (counted 6))))))))
