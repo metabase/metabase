@@ -46,8 +46,8 @@ export function MigrationBanner() {
       body={
         <Text lh="inherit">
           {isTypeChanged
-            ? t`You have content that isn't in your repository yet, so Git integration is now read-write.`
-            : t`You have content that isn't in your repository yet, so Git integration stopped pulling automatically.`}{" "}
+            ? t`Library and transforms now always sync, but some content isn't in your repository, so Git integration switched to read-write.`
+            : t`Library and transforms now always sync, but some content isn't in your repository, so Git integration stopped pulling automatically.`}{" "}
           {getNextStepMessage({
             isProtected: isReadWrite && !canPush,
             isTypeChanged,
