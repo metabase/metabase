@@ -57,8 +57,9 @@
 (mr/def ::query-defaults
   "Which of the starting Table's defaults the card queries get. `:new-query`, the default, adds the default segment and
   the required filter, as for a new question. `:required-filter` adds only the required filter, for an x-ray of a
-  subject with its own filters: a segment, a question or an ad-hoc query."
-  [:enum :new-query :required-filter])
+  subject with its own filters: a segment, a question or an ad-hoc query. `:deferred` adds nothing, for the cards of a
+  comparison, which get each side's defaults after that side's filters."
+  [:enum :new-query :required-filter :deferred])
 
 (mr/def ::root
   [:map {:closed true}

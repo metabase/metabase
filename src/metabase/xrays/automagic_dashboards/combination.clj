@@ -80,6 +80,21 @@
     #{:type/CreationTimestamp} :fail}
    #{:type/Integer}))
 
+(mu/defn apply-query-defaults :- ::ads/query
+  "Adds the starting Table's defaults that `query-defaults` names to `query`. Throws a 400 when the rule has no default
+  value that fits the field."
+  [query          :- ::ads/query
+   query-defaults :- [:maybe ::ads/query-defaults]]
+  (let [{query       :query
+         needs-value :needs-value} (case (or query-defaults :new-query)
+                                     :new-query       (lib/apply-new-query-defaults query)
+                                     :required-filter (lib/apply-required-filter-default query)
+                                     :deferred        {:query query})]
+    (when needs-value
+      (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
+      (throw (lib/required-filter-violation-error needs-value)))
+    query))
+
 (mu/defn- add-dataset-query :- [:map
                                 [:dataset_query ::ads/query]]
   "Add the `:dataset_query` key to this metric. Requires both the current metric-definition (from the grounded metric)
@@ -95,14 +110,8 @@
                  (reduce lib/aggregate $query (:xrays/aggregations metric-definition))
                  (reduce lib/breakout  $query (:xrays/breakouts metric-definition))
                  (reduce lib/filter    $query (:xrays/filters metric-definition))
-                 (reduce lib/filter    $query (when (not model?) query-filter)))
-        {query       :query
-         needs-value :needs-value} (case (or query-defaults :new-query)
-                                     :new-query       (lib/apply-new-query-defaults query)
-                                     :required-filter (lib/apply-required-filter-default query))]
-    (when needs-value
-      (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
-      (throw (lib/required-filter-violation-error needs-value)))
+                 (reduce lib/filter    $query (when (not model?) query-filter))
+                 (apply-query-defaults $query query-defaults))]
     (assoc ground-metric-with-dimensions :dataset_query query)))
 
 (defn- instantiate-visualization

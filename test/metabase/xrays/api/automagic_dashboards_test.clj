@@ -23,6 +23,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.xrays.api.automagic-dashboards :as api.magic]
+   [metabase.xrays.automagic-dashboards.populate :as populate]
    [metabase.xrays.automagic-dashboards.schema :as ads]
    [metabase.xrays.automagic-dashboards.util :as magic.util]
    [metabase.xrays.test-util.automagic-dashboards :refer [mbql5-cell-query with-rollback-only-transaction]]
@@ -206,6 +207,58 @@
             (set-orders-rule! {:required_filter_default nil})
             (is (= "Queries on Orders need a filter on Created At."
                    (table-xray! 400)))))))))
+
+(defn- comparison-side-filters
+  "The first-stage filters of each orders card of the comparison x-ray at `url`, under `:left` and `:right` by the
+  side the card shows. A card that spans the grid is the left side's, and its series are the right side's."
+  [url]
+  (let [dashboard (mt/user-http-request :crowberto :get 200 url)
+        sides     (reduce (fn [sides {:keys [col size_x card series]}]
+                            (let [card-side (if (zero? col) :left :right)]
+                              (-> sides
+                                  (update card-side conj card)
+                                  (update (if (= size_x populate/grid-width) :right card-side) into series))))
+                          {:left [], :right []}
+                          (filter (comp :dataset_query :card) (:dashcards dashboard)))]
+    (update-vals sides #(orders-card-filters {:dashcards (for [card %] {:card card})}))))
+
+(deftest required-filter-defaults-comparison-xray-test
+  (with-rollback-only-transaction
+    (let [mp             (mt/metadata-provider)
+          created-at     (lib.metadata/field mp (mt/id :orders :created_at))
+          orders         (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+          filters-of     (fn [filters] (set (map first (created-at-filters filters))))
+          cell-query     (magic.util/encode-base64-json
+                          (mbql5-cell-query [:= [:field (mt/id :orders :created_at) {:temporal-unit :month}] "2019-03-01"]))]
+      (mt/with-temp [:model/Segment {segment-id :id}       {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}
+                     :model/Card    {created-at-card :id}  {:dataset_query (-> orders
+                                                                               (lib/filter (lib/between created-at "2019-01-01" "2019-12-31"))
+                                                                               (lib/aggregate (lib/count))
+                                                                               (lib/breakout (lib/with-temporal-bucket created-at :month)))}
+                     :model/Card    {quantity-card :id}    {:dataset_query (-> orders
+                                                                               (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 2))
+                                                                               (lib/aggregate (lib/count))
+                                                                               (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
+        (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                           :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                           :default_segment_id       segment-id})
+        (doseq [[description url] [["a question filtered on created_at, compared with its Table"
+                                    (format "automagic-dashboards/question/%d/compare/table/%d" created-at-card (mt/id :orders))]
+                                   ["a cell on created_at of a question, compared with its Table"
+                                    (format "automagic-dashboards/question/%d/cell/%s/compare/table/%d"
+                                            quantity-card cell-query (mt/id :orders))]]]
+          (testing description
+            (let [{:keys [left right]} (comparison-side-filters url)]
+              (testing "the question side keeps its filter on created_at and gets no default filter or segment"
+                (is (seq left))
+                (doseq [filters left]
+                  (is (seq (filters-of filters)))
+                  (is (not (contains? (filters-of filters) "time-interval")))
+                  (is (not (has-segment? filters segment-id)))))
+              (testing "the Table side gets the default segment, and the default filter on cards with no created_at filter"
+                (is (some #(= #{"time-interval"} (filters-of %)) right))
+                (doseq [filters right]
+                  (is (has-segment? filters segment-id)))))))))))
 
 (deftest segment-xray-test
   (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :venues) (mt/id :venues :price) 10)}]

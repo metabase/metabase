@@ -13,6 +13,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
+   [metabase.xrays.automagic-dashboards.combination :as combination]
    [metabase.xrays.automagic-dashboards.core :refer [->related-entity ->root automagic-analysis capitalize-first]]
    [metabase.xrays.automagic-dashboards.filters :as filters]
    [metabase.xrays.automagic-dashboards.names :as names]
@@ -107,11 +108,13 @@
           new-filter-clauses))
 
 (mu/defn- inject-filter
-  "Inject filter clause into card."
-  [{:keys [query-filter cell-query] :as root} :- ::ads/root
-   card                                       :- CardOrProcessed]
+  "Inject filter clause into card, then the defaults of `root`'s starting Table."
+  [{:keys [query-filter cell-query query-defaults] :as root} :- ::ads/root
+   card                                                      :- CardOrProcessed]
   (-> card
-      (update :dataset_query #(add-filter-clauses % (cons cell-query query-filter)))
+      (update :dataset_query #(-> %
+                                  (add-filter-clauses (cons cell-query query-filter))
+                                  (combination/apply-query-defaults query-defaults)))
       (update :series (partial map (partial inject-filter root)))))
 
 (mu/defn- multiseries?
@@ -325,8 +328,9 @@
           segment-dashboards (->> (concat (segment-constituents left)
                                           (segment-constituents right))
                                   distinct
-                                  (map #(automagic-analysis % {:source       (:source left)
-                                                               :rules-prefix ["comparison"]})))]
+                                  (map #(automagic-analysis % {:source         (:source left)
+                                                               :rules-prefix   ["comparison"]
+                                                               :query-defaults :deferred})))]
       (assert (or (lib.equality/= (get-in left [:source :dataset_query])
                                   (get-in right [:source :dataset_query]))
                   (= (-> left :source :table_id)

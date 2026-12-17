@@ -810,7 +810,7 @@
                       :source         (:source root)
                       :query-filter   (:query-filter root)
                       :database       (:database root)
-                      :query-defaults (:query-defaults root)))
+                      :query-defaults (:query-defaults opts (:query-defaults root))))
               (catch Throwable e
                 (throw (ex-info (tru "Error decomposing question: {0}" (ex-message e))
                                 {:root root, :question question, :object x}
