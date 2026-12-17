@@ -131,7 +131,7 @@ export function InlineExpressionEditor({
       expressionListContainer={hasExpressionList ? sidePanelContainer : null}
       onCancel={closeEditor}
       onUnhandledEscape={() => runAfterDiscard(closeEditor)}
-      onPendingPromptChange={setHasPendingPrompt}
+      setHasPendingPrompt={setHasPendingPrompt}
     />
   );
 }

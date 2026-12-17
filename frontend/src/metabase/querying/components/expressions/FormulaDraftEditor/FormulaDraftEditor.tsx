@@ -68,7 +68,7 @@ export type FormulaDraftEditorProps = {
   expressionListContainer?: HTMLElement | null;
   onCancel: () => void;
   onUnhandledEscape?: () => void;
-  onPendingPromptChange?: (hasPendingPrompt: boolean) => void;
+  setHasPendingPrompt?: (hasPendingPrompt: boolean) => void;
 };
 
 export function FormulaDraftEditor({
@@ -86,7 +86,7 @@ export function FormulaDraftEditor({
   expressionListContainer = null,
   onCancel,
   onUnhandledEscape,
-  onPendingPromptChange,
+  setHasPendingPrompt,
 }: FormulaDraftEditorProps) {
   const editorRef = useRef<CodeMirrorRef>(null);
   const expressionList = useExpressionList(editorRef);
@@ -133,8 +133,8 @@ export function FormulaDraftEditor({
   const { isGenerating, hasPendingPrompt, stop: stopGeneration } = ai;
 
   useEffect(() => {
-    onPendingPromptChange?.(hasPendingPrompt);
-  }, [hasPendingPrompt, onPendingPromptChange]);
+    setHasPendingPrompt?.(hasPendingPrompt);
+  }, [hasPendingPrompt, setHasPendingPrompt]);
 
   useGenerationFocus({ isGenerating, isAiMode, stopButtonRef, promptRef });
 
