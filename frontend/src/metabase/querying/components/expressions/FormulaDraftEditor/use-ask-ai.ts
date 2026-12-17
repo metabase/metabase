@@ -45,14 +45,18 @@ export function useAskAi({
   const [prompt, setPrompt] = useState("");
   // the prompt of the last formula that AI generated, which stays to edit and send again
   const [lastRunPrompt, setLastRunPrompt] = useState<string | null>(null);
+  const [isLastRunRemoved, setIsLastRunRemoved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isAvailable = generation.access === "available";
   const defaultMode = isNewClause ? "ai" : "code";
   const mode: EditorMode = isAvailable ? (selectedMode ?? defaultMode) : "code";
   const attachment = source.trim() !== "" ? source : null;
+  const hasUnsentPrompt = prompt.trim() !== "" && prompt !== lastRunPrompt;
+  // after its formula is removed, the answered prompt can run again
   const hasPromptToRun =
-    mode === "ai" && prompt.trim() !== "" && prompt !== lastRunPrompt;
+    mode === "ai" &&
+    (hasUnsentPrompt || (isLastRunRemoved && prompt === lastRunPrompt));
 
   const enterCode = useCallback(() => {
     setSelectedMode("code");
@@ -84,7 +88,7 @@ export function useAskAi({
 
   const removeAttachment = useCallback(() => {
     onClearCode();
-    setLastRunPrompt(null);
+    setIsLastRunRemoved(true);
   }, [onClearCode]);
 
   const submit = async () => {
@@ -107,6 +111,7 @@ export function useAskAi({
       return;
     }
     setLastRunPrompt(prompt);
+    setIsLastRunRemoved(false);
     enterCode();
   };
 
@@ -123,6 +128,7 @@ export function useAskAi({
     error,
     isGenerating: generation.isGenerating,
     hasPromptToRun,
+    hasPendingPrompt: hasUnsentPrompt || generation.isGenerating,
     codeExtensions,
     changeCode,
     changePrompt,

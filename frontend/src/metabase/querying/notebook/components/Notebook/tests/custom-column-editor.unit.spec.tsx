@@ -273,13 +273,18 @@ describe("Notebook > custom column editor", () => {
     expect(getDatasetRequestBodies()).toHaveLength(1);
   });
 
-  it("should show Run for an existing column, and close it on Escape without asking", async () => {
+  it("should show Done for an unchanged column and Run after an edit, and close it on Escape without asking", async () => {
     setup({ query: createOrdersQuery({ withExpressions: true }) });
 
     const input = await openColumn("Tax plus one");
-
     expect(input).toHaveValue("[Tax] + 1");
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+
+    await typeFormula(input, "[Tax] + 2");
     expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
+
+    await typeFormula(input, "[Tax] + 1");
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
 
     await userEvent.keyboard("{Escape}");
 
@@ -287,16 +292,68 @@ describe("Notebook > custom column editor", () => {
     expect(queryEditor()).not.toBeInTheDocument();
   });
 
-  it("should close an unchanged column on Done without changing the question", async () => {
+  it("should close an unchanged column on Done without running it or changing the question", async () => {
     const { onUpdateQuestion } = setup({
       query: createOrdersQuery({ withExpressions: true }),
     });
 
     await openColumn("Tax plus one");
-    await userEvent.click(await run());
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
 
     await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
     expect(onUpdateQuestion).not.toHaveBeenCalled();
+    expect(getDatasetRequestBodies()).toHaveLength(0);
+  });
+
+  it("should ask before the open pill closes a changed column, also after Run, and close an unchanged one at once", async () => {
+    const { onUpdateQuestion } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+    const clickPill = () =>
+      userEvent.click(within(getExpressionStep()).getByText("Tax plus one"));
+
+    const input = await openColumn("Tax plus one");
+    await typeFormula(input, "[Tax] + 2");
+    await clickPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(input).toHaveValue("[Tax] + 2");
+
+    await run();
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+    await clickPill();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
+    expect(await openColumn("Tax plus one")).toHaveValue("[Tax] + 1");
+
+    await clickPill();
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should close a column whose run edit was undone on Done, and drop the preview of that Run", async () => {
+    const { onUpdateQuestion } = setup({
+      query: createOrdersQuery({ withExpressions: true }),
+    });
+
+    const input = await openColumn("Tax plus one");
+    await typeFormula(input, "[Tax] + 2");
+    await run();
+    expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
+    await typeFormula(input, "[Tax] + 1");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
   });
 
   it("should keep invalid text and show the error after Run, until the next edit", async () => {
