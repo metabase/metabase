@@ -9,6 +9,7 @@ import {
 import { createMockState } from "__support__/state";
 import { createMockEntitiesState } from "__support__/store";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { getFirstStageFilters } from "metabase/detail-view/test-utils";
 import { createRequiredFilterDatabase } from "metabase/querying/required-filter/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { Database, DatasetColumn, RowValue } from "metabase-types/api";
@@ -240,15 +241,6 @@ describe("PreviewSection", () => {
 });
 
 describe("PreviewSection on a Table with a required filter", () => {
-  function getFirstStageFilters(callLog: CallLog): unknown {
-    const body: unknown = JSON.parse(String(callLog.options.body));
-    return isObject(body) &&
-      Array.isArray(body.stages) &&
-      isObject(body.stages[0])
-      ? body.stages[0].filters
-      : undefined;
-  }
-
   it("adds the default filter, and no segment, to the table and detail previews and says so", async () => {
     setupCardDataset({
       dataset: { data: { cols: [TOTAL_COLUMN], rows: [[TOTAL_VALUE]] } },
@@ -264,7 +256,9 @@ describe("PreviewSection on a Table with a required filter", () => {
     const calls = fetchMock.callHistory.calls("dataset-post");
     expect(calls).toHaveLength(2);
     for (const call of calls) {
-      expect(getFirstStageFilters(call)).toEqual([
+      expect(
+        getFirstStageFilters(JSON.parse(String(call.options.body))),
+      ).toEqual([
         [
           "time-interval",
           expect.anything(),
