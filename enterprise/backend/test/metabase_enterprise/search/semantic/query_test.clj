@@ -1,7 +1,9 @@
 (ns metabase-enterprise.search.semantic.query-test
   (:require
+   [clojure.set :as set]
    [clojure.test :refer :all]
    [metabase-enterprise.search.semantic.index :as semantic.index]
+   [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
@@ -319,3 +321,66 @@
                 (let [results (-> (semantic.tu/query-index {:search-string "endangered species"})
                                   semantic.tu/filter-for-mock-embeddings)]
                   (is (= "Tiger Conservation" (-> results first :name))))))))))))
+
+(deftest ^:synchronized collection-scope-applied-before-limit-test
+  (testing "The :collection-id filter is applied in SQL, before the results limit"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [semantic.settings/semantic-search-results-limit 2
+                                         semantic.settings/semantic-search-min-results-threshold 0]
+        (semantic.tu/with-mock-embeddings {"zebra"                  [1.0 0.0 0.0 0.0]
+                                           "Zebra outside one"      [1.0 0.0 0.0 0.0]
+                                           "Zebra outside two"      [1.0 0.0 0.0 0.0]
+                                           "Zebra outside three"    [1.0 0.0 0.0 0.0]
+                                           "Zebra in child"         [0.8 0.6 0.0 0.0]
+                                           "Zebra in grandchild"    [0.6 0.8 0.0 0.0]
+                                           "Zebra in sibling"       [0.7 0.7 0.0 0.0]}
+          (mt/as-admin
+            (semantic.tu/with-test-db! {:mode :mock-initialized}
+              (semantic.tu/with-only-semantic-weights
+                (mt/with-temp [:model/Collection {parent-id :id}     {:name "Parent"}
+                               :model/Collection {child-id :id}      {:name "Child" :location (str "/" parent-id "/")}
+                               :model/Collection {grandchild-id :id} {:name "Grandchild"
+                                                                      :location (str "/" parent-id "/" child-id "/")}
+                               :model/Collection {sibling-id :id}    {:name "Sibling" :location (str "/" parent-id "/")}
+                               :model/Collection {outside-id :id}    {:name "Outside"}]
+                  (let [placements [["Zebra outside one" outside-id]
+                                    ["Zebra outside two" outside-id]
+                                    ["Zebra outside three" outside-id]
+                                    ["Zebra in child" child-id]
+                                    ["Zebra in grandchild" grandchild-id]
+                                    ["Zebra in sibling" sibling-id]]
+                        cards      (into []
+                                         (map (fn [[card-name collection-id]]
+                                                (t2/insert-returning-instance! :model/Card
+                                                                               (assoc (mt/with-temp-defaults :model/Card)
+                                                                                      :name card-name
+                                                                                      :collection_id collection-id))))
+                                         placements)]
+                    (try
+                      (semantic.tu/upsert-index!
+                       (for [[{:keys [id name collection_id]} _] (map vector cards placements)]
+                         (assoc (first (semantic.tu/mock-documents))
+                                :id id
+                                :name name
+                                :searchable_text name
+                                :embeddable_text name
+                                :collection_id collection_id
+                                :legacy_input {:model "card", :id id, :name name, :collection_id collection_id})))
+                      (let [names-in (fn [collection-id]
+                                       (->> (semantic.tu/query-index {:search-string "zebra"
+                                                                      :models        ["card"]
+                                                                      :filters       {:collection-id collection-id}})
+                                            (map :name)
+                                            set))]
+                        (testing "a nested collection returns its own and its descendants' matches"
+                          (is (= #{"Zebra in child" "Zebra in grandchild"}
+                                 (names-in child-id))))
+                        (testing "a leaf collection returns only its own matches"
+                          (is (= #{"Zebra in grandchild"}
+                                 (names-in grandchild-id))))
+                        (testing "a top-level collection fills the limit from its subtree only"
+                          (let [names (names-in parent-id)]
+                            (is (= 2 (count names)))
+                            (is (set/subset? names #{"Zebra in child" "Zebra in grandchild" "Zebra in sibling"})))))
+                      (finally
+                        (t2/delete! :model/Card :id [:in (map :id cards)])))))))))))))

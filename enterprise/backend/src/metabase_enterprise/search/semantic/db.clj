@@ -23,6 +23,13 @@
   [root-id :- ms/PositiveInt]
   (t2/select-pks-set :model/Collection :location [:like (str "/" root-id "/%")]))
 
+(mu/defn collection-and-descendant-ids
+  "The IDs of the Collection with `collection-id` and of every Collection below it, at any depth. A Collection's
+  descendants have a `location` that contains `/<collection-id>/`."
+  [collection-id :- ms/PositiveInt]
+  (conj (t2/select-pks-set :model/Collection :location [:like (str "%/" collection-id "/%")])
+        collection-id))
+
 (mu/defn published-final-table-ids-reducible
   "Reducible `:id` rows of the active Tables that are published at the `final` data layer."
   []
