@@ -13,7 +13,12 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.schema]))
+   [metabase.warehouses.schema])
+  (:import
+   (java.time Instant)
+   (java.time.format DateTimeParseException)))
+
+(set! *warn-on-reflection* true)
 
 (mr/def ::dimension.type
   [:enum {:decode/normalize lib.schema.common/normalize-keyword} :internal :external])
@@ -79,6 +84,37 @@
   "The `:settings` column of a Field, decoded."
   ::lib.schema.visualization/visualization-settings)
 
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (Instant/parse s)
+    true
+    (catch DateTimeParseException _
+      false)))
+
+(mr/def ::field.fingerprint-origin
+  "Where the fingerprint of a Field came from, for the whole fingerprint. `:source` is `:sample` for a fingerprint
+  from a sample of rows. `:method` is how the sample was read: `:unspecified` when [[metabase.driver/table-rows-sample]]
+  read it. `:fraction` is the part of the Table's rows that the sample read, and `:runs` the number of separate runs of
+  rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
+  when the fingerprint was taken (nil when the Table has none). `:collected-at` is the time the fingerprint was taken,
+  as an ISO-8601 instant in UTC.
+
+  The map is closed: a write with a key that this schema does not name is refused. A read drops such a key, so an
+  origin that a newer version wrote reads as the part this version knows. A nil origin means that the origin is
+  unknown, as for a fingerprint taken before origins were recorded. A Metabase version that does not record origins
+  leaves the stored origin in place when it saves a fingerprint, so an origin can describe an older fingerprint."
+  [:map {:closed true}
+   [:source       :keyword]
+   [:method       {:optional true} [:maybe :keyword]]
+   [:fraction     {:optional true} [:maybe number?]]
+   [:runs         {:optional true} [:maybe :int]]
+   [:row-count    {:optional true} [:maybe :int]]
+   [:collected-at {:optional true} [:maybe [:and
+                                            [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+                                            [:fn instant-string?]]]]])
+
 (def ^:private field-properties
   "The schema of each property of a Field, with the keys that hydration and serialization add."
   {:id                         ::lib.schema.id/field
@@ -101,6 +137,7 @@
    :caveats                    :string
    :fingerprint                ::lib.schema.metadata.fingerprint/fingerprint
    :fingerprint_version        :int
+   :fingerprint_origin         [:ref ::field.fingerprint-origin]
    :database_type              [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :has_field_values           ::lib.schema.common/keyword
    :settings                   ::field.settings
@@ -140,7 +177,9 @@
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
                :database_is_generated :database_default :dimension_interestingness :data_sensitivity
-               :unique_field_helper :dimensions :name_field :target :table]}))
+               :unique_field_helper :dimensions :name_field :target :table
+               ;; the model does not return it; `fingerprint-origins` in the Field model reads it
+               :fingerprint_origin]}))
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."
@@ -153,7 +192,8 @@
                :settings :database_position :custom_position :effective_type :coercion_strategy :nfc_path
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
-               :database_is_generated :database_default :dimension_interestingness :data_sensitivity]}))
+               :database_is_generated :database_default :dimension_interestingness :data_sensitivity
+               :fingerprint_origin]}))
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
@@ -166,7 +206,7 @@
                :database_position :custom_position :effective_type :coercion_strategy :nfc_path :database_required
                :json_unfolding :database_is_auto_increment :database_indexed :database_partitioned
                :is_defective_duplicate :database_is_pk :database_is_nullable :database_is_generated
-               :database_default :dimension_interestingness :data_sensitivity]}))
+               :database_default :dimension_interestingness :data_sensitivity :fingerprint_origin]}))
 
 (mr/def ::field-user-settings.settings
   "The `:settings` column of a FieldUserSettings, decoded."

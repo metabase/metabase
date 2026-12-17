@@ -84,6 +84,14 @@
       (is (=? {:target {:id (mt/id :categories :id)}}
               (mt/user-http-request :rasta :get 200 (format "field/%d" (mt/id :venues :category_id))))))))
 
+(deftest get-field-leaves-out-the-fingerprint-origin-test
+  (testing "GET /api/field/:id gives the fingerprint, and not where it came from, which only sync reads"
+    (mt/with-temp [:model/Field {field-id :id} {:fingerprint        {:global {:distinct-count 3}}
+                                                :fingerprint_origin {:source :sample}}]
+      (let [response (mt/user-http-request :crowberto :get 200 (str "field/" field-id))]
+        (is (=? {:fingerprint {:global {:distinct-count 3}}} response))
+        (is (not (contains? response :fingerprint_origin)))))))
+
 (deftest ^:parallel get-field-table-ids-test
   (testing "POST /api/field/table-ids"
     (is (= {:table_ids (sort [(mt/id :categories) (mt/id :venues)])}
