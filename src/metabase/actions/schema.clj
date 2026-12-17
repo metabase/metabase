@@ -152,7 +152,7 @@
    :public_uuid            ms/UUIDString
    :public_uuid_prefix     :string
    :made_public_by_id      ::lib.schema.id/user
-   :creator_id             ::lib.schema.id/user
+   :creator_id             ::models.schema/creator-id
    :entity_id              ms/NanoIdString
    :action_id              ::lib.schema.id/action
    :dataset_query          ::query-action.dataset-query
@@ -164,8 +164,8 @@
    :collection             :metabase.collections.schema/collection-or-root
    :model                  :metabase.queries.schema/card
    :can_write              :boolean
-   :query                  [:sequential [:ref ::external-query-action]]
-   :implicit               [:sequential [:ref ::external-implicit-action]]
+   :query                  [:sequential {:default []} [:ref ::external-query-action]]
+   :implicit               [:sequential {:default []} [:ref ::external-implicit-action]]
    :serdes/meta            ::models.schema/external-meta})
 
 (def ^:private request-properties
@@ -296,9 +296,9 @@
   [:schema {:registry lib-be.schema/external-registry}
    (mu/map-of
     properties
-    {:required [:name :type :archived :archived_directly :entity_id]
+    {:required [:name :type :archived :archived_directly :entity_id :query :implicit]
      :optional [:model_id :collection_id :description :parameters :parameter_mappings :visualization_settings
-                :public_uuid :made_public_by_id :creator_id :query :implicit :serdes/meta]})])
+                :public_uuid :made_public_by_id :creator_id :serdes/meta]})])
 
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."

@@ -1,0 +1,10 @@
+name: Collection tenant specific root collection
+entity_id: malformed_00000000050
+archived:
+  unexpected: true
+serdes/meta:
+- model: Collection
+is_remote_synced:
+  unexpected: true
+is_sample:
+  unexpected: true

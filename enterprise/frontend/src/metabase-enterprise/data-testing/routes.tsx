@@ -256,3 +256,34 @@ export function getDataModelMeasureTestRoutes() {
     },
   );
 }
+
+const testFixtureListPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/TestFixtureListPage"
+  ).then(({ TestFixtureListPage }) => ({
+    Component: TestFixtureListPage,
+  }));
+
+const testFixturePage = () =>
+  import(/* webpackChunkName: "data-testing" */ "./pages/TestFixturePage").then(
+    ({ TestFixturePage }) => ({
+      Component: TestFixturePage,
+    }),
+  );
+
+const testFixtureTestsPage = () =>
+  import(/* webpackChunkName: "data-testing" */ "./pages/TestFixturePage").then(
+    ({ TestFixtureTestsPage }) => ({
+      Component: TestFixtureTestsPage,
+    }),
+  );
+
+export function getDataStudioTestFixtureRoutes() {
+  return (
+    <Route path="test-fixtures">
+      <Route index lazy={testFixtureListPage} />
+      <Route path=":fixtureId" lazy={testFixturePage} />
+      <Route path=":fixtureId/tests" lazy={testFixtureTestsPage} />
+    </Route>
+  );
+}

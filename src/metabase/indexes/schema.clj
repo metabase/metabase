@@ -86,8 +86,8 @@
     (:kind structured)    (update :kind keyword)
     (:style structured)   (update :style keyword)
     (:type structured)    (update :type keyword)
-    (:columns structured) (update :columns (fn [cols]
-                                             (mapv #(cond-> % (:direction %) (update :direction keyword)) cols)))))
+    (sequential? (:columns structured)) (update :columns (fn [cols]
+                                                           (mapv #(cond-> % (:direction %) (update :direction keyword)) cols)))))
 
 (def index-kinds
   "Every `:kind` an [[::index-structured]] can have."
