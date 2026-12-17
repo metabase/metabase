@@ -144,7 +144,6 @@
   (mt/with-temp
     [;; prereqs to create the eid-able entities:
      :model/Card  {model-id :id} {:type :model}
-     :model/Card  {card-id :id}  {}
      :model/Field {field-id :id} {}
 
      ;; eid models:
@@ -155,9 +154,6 @@
      :model/Dimension          {dimension_id            :id dimension_eid            :entity_id} {:field_id field-id}
      :model/NativeQuerySnippet {native_query_snippet_id :id native_query_snippet_eid :entity_id} {:creator_id core_user_id}
      :model/PermissionsGroup   {permissions_group_id    :id permissions_group_eid    :entity_id} {}
-     :model/Pulse              {pulse_id                :id pulse_eid                :entity_id} {}
-     :model/PulseCard          {pulse_card_id           :id pulse_card_eid           :entity_id} {:pulse_id pulse_id :card_id card-id}
-     :model/PulseChannel       {pulse_channel_id        :id pulse_channel_eid        :entity_id} {:pulse_id pulse_id}
      :model/Card               {card_id                 :id card_eid                 :entity_id} {}
      :model/Dashboard          {dashboard_id            :id dashboard_eid            :entity_id} {}
      :model/DashboardTab       {dashboard_tab_id        :id dashboard_tab_eid        :entity_id} {:dashboard_id dashboard_id}
@@ -173,9 +169,6 @@
               dimension_eid            {:id dimension_id            :type :dimension         :status :ok}
               native_query_snippet_eid {:id native_query_snippet_id :type :snippet           :status :ok}
               permissions_group_eid    {:id permissions_group_id    :type :permissions-group :status :ok}
-              pulse_eid                {:id pulse_id                :type :pulse             :status :ok}
-              pulse_card_eid           {:id pulse_card_id           :type :pulse-card        :status :ok}
-              pulse_channel_eid        {:id pulse_channel_id        :type :pulse-channel     :status :ok}
               card_eid                 {:id card_id                 :type :card              :status :ok}
               dashboard_eid            {:id dashboard_id            :type :dashboard         :status :ok}
               dashboardcard_eid        {:id dashboardcard_id        :type :dashboard-card    :status :ok}
@@ -190,9 +183,6 @@
                :dashboard-tab     [dashboard_tab_eid]
                :dimension         [dimension_eid]
                :permissions-group [permissions_group_eid]
-               :pulse             [pulse_eid]
-               :pulse-card        [pulse_card_eid]
-               :pulse-channel     [pulse_channel_eid]
                :segment           [segment_eid]
                :snippet           [native_query_snippet_eid]
                :timeline          [timeline_eid]
