@@ -1709,8 +1709,8 @@
 
 ;; Migrate dashboard subscriptions from pulse to dashboard notifications. Intentionally not using
 ;; define-migration, which wraps the run in one transaction: each pulse migrates in its own, and the SendPulse triggers
-;; of the migrated schedules are deleted after they are all in, as Quartz cannot join the app DB transaction. The pulse
-;; rows stay, so there is nothing to undo.
+;; of the migrated schedules are deleted after they are all in, as Quartz cannot join the app DB transaction. The
+;; changeset's own SQL rollback deletes the dashboard notifications, so this record's rollback is not used.
 (defrecord MigrateDashboardSubscriptionsToNotifications []
   CustomTaskChange
   (execute [_ _database]
