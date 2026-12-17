@@ -86,7 +86,11 @@
                [:tr
                 [:td "this is all Lato-compatible, baby!"]
                 [:td "What do you think about різні шрифти в одному документі?"]
-                [:td "This part's English. This part is 英語ではありません"]]]))))))
+                [:td "This part's English. This part is 英語ではありません"]]])))))
+  (testing "Text with Arabic letters gets the bundled Arabic font first, ahead of sans-serif (#89618)"
+    (mt/with-dynamic-fn-redefs [png/get-lato-faces (constantly (bundled-lato-faces))]
+      (is (= [:td [:span {:style "font-family: 'Noto Sans Arabic', sans-serif;"} "X تقرير"]]
+             (#'png/wrap-non-lato-chars [:td "X تقرير"]))))))
 
 (deftest non-lato-characters-can-render-test
   (testing "Strings containing characters that are not included in the Lato font can still be rendered."
@@ -97,6 +101,60 @@
       ;; We assert that the working render is wider based on the assumption (verified manually by
       ;; actually looking at the rendered images) that the correctly rendered glyphs are wider.
       (is (< (.getWidth broken-render) (.getWidth working-render))))))
+
+(defn- dark-components
+  "The number of 8-connected groups of dark pixels in `img`: one per separately drawn stroke or dot."
+  [^BufferedImage img]
+  (let [w     (.getWidth img)
+        h     (.getHeight img)
+        dark? (fn [x y] (let [argb (.getRGB img x y)]
+                          (and (> (bit-and (bit-shift-right argb 24) 0xFF) 128)
+                               (< (bit-and (bit-shift-right argb 16) 0xFF) 128))))
+        seen  (boolean-array (* w h))
+        mark! (fn [x y] (aset seen (+ x (* y w)) true))
+        new?  (fn [x y] (and (< -1 x w) (< -1 y h) (not (aget seen (+ x (* y w)))) (dark? x y)))
+        fill! (fn [x y]
+                (mark! x y)
+                (loop [stack (list [x y])]
+                  (when-let [[cx cy] (first stack)]
+                    (let [nbrs (for [dx [-1 0 1], dy [-1 0 1]
+                                     :let [nx (+ cx dx), ny (+ cy dy)]
+                                     :when (new? nx ny)]
+                                 [nx ny])]
+                      (doseq [[nx ny] nbrs] (mark! nx ny))
+                      (recur (into (rest stack) nbrs))))))]
+    (count (for [y (range h), x (range w)
+                 :when (new? x y)]
+             (fill! x y)))))
+
+(def ^:private seen-run
+  "The Arabic letter seen (U+0633) six times. Seen has no dots, so a joined run is one stroke and a run drawn
+  as separate letters is six."
+  "سسسسسس")
+
+(deftest arabic-letters-are-joined-test
+  ;; The joined-run assertion fails before #89618 only where the system's sans-serif takes Arabic letters from a font
+  ;; with no Arabic joining, as in the official Docker image.
+  (testing "Arabic letters in a rendered card are drawn joined (#89618)"
+    (let [components #(dark-components (render-with-wrapping [:table [:tr [:td {:style "font-size: 24px;"} %]]] 400))]
+      (testing "control: the count sees each letter of a spaced-out run"
+        (is (= 6 (components "س س س س س س"))))
+      (testing "a run of Arabic letters is one stroke"
+        (is (= 1 (components seen-run))))
+      ;; each "i" is a stem and a dot; a missing-glyph box in its place would be one group
+      (testing "Latin letters in the same string are drawn, not replaced by missing-glyph boxes"
+        (is (= 5 (components (str "ii " seen-run))))))))
+
+(deftest arabic-composite-font-concurrency-test
+  (testing "concurrent lookups of the Arabic composite font each get the style and size they asked for (#89618)"
+    (let [family    style/arabic-font-family
+          requests  (vec (for [awt-style [Font/PLAIN Font/BOLD], size (range 10 18)] [awt-style size]))
+          mismatch? (fn [[awt-style size]]
+                      (let [^Font font (#'png/composite-font family awt-style size)]
+                        (not= [awt-style size] [(.getStyle font) (.getSize font)])))
+          results   (doall (for [request requests]
+                             (future (count (filter mismatch? (repeat 20000 request))))))]
+      (is (= 0 (reduce + (map deref results)))))))
 
 (deftest render-html-to-png-scale-test
   (testing "the :channel.render/scale option supersamples the raster without changing layout"
