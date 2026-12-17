@@ -19,3 +19,12 @@
                config/ee-available? (into #{"card-test" "measure-test" "segment-test" "test-suite" "transform-test"}))
              (set (:allowed-models (mt/user-http-request :crowberto :post 400 "eid-translation/translate"
                                                          {:entity_ids {"Card" [card-eid]}}))))))))
+
+(deftest ^:parallel pulse-models-are-rejected-test
+  (testing "the pulse model names are no longer accepted"
+    (doseq [model ["pulse" "pulse-card" "pulse-channel"]]
+      (testing model
+        (let [allowed (:allowed-models (mt/user-http-request :crowberto :post 400 "eid-translation/translate"
+                                                             {:entity_ids {model ["abcdefghijklmnopqrstu"]}}))]
+          (is (some #{"card"} allowed))
+          (is (not-any? #{model} allowed)))))))

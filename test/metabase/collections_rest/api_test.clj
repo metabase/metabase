@@ -959,6 +959,14 @@
                       (map :name)
                       set))))))))
 
+(deftest ^:parallel collection-items-reject-pulse-model-test
+  (testing "GET /api/collection/:id/items and /root/items no longer take models=pulse"
+    (mt/with-temp [:model/Collection collection {}]
+      (doseq [path [(str "collection/" (u/the-id collection) "/items") "collection/root/items"]]
+        (testing path
+          (is (=? {:errors {:models some?}}
+                  (mt/user-http-request :crowberto :get 400 path :models "pulse"))))))))
+
 (deftest collection-items-search-test
   (testing "GET /api/collection/:id/items"
     (mt/with-temp [:model/Collection collection      {}
