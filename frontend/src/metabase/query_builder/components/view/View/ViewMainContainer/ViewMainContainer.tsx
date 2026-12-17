@@ -117,9 +117,8 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
   } = props;
 
   const visualizationResultProps = useVisualizationResultQBProps();
-  const requiredFilterViolation = useSelector(
-    getRequiredFilterState,
-  )?.violation;
+  const requiredFilter = useSelector(getRequiredFilterState);
+  const requiredFilterViolation = requiredFilter?.violation;
   const requiredColumnName =
     requiredFilterViolation &&
     getRequiredColumnName(question.query(), requiredFilterViolation);
@@ -243,7 +242,11 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
       <ObjectDetailSidesheet />
       {columnFormula.bar}
       <Box ref={footerRef} className={ViewMainContainerS.Footer}>
-        <TimeseriesChrome question={question} updateQuestion={updateQuestion} />
+        <TimeseriesChrome
+          question={question}
+          updateQuestion={updateQuestion}
+          requiredFilter={requiredFilter}
+        />
         <ViewFooter className={CS.flexNoShrink} />
       </Box>
     </Box>

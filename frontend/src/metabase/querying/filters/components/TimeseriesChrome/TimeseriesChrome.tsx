@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import { t } from "ttag";
 
+import {
+  type RequiredFilterState,
+  isLockedRequiredFilter,
+} from "metabase/querying/required-filter";
 import { Group, Text } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -22,11 +26,13 @@ interface UpdateQuestionOpts {
 interface TimeseriesChromeProps {
   question: Question;
   updateQuestion: (newQuestion: Question, opts?: UpdateQuestionOpts) => void;
+  requiredFilter?: RequiredFilterState;
 }
 
 export function TimeseriesChrome({
   question,
   updateQuestion,
+  requiredFilter,
 }: TimeseriesChromeProps) {
   const query = question.query();
 
@@ -38,6 +44,7 @@ export function TimeseriesChrome({
     <TimeseriesControls
       query={query}
       stageIndex={STAGE_INDEX}
+      requiredFilter={requiredFilter}
       onChange={handleChange}
     />
   );
@@ -46,12 +53,14 @@ export function TimeseriesChrome({
 interface TimeseriesControlsProps {
   query: Lib.Query;
   stageIndex: number;
+  requiredFilter?: RequiredFilterState;
   onChange: (query: Lib.Query) => void;
 }
 
 function TimeseriesControls({
   query,
   stageIndex,
+  requiredFilter,
   onChange,
 }: TimeseriesControlsProps) {
   const breakout = useMemo(
@@ -94,7 +103,10 @@ function TimeseriesControls({
       onChange(Lib.replaceClause(query, stageIndex, filter, newFilter));
     } else if (newFilter) {
       onChange(Lib.filter(query, stageIndex, newFilter));
-    } else if (filter) {
+    } else if (
+      filter &&
+      !isLockedRequiredFilter(requiredFilter, query, stageIndex, filter)
+    ) {
       onChange(Lib.removeClause(query, stageIndex, filter));
     }
   };

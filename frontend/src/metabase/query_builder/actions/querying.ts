@@ -25,6 +25,7 @@ import {
   SET_DOCUMENT_TITLE,
   SET_DOCUMENT_TITLE_TIMEOUT_ID,
   SET_SHOW_LOADING_COMPLETE_FAVICON,
+  clearQueryResult,
 } from "../store/actions";
 import {
   getAllNativeEditorSelectedText,
@@ -37,6 +38,7 @@ import {
   getOriginalQuestionWithParameterValues,
   getQueryResults,
   getQuestion,
+  getRequiredFilterState,
   getTimeoutId,
   toMetabotCardBaseline,
 } from "../store/selectors";
@@ -132,6 +134,15 @@ export const runQuestionQuery = ({
   overrideWithQuestion?: Question | null;
 } = {}) => {
   return async (dispatch: Dispatch, getState: GetState) => {
+    const missesRequiredFilter =
+      overrideWithQuestion == null &&
+      getRequiredFilterState(getState())?.violation != null;
+    if (missesRequiredFilter) {
+      dispatch(cancelQuery());
+      dispatch(clearQueryResult());
+      return;
+    }
+
     dispatch(loadStartUIControls());
 
     const question = overrideWithQuestion

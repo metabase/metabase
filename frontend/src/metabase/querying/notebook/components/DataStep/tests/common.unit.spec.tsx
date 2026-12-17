@@ -518,6 +518,7 @@ describe("DataStep", () => {
     const { getNextQuery } = await setup({
       step: createMockNotebookStep({ query }),
       databases: [createRequiredFilterDatabase()],
+      requiredFilter: { isEnforced: true, violation: null },
     });
 
     await userEvent.click(screen.getByText("Products"));
@@ -529,6 +530,21 @@ describe("DataStep", () => {
         (filter) => Lib.displayInfo(nextQuery, 0, filter).displayName,
       ),
     ).toEqual(["Big orders", "Created At is in the previous 30 days"]);
+  });
+
+  it("should add no filter to a table with a rule where the notebook does not apply the rule", async () => {
+    const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
+    });
+    const { getNextQuery } = await setup({
+      step: createMockNotebookStep({ query }),
+      databases: [createRequiredFilterDatabase()],
+    });
+
+    await userEvent.click(screen.getByText("Products"));
+    await userEvent.click(await screen.findByText("Orders"));
+
+    expect(Lib.filters(getNextQuery(), 0)).toHaveLength(0);
   });
 
   it("should add no filter when the new table has no rule", async () => {
