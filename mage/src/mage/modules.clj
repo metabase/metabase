@@ -130,6 +130,7 @@
      batch-processing
      change-log
      channel
+     cli-usage
      collection-items
      collections
      content-verification
