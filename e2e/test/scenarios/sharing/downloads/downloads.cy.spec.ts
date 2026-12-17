@@ -655,11 +655,9 @@ describe("issue 19889", () => {
     });
 
     cy.log("Reorder columns a and b");
-    // The text element remounts when the drag starts, but the header cell does not
-    H.tableHeaderColumn("column a")
-      .should("be.visible")
-      .closest("[data-testid='header-cell']")
-      .as("dragElement");
+    H.tableHeaderColumn("column a").should("be.visible");
+    // The header text remounts when the drag starts. An assertion before .as() stops the alias from finding it again
+    H.tableHeaderColumn("column a").as("dragElement");
     H.moveDnDKitElementByAlias("@dragElement", { horizontal: 100 });
     cy.findAllByTestId("header-cell").should(($cells) => {
       const names = $cells.toArray().map((cell) => cell.textContent);
