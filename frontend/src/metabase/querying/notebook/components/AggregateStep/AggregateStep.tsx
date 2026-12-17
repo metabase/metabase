@@ -92,7 +92,7 @@ export function AggregateStep({
           clause: aggregation,
           name: renderAggregationName(aggregation),
           isActive: stepEditor.isEdited(aggregation),
-          onOpen: () => stepEditor.openClause(aggregation),
+          onOpen: () => stepEditor.toggleClause(aggregation),
           rename: getRename(aggregation),
         }
       : undefined;

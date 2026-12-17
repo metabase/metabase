@@ -277,13 +277,19 @@ export function useFormulaDraft({
     [query, compile, handleSourceChange, run],
   );
 
+  const isDirty = initialDraft !== null && source !== initialDraft.source;
+  const isUnchangedClause =
+    initialClause !== undefined && initialDraft !== null && !isDirty;
+
   const apply = useCallback(async () => {
     if (isApplying || initialDraft == null) {
       return;
     }
-    const isUnchanged = initialClause != null && source === initialDraft.source;
-    if (isUnchanged) {
-      draftPreview?.commit();
+    if (isUnchangedClause) {
+      // a Run of an edit that the user has undone must not stay in the preview
+      if (getCurrentRun(source, lastRun) !== null) {
+        draftPreview?.commit();
+      }
       onClose();
       return;
     }
@@ -324,7 +330,7 @@ export function useFormulaDraft({
   }, [
     isApplying,
     initialDraft,
-    initialClause,
+    isUnchangedClause,
     source,
     hasRunStep,
     lastRun,
@@ -367,13 +373,14 @@ export function useFormulaDraft({
     draftPreview?.setDraftRefresh(isPreviewOutdated ? refreshPreview : null);
   }, [draftPreview, isPreviewOutdated, refreshPreview]);
 
+  const action = getAction(source, lastRun, hasRunStep, isUnchangedClause);
+
   /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
    * one that it was compiled against, and runs the formula again after a query change or
    * a rename. Without a Run step, Mod+Enter only checks and formats the formula.
    */
   const submit = () => {
-    const action = getAction(source, lastRun, hasRunStep);
     const isLastRunCurrent =
       source === lastRun?.source &&
       !isRenamedAfterRun &&
@@ -389,11 +396,13 @@ export function useFormulaDraft({
 
   return {
     isLoading: initialDraft == null,
-    isDirty: initialDraft != null && source !== initialDraft.source,
+    isDirty,
     isApplying,
     source,
     error,
-    action: getAction(source, lastRun, hasRunStep),
+    action,
+    // Mod+Enter in the prompt previews an unchanged formula, which Done would close
+    shortcutAction: getAction(source, lastRun, hasRunStep, false),
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
     run: () => run(source),
@@ -423,11 +432,12 @@ function getAction(
   source: string,
   lastRun: DraftRun | null,
   hasRunStep: boolean,
+  isUnchangedClause: boolean,
 ): FormulaDraftAction {
   if (source.trim() === "") {
     return "cancel";
   }
-  if (!hasRunStep || source === lastRun?.source) {
+  if (!hasRunStep || isUnchangedClause || source === lastRun?.source) {
     return "done";
   }
   return "run";

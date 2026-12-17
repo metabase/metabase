@@ -29,7 +29,7 @@ describe("Notebook > custom filter editor", () => {
     );
 
     expect(input).toHaveValue("[Subtotal] + [Tax] > 100");
-    expect(screen.getByRole("button", { name: "Run" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
     expect(screen.queryByTestId("clause-popover")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Open list of expressions" }),
@@ -225,7 +225,19 @@ describe("Notebook > custom filter editor", () => {
     ).toBeInTheDocument();
   });
 
-  it("should keep a changed formula when its open pill is clicked after another step changes", async () => {
+  it("should close an unchanged custom filter when its open pill is clicked again", async () => {
+    const { onUpdateQuestion } = setup();
+    await openClause(getFilterStep(), "Subtotal + Tax is greater than 100");
+
+    await userEvent.click(
+      within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
+    );
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("should close a changed formula after a discard when its open pill is clicked after another step changes", async () => {
     const { changeHostQuery } = setup();
     const input = await openClause(
       getFilterStep(),
@@ -241,10 +253,13 @@ describe("Notebook > custom filter editor", () => {
       within(getFilterStep()).getByText("Subtotal + Tax is greater than 100"),
     );
 
-    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
-    expect(screen.getByTestId("custom-expression-query-editor")).toHaveValue(
-      "[Subtotal] + [Tax] > 200",
+    await userEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: CLOSE_MODAL_TITLE }),
+      ).getByRole("button", { name: "Discard changes" }),
     );
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
   });
 
   it("should ask before removing a filter whose formula has changes", async () => {

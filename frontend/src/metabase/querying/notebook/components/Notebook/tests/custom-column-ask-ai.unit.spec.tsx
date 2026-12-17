@@ -18,6 +18,7 @@ import {
 import {
   createProductsQuery,
   getEditorValue,
+  pressKey,
 } from "metabase/querying/components/expressions/ExpressionWidget/tests/setup";
 import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
@@ -263,7 +264,7 @@ describe("Notebook > custom column editor > Ask AI context", () => {
     });
     await userEvent.click(screen.getByText("Discounted price"));
     await waitFor(() => expect(getEditorValue()).toBe("[Price] * 0.9"));
-    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await pressKey("Enter", { modKey: true });
     expect(await screen.findByTestId("preview-root")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
@@ -297,7 +298,7 @@ describe("Notebook > custom column editor > Ask AI context", () => {
     });
     await userEvent.click(screen.getByText("Discounted price"));
     await waitFor(() => expect(getEditorValue()).toBe("[Price] * 0.9"));
-    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await pressKey("Enter", { modKey: true });
     await screen.findByTestId("custom-column-preview-table");
     await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
     await userEvent.click(

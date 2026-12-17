@@ -71,6 +71,17 @@ export function useStepEditor(
     isEdited,
     openClause: (clause: Lib.Expressionable) =>
       openEditor(stepId, { type: "edit", clause }),
+    /**
+     * Opens `clause`, or closes its open editor, after the discard question when the
+     * draft has changes.
+     */
+    toggleClause: (clause: Lib.Expressionable) => {
+      if (isEdited(clause)) {
+        runAfterDiscard(closeEditor);
+      } else {
+        openEditor(stepId, { type: "edit", clause });
+      }
+    },
     openDraft: (initialExpressionClause?: Lib.DefinedClauseName) =>
       openEditor(stepId, { type: "new", initialExpressionClause }),
     closeDraft: () => runAfterDiscard(closeEditor),

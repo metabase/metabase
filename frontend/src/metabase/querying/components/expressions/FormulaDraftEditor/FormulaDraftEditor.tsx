@@ -244,9 +244,10 @@ export function FormulaDraftEditor({
     }
   };
   const handleSubmitShortcut = () => {
-    if (action === "run") {
+    const shortcutAction = isPromptToRun ? "run" : draft.shortcutAction;
+    if (shortcutAction === "run") {
       handleRun();
-    } else if (action === "done") {
+    } else if (shortcutAction === "done") {
       draft.apply();
     }
   };
