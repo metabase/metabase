@@ -399,6 +399,24 @@
       (testing "a name that two questions share is refused"
         (is (=? {:specific-errors {:queries [#"(?s)must have distinct names, received: .*"]}}
                 (generate :crowberto 400 [question question]))))
+      (testing "a breakout by a part of a date, such as the day of the week, is a number, unlike one by a period"
+        (let [db-name (:name (mt/db))
+              js-type (fn [unit]
+                        ;; the query as a question file writes it, whose reference names no type, which the CLI sends
+                        ;; in the form the instance gives it
+                        (let [external {:lib/type "mbql/query"
+                                        :database db-name
+                                        :stages   [{:lib/type     "mbql.stage/mbql"
+                                                    :source-table [db-name "PUBLIC" "USERS"]
+                                                    :aggregation  [["count" {}]]
+                                                    :breakout     [["field" {:temporal-unit unit}
+                                                                    [db-name "PUBLIC" "USERS" "LAST_LOGIN"]]]}]}
+                              instance (:query (mt/user-http-request :crowberto :post 200 "dataset/instance"
+                                                                     {:query external}))]
+                          (second (re-find #"\"LAST_LOGIN\": \{[^}]*jsType: \"(\w+)\""
+                                           (:contents (generate :crowberto 200 [(assoc question :query instance)]))))))]
+          (is (= {:day-of-week "number", :hour-of-day "number", :month "Date"}
+                 (into {} (map (juxt identity js-type)) [:day-of-week :hour-of-day :month])))))
       (testing "only superusers can generate files"
         (generate :rasta 403 [question])))))
 
