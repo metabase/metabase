@@ -6,9 +6,8 @@
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.notification.send :as notification.send]
+   [metabase.notification.task.send :as notification.task.send]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.pulse.send :as pulse.send]
-   [metabase.pulse.test-util :as pulse.tu]
    [metabase.sync.util :as sync-util]
    [metabase.task-history.core :as task-history]
    [metabase.task-history.models.task-run :as task-run]
@@ -316,71 +315,51 @@
             "only one task run created for nested operations")))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
-;;; |                                       Pulse integration tests                                                  |
+;;; |                                     Dashboard subscription integration tests                                   |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
-(deftest pulse->task-run-info-test
-  (testing "pulse->task-run-info extracts correct info"
-    (testing "dashboard subscription"
-      (is (= {:run_type :subscription :entity_type :dashboard :entity_id 123}
-             (pulse.send/pulse->task-run-info {:dashboard_id 123}))))
-    (testing "legacy pulse with cards"
-      (is (= {:run_type :subscription :entity_type :card :entity_id 456}
-             (pulse.send/pulse->task-run-info {:cards [{:id 456} {:id 789}]}))))
-    (testing "pulse with neither returns nil"
-      (is (nil? (pulse.send/pulse->task-run-info {}))))))
-
-(deftest pulse-send-creates-task-run-test
+(deftest dashboard-notification-send-creates-task-run-test
   (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
-    (testing "sending a dashboard pulse creates a task run with type :subscription"
+    (testing "sending a stored dashboard notification as the job does creates a task run with type :subscription"
       (notification.tu/with-notification-testing-setup!
         (notification.tu/with-channel-fixtures [:channel/email]
-          (mt/with-temp [:model/Dashboard    {dash-id :id} {:name "Test Dashboard"}
-                         :model/Card         {card-id :id} {:name "Test Card"}
-                         :model/Pulse        {pulse-id :id} {:name         "Test Pulse"
-                                                             :dashboard_id dash-id}
-                         :model/PulseCard    _ {:pulse_id pulse-id
-                                                :card_id  card-id
-                                                :position 0}
-                         :model/PulseChannel {pc-id :id} {:pulse_id     pulse-id
-                                                          :channel_type "email"}
-                         :model/PulseChannelRecipient _ {:user_id          (pulse.tu/rasta-id)
-                                                         :pulse_channel_id pc-id}]
-            (notification.tu/with-javascript-visualization-stub
-              (pulse.tu/with-captured-channel-send-messages!
-                (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))
-            (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
-              (is (some? run) "task run was created")
-              (is (= :subscription (:run_type run)))
-              (is (= :dashboard (:entity_type run)))
-              (is (#{:success :failed} (:status run)) "task run completed"))))))))
+          (notification.tu/with-dashboard-notification
+            [notification {:dashboard     {:name "Test Dashboard"}
+                           :card          {:name "Test Card"}
+                           :subscriptions [notification.tu/default-cron-subscription]
+                           :handlers      [(notification.tu/email-handler [(mt/user->id :rasta)])]}]
+            (let [dash-id (-> notification :payload :dashboard_id)]
+              (notification.tu/send-dashboard-notification! notification)
+              (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
+                (is (some? run) "task run was created")
+                (is (= :subscription (:run_type run)))
+                (is (= :dashboard (:entity_type run)))
+                (is (#{:success :failed} (:status run)) "task run completed")))))))))
 
-(deftest pulse-send-run-fails-when-a-later-channel-fails-test
-  (testing "a test send to two channels records the run as failed when the second channel fails after the first delivered (GDGT-3331)"
+(deftest dashboard-notification-run-fails-when-a-later-channel-fails-test
+  (testing "a send to two channels records the run as failed when the second channel fails after the first delivered (GDGT-3331)"
     (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
       (notification.tu/with-notification-testing-setup!
-        (mt/with-temp [:model/Dashboard    {dash-id :id}  {:name "Test Dashboard"}
-                       :model/Pulse        {pulse-id :id} {:name         "Test Pulse"
-                                                           :dashboard_id dash-id}
-                       :model/PulseChannel _ {:pulse_id     pulse-id
-                                              :channel_type "email"
-                                              :details      {:emails ["foo@metabase.com"]}}
-                       :model/PulseChannel _ {:pulse_id     pulse-id
-                                              :channel_type "slack"
-                                              :details      {:channel "#general"}}]
-          ;; the channels come in the pulse's channel order, which the test does not fix, so fail the second render
-          (let [renders (atom 0)]
-            (with-redefs [channel/render-notification (fn [& _]
-                                                        (if (= 1 (swap! renders inc))
-                                                          [{:stub-message true}]
-                                                          (throw (ex-info "second channel failed" {}))))
-                          channel/send!               (constantly nil)]
-              (is (thrown? clojure.lang.ExceptionInfo
-                           (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))))
-          (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
-            (is (= {:success 1 :failed 1}
-                   (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "notification-send"))))
-            (is (= :failed (:status run)))))))))
+        (notification.tu/with-dashboard-notification
+          [notification {:dashboard     {:name "Test Dashboard"}
+                         :dashcards     []
+                         :subscriptions [notification.tu/default-cron-subscription]
+                         :handlers      [(notification.tu/email-handler ["foo@metabase.com"])
+                                         (notification.tu/slack-handler)]}]
+          (let [dash-id (-> notification :payload :dashboard_id)]
+            ;; fail whichever channel sends second, so the test does not depend on the order of the handlers
+            (let [sends (atom 0)]
+              (with-redefs [channel/render-notification        (fn [& _] [{:stub-message true}])
+                            channel/send!                      (fn [& _]
+                                                                 (when (= 2 (swap! sends inc))
+                                                                   (throw (ex-info "second channel failed" {}))))
+                            notification.send/should-skip-retry? (constantly true)]
+                (is (thrown? clojure.lang.ExceptionInfo
+                             (#'notification.task.send/send-notification* (-> notification :subscriptions first :id))))))
+            (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
+              (is (= {:success 1 :failed 1}
+                     (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "channel-send"))))
+              (is (= :failed (:status run))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                     Notification integration tests                                             |
