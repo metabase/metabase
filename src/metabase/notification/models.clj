@@ -632,7 +632,7 @@
   [{:keys [with-id?]}]
   (into [:map {:closed true}]
         (cond->> notification-card-entries
-          ;; nil on an unsaved notification, e.g. the one POST /api/pulse/test builds to send a test alert
+          ;; nil on an unsaved notification, e.g. one sent by POST /api/notification/send
           with-id? (into [[:id {:optional true} [:maybe ms/PositiveInt]]]))))
 
 (mr/def ::NotificationCard
