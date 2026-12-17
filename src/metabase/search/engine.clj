@@ -179,7 +179,9 @@
     (or (validated-engine raw) :unknown)))
 
 (defn supported-engines
-  "List the supported engines in preference order, starting with the configured engine if supported."
+  "List the supported engines in preference order, starting with the configured engine if supported.
+  `configured` is a value from the search-engine setting as resolved by `configured-engine`:
+  a canonical engine, `:unknown` for an unrecognised value, or nil when unset."
   ([] (supported-engines (configured-engine)))
   ([configured]
    ;; Settings can be read before metabase.search.init registers the engine implementations.
@@ -204,7 +206,8 @@
   :hierarchy #'search.hierarchy/hierarchy)
 
 (defn default-engine
-  "The configured engine when supported, otherwise the first supported engine in the precedence."
+  "The configured engine when supported, otherwise the first supported engine in the precedence.
+  `configured` takes the same values as in [[supported-engines]]."
   ([] (default-engine (configured-engine)))
   ([configured]
    (let [default (first (supported-engines configured))]
