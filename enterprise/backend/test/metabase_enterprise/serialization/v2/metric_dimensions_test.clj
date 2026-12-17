@@ -11,6 +11,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.dimension-list-cleanup :as dimension-list-cleanup]
    [metabase.metrics.test-util :as metrics.tu]
    [metabase.search.core :as search]
    [metabase.serialization.core :as serialization]
@@ -261,6 +262,24 @@
                         metric))
                 (testing "the exported YAML names no dimensions"
                   (is (not (str/includes? (serialization/yaml-content metric) "dimension"))))))))))))
+
+(deftest metric-cleared-by-the-dimension-list-cleanup-exports-no-dimensions-test
+  (testing "a metric whose list the cleanup of unedited lists cleared exports no dimension list"
+    (ts/with-dbs [source-db]
+      (ts/with-db source-db
+        (let [{card-id :id} (create-source-metric!)]
+          (metrics.tu/store-unedited-default-list! card-id)
+          (testing "control: before the cleanup, the export holds the list"
+            (is (seq (:curated_dimensions (metric-entity (extract-all))))))
+          (testing "the cleanup clears the one list of the source app DB, which is this test's own"
+            (is (=? {:lists 1, :cleared 1}
+                    (dimension-list-cleanup/clean-up!))))
+          (let [metric (metric-entity (extract-all))]
+            (is (=? {:name               "Total Amount"
+                     :curated_dimensions (symbol "nil #_\"key is not present.\"")}
+                    metric))
+            (testing "the exported YAML names no dimensions"
+              (is (not (str/includes? (serialization/yaml-content metric) "dimension"))))))))))
 
 (deftest metric-default-dimensions-round-trip-test
   (testing "after an export and an import, a metric that stores no dimensions still stores none and has the same
