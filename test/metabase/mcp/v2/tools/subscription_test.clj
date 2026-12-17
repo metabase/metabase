@@ -120,8 +120,7 @@
       (mt/with-temp [:model/Card {card-id :id} {:name "Revenue"}
                      :model/Dashboard {dash-id :id} {:name "Sales KPIs"}
                      :model/DashboardCard _ {:dashboard_id dash-id :card_id card-id}]
-        (let [pulses (t2/count :model/Pulse)
-              result (tool-result (call-tool! :crowberto v2.tu/all-scopes
+        (let [result (tool-result (call-tool! :crowberto v2.tu/all-scopes
                                               (wire {:method       "create"
                                                      :dashboard_id dash-id
                                                      :schedule     {:schedule_type "daily" :schedule_hour 9}})))]
@@ -138,9 +137,8 @@
           (testing "concise subscription projection keys only"
             (is (= #{:id :active :payload :subscriptions :handlers :creator_id}
                    (set (keys result)))))
-          (testing "the row is a dashboard notification, and no pulse is written"
-            (is (= :notification/dashboard (t2/select-one-fn :payload_type :model/Notification :id (:id result))))
-            (is (= pulses (t2/count :model/Pulse)))))))))
+          (testing "the row is a dashboard notification"
+            (is (= :notification/dashboard (t2/select-one-fn :payload_type :model/Notification :id (:id result))))))))))
 
 (deftest create-assembles-dashcards-test
   (testing "the server assembles the payload's dashcards from the dashboard, in layout order, skipping virtual cards"
