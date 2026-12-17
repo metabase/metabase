@@ -541,8 +541,13 @@
              (mjs/select properties)))
      #(merge {::form (mc/form schema)} %))))
 
-(defn- walk [schema options]
-  (mc/walk schema walker options))
+(defn- walk
+  "Walk `schema` with [[walker]], without the children of one that spells its JSON Schema itself."
+  [schema options]
+  (let [schema (mc/schema schema options)]
+    (if (:json-schema (mc/properties schema))
+      (walker schema [] nil options)
+      (mc/walk schema walker options))))
 
 (mu/defn transform :- ::json-schema
   "Generate the JSON Schema of a Malli schema, with the definitions it refers to under `:definitions`."

@@ -1037,9 +1037,9 @@
   [database_id schema table])
 
 (mu/defn- missing-table-id? :- :boolean
-  "Returns true if `v` is a source table ref map that needs table_id lookup."
+  "Returns true if `v` is a source table ref map that names a Table and needs table_id lookup."
   [v :- ::source-table-entry]
-  (and (map? v) (nil? (:table_id v))))
+  (and (nil? (:table_id v)) (some? (:database_id v)) (some? (:table v))))
 
 (mr/def ::source-table-entry
   "A source table entry in the array format. Combines alias with table reference. Callers may supply just

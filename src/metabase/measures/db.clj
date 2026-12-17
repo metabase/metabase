@@ -64,13 +64,6 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one [:model/Table :db_id :schema :id] :id table-id))
 
-(mu/defn set-measure-dimensions!
-  "Set the dimensions and dimension mappings of the Measure with `id`."
-  [id                 :- ::lib.schema.id/measure
-   dimensions         :- [:maybe [:sequential ::measures.schema/measure.dimension]]
-   dimension-mappings :- [:maybe [:sequential ::measures.schema/measure.dimension-mapping]]]
-  (t2/update! :model/Measure :id id {:dimensions dimensions, :dimension_mappings dimension-mappings}))
-
 (mu/defn synced-measure-items :- [:sequential ::measures.schema/measure]
   "The Measures with `ids`, with their Table and its Collection and ancestors, as remote sync lists them."
   [ids :- [:sequential pos-int?]]

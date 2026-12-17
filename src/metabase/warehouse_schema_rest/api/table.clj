@@ -7,6 +7,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.collections.core :as collections]
    [metabase.database-routing.core :as database-routing]
+   [metabase.dependencies.core :as dependencies]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.core :as events]
@@ -111,7 +112,9 @@
             :owner-email                owner-email
             :orphan-only?               orphan-only
             :published-only?            published-only
-            :check-unused?              (and unused-only (premium-features/has-feature? :dependencies))
+            ;; an edge from a saved test does not make a Table used
+            :use-types                  (when (and unused-only (premium-features/has-feature? :dependencies))
+                                          (vec (sort (dependencies/use-types :table))))
             :include-transform-targets? include-transform-targets})
           tables
       (apply t2/hydrate tables hydrations)
@@ -133,11 +136,13 @@
   [id {:keys [include_editable_data_model]}]
   (let [api-perm-check-fn (if include_editable_data_model
                             schema.table/check-data-model-perms
-                            api/read-check)]
-    (-> (api/check-404 (warehouse-schema-rest.db/table id))
-        api-perm-check-fn
-        (t2/hydrate :db :pk_field :collection)
-        schema.table/present-table)))
+                            api/read-check)
+        hydrations        (cond-> [:db :pk_field :collection]
+                            (premium-features/any-transforms-enabled?) (conj :transform))]
+    (as-> (api/check-404 (warehouse-schema-rest.db/table id)) table
+      (api-perm-check-fn table)
+      (apply t2/hydrate table hydrations)
+      (schema.table/present-table table))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -389,7 +394,7 @@
       ;; async so as not to block the UI
       (quick-task/submit-task!
        (fn []
-         (sync/update-field-values-for-table! table))))
+         (sync/rescan-field-values-for-table! table))))
     {:status :success}))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
@@ -522,16 +527,17 @@
      (perms/user-has-permission-for-tables? (perms/user-info api/*current-user-id*) :perms/manage-table-metadata :yes {id (:id database)}))
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
-    (if-let [ex (try
-                  (driver.u/check-not-stub database)
-                  (binding [driver.settings/*allow-testing-h2-connections* true
-                            driver.settings/*allow-testing-sqlite-connections* true]
-                    (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
-                  nil
-                  (catch Throwable e
-                    (log/warn (u/format-color :red "Cannot connect to database %s in order to sync table '%s'"
-                                              (:id database) (:name table)))
-                    e))]
+    (if-let [ex (driver.u/with-database-log-context database
+                  (try
+                    (driver.u/check-not-stub database)
+                    (binding [driver.settings/*allow-testing-h2-connections* true
+                              driver.settings/*allow-testing-sqlite-connections* true]
+                      (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
+                    nil
+                    (catch Throwable e
+                      (log/warn (u/format-color :red "Cannot connect to database %s in order to sync table '%s'"
+                                                (:id database) (:name table)))
+                      e)))]
       (throw (ex-info (ex-message ex) {:status-code 422}))
       (do
         (sync-schema-async! table api/*current-user-id*)

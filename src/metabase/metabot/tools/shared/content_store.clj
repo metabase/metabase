@@ -69,8 +69,7 @@
     sequential and trivially guessable, so a distinguishable denial is an existence oracle.
   - **By entity_id** (`collapse-denial?` false): let the 403 through. A 21-character NanoID is
     not guessable, so there is nothing to enumerate, and callers rely on the accurate status —
-    `POST /api/agent/v2/construct-query` returns 403 for a metric whose card the caller cannot
-    read, and `llm-shape/export-query-for-llm` suppresses its EDN fallback on one.
+    `llm-shape/export-query-for-llm` suppresses its EDN fallback on one.
 
   The axes do not trade off against each other: a collapsed denial is still audited, so the
   refusal stays silent to the agent and visible to the audit log.

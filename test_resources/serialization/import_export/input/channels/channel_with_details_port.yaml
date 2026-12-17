@@ -1,0 +1,7 @@
+active: false
+details:
+  port: 1
+name: Channel with details port
+type: channel/email
+serdes/meta:
+- model: Channel
