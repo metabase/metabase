@@ -69,16 +69,16 @@
                                        :allowed_hosts ["https://api.example.com"] :resource_collection_id coll-id}]
       (export! dump-dir)
       (testing "the manifest is a serdes YAML in the app's directory, keyed like a hand-written data_app.yaml"
-        (is (= {:serdes/meta   [{:model "DataApp"}]
-                :entity_id     (:entity_id app)
-                :slug          "sales-ops"
-                :name          "Sales Ops"
-                :description   "Pipeline health"
-                :version       1
-                :path          "dist/index.js"
-                :allowed_hosts ["https://api.example.com"]
-                :actions       []
-                :collection    (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
+        (is (= {:serdes/meta     [{:model "DataApp"}]
+                :entity_id       (:entity_id app)
+                :slug            "sales-ops"
+                :name            "Sales Ops"
+                :description     "Pipeline health"
+                :version         1
+                :path            "dist/index.js"
+                :allowed_hosts   ["https://api.example.com"]
+                :allowed_actions []
+                :collection      (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
                (dissoc (yaml/from-file (io/file dump-dir "data_apps" "sales-ops" "data_app.yaml"))
                        :created_at))))
       (testing "the bundle is a plain file at its path next to the manifest"

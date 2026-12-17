@@ -1,4 +1,4 @@
-actions:
+allowed_actions:
   unexpected: true
 allowed_hosts:
   unexpected: true

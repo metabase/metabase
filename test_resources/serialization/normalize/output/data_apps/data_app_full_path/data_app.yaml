@@ -1,4 +1,4 @@
-actions:
+allowed_actions:
 - action_id: action_00000000000010
 allowed_hosts:
 - https://example.com

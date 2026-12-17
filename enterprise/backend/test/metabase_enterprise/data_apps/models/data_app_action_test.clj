@@ -39,9 +39,9 @@
                  :model/Action     {second-id :id} {:type :implicit :name "Second" :entity_id "a_action_000000000002"}
                  :model/DataAppAction {row-id :id} {:data_app_id app-id :action_id first-id}]
     (let [export   #(first (serialization/export-batch :model/DataApp [(t2/select-one :model/DataApp :id app-id)]))
-          refs     #(mapv :action_id (:actions (export)))
+          refs     #(mapv :action_id (:allowed_actions (export)))
           import!  (fn [& refs]
-                     (serialization/load :model/DataApp [(assoc (export) :actions (mapv #(hash-map :action_id %) refs))]))
+                     (serialization/load :model/DataApp [(assoc (export) :allowed_actions (mapv #(hash-map :action_id %) refs))]))
           opted-in #(t2/select-fn-set :action_id :model/DataAppAction :data_app_id app-id)]
       (is (= ["z_action_000000000001"] (refs)))
       (testing "adding an action keeps the row of the other"

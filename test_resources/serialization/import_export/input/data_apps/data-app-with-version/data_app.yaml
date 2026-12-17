@@ -1,4 +1,4 @@
-actions: []
+allowed_actions: []
 allowed_hosts: []
 collection: dataapps_000000000001
 entity_id: dataapp_0000000000002

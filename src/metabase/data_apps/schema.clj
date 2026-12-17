@@ -115,7 +115,7 @@
    :collection             ::lib.schema.id/collection
    :path                   ::bundle-path
    :serdes/resources       [:map-of :string [:maybe :string]]
-   :actions                [:sequential {:default []} [:ref ::external-data-app-action]]})
+   :allowed_actions        [:sequential {:default []} [:ref ::external-data-app-action]]})
 
 (mr/def ::data-app
   "A DataApp as selected from the app DB: every column of `:data_app`."
@@ -170,7 +170,7 @@
   [:schema {:registry lib.schema.id/external-registry}
    (mu/map-of
     data-app-properties
-    {:required         [:entity_id :slug :name :path :version :allowed_hosts :actions]
+    {:required         [:entity_id :slug :name :path :version :allowed_hosts :allowed_actions]
      :optional         [:serdes/meta :collection]
      :optional-not-nil [:description :serdes/resources]})])
 

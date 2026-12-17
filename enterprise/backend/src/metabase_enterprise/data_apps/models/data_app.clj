@@ -367,7 +367,7 @@
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}
-   :children            {:actions :model/DataAppAction}
+   :children            {:allowed_actions :model/DataAppAction}
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!
