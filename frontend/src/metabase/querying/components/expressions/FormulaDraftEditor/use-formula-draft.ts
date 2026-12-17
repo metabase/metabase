@@ -373,7 +373,10 @@ export function useFormulaDraft({
     draftPreview?.setDraftRefresh(isPreviewOutdated ? refreshPreview : null);
   }, [draftPreview, isPreviewOutdated, refreshPreview]);
 
-  const action = getAction(source, lastRun, hasRunStep, isUnchangedClause);
+  const shortcutAction = getAction(source, lastRun, hasRunStep);
+  // Done closes an unchanged clause, while Mod+Enter in the prompt still previews it
+  const action =
+    shortcutAction === "run" && isUnchangedClause ? "done" : shortcutAction;
 
   /**
    * Mod+Enter: Run a changed formula. Shows the last Run again while the query is the
@@ -401,8 +404,7 @@ export function useFormulaDraft({
     source,
     error,
     action,
-    // Mod+Enter in the prompt previews an unchanged formula, which Done would close
-    shortcutAction: getAction(source, lastRun, hasRunStep, false),
+    shortcutAction,
     draftName: lastRun?.name,
     onSourceChange: handleSourceChange,
     run: () => run(source),
@@ -432,12 +434,11 @@ function getAction(
   source: string,
   lastRun: DraftRun | null,
   hasRunStep: boolean,
-  isUnchangedClause: boolean,
 ): FormulaDraftAction {
   if (source.trim() === "") {
     return "cancel";
   }
-  if (!hasRunStep || isUnchangedClause || source === lastRun?.source) {
+  if (!hasRunStep || source === lastRun?.source) {
     return "done";
   }
   return "run";

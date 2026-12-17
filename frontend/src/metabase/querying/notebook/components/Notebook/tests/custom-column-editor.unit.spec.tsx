@@ -305,22 +305,7 @@ describe("Notebook > custom column editor", () => {
     expect(getDatasetRequestBodies()).toHaveLength(0);
   });
 
-  it("should close an unchanged column when its open pill is clicked again", async () => {
-    const { onUpdateQuestion } = setup({
-      query: createOrdersQuery({ withExpressions: true }),
-    });
-
-    await openColumn("Tax plus one");
-    await userEvent.click(
-      within(getExpressionStep()).getByText("Tax plus one"),
-    );
-
-    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
-    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
-    expect(onUpdateQuestion).not.toHaveBeenCalled();
-  });
-
-  it("should ask before the open pill closes a changed column, also after Run", async () => {
+  it("should ask before the open pill closes a changed column, also after Run, and close an unchanged one at once", async () => {
     const { onUpdateQuestion } = setup({
       query: createOrdersQuery({ withExpressions: true }),
     });
@@ -346,6 +331,12 @@ describe("Notebook > custom column editor", () => {
     expect(onUpdateQuestion).not.toHaveBeenCalled();
     expect(screen.queryByTestId("preview-root")).not.toBeInTheDocument();
     expect(await openColumn("Tax plus one")).toHaveValue("[Tax] + 1");
+
+    await clickPill();
+
+    await waitFor(() => expect(queryEditor()).not.toBeInTheDocument());
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(onUpdateQuestion).not.toHaveBeenCalled();
   });
 
   it("should close a column whose run edit was undone on Done, and drop the preview of that Run", async () => {
