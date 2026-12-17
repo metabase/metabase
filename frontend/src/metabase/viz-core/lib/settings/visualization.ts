@@ -58,7 +58,6 @@ const COMMON_SETTINGS: VisualizationSettingsDefinitions = {
     },
   },
   click_behavior: {},
-  "small_multiples.column": {},
 };
 
 export function getSettingDefinitionsForDisplay(

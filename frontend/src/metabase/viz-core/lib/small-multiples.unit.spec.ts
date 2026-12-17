@@ -14,10 +14,8 @@ import {
 import {
   MAX_SMALL_MULTIPLES,
   getSmallMultiples,
-  getSmallMultiplesColumn,
   getSmallMultiplesNote,
   isSmallMultiplesCard,
-  withoutSplitPanels,
 } from "./small-multiples";
 
 const PLAN = createMockColumn({ name: "plan", base_type: "type/Text" });
@@ -67,17 +65,6 @@ const setup = (opts: SetupOpts) =>
 
 const getRows = (opts: SetupOpts) =>
   setup(opts)?.charts.map(({ series }) => series[0].data.rows);
-
-describe("getSmallMultiplesColumn", () => {
-  it.each([
-    { settings: { "small_multiples.column": "plan" }, expected: "plan" },
-    { settings: { "small_multiples.column": "" }, expected: null },
-    { settings: {}, expected: null },
-    { settings: undefined, expected: null },
-  ])("returns $expected for $settings", ({ settings, expected }) => {
-    expect(getSmallMultiplesColumn(settings)).toBe(expected);
-  });
-});
 
 describe("isSmallMultiplesCard", () => {
   it.each<{ display: CardDisplayType; column?: string; expected: boolean }>([
@@ -432,31 +419,6 @@ describe("getSmallMultiples", () => {
         multiples?.charts[0].series[0].data.untranslatedRows,
       ).toBeUndefined();
     });
-  });
-});
-
-describe("withoutSplitPanels", () => {
-  const createSingleSeries = (settings: VisualizationSettings) => ({
-    card: createMockCard({ display: "bar", visualization_settings: settings }),
-    data: createMockDatasetData({ cols: [PLAN], rows: [["Pro"]] }),
-  });
-
-  it("turns Stack series off and keeps the other settings", () => {
-    const series = createSingleSeries({
-      ...SETTINGS,
-      "graph.split_panels": true,
-    });
-
-    expect(withoutSplitPanels(series).card.visualization_settings).toEqual({
-      ...SETTINGS,
-      "graph.split_panels": false,
-    });
-  });
-
-  it("returns a card without Stack series as it is", () => {
-    const series = createSingleSeries(SETTINGS);
-
-    expect(withoutSplitPanels(series)).toBe(series);
   });
 });
 

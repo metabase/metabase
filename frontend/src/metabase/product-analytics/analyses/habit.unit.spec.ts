@@ -55,6 +55,25 @@ describe("HABIT_CONFIG.getVizSettings", () => {
     });
   });
 
+  it("shows people as a percent of their group", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings({
+      ...SETTINGS,
+      "habit.values": "percent",
+      breakout: BY_CATEGORY,
+    });
+
+    expect(vizSettings["graph.y_axis.title_text"]).toBe("Percent of the group");
+  });
+
+  it("doesn't choose colors for a breakout's groups", () => {
+    const vizSettings = HABIT_CONFIG.getVizSettings({
+      ...SETTINGS,
+      breakout: BY_CATEGORY,
+    });
+
+    expect(vizSettings.series_settings).toBeUndefined();
+  });
+
   it("shows a series per group of a breakout", () => {
     expect(HABIT_CONFIG.getVizSettings(SETTINGS)["graph.dimensions"]).toEqual([
       "periods",
@@ -86,6 +105,21 @@ describe("HABIT_CONFIG.getVizSettings", () => {
       title: "People",
       color: PICKED_COLOR,
     });
+  });
+});
+
+describe("HABIT_CONFIG.getDefaultDisplaySettings", () => {
+  it("starts with a chart per group of a breakout", () => {
+    expect(
+      HABIT_CONFIG.getDefaultDisplaySettings({
+        ...SETTINGS,
+        breakout: BY_CATEGORY,
+      }),
+    ).toEqual({ "small_multiples.column": "breakout" });
+  });
+
+  it("starts with one chart without a breakout", () => {
+    expect(HABIT_CONFIG.getDefaultDisplaySettings(SETTINGS)).toEqual({});
   });
 });
 

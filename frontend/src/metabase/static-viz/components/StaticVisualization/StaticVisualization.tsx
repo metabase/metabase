@@ -8,7 +8,6 @@ import {
   getSmallMultiples,
   getVisualizationTransformed,
   isSmallMultiplesCard,
-  withoutSplitPanels,
 } from "metabase/viz-core";
 import type { RawSeries } from "metabase-types/api";
 
@@ -37,10 +36,9 @@ const getSmallMultiplesProps = (rawSeries: RawSeries) => {
   if (!isSmallMultiplesCard(rawSeries[0].card)) {
     return null;
   }
-  const chartSeries = rawSeries.map(withoutSplitPanels);
-  const settings = getSettings(chartSeries);
-  const smallMultiples = getSmallMultiples(chartSeries, settings);
-  return smallMultiples && { rawSeries: chartSeries, settings, smallMultiples };
+  const settings = getSettings(rawSeries);
+  const smallMultiples = getSmallMultiples(rawSeries, settings);
+  return smallMultiples && { rawSeries, settings, smallMultiples };
 };
 
 export const StaticVisualization = ({

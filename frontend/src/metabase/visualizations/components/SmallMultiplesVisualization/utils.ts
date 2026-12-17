@@ -7,7 +7,6 @@ import {
   getSmallMultiples,
   getVisualizationTransformed,
   isSmallMultiplesCard,
-  withoutSplitPanels,
 } from "metabase/viz-core";
 import type {
   DatasetColumn,
@@ -58,7 +57,7 @@ export const getSmallMultiplesCharts = ({
   ) {
     return null;
   }
-  const chartSeries = [withoutSplitPanels(single)];
+  const chartSeries = [single];
   const { series, visualization } = getVisualizationTransformed(
     extractRemappings(chartSeries),
   );

@@ -18,6 +18,10 @@ import type { ComputedVisualizationSettings } from "../types";
 import type { RenderingContext } from "../types/rendering";
 
 import { extractRemappings } from "./remapping";
+import {
+  getSmallMultiplesColumn,
+  hasOneSeriesPerSmallMultiple,
+} from "./settings/small-multiples";
 
 export const MAX_SMALL_MULTIPLES = 20;
 
@@ -38,13 +42,6 @@ export type SmallMultiples = {
   column: DatasetColumn;
   charts: SmallMultiple[];
   groupCount: number;
-};
-
-export const getSmallMultiplesColumn = (
-  settings: VisualizationSettings | undefined,
-): string | null => {
-  const column = settings?.["small_multiples.column"];
-  return typeof column === "string" && column !== "" ? column : null;
 };
 
 // An ad-hoc card opened from a URL can come without settings.
@@ -146,22 +143,6 @@ const padEntries = ({
 
 export const getSmallMultiplesNote = (chartCount: number, groupCount: number) =>
   t`Showing the first ${chartCount} of ${groupCount} charts`;
-
-// "Stack series" splits a chart into panels, which a chart of one group
-// can't have, and turns stacking off for the whole chart.
-export const withoutSplitPanels = (series: SingleSeries): SingleSeries =>
-  series.card.visualization_settings["graph.split_panels"] === true
-    ? {
-        ...series,
-        card: {
-          ...series.card,
-          visualization_settings: {
-            ...series.card.visualization_settings,
-            "graph.split_panels": false,
-          },
-        },
-      }
-    : series;
 
 export const getSmallMultiples = (
   rawSeries: RawSeries,
@@ -265,7 +246,6 @@ export const getSmallMultiples = (
 type LegendOpts = {
   rawSeries: RawSeries;
   settings: ComputedVisualizationSettings;
-  column: DatasetColumn;
   renderingContext: RenderingContext;
   showAllLegendItems?: boolean;
 };
@@ -277,12 +257,10 @@ type LegendOpts = {
 export const getSharedLegendItems = ({
   rawSeries,
   settings,
-  column,
   renderingContext,
   showAllLegendItems,
 }: LegendOpts): LegendItem[] => {
-  const [, breakoutDimension] = settings["graph.dimensions"] ?? [];
-  if (breakoutDimension === column.name) {
+  if (hasOneSeriesPerSmallMultiple(settings)) {
     return [];
   }
   const { seriesModels } = getCartesianChartModel(

@@ -52,6 +52,7 @@ import {
   isBreakoutSeries,
   isLineXBrushRange,
   isNumericAxis,
+  isProductAnalysisSeries,
   isQuarterInterval,
   isRemappedToString,
   isTimeSeriesAxis,
@@ -337,7 +338,7 @@ export const canBrush = (
     return true;
   }
 
-  if (series[0].card.type === "product-analysis") {
+  if (isProductAnalysisSeries(series)) {
     return false;
   }
 

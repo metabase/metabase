@@ -462,8 +462,11 @@ export type VisualizationSettings = {
   /** Render compatible series in separate panels instead of one chart. */
   "graph.split_panels"?: boolean;
 
-  /** Result column name: draws a chart per value of it, one above another. Not user-editable. */
-  "small_multiples.column"?: string;
+  /**
+   * Result column name: draws a chart per value of it, one above another.
+   * `null` draws one chart. Only product analyses let the user change it.
+   */
+  "small_multiples.column"?: string | null;
 
   /**
    * Where the legend sits on charts that have one: cartesian, row, scatter,
