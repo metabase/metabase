@@ -84,9 +84,15 @@ type SetupOpts = {
   table?: Partial<Table>;
   inactiveField?: Field;
   layout?: "rows" | "stacked";
+  onUpdate?: () => void;
 };
 
-function setup({ table: tableOpts, inactiveField, layout }: SetupOpts = {}) {
+function setup({
+  table: tableOpts,
+  inactiveField,
+  layout,
+  onUpdate,
+}: SetupOpts = {}) {
   const table = createMockTable({
     id: TABLE_ID,
     fields: [CREATED_AT, UPDATED_AT, NAME, OPENS_AT, PASSWORD, LEGACY_ID],
@@ -100,7 +106,11 @@ function setup({ table: tableOpts, inactiveField, layout }: SetupOpts = {}) {
 
   renderWithProviders(
     <>
-      <TableRequiredFilterSettings table={table} layout={layout} />
+      <TableRequiredFilterSettings
+        table={table}
+        layout={layout}
+        onUpdate={onUpdate}
+      />
       <UndoListing />
     </>,
   );
@@ -342,6 +352,37 @@ describe("TableRequiredFilterSettings", () => {
       expect(await getToast("Default segment updated")).toBeInTheDocument();
       await userEvent.click(screen.getByRole("button", { name: "Undo" }));
       await expectPutBody({ default_segment_id: null });
+    });
+
+    it("tells the page after a save and after an undo, but not after a failed save", async () => {
+      const onUpdate = jest.fn<void, []>();
+      setup({ onUpdate });
+
+      await userEvent.click(getSegmentSelect());
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Big orders" }),
+      );
+      expect(await getToast("Default segment updated")).toBeInTheDocument();
+      expect(onUpdate).toHaveBeenCalledTimes(1);
+
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await getToast("Change undone")).toBeInTheDocument();
+      expect(onUpdate).toHaveBeenCalledTimes(2);
+
+      fetchMock.modifyRoute(PUT_ROUTE, {
+        response: {
+          status: 400,
+          body: "The default segment must not be archived.",
+        },
+      });
+      await userEvent.click(getSegmentSelect());
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Recent orders" }),
+      );
+      expect(
+        await getToast("The default segment must not be archived."),
+      ).toBeInTheDocument();
+      expect(onUpdate).toHaveBeenCalledTimes(2);
     });
 
     it("clears the segment", async () => {
