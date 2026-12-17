@@ -58,7 +58,6 @@ export const useNotebookContext = () => {
   return context;
 };
 
-/** The required filter rule of the enclosing notebook, or undefined outside one or where the host does not apply it. */
 export const useRequiredFilterState = () =>
   useContext(NotebookContext)?.requiredFilter;
 
