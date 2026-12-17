@@ -118,22 +118,16 @@
   (let [[first-line & other-lines] (logger/text-lines (str timestamp " " level " " fqns ": " msg))]
     (str/join "\n" (cons first-line (map #(str "  " %) (concat other-lines exception))))))
 
-(defn- cut-text
-  "`text` cut to [[max-output-chars]] characters, with a last line that tells that it is cut."
-  [text]
-  (if (> (count text) max-output-chars)
-    (str (subs text 0 max-output-chars) "\n  ... the rest of this event is cut")
-    text))
-
 (defn- shown-events
   "The newest of `matches` (newest first) that fit in [[max-entries]] events and [[max-output-chars]] characters,
   oldest first. It always keeps the newest match, cut to [[max-output-chars]] characters."
   [matches]
   (let [texts  (map event-lines (take max-entries matches))
         fitted (count (take-while #(<= % max-output-chars) (reductions + (map count texts))))]
-    (reverse (if (zero? fitted)
-               (map cut-text (take 1 texts))
-               (take fitted texts)))))
+    (if (zero? fitted)
+      ;; the newest event alone is too long
+      [(str (subs (first texts) 0 max-output-chars) "\n  ... the rest of this event is cut")]
+      (reverse (take fitted texts)))))
 
 (defn- match-count-line
   "The line that tells how many events match and how many the output shows."

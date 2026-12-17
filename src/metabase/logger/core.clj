@@ -12,7 +12,8 @@
    [java-time.api :as t]
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
-   [metabase.global-system.system :as system])
+   [metabase.global-system.system :as system]
+   [metabase.util.string :as u.str])
   (:import
    (java.lang AutoCloseable)
    (org.apache.commons.lang3.exception ExceptionUtils)
@@ -68,9 +69,11 @@
   20)
 
 (def ^:private empty-buffer
-  "A log buffer with no events: the events from oldest to newest, the number of characters that they hold, and how
-  many events went out of the buffer since the process started."
-  {:entries clojure.lang.PersistentQueue/EMPTY, :chars 0, :dropped 0})
+  "A log buffer with no events: a map from the number of each event to the event, the number of characters that the
+  events hold, and how many events went out of the buffer since the process started. The events have the numbers from
+  `:dropped` (the oldest) up, with no gaps."
+  ;; not a `PersistentQueue`: it keeps removed events in memory, up to as many as the events that it holds
+  {:entries {}, :chars 0, :dropped 0})
 
 ;; The component holds an atom, and each log event swaps that atom. A swap of the component itself would write the
 ;; shared root map of the global system on each log event.
@@ -87,13 +90,13 @@
   "The log buffer with `entry` added as the newest event. It removes the oldest events while the buffer holds more than
   `max-entries` events or more than `max-chars` characters. It always keeps the newest event."
   [{:keys [entries dropped], buffer-chars :chars} entry max-entries max-chars]
-  (loop [entries     (conj entries entry)
+  (loop [entries     (assoc entries (+ dropped (count entries)) entry)
          total-chars (+ buffer-chars (entry-chars entry))
          dropped     dropped]
     (if (and (> (count entries) 1)
              (or (> (count entries) max-entries)
                  (> total-chars max-chars)))
-      (recur (pop entries) (- total-chars (entry-chars (peek entries))) (inc dropped))
+      (recur (dissoc entries dropped) (- total-chars (entry-chars (entries dropped))) (inc dropped))
       {:entries entries, :chars total-chars, :dropped dropped})))
 
 (defn buffer-snapshot
@@ -101,7 +104,7 @@
   events went out of the buffer since the process started, and its limits `:max-entries` and `:max-chars`."
   []
   (let [{:keys [entries dropped]} @@buffer]
-    {:events      (rseq (vec entries))
+    {:events      (rseq (mapv entries (range dropped (+ dropped (count entries)))))
      :dropped     dropped
      :max-entries max-log-entries
      :max-chars   max-log-chars}))
@@ -110,13 +113,6 @@
   "Get the currently buffered log entries, from most-recent to oldest."
   []
   (:events (buffer-snapshot)))
-
-(defn- elide-string
-  "Elides the string to the specified length, adding '...' if it exceeds that length."
-  [s max-length]
-  (if (> (count s) max-length)
-    (str (subs s 0 (- max-length 3)) "...")
-    s))
 
 (defn text-lines
   "The lines of `text`. It splits at each line end: `\\r\\n`, `\\r` or `\\n`."
@@ -194,7 +190,7 @@
         cut     (- last-i 1 (count middles))]
     (cut-to-max-chars
      (into []
-           (map #(elide-string % max-exception-line-length))
+           (map #(u.str/elide % max-exception-line-length))
            (if (zero? last-i)
              (lines 0 max-innermost-frames)
              (concat (lines 0 max-outer-frames)
@@ -206,7 +202,7 @@
   "The text of the log message `msg` that a stored log event keeps, in the log buffer and in task history: cut to
   [[max-message-length]] characters."
   ^String [msg]
-  (elide-string (str msg) max-message-length))
+  (u.str/elide (str msg) max-message-length))
 
 (defn- event->log-data [^LogEvent event]
   {:timestamp    (t/format :iso-instant (t/instant (.getTimeMillis event)))

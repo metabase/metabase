@@ -226,22 +226,24 @@
   (let [entry  (fn [n chars] {:msg (apply str n (repeat (dec chars) "x"))})
         add    (fn [buffer entries max-entries max-chars]
                  (reduce #(#'logger/buffer-with %1 %2 max-entries max-chars) buffer entries))
+        ;; the first character of each message, oldest event first
+        firsts (fn [entries] (map #(subs (:msg (val %)) 0 1) (sort-by key entries)))
         empty* @#'logger/empty-buffer]
     (testing "it keeps at most max-entries events, newest last"
       (let [{:keys [entries chars dropped]} (add empty* (map #(entry % 10) (range 5)) 3 1000)]
-        (is (= ["2" "3" "4"] (map #(subs (:msg %) 0 1) entries)))
+        (is (= ["2" "3" "4"] (firsts entries)))
         (is (= 30 chars))
         (is (= 2 dropped))))
     (testing "it keeps at most max-chars characters of messages and exception lines"
       (let [{:keys [entries chars dropped]} (add empty* (concat (map #(entry % 10) (range 3))
                                                                 [(assoc (entry 3 10) :exception ["12345" "12345"])])
                                                  100 35)]
-        (is (= ["2" "3"] (map #(subs (:msg %) 0 1) entries)))
+        (is (= ["2" "3"] (firsts entries)))
         (is (= 30 chars))
         (is (= 2 dropped))))
     (testing "it always keeps the newest event, also when it alone is over the budget"
       (let [{:keys [entries dropped]} (add empty* [(entry 0 10) (entry 1 50)] 100 20)]
-        (is (= ["1"] (map #(subs (:msg %) 0 1) entries)))
+        (is (= ["1"] (firsts entries)))
         (is (= 1 dropped))))))
 
 (defmacro ^:private with-empty-buffer
