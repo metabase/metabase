@@ -384,3 +384,47 @@
                             (is (set/subset? names #{"Zebra in child" "Zebra in grandchild" "Zebra in sibling"})))))
                       (finally
                         (t2/delete! :model/Card :id [:in (map :id cards)])))))))))))))
+
+(deftest ^:synchronized collection-scope-hnsw-vector-only-match-test
+  (testing "On the plain :hnsw strategy, closer documents outside the Collection do not crowd out a match inside it
+            that only the vector arm finds"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-temporary-setting-values [semantic.settings/semantic-search-results-limit 2
+                                         semantic.settings/semantic-search-min-results-threshold 0]
+        (semantic.tu/with-mock-embeddings {"zebra"             [1.0 0.0 0.0 0.0]
+                                           "Zebra outside one" [1.0 0.0 0.0 0.0]
+                                           "Zebra outside two" [1.0 0.0 0.0 0.0]
+                                           "Striped horse"     [0.6 0.8 0.0 0.0]}
+          (mt/as-admin
+            (semantic.tu/with-test-db! {:mode :mock-initialized}
+              (semantic.tu/with-only-semantic-weights
+                (mt/with-temp [:model/Collection {scope-id :id}   {:name "Scope"}
+                               :model/Collection {outside-id :id} {:name "Outside"}]
+                  (let [placements [["Zebra outside one" outside-id]
+                                    ["Zebra outside two" outside-id]
+                                    ["Striped horse" scope-id]]
+                        cards      (mapv (fn [[card-name collection-id]]
+                                           (t2/insert-returning-instance! :model/Card
+                                                                          (assoc (mt/with-temp-defaults :model/Card)
+                                                                                 :name card-name
+                                                                                 :collection_id collection-id)))
+                                         placements)]
+                    (try
+                      (semantic.tu/upsert-index!
+                       (for [{:keys [id name collection_id]} cards]
+                         (assoc (first (semantic.tu/mock-documents))
+                                :id id
+                                :name name
+                                :searchable_text name
+                                :embeddable_text name
+                                :collection_id collection_id
+                                :legacy_input {:model "card", :id id, :name name, :collection_id collection_id})))
+                      (is (= ["Striped horse"]
+                             (->> (semantic.tu/query-index {:search-string "zebra"
+                                                            :models        ["card"]
+                                                            :filters       {:collection-id scope-id}
+                                                            :vector-search {:strategy             :hnsw
+                                                                            :allow-missing-index? true}})
+                                  (map :name))))
+                      (finally
+                        (t2/delete! :model/Card :id [:in (map :id cards)])))))))))))))

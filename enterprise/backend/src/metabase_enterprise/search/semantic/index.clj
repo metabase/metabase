@@ -853,6 +853,16 @@
   (or (get-in search-context [:vector-search :strategy])
       (semantic-settings/semantic-search-vector-strategy)))
 
+(defn- with-scoped-strategy
+  "Run a collection-scoped search as `:brute-force` when the plain `:hnsw` strategy is selected. `:hnsw` filters only
+  after taking its nearest candidates, so documents outside the Collection could crowd out every match inside it.
+  The scope is applied before ranking on the other strategies, and an exact scan over one subtree is cheap."
+  [search-context]
+  (cond-> search-context
+    (and (contains? search-context ::collection-scope-ids)
+         (= :hnsw (vector-search-strategy search-context)))
+    (assoc-in [:vector-search :strategy] :brute-force)))
+
 (def ^:private iterative-strategy->guc
   "Iterative vector-search strategies mapped to pgvector's `hnsw.iterative_scan` GUC value.
   The strategy keyword encodes the ordering, so there is no separate order knob."
@@ -1284,11 +1294,14 @@
         search-string (:search-string search-context)]
     (if (str/blank? search-string)
       {:results [] :raw-count 0}
-      (let [index-name  (schema-qualified-index-name index (hnsw-index-name index))
-            index-state (when (contains? search.config/hnsw-index-backed-strategies
-                                         (vector-search-strategy search-context))
-                          (semantic.util/index-state db index-name))
-            search-context (cond-> (with-collection-scope search-context)
+      (let [timer          (u/start-timer)
+            search-context (-> search-context with-collection-scope with-scoped-strategy)
+            collection-scope-time-ms (u/since-ms timer)
+            index-name     (schema-qualified-index-name index (hnsw-index-name index))
+            index-state    (when (contains? search.config/hnsw-index-backed-strategies
+                                            (vector-search-strategy search-context))
+                             (semantic.util/index-state db index-name))
+            search-context (cond-> search-context
                              (= :building index-state) (assoc-in [:vector-search :strategy] :brute-force))]
         ;; `[:vector-search :allow-missing-index?]` is a deliberate opt-out for callers that want the inner
         ;; query to run without the HNSW index (e.g. the strategy matrix test probing the exact seq-scan
@@ -1302,7 +1315,7 @@
                                "maintenance pass; retry shortly.")
                           {:table-name (:table-name index)
                            :strategy   (vector-search-strategy search-context)})))
-        (let [timer (u/start-timer)
+        (let [embedding-timer (u/start-timer)
 
               ;; Warm the pool concurrently with the embedding round-trip: the pool holds zero idle
               ;; connections by default (see semantic-search.db.datasource), so the first search after an
@@ -1315,7 +1328,7 @@
                           (embedding/get-embedding embedding-model
                                                    (embedding/prefix-search-query embedding-model search-string)
                                                    {:type :query :record-tokens? true}))
-              embedding-time-ms (u/since-ms timer)
+              embedding-time-ms (u/since-ms embedding-timer)
 
               db-timer (u/start-timer)
               weights (search.config/weights search-context)
@@ -1373,6 +1386,7 @@
                      {:search-string-length (count search-string)
                       :raw-results-count (count raw-results)
                       :final-results-count (count final-results)
+                      :collection-scope-time-ms collection-scope-time-ms
                       :embedding-time-ms embedding-time-ms
                       :db-query-time-ms db-query-time-ms
                       :filter-time-ms filter-time-ms
@@ -1385,7 +1399,8 @@
           (when (explain? search-context)
             (log/info "Semantic search time waterfall"
                       (time-waterfall total-time-ms
-                                      [[:embedding embedding-time-ms]
+                                      [[:collection-scope collection-scope-time-ms]
+                                       [:embedding embedding-time-ms]
                                        [:distance-scan (:inner-ms vector-scan)]
                                        [:db-query db-query-time-ms]
                                        [:perm-filter filter-time-ms]
@@ -1458,7 +1473,7 @@
   every engine-owned stage. Under `:floor`, `:needs-ranked-search` defers the verdict on a far hit to the ranked
   search."
   [db index search-context model id]
-  (let [search-context (with-collection-scope search-context)
+  (let [search-context (-> search-context with-collection-scope with-scoped-strategy)
         table (keyword (:table-name index))
         row   (jdbc/execute-one! db (sql-format-quoted
                                      {:select [:model :model_id :legacy_input]
