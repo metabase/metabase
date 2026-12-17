@@ -1,15 +1,16 @@
 import cx from "classnames";
 import { useMount } from "react-use";
 
-import { useUpgradeAction } from "metabase/common/components/upsells/components/UpgradeModal";
-import { UpsellCta } from "metabase/common/components/upsells/components/UpsellCta";
+import {
+  type UpsellAction,
+  UpsellCta,
+} from "metabase/common/components/upsells/components/UpsellCta";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { UpsellWrapper } from "metabase/common/components/upsells/components/UpsellWrapper";
 import {
   trackUpsellClicked,
   trackUpsellViewed,
 } from "metabase/common/components/upsells/components/analytics";
-import { UPGRADE_URL } from "metabase/common/components/upsells/constants";
 import { Box, Flex, Image, Stack, Text, Title } from "metabase/ui";
 
 import S from "./UpsellCard.module.css";
@@ -28,16 +29,6 @@ type CardWidthProps =
       fullWidth?: boolean;
     };
 
-type CardLinkProps =
-  | {
-      buttonLink: string;
-      internalLink?: never;
-    }
-  | {
-      internalLink: string;
-      buttonLink?: never;
-    };
-
 export type UpsellCardProps = {
   title: string;
   buttonText: string;
@@ -47,33 +38,24 @@ export type UpsellCardProps = {
   children: React.ReactNode;
   large?: boolean;
   style?: React.CSSProperties;
-  onClick?: () => void;
+  upsellAction: UpsellAction;
   buttonStyle?: React.CSSProperties;
-} & CardWidthProps &
-  CardLinkProps;
+} & CardWidthProps;
 
 export const UpsellCardInner: React.FC<UpsellCardProps> = ({
   title,
   buttonText,
-  buttonLink,
+  upsellAction,
   campaign,
   location,
   illustrationSrc,
-  internalLink,
   children,
   fullWidth,
   maxWidth,
   large = false,
-  onClick,
   buttonStyle,
   ...props
 }: UpsellCardProps) => {
-  const { onClick: upgradeOnClick, url: upgradeUrl } = useUpgradeAction({
-    url: buttonLink ?? UPGRADE_URL,
-    campaign,
-    location,
-  });
-
   useMount(() => {
     trackUpsellViewed({ location, campaign });
   });
@@ -87,9 +69,6 @@ export const UpsellCardInner: React.FC<UpsellCardProps> = ({
 
   const normalizedMaxWidth =
     maxWidth === "initial" ? undefined : `${maxWidth ?? 200}px`;
-
-  // Use onClick if provided, otherwise use upgrade action
-  const handleClick = onClick ?? upgradeOnClick;
 
   return (
     <Box
@@ -114,9 +93,7 @@ export const UpsellCardInner: React.FC<UpsellCardProps> = ({
           <Box mx="lg">
             <UpsellCta
               style={buttonStyle}
-              onClick={handleClick}
-              url={upgradeUrl}
-              internalLink={internalLink}
+              upsellAction={upsellAction}
               buttonText={buttonText}
               onClickCapture={() => trackUpsellClicked({ location, campaign })}
             />

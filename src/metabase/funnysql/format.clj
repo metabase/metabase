@@ -196,13 +196,15 @@
                            s))
     (append-sql! context quote-char)))
 
+(def ^:private identifier-pattern #"^[A-Za-z_][?A-Za-z0-9_-]*$")
+
 (defn- identifier-part!
   "Emit a single quoted and escaped identifier part."
   [part context]
   (if (= part "*")
     (append-sql! context "*")
     (do
-      (when-not (re-matches #"^[A-Za-z_][?A-Za-z0-9_-]*$" part)
+      (when-not (re-matches identifier-pattern part)
         (throw (ex-info "Invalid identifier" {:identifier part})))
       (quoted-identifier! part context))))
 
@@ -1234,10 +1236,22 @@
   (assignments! kvs context))
 
 (defn- clause-delete-from!
-  "Compile `DELETE FROM table [alias]`."
+  "Compile a delete target, using MySQL's multi-table syntax when an index hint is present."
   [identifier context]
-  (append-sql! context "DELETE FROM ")
-  (identifier-with-optional-alias! identifier context :check-lhs check-identifier-form, :include-as? false))
+  (let [[_ alias {index :force-index}] (when (vector? identifier) identifier)]
+    (when-not (or (nil? index) (and (simple-keyword? index) (re-matches identifier-pattern (name index))))
+      (throw (ex-info "Invalid index name" {:index index})))
+    (append-sql! context "DELETE ")
+    (when index
+      (require-mysql! "FORCE INDEX" context)
+      (alias! alias context)
+      (append-sql! context " "))
+    (append-sql! context "FROM ")
+    (identifier-with-optional-alias! identifier context :check-lhs check-identifier-form, :include-as? false)
+    (when index
+      (append-sql! context " FORCE INDEX (")
+      (quoted-identifier! (name index) context)
+      (append-sql! context ")"))))
 
 (defn- select-items!
   "Compile `<sql>` followed by select items."

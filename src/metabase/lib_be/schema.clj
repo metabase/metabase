@@ -9,6 +9,7 @@
    [metabase.lib.schema.info :as lib.schema.info]
    [metabase.lib.schema.middleware-options :as lib.schema.middleware-options]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.models.schema :as models.schema]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -98,6 +99,8 @@
          ::lib.schema.id/dimension            ms/NanoIdString
          ::lib.schema.id/action               ms/NanoIdString
          ::lib.schema.id/dashboard            ms/NanoIdString
+         ;; the schema itself, since a default is found through one reference only
+         ::models.schema/creator-id           (mr/schema ::models.schema/external-creator-id)
          ::lib.schema.id/dashcard             [:or ms/NanoIdString [:tuple ms/NanoIdString ms/NanoIdString]]
          ::lib.schema.id/pulse                ms/NanoIdString
          ::lib.schema.id/native-query-snippet ms/NanoIdString

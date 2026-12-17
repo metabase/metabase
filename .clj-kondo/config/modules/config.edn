@@ -1565,7 +1565,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -2055,7 +2058,6 @@
            change-log
            channel
            dashboards
-           driver
            dynamic-goals
            embedding
            events
@@ -2329,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -3250,6 +3251,7 @@
    :uses #{api
            app-db
            lib.schema
+           logger
            models
            permissions
            premium-features
@@ -3650,6 +3652,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
@@ -4685,9 +4688,14 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
+           global-system
+           logger
            metabot
+           notification
            premium-features
+           pulse
            queries
            task.history
            util
