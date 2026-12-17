@@ -86,38 +86,43 @@
   (for [model (keys (search.spec/specifications))]
     {:model model}))
 
+;; Holds a volatile that names the refresh job allowed to publish. Replacing it, as a restart does, retires any
+;; job still running against the old one.
 (def ^:private engine-refresh
   (system/mutable-component-handle ::engine-refresh (constantly nil)))
 
-(defn- refresh-engine-gauges! [worker]
+(defn- bit [x]
+  (if x 1 0))
+
+(defn- refresh-engine-gauges! [slot]
   (let [{:keys [default mismatch?]} (search.engine/default-selection)
         active                      (set (search.engine/active-engines default))]
-    ;; A DB probe can finish after cancellation. Only publish while this worker still owns the slot.
+    ;; A DB probe can finish after cancellation. Only publish while this job still owns the slot.
     (mc/with-slot-lock engine-refresh
-      (when (identical? worker @engine-refresh)
-        (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (if mismatch? 1 0))
+      (when (identical? slot @engine-refresh)
+        (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (bit mismatch?))
         (doseq [engine (search.engine/known-engines)]
           (let [labels {:engine (name engine)}]
-            (analytics/set-gauge! :metabase-search/engine-default labels (if (= default engine) 1 0))
+            (analytics/set-gauge! :metabase-search/engine-default labels (bit (= default engine)))
             (analytics/set-gauge! :metabase-search/engine-active labels
-                                  (if (or (active engine) (= engine :search.engine/in-place)) 1 0))))))))
+                                  (bit (= :ok (search.engine/engine-status engine active))))))))))
 
-(defn- stop-engine-refresh! [worker]
-  (when-let [job @worker]
+(defn- stop-engine-refresh! [slot]
+  (when-let [job @slot]
     (future-cancel job)))
 
 ;; Checking pgvector support can hit the app DB. Keep it off the scrape thread and bound it to one probe per pod.
 (defn- request-engine-refresh! []
   (when (mdb/db-is-set-up?)
     (mc/with-slot-lock engine-refresh
-      (let [worker (system/ensure-started! engine-refresh #(volatile! nil) stop-engine-refresh!)]
-        (when (or (nil? @worker) (realized? @worker))
-          (vreset! worker
+      (let [slot (system/ensure-started! engine-refresh #(volatile! nil) stop-engine-refresh!)]
+        (when (or (nil? @slot) (realized? @slot))
+          (vreset! slot
                    (future
                      (try
                        ;; Futures inherit the caller’s bindings. Probe the instance even from a worktree.
                        (mdb/with-default-worktree-scope
-                         (refresh-engine-gauges! worker))
+                         (refresh-engine-gauges! slot))
                        (catch InterruptedException e (throw e))
                        (catch Exception e
                          (log/warn e "Failed to refresh search engine metrics"))))))))))

@@ -33,69 +33,73 @@
                  search.settings/additional-search-engines  (constantly ~additional)]
      ~@body))
 
-(defn- with-engine-gauges! [f]
-  (mc/with-bindings {@#'search/engine-refresh (volatile! nil)}
-    (mt/with-prometheus-system! [_ system]
-      (mt/with-dynamic-fn-redefs [mdb/db-is-set-up? (constantly true)]
-        (f system)))))
+(defmacro ^:private with-engine-gauges
+  "Run `body` with a fresh refresh slot and a Prometheus system bound to `system`, as if the app DB were set up."
+  [[system] & body]
+  `(mc/with-bindings {@#'search/engine-refresh (volatile! nil)}
+     (mt/with-prometheus-system! [_# ~system]
+       (mt/with-dynamic-fn-redefs [mdb/db-is-set-up? (constantly true)]
+         ~@body))))
 
 (defn- refresh-gauges! []
   (let [refresh! (:f (analytics/pull-collector :metabase.search.core/engine-gauges))]
     (is (not= ::timeout (deref (refresh!) 5000 ::timeout)))))
 
 (deftest engine-gauges-test
-  (with-engine-gauges!
-    (fn [system]
-      (let [value           (fn [metric engine] (mt/metric-value system metric {:engine (name engine)}))
-            reduced-support (disj all-engines :search.engine/semantic)]
-        (doseq [[supported configured expected drift]
-                [[all-engines     :semantic :semantic 0.0]
-                 [reduced-support :semantic :appdb    1.0]
-                 [reduced-support nil       :appdb    0.0]
-                 [all-engines     nil       :semantic 0.0]
-                 [all-engines     :retired  :semantic 1.0]
-                 [all-engines     :fulltext :appdb    0.0]]]
-          (testing (pr-str [supported configured])
-            (with-engines {:supported supported, :configured configured}
-              (refresh-gauges!)
-              (is (= drift (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
-              (doseq [engine all-engines]
-                (is (= (if (= (name engine) (name expected)) 1.0 0.0)
-                       (value :metabase-search/engine-default engine)))
-                (is (= (if (= :ok (search.engine/engine-status engine)) 1.0 0.0)
-                       (value :metabase-search/engine-active engine)))))))))))
+  (with-engine-gauges [system]
+    (let [value           (fn [metric engine] (mt/metric-value system metric {:engine (name engine)}))
+          reduced-support (disj all-engines :search.engine/semantic)
+          indexed         #{:appdb :in-place}
+          everything      #{:semantic :appdb :in-place}]
+      (doseq [[supported       configured additional default   active     drift]
+              [[all-engines     :semantic nil        :semantic everything 0.0]
+               [reduced-support :semantic nil        :appdb    indexed    1.0]
+               [reduced-support nil       nil        :appdb    indexed    0.0]
+               [all-engines     nil       nil        :semantic everything 0.0]
+               [all-engines     :retired  nil        :semantic everything 1.0]
+               [all-engines     :fulltext nil        :appdb    indexed    0.0]
+               ;; An additional engine this instance cannot run never counts as active.
+               [reduced-support nil       ["semantic"] :appdb  indexed    0.0]
+               [all-engines     :appdb    ["semantic"] :appdb  everything 0.0]]]
+        (testing (pr-str [supported configured additional])
+          (with-engines {:supported supported, :configured configured, :additional additional}
+            (refresh-gauges!)
+            (is (= drift (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
+            (doseq [engine [:semantic :appdb :in-place]]
+              (is (= (if (= engine default) 1.0 0.0)
+                     (value :metabase-search/engine-default engine)))
+              (is (= (if (contains? active engine) 1.0 0.0)
+                     (value :metabase-search/engine-active engine))))))))))
 
 (deftest engine-gauge-snapshot-test
-  (with-engine-gauges!
-    (fn [system]
-      (let [calls (atom 0)]
-        (with-engines {:supported all-engines}
-          (mt/with-dynamic-fn-redefs [search.settings/configured-search-engine
-                                      #(if (= 1 (swap! calls inc)) :semantic :appdb)]
-            (refresh-gauges!)
-            (is (= 1.0 (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})))
-            (is (= 1.0 (mt/metric-value system :metabase-search/engine-active {:engine "semantic"})))
-            (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
-            (is (= 1 @calls))))))))
+  (with-engine-gauges [system]
+    (let [calls (atom 0)]
+      (with-engines {:supported all-engines}
+        (mt/with-dynamic-fn-redefs [search.settings/configured-search-engine
+                                    #(if (= 1 (swap! calls inc)) :semantic :appdb)]
+          (refresh-gauges!)
+          (is (= 1.0 (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})))
+          (is (= 1.0 (mt/metric-value system :metabase-search/engine-active {:engine "semantic"})))
+          (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
+          (is (= 1 @calls)))))))
 
 (deftest engine-refresh-recovery-test
-  (with-engine-gauges!
-    (fn [system]
-      (let [snapshot #(vector (mt/metric-value system :metabase-search/engine-configuration-mismatch)
-                              (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})
-                              (mt/metric-value system :metabase-search/engine-active {:engine "semantic"}))]
-        (with-engines {:supported (disj all-engines :search.engine/semantic), :configured :semantic}
-          (refresh-gauges!)
-          (is (= [1.0 0.0 0.0] (snapshot))))
-        (with-engines {:supported all-engines, :configured :semantic}
-          (testing "a failed probe preserves the last successful values"
-            (mt/with-dynamic-fn-redefs [search.engine/active-engines
-                                        (fn [_] (throw (ex-info "Probe failed" {})))]
-              (refresh-gauges!)
-              (is (= [1.0 0.0 0.0] (snapshot)))))
-          (testing "the next successful refresh clears the mismatch"
+  (with-engine-gauges [system]
+    (let [snapshot #(vector (mt/metric-value system :metabase-search/engine-configuration-mismatch)
+                            (mt/metric-value system :metabase-search/engine-default {:engine "semantic"})
+                            (mt/metric-value system :metabase-search/engine-active {:engine "semantic"}))]
+      (with-engines {:supported (disj all-engines :search.engine/semantic), :configured :semantic}
+        (refresh-gauges!)
+        (is (= [1.0 0.0 0.0] (snapshot))))
+      (with-engines {:supported all-engines, :configured :semantic}
+        (testing "a failed probe preserves the last successful values"
+          (mt/with-dynamic-fn-redefs [search.engine/active-engines
+                                      (fn [_] (throw (ex-info "Probe failed" {})))]
             (refresh-gauges!)
-            (is (= [0.0 1.0 1.0] (snapshot)))))))))
+            (is (= [1.0 0.0 0.0] (snapshot)))))
+        (testing "the next successful refresh clears the mismatch"
+          (refresh-gauges!)
+          (is (= [0.0 1.0 1.0] (snapshot))))))))
 
 (deftest engine-refresh-overlap-test
   (mc/with-bindings {@#'search/engine-refresh (volatile! nil)}
@@ -151,31 +155,30 @@
           (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch))))))))
 
 (deftest engine-gauges-ignore-request-overrides-test
-  (with-engine-gauges!
-    (fn [system]
-      (let [params {:current-user-id       1
-                    :is-superuser?         true
-                    :is-impersonated-user? false
-                    :is-sandboxed-user?    false
-                    :is-routed-user?       false
-                    :search-engine         "appdb"
-                    :search-string         "orders"}
-            check! (fn []
-                     (refresh-gauges!)
-                     (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
-                     (doseq [metric [:metabase-search/engine-default :metabase-search/engine-active]]
-                       (is (= 1.0 (mt/metric-value system metric {:engine "semantic"})))))]
-        (with-engines {:configured :semantic
-                       :supported  (fn [engine]
-                                     (or (= engine :search.engine/in-place)
-                                         (not (mdb/non-default-worktree?))))}
-          (testing "a cookie or request parameter selects AppDB for this search"
-            (is (= :search.engine/appdb (:search-engine (search/search-context params))))
-            (check!))
-          (testing "a worktree forces in-place search even when the request asks for AppDB"
-            (mdb/with-worktree-scope 2
-              (is (= :search.engine/in-place (:search-engine (search/search-context params))))
-              (check!))))))))
+  (with-engine-gauges [system]
+    (let [params {:current-user-id       1
+                  :is-superuser?         true
+                  :is-impersonated-user? false
+                  :is-sandboxed-user?    false
+                  :is-routed-user?       false
+                  :search-engine         "appdb"
+                  :search-string         "orders"}
+          check! (fn []
+                   (refresh-gauges!)
+                   (is (= 0.0 (mt/metric-value system :metabase-search/engine-configuration-mismatch)))
+                   (doseq [metric [:metabase-search/engine-default :metabase-search/engine-active]]
+                     (is (= 1.0 (mt/metric-value system metric {:engine "semantic"})))))]
+      (with-engines {:configured :semantic
+                     :supported  (fn [engine]
+                                   (or (= engine :search.engine/in-place)
+                                       (not (mdb/non-default-worktree?))))}
+        (testing "a cookie or request parameter selects AppDB for this search"
+          (is (= :search.engine/appdb (:search-engine (search/search-context params))))
+          (check!))
+        (testing "a worktree forces in-place search even when the request asks for AppDB"
+          (mdb/with-worktree-scope 2
+            (is (= :search.engine/in-place (:search-engine (search/search-context params))))
+            (check!)))))))
 
 (deftest default-engine-resolution-test
   (testing "the first supported engine in the precedence wins"

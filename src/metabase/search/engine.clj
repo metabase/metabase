@@ -245,15 +245,17 @@
 
 (defn engine-status
   "Whether the engine can serve queries, and if not, why: :ok, :unknown, :unsupported, or :inactive.
-  In-place needs no index, so it serves whenever supported; other engines must be in [[active-engines]].
+  In-place needs no index, so it serves whenever supported; other engines must be in `active`,
+  which defaults to [[active-engines]]. Pass a snapshot to judge several engines against the same one.
   Membership is exact: callers must resolve engine aliases before asking."
-  [engine]
-  (cond
-    (not (known-engine? engine))            :unknown
-    (not (supported-engine? engine))        :unsupported
-    (or (= engine :search.engine/in-place)
-        (contains? (set (active-engines)) engine)) :ok
-    :else                                   :inactive))
+  ([engine] (engine-status engine (active-engines)))
+  ([engine active]
+   (cond
+     (not (known-engine? engine))     :unknown
+     (not (supported-engine? engine)) :unsupported
+     (or (= engine :search.engine/in-place)
+         (contains? (set active) engine)) :ok
+     :else                            :inactive)))
 
 (defn fallback-engine
   "The engine to mix results with and fall back to when `engine` cannot serve alone.
