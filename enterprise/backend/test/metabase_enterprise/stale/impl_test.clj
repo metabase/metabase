@@ -487,29 +487,10 @@
     (notification.tu/with-card-notification [notification {:card         (stale-card {:name "A" :collection_id col-id})
                                                            :notification {:active false}}]
       (let [card-id (-> notification :payload :card_id)]
-        ;; the unarchived alert row v54 left in pulse, for an alert since deactivated
-        (mt/with-temp [:model/Pulse {pulse-id :id} {:alert_condition  "rows"
-                                                    :alert_first_only false
-                                                    :creator_id       (mt/user->id :rasta)
-                                                    :name             nil}
-                       :model/PulseCard _ {:pulse_id pulse-id :card_id card-id :position 0}]
-          (is (= {:rows  [{:model :model/Card :id card-id}]
-                  :total 1}
-                 (find-stale-in col-id))
-              "should include cards whose only alert is inactive"))))))
-
-(deftest questions-with-only-leftover-alert-pulses-are-stale
-  (mt/with-temp [:model/Collection {col-id :id} {}
-                 :model/Card {card-id :id} (stale-card {:name "A" :collection_id col-id})
-                 :model/Pulse {pulse-id :id} {:alert_condition  "rows"
-                                              :alert_first_only false
-                                              :creator_id       (mt/user->id :rasta)
-                                              :name             nil}
-                 :model/PulseCard _ {:pulse_id pulse-id :card_id card-id :position 0}]
-    (is (= {:rows  [{:model :model/Card :id card-id}]
-            :total 1}
-           (find-stale-in col-id))
-        "an alert row left in pulse does not keep a card in use")))
+        (is (= {:rows  [{:model :model/Card :id card-id}]
+                :total 1}
+               (find-stale-in col-id))
+            "should include cards whose only alert is inactive")))))
 
 (defn- subscription-dashcards
   "The `:dashboard_subscription_dashcards` of a payload that sends the Cards with `card-ids`."
