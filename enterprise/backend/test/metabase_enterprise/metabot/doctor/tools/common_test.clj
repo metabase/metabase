@@ -128,3 +128,42 @@
   (testing "a long value that is cut is replaced"
     (let [token (apply str (repeat 1000 "aB3+/="))]
       (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))
+
+(deftest ^:parallel capped-lines-test
+  (testing "lines over the cap end with a count of the rest"
+    (is (= ["a" "b" "(2 more tables)"] (doctor.common/capped-lines ["a" "b" "c" "d"] 2 "tables"))))
+  (testing "lines within the cap stay as they are"
+    (is (= ["a" "b"] (doctor.common/capped-lines ["a" "b"] 2 "tables")))))
+
+(deftest ^:parallel one-line-test
+  (testing "a name with line breaks reads on one line, cut to the longest name"
+    (is (= "a b c" (doctor.common/one-line "a\n b\tc ")))
+    (is (= 100 (count (doctor.common/one-line (apply str (repeat 300 "x"))))))))
+
+(deftest ^:parallel one-line-has-no-unicode-line-break-test
+  (testing "the Unicode line and paragraph separators and the next-line character are line breaks too"
+    (is (= "a b c d" (doctor.common/one-line "a b c\u0085d")))
+    (is (= "a b" (doctor.common/error-text "a b")))))
+
+(deftest ^:parallel quoted-test
+  (is (= "\"Sales team\" (id 7)" (doctor.common/quoted "Sales\nteam" 7)))
+  (is (= "\"Region\" (id a b)" (doctor.common/quoted "Region" "a b"))))
+
+(deftest ^:parallel candidate-lines-test
+  (testing "the first rows, then a line when more match, then how to call again"
+    (let [rows  (mapv (fn [i] {:id i}) (range 12))
+          lines (doctor.common/candidate-lines "Things that match:" rows #(str "id " (:id %)) "Call again with the id.")]
+      (is (= "Things that match:" (first lines)))
+      (is (= doctor.common/max-candidates (count (filter #(str/starts-with? % "- ") lines))))
+      (is (= ["More than 10 match." "Call again with the id."] (take-last 2 lines)))))
+  (testing "no line about more when all are listed"
+    (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" [{:id 1} {:id 2}] #(str (:id %)) "Again.")))))
+
+(deftest ^:parallel more-line-test
+  (is (= "(3 more filters)" (doctor.common/more-line 13 10 "filters")))
+  (is (nil? (doctor.common/more-line 10 10 "filters"))))
+
+(deftest ^:parallel qualified-name-test
+  (is (= "PUBLIC.ORDERS" (doctor.common/qualified-name "PUBLIC" "ORDERS")))
+  (is (= "ORDERS" (doctor.common/qualified-name nil "ORDERS")))
+  (is (= "a b.c d" (doctor.common/qualified-name "a\nb" "c d"))))

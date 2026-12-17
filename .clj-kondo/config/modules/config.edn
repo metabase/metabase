@@ -4691,11 +4691,13 @@
            api-scope
            app-db
            channel
+           dashboards
            driver
            global-system
            logger
            metabot
            notification
+           parameters
            permissions
            premium-features
            pulse
