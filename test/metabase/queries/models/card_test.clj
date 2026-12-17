@@ -17,6 +17,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.test-metadata :as meta]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as notebook-helpers]
    [metabase.models.interface :as mi]
    [metabase.notification.api.notification-test :as api.notification-test]
@@ -1777,8 +1778,23 @@
       (is (= (meta/id :venues)
              (:table_id (card/populate-query-fields {:dataset_query    (lib/query mp (meta/table-metadata :venues))
                                                      :product_analysis analysis})))))
+    (testing "an analysis whose query starts at a row generator is on the card of its base query"
+      (is (=? {:source_card_id 1}
+              (card/populate-query-fields {:dataset_query    generated
+                                           :product_analysis (assoc analysis :base-query
+                                                                    {:lib/type :mbql/query
+                                                                     :database (meta/id)
+                                                                     :stages   [{:lib/type    :mbql.stage/mbql
+                                                                                 :source-card 1}]})}))))
     (testing "a card that isn't an analysis has no table when its query has none"
       (is (nil? (:table_id (card/populate-query-fields {:dataset_query generated})))))))
+
+(deftest ^:parallel populate-query-fields-cte-test
+  (testing "a query that reads a CTE is on the table or card the CTE's body reads"
+    (is (=? {:source_card_id nil, :table_id (meta/id :venues)}
+            (card/populate-query-fields {:dataset_query (lib/wrap-as-cte (lib.tu/venues-query) "v")})))
+    (is (=? {:source_card_id 1}
+            (card/populate-query-fields {:dataset_query (lib/wrap-as-cte (lib.tu/query-with-source-card) "m")})))))
 
 (deftest source-card-id-cleared-on-conversion-to-native-test
   (testing "source_card_id should be set to nil when a model-based question is converted to native SQL (#68080)"

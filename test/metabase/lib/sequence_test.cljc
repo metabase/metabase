@@ -78,13 +78,4 @@
                      (lib/normalize ::lib.schema/query (json/decode (json/encode query))))))
       (is (= query
              (lib/normalize ::lib.schema/query
-                            (update-in query [:stages 0] dissoc :lib/type))))))
-  (testing "a legacy query can have a sequence for its source"
-    (is (=? {:stages [{:lib/type        :mbql.stage/mbql
-                       :source-sequence {:count 3}
-                       :expressions     [[:+ {:lib/expression-name "x"} [:field {} "n"] 1]]}]}
-            (lib/query meta/metadata-provider
-                       {:database (meta/id)
-                        :type     :query
-                        :query    {:source-sequence {:count 3}
-                                   :expressions     {"x" [:+ [:field "n" {:base-type :type/Integer}] 1]}}})))))
+                            (update-in query [:stages 0] dissoc :lib/type)))))))

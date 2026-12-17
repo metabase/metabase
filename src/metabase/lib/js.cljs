@@ -2984,3 +2984,8 @@
   (-> (js->clj analysis-state)
       (->> (lib.normalize/normalize :metabase.lib.analysis/analysis-state))
       lib.analysis/->mbql))
+
+(defn ^:export analysis-required-features
+  "The database features an analysis of `kind` needs, as an array of feature names."
+  [kind]
+  (to-array (map u/qualified-name (lib.analysis/required-features (keyword kind)))))

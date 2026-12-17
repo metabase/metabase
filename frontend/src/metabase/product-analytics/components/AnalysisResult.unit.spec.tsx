@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { createSmallMultiplesSeries } from "metabase/visualizations/components/SmallMultiplesVisualization/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type { CardDisplayType, RawSeries } from "metabase-types/api";
@@ -173,13 +173,19 @@ describe("AnalysisResult", () => {
       });
     });
 
-    it("explains the table's blank cells behind a warning icon", async () => {
-      setup({ display: "cohort", rawSeries: COHORTS_SERIES });
+    it("warns that the result was cut, and not about the blank cells of a cohort that hasn't reached a period", async () => {
+      const [{ card, data }] = COHORTS_SERIES;
+      setup({
+        display: "cohort",
+        rawSeries: [{ card, data: { ...data, rows_truncated: 3 } }],
+      });
 
       await userEvent.hover(await screen.findByLabelText("warning icon"));
 
+      const tooltip = await screen.findByRole("tooltip");
+      expect(within(tooltip).getAllByRole("listitem")).toHaveLength(1);
       expect(
-        await screen.findByText(/Later cohorts have had less time/),
+        within(tooltip).getByText("Data truncated to 3 rows."),
       ).toBeInTheDocument();
     });
   });

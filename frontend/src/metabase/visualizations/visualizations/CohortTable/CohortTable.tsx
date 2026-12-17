@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { memo, useEffect, useMemo } from "react";
+import { memo, useMemo } from "react";
 import { c, t } from "ttag";
 
 import { Box, UnstyledButton, useMantineTheme } from "metabase/ui";
@@ -28,14 +28,12 @@ import {
   getCellValue,
   getCohortColumns,
   getScaleMaxes,
-  hasUnreachedPeriods,
   pivotCohorts,
 } from "./utils";
 
 const CohortTableComponent = ({
   rawSeries,
   settings,
-  onRender,
   onVisualizationClick,
   visualizationIsClickable,
   onHoverChange,
@@ -47,19 +45,6 @@ const CohortTableComponent = ({
     () => pivotCohorts(data, tooltipColumns),
     [data, tooltipColumns],
   );
-
-  const hasBlankCells = hasUnreachedPeriods(grid);
-  // With no dependencies: the host forgets its warnings whenever the series or
-  // the settings change, and only reports a change of them.
-  useEffect(() => {
-    onRender({
-      warnings: hasBlankCells
-        ? [
-            t`Later cohorts have had less time to come back, so their later periods are blank. That is not missing data.`,
-          ]
-        : [],
-    });
-  });
 
   if (columns === null) {
     return null;

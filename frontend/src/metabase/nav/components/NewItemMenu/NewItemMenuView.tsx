@@ -7,14 +7,17 @@ import { getUserCanWriteToCollections } from "metabase/current-user";
 import { NewMenuItemAIExploration } from "metabase/metabot/components/NewMenuItemAIExploration";
 import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import { useQuestionFromOptsBuilder } from "metabase/metadata-store";
-import { getAnalysisKinds } from "metabase/product-analytics-core";
+import {
+  AnalysisKindMenuItem,
+  getAnalysisKinds,
+} from "metabase/product-analytics-core";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setOpenModal } from "metabase/redux/ui";
 import { getSetting } from "metabase/settings";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { hasModifierKeys } from "metabase/utils/keyboard";
-import type { CollectionId } from "metabase-types/api";
+import type { CollectionId, ProductAnalyticsKind } from "metabase-types/api";
 
 import { trackNewMenuItemClicked } from "./analytics";
 
@@ -29,6 +32,7 @@ export interface NewItemMenuProps {
   hasDataAccess: boolean;
   hasNativeWrite: boolean;
   hasDatabaseWithJsonEngine: boolean;
+  unsupportedAnalysisKinds: readonly ProductAnalyticsKind[];
   onCloseNavbar: () => void;
 }
 
@@ -38,6 +42,7 @@ export const NewItemMenuView = ({
   hasDataAccess,
   hasNativeWrite,
   hasDatabaseWithJsonEngine,
+  unsupportedAnalysisKinds,
   onCloseNavbar,
 }: NewItemMenuProps) => {
   const dispatch = useDispatch();
@@ -173,19 +178,21 @@ export const NewItemMenuView = ({
       </Menu.Target>
       <Menu.Dropdown>
         {isPickingAnalysisKind
-          ? getAnalysisKinds().map(({ kind, name, icon }, index) => (
-              <Menu.Item
-                key={kind}
+          ? getAnalysisKinds().map((kindInfo, index) => (
+              <AnalysisKindMenuItem
+                key={kindInfo.kind}
+                kindInfo={kindInfo}
+                to={Urls.newProductAnalysis(kindInfo.kind)}
+                unavailableReason={
+                  unsupportedAnalysisKinds.includes(kindInfo.kind)
+                    ? t`None of your databases support this kind of analysis.`
+                    : undefined
+                }
                 // The swap unmounts the focused item, so focus moves to the
                 // first kind instead of the page.
-                ref={index === 0 ? focusElement : undefined}
-                component={ForwardRefLink}
-                to={Urls.newProductAnalysis(kind)}
+                itemRef={index === 0 ? focusElement : undefined}
                 onClick={handleLinkClick}
-                leftSection={<Icon name={icon} />}
-              >
-                {name}
-              </Menu.Item>
+              />
             ))
           : menuItems}
       </Menu.Dropdown>

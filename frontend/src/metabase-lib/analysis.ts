@@ -2,6 +2,7 @@ import * as ML from "cljs/metabase.lib.js";
 import type {
   CohortsAnalysis,
   CommonProductAnalysis,
+  DatabaseFeature,
   HabitAnalysis,
   ProductAnalyticsKind,
   RowValue,
@@ -82,4 +83,11 @@ export function buildProductAnalyticsQuery(
 ): Query {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
   return ML.analysis_state_to_mbql(analysisState) as Query;
+}
+
+export function productAnalyticsRequiredFeatures(
+  kind: ProductAnalyticsKind,
+): DatabaseFeature[] {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-call -- the cljs module has no types
+  return ML.analysis_required_features(kind) as DatabaseFeature[];
 }

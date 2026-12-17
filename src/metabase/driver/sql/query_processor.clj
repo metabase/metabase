@@ -2215,8 +2215,8 @@
 
 (defmulti sequence->honeysql
   "HoneySQL for a relation of one integer column named `column-name`, with the rows 0, 1, ..., `row-count` - 1 in any
-  order: the source of a stage with a `:source-sequence`. Implement it for a driver that supports
-  `:row-generators`; there is no default."
+  order: the source of a stage with a `:source-sequence`. Useful for drivers that support
+  `:row-generators`. There is no default implementation."
   {:added "0.67.0", :arglists '([driver row-count column-name])}
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)

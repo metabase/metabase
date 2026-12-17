@@ -173,33 +173,10 @@ describe("CohortTable", () => {
     expect(visualizationIsClickable).not.toHaveBeenCalled();
   });
 
-  describe("warnings", () => {
-    it("explains the blank cells of cohorts that haven't reached a period", () => {
-      const { onRender } = setup();
+  it("doesn't warn about the blank periods that later cohorts haven't reached", () => {
+    const { onRender } = setup();
 
-      expect(onRender).toHaveBeenLastCalledWith({
-        warnings: [
-          "Later cohorts have had less time to come back, so their later periods are blank. That is not missing data.",
-        ],
-      });
-    });
-
-    it("reports them again on every render, since the host forgets them", () => {
-      const { onRender, rerender } = setup();
-      onRender.mockClear();
-
-      rerender();
-
-      expect(onRender).toHaveBeenLastCalledWith({
-        warnings: [expect.stringContaining("Later cohorts")],
-      });
-    });
-
-    it("has nothing to explain when every cohort has reached every period", () => {
-      const { onRender } = setup({ rows: ROWS.slice(0, 3) });
-
-      expect(onRender).toHaveBeenLastCalledWith({ warnings: [] });
-    });
+    expect(onRender).not.toHaveBeenCalled();
   });
 
   describe("settings", () => {

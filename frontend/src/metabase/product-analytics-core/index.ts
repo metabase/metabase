@@ -1,7 +1,10 @@
+export { AnalysisKindMenuItem } from "./AnalysisKindMenuItem";
 export {
   type AnalysisKindInfo,
+  canDatabaseRunAnalysisKind,
   getAnalysisKindInfo,
   getAnalysisKinds,
+  getUnsupportedDatabaseMessage,
 } from "./analysis-kinds";
 export {
   EVENT_TABLE_ENTITY_TYPE,

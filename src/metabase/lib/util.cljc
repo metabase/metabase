@@ -10,6 +10,7 @@
    [clojure.string :as str]
    [medley.core :as m]
    [metabase.lib.common :as lib.common]
+   [metabase.lib.cte.view :as lib.cte.view]
    [metabase.lib.dispatch :as lib.dispatch]
    [metabase.lib.hierarchy :as lib.hierarchy]
    [metabase.lib.options :as lib.options]
@@ -473,6 +474,22 @@
   "If this query has a `:source-card` ID, return it."
   [query :- ::lib.schema/query]
   (-> query :stages first :source-card))
+
+(defn primary-source-stage
+  "The stage with the `:source-table` or `:source-card` that `query`, an MBQL 5 query, primarily reads: its first stage
+  when that reads one, else, when the first stage reads a CTE, the primary source stage of the CTE's body, and for a
+  set operation, that of its first branch. Nil for a query that starts elsewhere, like a native query or a sequence."
+  [query]
+  (letfn [(source-stage [q seen]
+            (if-let [branch (-> q :set-operation :branches first)]
+              (source-stage branch seen)
+              (let [{cte-uuid :source-cte, :as stage} (-> q :stages first)]
+                (cond
+                  (or (:source-table stage) (:source-card stage)) stage
+                  ;; A CTE can't read itself, but a malformed query shouldn't loop forever.
+                  (and cte-uuid (not (contains? seen cte-uuid)))
+                  (some-> (lib.cte.view/find-cte-in-tree query cte-uuid) :query (source-stage (conj seen cte-uuid)))))))]
+    (source-stage query #{})))
 
 (def ^:private strip-id-regex
   #?(:cljs (js/RegExp. " id$" "i")

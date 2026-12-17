@@ -2,6 +2,7 @@ import type {
   OmniPickerItem,
   OmniPickerTableItem,
 } from "metabase/common/components/Pickers";
+import type { DatabaseId } from "metabase-types/api";
 
 import { getEventTablePickerOptions } from "./event-table-picker-options";
 
@@ -28,12 +29,14 @@ const SCHEMA: OmniPickerItem = {
 
 type SetupOpts = {
   canSetUpTables: boolean;
+  unsupportedDatabaseIds?: DatabaseId[];
 };
 
-const setup = ({ canSetUpTables }: SetupOpts) => {
+const setup = ({ canSetUpTables, unsupportedDatabaseIds = [] }: SetupOpts) => {
   const { shouldDisableItem, options } = getEventTablePickerOptions({
     setUpTableIds: new Set([SET_UP_TABLE.id]),
     canSetUpTables,
+    unsupportedDatabaseIds: new Set(unsupportedDatabaseIds),
   });
   return {
     shouldDisableItem,
@@ -64,6 +67,30 @@ describe("getEventTablePickerOptions", () => {
 
     expect(shouldDisableItem(OTHER_TABLE)).toBe(false);
     expect(getItemTooltip(OTHER_TABLE)).toBeUndefined();
+  });
+
+  it("disables the tables of a database that can't run the analysis, for everyone, and says why", () => {
+    const { shouldDisableItem, getItemTooltip } = setup({
+      canSetUpTables: true,
+      unsupportedDatabaseIds: [SET_UP_TABLE.database_id],
+    });
+
+    expect(shouldDisableItem(SET_UP_TABLE)).toBe(true);
+    expect(getItemTooltip(SET_UP_TABLE)).toBe(
+      "This table's database doesn't support this kind of analysis.",
+    );
+    expect(shouldDisableItem(SCHEMA)).toBe(false);
+  });
+
+  it("gives the database as the reason before the missing setup", () => {
+    const { getItemTooltip } = setup({
+      canSetUpTables: false,
+      unsupportedDatabaseIds: [1],
+    });
+
+    expect(getItemTooltip(OTHER_TABLE)).toBe(
+      "This table's database doesn't support this kind of analysis.",
+    );
   });
 
   it("leaves out the collections tables can't be in", () => {

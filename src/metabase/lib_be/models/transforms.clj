@@ -86,16 +86,26 @@
       (log/errorf "Error normalizing query: %s" (ex-message e))
       {}))))
 
+(defn- stored-query->mbql5
+  "`query`, a query in MBQL 5 or legacy form, as MBQL 5, read without a metadata provider or the app DB; nil for an
+  empty query."
+  [query]
+  (when (and (map? query) (seq query))
+    (let [query (normalize-mbql query)]
+      (cond-> query
+        (= :mbql-version/legacy (lib/normalized-mbql-version query)) lib/->mbql5))))
+
 (defn query-first-stage
   "The first stage of `query`, a query in MBQL 5 or legacy form, read without a metadata provider or the app DB; nil for
   an empty query."
   [query]
-  (when (and (map? query) (seq query))
-    (let [query (normalize-mbql query)]
-      (-> (cond-> query
-            (= :mbql-version/legacy (lib/normalized-mbql-version query)) lib/->mbql5)
-          :stages
-          first))))
+  (-> query stored-query->mbql5 :stages first))
+
+(defn query-primary-source-stage
+  "The [[lib/primary-source-stage]] of `query`, a query in MBQL 5 or legacy form, read without a metadata provider or the
+  app DB; nil for an empty query."
+  [query]
+  (some-> query stored-query->mbql5 lib/primary-source-stage))
 
 (defn- transform-query-in [query]
   (when-not (map? query)
