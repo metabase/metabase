@@ -393,6 +393,48 @@ describe("Tooltip", () => {
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
+  it("opens when it becomes enabled while the target is hovered", async () => {
+    const user = setupUser();
+    const { rerender } = render(
+      <Tooltip label="Tooltip content" disabled>
+        <button>Target</button>
+      </Tooltip>,
+    );
+
+    await user.hover(screen.getByRole("button", { name: "Target" }));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    rerender(
+      <Tooltip label="Tooltip content" disabled={false}>
+        <button>Target</button>
+      </Tooltip>,
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Tooltip content",
+    );
+  });
+
+  it("opens again when it's re-enabled while the target is still hovered", async () => {
+    const user = setupUser();
+    const renderTooltip = (disabled: boolean) => (
+      <Tooltip label="Tooltip content" disabled={disabled}>
+        <button>Target</button>
+      </Tooltip>
+    );
+    const { rerender } = render(renderTooltip(false));
+
+    await user.hover(screen.getByRole("button", { name: "Target" }));
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+
+    rerender(renderTooltip(true));
+    await waitFor(() =>
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
+    );
+
+    rerender(renderTooltip(false));
+    expect(await screen.findByRole("tooltip")).toBeInTheDocument();
+  });
+
   it("doesn't catch the pointer when its owner controls whether it's open", async () => {
     const TooltipWithTarget = ({ opened }: { opened: boolean }) => (
       <Tooltip label="Tooltip content" opened={opened}>
