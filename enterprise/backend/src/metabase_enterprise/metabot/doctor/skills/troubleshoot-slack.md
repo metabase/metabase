@@ -36,7 +36,7 @@ Other Slack errors
 - Quote the error of the failed send from `notification_task_history` to the admin. Slack's error code is after "Slack API error:".
 
 Docs pages for this problem:
-- configuring-metabase/slack.md
-- troubleshooting-guide/notifications.md
-- dashboards/subscriptions.md
-- questions/alerts.md
+- https://www.metabase.com/docs/latest/configuring-metabase/slack.html
+- https://www.metabase.com/docs/latest/troubleshooting-guide/notifications.html
+- https://www.metabase.com/docs/latest/dashboards/subscriptions.html
+- https://www.metabase.com/docs/latest/questions/alerts.html
