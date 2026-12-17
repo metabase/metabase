@@ -15,7 +15,7 @@ Check first:
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Who is affected? Can an admin see it? If nobody can see a table, load the `troubleshoot-sync-scan` skill instead.
 2. Is it data (a table or query results), or saved content (a question, dashboard or collection)?
-3. Does it involve row and column security, an embed or a public link? If embedded, which kind of embed (guest, legacy static, modular/SDK or full app). Only for a modular/SDK or full app embed, ask which user or group the embed signs in as.
+3. Does it involve row and column security, an embed or a public link? If embedded, which kind of embed (guest, legacy static, modular/SDK with sign-in, or full app). A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that loads with a signed token and no sign-in. Only for a modular/SDK embed with sign-in or a full app embed, ask which user or group the embed signs in as.
 4. The exact error message, such as "permission denied".
 
 Causes to check, most common first:
