@@ -210,7 +210,9 @@ describe("QueryEditor", () => {
       const [call] = fetchMock.callHistory.calls("path:/api/dataset", {
         method: "POST",
       });
-      expect(new URL(call.url).searchParams.get("question-id")).toBe("42");
+      expect(new URL(call.url).searchParams.get("question-id")).toBe(
+        String(savedCard.id),
+      );
     });
 
     it("sends no question id when a new question runs", async () => {
