@@ -112,6 +112,7 @@
   {:metabase.server.instance/server #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools
                                       :metabase.tracing.core/otel-sdk}
+   :metabase.search.core/engine-refresh #{:metabase.analytics.prometheus/system}
    ;; scheduled jobs run queries and record traces and metrics
    :metabase.task.impl/scheduler    #{:metabase.analytics.prometheus/system
                                       :metabase.driver.sql-jdbc.connection/pools

@@ -14,7 +14,6 @@
    [metabase.driver.util :as driver.u]
    [metabase.global-system.system :as global-system]
    [metabase.global-system.test-util :as global-system.tu]
-   [metabase.search.engine :as search.engine]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u])
@@ -349,28 +348,6 @@
           (finally
             (remove-method prometheus/pull-collector ::throttled)
             (swap! @#'prometheus/pull-collector-next-runs dissoc ::throttled)))))))
-
-(deftest search-engine-metrics-test
-  (let [metrics       (#'prometheus/initial-labelled-metric-values)
-        engine->value (fn [metric] (u/index-by (comp :engine :labels) :value (filter (comp #{metric} :metric) metrics)))
-        engines       (fn [metric] (keys (engine->value metric)))
-        value         (fn [metric engine] (get (engine->value metric) (name engine)))
-        sum           (fn [metric] (reduce + 0 (vals (engine->value metric))))]
-    (testing "A consistent set of engines is enumerated"
-      (is (= (engines :metabase-search/engine-active)
-             (engines :metabase-search/engine-default))))
-    (testing "The values are boolean"
-      (is (set/superset? #{0 1} (set (vals (engine->value :metabase-search/engine-active)))))
-      (is (set/superset? #{0 1} (set (vals (engine->value :metabase-search/engine-default))))))
-    (testing "The default engine is active"
-      (is (= 1 (value :metabase-search/engine-active (search.engine/default-engine)))))
-    (testing "In-place can always serve, so it is always active"
-      (is (= 1 (value :metabase-search/engine-active :in-place))))
-    (testing "Beyond in-place, engines are active iff their index is maintained"
-      (is (= (inc (count (remove #{:search.engine/in-place} (search.engine/active-engines))))
-             (sum :metabase-search/engine-active))))
-    (testing "There is only one default"
-      (is (= 1 (sum :metabase-search/engine-default))))))
 
 (deftest embedding-response-metrics-test
   (testing "Embedding metrics are correctly tracked"

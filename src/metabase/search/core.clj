@@ -5,6 +5,8 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.app-db.core :as mdb]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.global-system.system :as system]
    [metabase.lib-be.core :as lib-be]
    [metabase.search.config :as search.config]
    [metabase.search.debug :as search.debug]
@@ -84,30 +86,49 @@
   (for [model (keys (search.spec/specifications))]
     {:model model}))
 
-;; Read the effective configuration after startup applies config.yml.
+(def ^:private engine-refresh
+  (system/mutable-component-handle ::engine-refresh (constantly nil)))
+
+(defn- refresh-engine-gauges! [worker]
+  (let [{:keys [default mismatch?]} (search.engine/default-selection)
+        active                      (set (search.engine/active-engines default))]
+    ;; A DB probe can finish after cancellation. Only publish while this worker still owns the slot.
+    (mc/with-slot-lock engine-refresh
+      (when (identical? worker @engine-refresh)
+        (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (if mismatch? 1 0))
+        (doseq [engine (search.engine/known-engines)]
+          (let [labels {:engine (name engine)}]
+            (analytics/set-gauge! :metabase-search/engine-default labels (if (= default engine) 1 0))
+            (analytics/set-gauge! :metabase-search/engine-active labels
+                                  (if (or (active engine) (= engine :search.engine/in-place)) 1 0))))))))
+
+(defn- stop-engine-refresh! [worker]
+  (when-let [job @worker]
+    (future-cancel job)))
+
+;; Checking pgvector support can hit the app DB. Keep it off the scrape thread and bound it to one probe per pod.
+(defn- request-engine-refresh! []
+  (when (mdb/db-is-set-up?)
+    (mc/with-slot-lock engine-refresh
+      (let [worker (system/ensure-started! engine-refresh #(volatile! nil) stop-engine-refresh!)]
+        (when (or (nil? @worker) (realized? @worker))
+          (vreset! worker
+                   (future
+                     (try
+                       ;; Futures inherit the caller’s bindings. Probe the instance even from a worktree.
+                       (mdb/with-default-worktree-scope
+                         (refresh-engine-gauges! worker))
+                       (catch InterruptedException e (throw e))
+                       (catch Exception e
+                         (log/warn e "Failed to refresh search engine metrics"))))))))))
+
+;; An early scrape can consume the refresh interval before the app DB is ready.
 (defmethod startup/def-startup-logic! ::engine-gauges [_]
-  (let [{:keys [mismatch?]} (search.engine/default-selection)]
-    (analytics/set-gauge! :metabase-search/engine-configuration-mismatch (if mismatch? 1 0))))
+  (request-engine-refresh!))
 
-(defmethod analytics.core/known-labels :metabase-search/engine-default
-  [_]
-  (analytics.core/known-labels :metabase-search/engine-active))
-
-(defmethod analytics.core/known-labels :metabase-search/engine-active
-  [_]
-  (for [e (search.engine/known-engines)]
-    {:engine (name e)}))
-
-(defmethod analytics.core/initial-value :metabase-search/engine-default
-  [_ {:keys [engine]}]
-  (if (= engine (name (search.engine/default-engine))) 1 0))
-
-(defmethod analytics.core/initial-value :metabase-search/engine-active
-  [_ {:keys [engine]}]
-  ;; Can the engine serve queries: in-place always can, indexed engines only while their index is maintained.
-  (if (= :ok (search.engine/engine-status (keyword "search.engine" engine)))
-    1
-    0))
+(defmethod analytics.core/pull-collector ::engine-gauges [_]
+  {:min-interval-s 60
+   :f              request-engine-refresh!})
 
 (defn supports-index?
   "Does this instance support a search index, of any sort?"
