@@ -1,0 +1,4 @@
+/* Search results are 40rem wide, which the side panel isn't: they'd open over the chart. */
+.dropdown {
+  max-width: 32.5rem;
+}

@@ -67,6 +67,7 @@ export interface NotebookDataPickerProps {
   shouldDisableDatabase?: (item: QueryEditorDatabasePickerItem) => boolean;
   columnPicker: React.ReactNode;
   shouldShowLibrary?: boolean;
+  miniPickerClassName?: string;
 }
 
 export function NotebookDataPicker({
@@ -85,6 +86,7 @@ export function NotebookDataPicker({
   shouldDisableItem,
   shouldDisableDatabase,
   shouldShowLibrary,
+  miniPickerClassName,
   columnPicker,
 }: NotebookDataPickerProps) {
   const store = useStore();
@@ -184,6 +186,7 @@ export function NotebookDataPicker({
         shouldDisableItem={shouldDisableItem}
         shouldDisableDatabase={shouldDisableDatabase}
         shouldShowLibrary={shouldShowLibrary}
+        miniPickerClassName={miniPickerClassName}
       />
     );
   }
@@ -205,6 +208,7 @@ type ModernDataPickerProps = {
   shouldDisableItem?: (item: OmniPickerItem) => boolean;
   shouldDisableDatabase?: (database: QueryEditorDatabasePickerItem) => boolean;
   shouldShowLibrary?: boolean;
+  miniPickerClassName?: string;
 };
 
 function ModernDataPicker({
@@ -222,6 +226,7 @@ function ModernDataPicker({
   shouldDisableItem,
   shouldDisableDatabase,
   shouldShowLibrary,
+  miniPickerClassName,
 }: ModernDataPickerProps) {
   const context = useNotebookContext();
   const getItemTooltip = context.dataPickerOptions?.getItemTooltip;
@@ -294,6 +299,7 @@ function ModernDataPicker({
   return (
     <>
       <MiniPicker
+        className={miniPickerClassName}
         value={tableValue}
         opened={isOpened && !isBrowsing}
         onClose={() => setIsOpened(false)}

@@ -24,8 +24,10 @@ import { QuestionResultLoader } from "./QuestionResultLoader";
 
 const PREVIEW_ROWS_LIMIT = 10;
 
+type PreviewableStep = Pick<NotebookStep, "stageIndex" | "previewQuery">;
+
 const getPreviewQuestion = (
-  step: NotebookStep,
+  step: PreviewableStep,
   buildQuestion: DraftQuestionBuilder,
 ) => {
   const { stageIndex } = step;
@@ -42,7 +44,7 @@ const getPreviewQuestion = (
 };
 
 type NotebookStepPreviewProps = {
-  step: NotebookStep;
+  step: PreviewableStep;
   onClose: () => void;
 };
 

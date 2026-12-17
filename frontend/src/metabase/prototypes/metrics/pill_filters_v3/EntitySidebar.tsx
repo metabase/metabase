@@ -15,6 +15,7 @@ import {
   Text,
   Tooltip,
 } from "metabase/ui";
+import type { ColorName } from "metabase/ui/colors/types";
 import type { Measure } from "metabase-types/api";
 import type { IconName } from "metabase-types/api/icon";
 
@@ -164,14 +165,16 @@ function MeasureSidebarBody({
 
 export function SidebarSection({
   label,
+  labelColor = "text-secondary",
   children,
 }: {
   label: string;
+  labelColor?: ColorName;
   children: ReactNode;
 }) {
   return (
     <Stack gap="sm">
-      <Text size="sm" fw="bold" c="text-secondary">
+      <Text size="sm" fw="bold" c={labelColor}>
         {label}
       </Text>
       {children}

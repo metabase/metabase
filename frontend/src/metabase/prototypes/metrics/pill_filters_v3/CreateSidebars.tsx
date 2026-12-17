@@ -13,6 +13,7 @@ import {
   useListDatabasesQuery,
   useListTablesQuery,
 } from "metabase/api";
+import { useHasNotebookPicker } from "metabase/common/metrics/definition-prototype";
 import { useMetadataProvider } from "metabase/metadata-store";
 import { MeasureAggregationPicker } from "metabase/querying/measures";
 import { ClauseStep } from "metabase/querying/notebook/components/ClauseStep";
@@ -28,6 +29,7 @@ import {
   Stack,
   Text,
   TextInput,
+  Textarea,
 } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { IconName } from "metabase-types/api/icon";
@@ -37,6 +39,8 @@ import { newKey } from "../explorer_v3/formula";
 import type { Segment } from "../explorer_v3/segments";
 
 import { SIDEBAR_WIDTH, SidebarSection } from "./EntitySidebar";
+import { NotebookSection, PLAY_BUTTON_SPACE } from "./NotebookSection";
+import { NotebookTablePicker } from "./NotebookTablePicker";
 
 /** V8: New measure or New segment, as asked for from the bar. */
 export type CreatePanel =
@@ -111,6 +115,7 @@ const STAGE_INDEX = -1;
 
 /** The Sample Database's tables, and a query on the picked one. */
 function useTableQuery(initialTable: string) {
+  const hasNotebookPicker = useHasNotebookPicker();
   const { data: databases } = useListDatabasesQuery();
   const sample = databases?.data.find((database) => database.is_sample);
   const { data: allTables = [] } = useListTablesQuery(
@@ -140,7 +145,16 @@ function useTableQuery(initialTable: string) {
   const setQuery = (next: Lib.Query) =>
     table && setEdited({ tableId: table.id, query: next });
 
-  const tableSelect = (
+  const tableSelect = hasNotebookPicker ? (
+    sample && (
+      <NotebookTablePicker
+        databaseId={sample.id}
+        provider={provider}
+        query={query}
+        onTablePicked={(tableId) => setPickedId(String(tableId))}
+      />
+    )
+  ) : (
     <Select
       autoFocus
       leftSection={<Icon name="table" />}
@@ -256,9 +270,11 @@ export function NewMeasureSidebar({
   onCreated: (measureId: string) => void;
 }) {
   const { table, query, setQuery, tableSelect } = useTableQuery(initialTable);
+  const hasNotebookPicker = useHasNotebookPicker();
   const [typedName, setTypedName] = useState<string | null>(
     initialName === "" ? null : initialName,
   );
+  const [description, setDescription] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createMeasure] = useCreateMeasureMutation();
@@ -270,7 +286,10 @@ export function NewMeasureSidebar({
       : "";
   const name = typedName ?? autoName;
   const canSave = aggregation != null && name.trim() !== "";
-  const isDirty = aggregation != null || (typedName ?? "") !== initialName;
+  const isDirty =
+    aggregation != null ||
+    description !== "" ||
+    (typedName ?? "") !== initialName;
   useEffect(() => onDirtyChange(isDirty), [isDirty, onDirtyChange]);
 
   const handleSave = async () => {
@@ -281,6 +300,7 @@ export function NewMeasureSidebar({
     const result = await createMeasure({
       name: name.trim(),
       definition: Lib.toJsQuery(query),
+      description: description.trim() || undefined,
     });
     setIsSaving(false);
     if (result.error || !result.data) {
@@ -290,6 +310,22 @@ export function NewMeasureSidebar({
     MEASURE_TABLES[name.trim()] = table?.display_name ?? initialTable;
     onCreated(`measure:${result.data.id}`);
   };
+
+  const aggregationPicker = query ? (
+    <MeasureAggregationPicker query={query} onChange={setQuery} />
+  ) : (
+    <ClauseStep
+      items={[]}
+      color="core-summarize"
+      initialAddText="Pick an aggregation function"
+      hasAddButton
+      isAddButtonDisabled
+      renderName={() => ""}
+      renderPopover={() => null}
+      onRemove={() => undefined}
+      onReorder={() => undefined}
+    />
+  );
 
   return (
     <CreateSidebar
@@ -312,24 +348,44 @@ export function NewMeasureSidebar({
         </>
       }
     >
-      <SidebarSection label="Table">{tableSelect}</SidebarSection>
-      <SidebarSection label="Definition">
-        {query ? (
-          <MeasureAggregationPicker query={query} onChange={setQuery} />
-        ) : (
-          <ClauseStep
-            items={[]}
+      {hasNotebookPicker ? (
+        <>
+          <NotebookSection
+            label="Data"
+            color="background_surface-brand-strong"
+            query={query}
+            previewUpTo="data"
+          >
+            {tableSelect}
+          </NotebookSection>
+          <NotebookSection
+            label="Formula"
             color="core-summarize"
-            initialAddText="Pick an aggregation function"
-            hasAddButton
-            isAddButtonDisabled
-            renderName={() => ""}
-            renderPopover={() => null}
-            onRemove={() => undefined}
-            onReorder={() => undefined}
-          />
-        )}
-      </SidebarSection>
+            query={aggregation ? query : null}
+            previewUpTo="aggregation"
+          >
+            {aggregationPicker}
+          </NotebookSection>
+          <SidebarSection label="Description">
+            <Textarea
+              aria-label="Description"
+              mr={PLAY_BUTTON_SPACE}
+              placeholder="This is optional, but helpful"
+              minRows={3}
+              autosize
+              value={description}
+              onChange={(event) => setDescription(event.currentTarget.value)}
+            />
+          </SidebarSection>
+        </>
+      ) : (
+        <>
+          <SidebarSection label="Table">{tableSelect}</SidebarSection>
+          <SidebarSection label="Definition">
+            {aggregationPicker}
+          </SidebarSection>
+        </>
+      )}
       {error && (
         <Text size="sm" c="feedback-negative">
           {error}

@@ -7,6 +7,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
  */
 export const DEFINITION_VARIANTS = [
   { value: "v8", label: "V8", iteration: 8 },
+  { value: "v8-notebook-picker", label: "Notebook picker", iteration: 8 },
   { value: "v7", label: "V7", iteration: 7 },
   { value: "v7-tab-rework", label: "V7 tab rework", iteration: 7 },
   {
@@ -52,6 +53,7 @@ export const useIsV7 = () => useContext(V7Context);
 const POPOVER_STYLES = {
   v7: "pill-expression",
   v8: "sidebar",
+  "v8-notebook-picker": "sidebar",
   "v7-one-page": "pill-expression",
   "v7-tabs": "pill-expression",
   "v7-step-title": "pill-expression",
@@ -88,10 +90,16 @@ export const useMeasureCreateStyle = () =>
 
 /** V7, V7 tab rework and V8: Definition first, no About tab. */
 export const isTabReworkVariant = (variant: string) =>
-  variant === "v7" || variant === "v7-tab-rework" || variant === "v8";
+  variant === "v7" || variant === "v7-tab-rework" || isV8Variant(variant);
 
 /** V8: V7, plus Overview back, and New measure / segment in a side panel. */
-export const isV8Variant = (variant: string) => variant === "v8";
+export const isV8Variant = (variant: string) =>
+  variant === "v8" || variant === "v8-notebook-picker";
+
+/** V8 notebook picker: New measure's table is picked as in a question's Data step. */
+export const NotebookPickerContext = createContext(false);
+
+export const useHasNotebookPicker = () => useContext(NotebookPickerContext);
 
 /** The variants that build on V5, V6 and V7. */
 export const isV7OrLater = (variant: string) =>

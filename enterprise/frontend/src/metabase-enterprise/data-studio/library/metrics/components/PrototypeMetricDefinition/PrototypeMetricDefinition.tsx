@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import {
   type DefinitionVariant,
   MeasureCreateStyleContext,
+  NotebookPickerContext,
   V5Context,
   V6Context,
   V7Context,
@@ -10,6 +11,7 @@ import {
   isV5OrLater,
   isV6OrLater,
   isV7OrLater,
+  isV8Variant,
   measureCreateStyleOf,
 } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
@@ -73,26 +75,30 @@ export function PrototypeMetricDefinition({
                 <MeasureCreateStyleContext.Provider
                   value={measureCreateStyleOf(variant)}
                 >
-                  <FiltersInPillDefinition
-                    card={card}
-                    exampleId={exampleId}
-                    sessionKey={sessionKey}
-                    tab={tab}
-                    renderHeader={renderHeader}
-                    sidebar={
-                      isTabReworkVariant(variant)
-                        ? (sourceTables) => (
-                            <DescriptionSection
-                              card={card}
-                              urls={dataStudioMetricUrls}
-                              sourceTables={sourceTables}
-                              isCompact
-                              withAboutTitle={variant === "v8"}
-                            />
-                          )
-                        : undefined
-                    }
-                  />
+                  <NotebookPickerContext.Provider
+                    value={variant === "v8-notebook-picker"}
+                  >
+                    <FiltersInPillDefinition
+                      card={card}
+                      exampleId={exampleId}
+                      sessionKey={sessionKey}
+                      tab={tab}
+                      renderHeader={renderHeader}
+                      sidebar={
+                        isTabReworkVariant(variant)
+                          ? (sourceTables) => (
+                              <DescriptionSection
+                                card={card}
+                                urls={dataStudioMetricUrls}
+                                sourceTables={sourceTables}
+                                isCompact
+                                withAboutTitle={isV8Variant(variant)}
+                              />
+                            )
+                          : undefined
+                      }
+                    />
+                  </NotebookPickerContext.Provider>
                 </MeasureCreateStyleContext.Provider>
               </V7Context.Provider>
             </V6Context.Provider>
