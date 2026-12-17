@@ -188,4 +188,35 @@ describe("StaticQuestion - multiple guest questions", () => {
     });
     expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
   });
+
+  it("should show the error message of a failed guest query, not the query error view", async () => {
+    const card = createMockCard({ id: 1, name: "Question Alpha" });
+    const token = await createQuestionJwt(card.id);
+    const errorMessage = "Token is expired";
+
+    const { state } = setupSdkState({
+      sdkState: createMockSdkState({
+        initStatus: createMockLoginStatusState({ status: "uninitialized" }),
+        isGuestEmbed: true,
+      }),
+    });
+
+    fetchMock.get(`path:/api/embed/card/${token}`, card);
+    fetchMock.get(`path:/api/embed/card/${token}/query`, {
+      status: 500,
+      body: errorMessage,
+    });
+
+    renderWithSDKProviders(<StaticQuestion token={token} />, {
+      componentProviderProps: {
+        authConfig: createMockSdkConfig({ isGuest: true }),
+      },
+      storeInitialState: state,
+    });
+
+    expect(await screen.findByText(errorMessage)).toBeInTheDocument();
+    expect(
+      screen.queryByText("We're experiencing server issues"),
+    ).not.toBeInTheDocument();
+  });
 });

@@ -149,7 +149,8 @@ export function useLoadQuestion({
       componentPerformance?.recordMark("metadata_end");
 
       // A failed query resolves with the error as its result, so only a card
-      // that cannot load or a cancelled query gets to the `catch`.
+      // that cannot load, a cancelled query or a guest embed entity error gets
+      // to the `catch`.
       const results = await runQuestionQueryForComponent({
         question: questionState.question,
         isGuestEmbed,
@@ -159,6 +160,7 @@ export function useLoadQuestion({
         signal: nextSignal(),
         dispatch,
         initialVisualization,
+        shouldRejectGuestEntityError: true,
         onQueryStart: () => componentPerformance?.recordMark("query_start"),
         onQueryEnd: (result) =>
           finishSdkComponentPerformanceAtQueryEnd(componentPerformance, result),
@@ -215,20 +217,30 @@ export function useLoadQuestion({
         return;
       }
 
-      const state = await runQuestionQueryForComponent({
-        question,
-        isGuestEmbed,
-        token,
-        originalQuestion,
-        parameterValues,
-        signal: nextSignal(),
-        dispatch,
-        ignoreCache: options?.ignoreCache,
-      });
+      try {
+        const state = await runQuestionQueryForComponent({
+          question,
+          isGuestEmbed,
+          token,
+          originalQuestion,
+          parameterValues,
+          signal: nextSignal(),
+          dispatch,
+          ignoreCache: options?.ignoreCache,
+        });
 
-      mergeQuestionState(state);
+        mergeQuestionState(state);
 
-      return state.question;
+        return state.question;
+      } catch (error) {
+        // `useAsyncFn` resolves with the error, which callers would take for
+        // the question.
+        if (isAbortError(error)) {
+          return;
+        }
+
+        throw error;
+      }
     },
     [
       dispatch,

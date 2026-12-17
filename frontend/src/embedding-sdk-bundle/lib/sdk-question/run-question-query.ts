@@ -1,9 +1,12 @@
+import _ from "underscore";
+
 import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-guest-embed-filtered-parameters";
 import type { SdkQuestionState } from "embedding-sdk-bundle/types/question";
 import { isAbortError } from "metabase/api/client";
 import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
 import { runQuestionQuery } from "metabase/querying/run-query";
 import type { Dispatch } from "metabase/redux/store";
+import { isStaticEmbeddingEntityLoadingError } from "metabase/utils/errors/is-static-embedding-entity-loading-error";
 import { getSensibleDisplays, visualizations } from "metabase/viz-core";
 import type Question from "metabase-lib/v1/Question";
 import type {
@@ -156,6 +159,11 @@ export async function runQuestionQuerySdk(
   return { question, queryResults };
 }
 
+interface RunQuestionQueryForComponentParams extends RunQuestionQueryParams {
+  /** Reject on a guest embed entity error (for example an expired token), so the caller can show its message. */
+  shouldRejectGuestEntityError?: boolean;
+}
+
 /**
  * Runs the query like `runQuestionQuerySdk`, for the SDK question components.
  * A failed query does not reject: the question keeps its card and the error
@@ -165,17 +173,30 @@ export async function runQuestionQuerySdk(
  * The imperative `queryQuestion` keeps `runQuestionQuerySdk`, which rejects on
  * every failure.
  */
-export async function runQuestionQueryForComponent(
-  params: RunQuestionQueryParams,
-): Promise<SdkQuestionState> {
+export async function runQuestionQueryForComponent({
+  shouldRejectGuestEntityError = false,
+  ...params
+}: RunQuestionQueryForComponentParams): Promise<SdkQuestionState> {
+  // The runner can throw after it reported the result.
+  const onQueryEnd = _.once((result: Dataset | { error: unknown }) =>
+    params.onQueryEnd?.(result),
+  );
+
   try {
-    return await runQuestionQuerySdk(params);
+    return await runQuestionQuerySdk({ ...params, onQueryEnd });
   } catch (error) {
-    if (isAbortError(error)) {
+    const isGuestEntityError = isStaticEmbeddingEntityLoadingError(error, {
+      isGuestEmbed: params.isGuestEmbed,
+    });
+
+    if (
+      isAbortError(error) ||
+      (shouldRejectGuestEntityError && isGuestEntityError)
+    ) {
       throw error;
     }
 
-    params.onQueryEnd?.({ error });
+    onQueryEnd({ error });
     return { question: params.question, queryResults: [{ error }] };
   }
 }
