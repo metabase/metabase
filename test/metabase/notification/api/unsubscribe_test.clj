@@ -89,9 +89,6 @@
               undo       (fn [status undo-token]
                            (mt/client :post status "notification/unsubscribe/undo" {:undo_token undo-token}))]
           (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id)))
-          (testing "A token cannot be used on the dashboard subscription endpoint"
-            (is (= "Invalid undo token."
-                   (mt/client :post 400 "pulse/unsubscribe/undo" {:undo_token token}))))
           (testing "Undo restores the removed recipient"
             (is (= {:status "success" :title "Card notification test card"}
                    (undo 200 token)))

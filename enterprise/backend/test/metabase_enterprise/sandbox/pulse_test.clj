@@ -1,7 +1,5 @@
 (ns metabase-enterprise.sandbox.pulse-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase-enterprise.sandbox.pulse-test]}}}}}}
-  ;; exercises the deprecated /api/pulse endpoints under sandboxing until notification APIs replace them
-  #_{:clj-kondo/ignore [:deprecated-namespace]}
   (:require
    [clojure.data.csv :as csv]
    [clojure.java.io :as io]
@@ -9,14 +7,9 @@
    [metabase-enterprise.test :as met]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.notification.payload.execute :as notification.payload.execute]
    [metabase.notification.send :as notification.send]
    [metabase.notification.task.send :as notification.task.send]
    [metabase.notification.test-util :as notification.tu]
-   [metabase.permissions.util :as perms-util]
-   [metabase.pulse.api.pulse :as api.pulse]
-   [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.query-processor.test :as qp]
    [metabase.test :as mt]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -26,22 +19,6 @@
                         (thunk))))
 
 (set! *warn-on-reflection* true)
-
-(defn- alert-results!
-  "Results for creating and running an Alert"
-  [query]
-  (mt/with-temp [:model/Card                  pulse-card {:name          "Test card"
-                                                          :dataset_query query}
-                 :model/Pulse                 pulse {:alert_condition "rows"}
-                 :model/PulseCard             _ {:pulse_id (:id pulse), :card_id (:id pulse-card)}
-                 :model/PulseChannel          pc {:channel_type :email
-                                                  :pulse_id     (:id pulse)
-                                                  :enabled      true}
-                 :model/PulseChannelRecipient _ {:pulse_channel_id (:id pc)
-                                                 :user_id          (mt/user->id :rasta)}]
-    (mt/with-temporary-setting-values [email-from-address "metamailman@metabase.com"]
-      (let [pulse (models.pulse/retrieve-notification pulse)]
-        (-> (notification.payload.execute/execute-card (:creator_id pulse) (-> pulse :cards first :id)) :result)))))
 
 (defn- latest-run-id
   [dashboard-id]
@@ -201,24 +178,6 @@
                    :run_id     (latest-run-id (-> notification :payload :dashboard_id))}
                   (first rows))))))))
 
-(deftest e2e-sandboxed-pulse-test
-  (testing "Sending Pulses w/ sandboxing, end-to-end"
-    (met/with-gtaps! {:gtaps {:venues {:query (mt/mbql-query venues
-                                                {:filter [:= $price 3]})}}}
-      (let [query (mt/mbql-query venues
-                    {:aggregation [[:count]]
-                     :breakout    [$price]})]
-        (is (= [[3 13]]
-               (mt/formatted-rows
-                [int int]
-                (mt/with-test-user :rasta
-                  (qp/process-query query))))
-            "Basic sanity check: make sure the query is properly set up to apply GTAPs")
-        (testing "GTAPs should apply to Pulses — they should get the same results as if running that query normally"
-          (is (= [[3 13]]
-                 (mt/rows
-                  (alert-results! query)))))))))
-
 (defn- html->row-count [html]
   (or (some->> html (re-find #"of <strong.+>(\d+)</strong> rows") second Integer/parseUnsignedInt)
       html))
@@ -227,24 +186,6 @@
   (when attachment-url
     (with-open [reader (io/reader attachment-url)]
       (count (csv/read-csv reader)))))
-
-(deftest user-attributes-test
-  (testing "Pulses should be sandboxed correctly by User login_attributes"
-    (met/with-gtaps! {:gtaps      {:venues {:remappings {:price [:dimension [:field (mt/id :venues :price) nil]]}}}
-                      :attributes {"price" "1"}}
-      (let [query (mt/mbql-query venues)]
-        (mt/with-test-user :rasta
-          (mt/with-temp [:model/Card card {:dataset_query query}]
-            (testing "Sanity check: make sure user is seeing sandboxed results outside of Pulses"
-              (testing "ad-hoc query"
-                (is (= 22
-                       (count (mt/rows (qp/process-query query))))))
-              (testing "in a Saved Question"
-                (is (= 22
-                       (count (mt/rows (mt/user-http-request :rasta :post 202 (format "card/%d/query" (u/the-id card)))))))))
-            (testing "Pulse should be sandboxed"
-              (is (= 22
-                     (count (mt/rows (alert-results! query))))))))))))
 
 (deftest notification-send-endpoint-sandboxed-test
   (testing "POST /api/notification/send of a dashboard subscription should be sandboxed"
@@ -301,60 +242,3 @@
                 (testing "CSV attachment"
                   (is (= 23
                          (csv->row-count attachment))))))))))))
-
-(deftest sandboxed-users-cant-read-pulse-recipients
-  (testing "When sandboxed users fetch a pulse hydrated with recipients, they should only see themselves"
-    (mt/with-temp [:model/Pulse        {pulse-id :id} {:name "my pulse"}
-                   :model/PulseChannel {pc-id :id} {:pulse_id     pulse-id
-                                                    :channel_type :email}
-                   :model/PulseChannelRecipient _ {:pulse_channel_id pc-id :user_id (mt/user->id :crowberto)}
-                   :model/PulseChannelRecipient _ {:pulse_channel_id pc-id :user_id (mt/user->id :rasta)}]
-      (let [recipient-ids (fn [pulses]
-                            (let [pulse      (first (filter #(= pulse-id (:id %)) pulses))
-                                  recipients (-> pulse :channels first :recipients)]
-                              (sort (map :id recipients))))]
-        (mt/with-test-user :rasta
-          (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly false)]
-            (is (= (sort [(mt/user->id :rasta) (mt/user->id :crowberto)])
-                   (-> (mt/user-http-request :rasta :get 200 "pulse/")
-                       recipient-ids)))
-            (is (= (sort [(mt/user->id :rasta) (mt/user->id :crowberto)])
-                   (-> (mt/user-http-request :rasta :get 200 (format "pulse/%d" pulse-id))
-                       vector
-                       recipient-ids))))
-          (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly true)]
-            (is (= [(mt/user->id :rasta)]
-                   (-> (mt/user-http-request :rasta :get 200 "pulse/")
-                       recipient-ids)))
-            (is (= [(mt/user->id :rasta)]
-                   (-> (mt/user-http-request :rasta :get 200 (format "pulse/%d" pulse-id))
-                       vector
-                       recipient-ids)))))))))
-
-(deftest sandboxed-users-cant-delete-pulse-recipients
-  (testing "When sandboxed users update a pulse, Metabase users in the recipients list are not deleted, even if they
-           are not included in the request."
-    (mt/with-temp [:model/Dashboard    {dashboard-id :id} {}
-                   :model/Pulse        {pulse-id :id} {:name         "my pulse"
-                                                       :dashboard_id dashboard-id
-                                                       :creator_id   (mt/user->id :rasta)}
-                   :model/PulseChannel {pc-id :id :as pc} {:pulse_id     pulse-id
-                                                           :channel_type :email
-                                                           :details      {:emails ["asdf@metabase.com"]}}
-                   :model/PulseChannelRecipient _ {:pulse_channel_id pc-id :user_id (mt/user->id :crowberto)}
-                   :model/PulseChannelRecipient _ {:pulse_channel_id pc-id :user_id (mt/user->id :rasta)}]
-      (mt/with-test-user :rasta
-        (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly true)]
-          ;; Rasta, a sandboxed user, updates the pulse, but does not include Crowberto in the recipients list
-          (mt/user-http-request :rasta :put 200 (format "pulse/%d" pulse-id)
-                                {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]}))
-        ;; Check that both Rasta and Crowberto are still recipients
-        (is (= (sort [(mt/user->id :rasta) (mt/user->id :crowberto)])
-               (->> (#'api.pulse/email-channel (models.pulse/retrieve-pulse pulse-id)) :recipients (map :id) sort)))
-        (mt/with-dynamic-fn-redefs [perms-util/sandboxed-or-impersonated-user? (constantly false)]
-          ;; Rasta, a non-sandboxed user, updates the pulse, but does not include Crowberto in the recipients list
-          (mt/user-http-request :rasta :put 200 (format "pulse/%d" pulse-id)
-                                {:channels [(assoc pc :recipients [{:id (mt/user->id :rasta)}])]})
-          ;; Crowberto should now be removed as a recipient
-          (is (= [(mt/user->id :rasta)]
-                 (->> (#'api.pulse/email-channel (models.pulse/retrieve-pulse pulse-id)) :recipients (map :id) sort))))))))

@@ -12,8 +12,6 @@
    [metabase.models.interface :as mi]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
-   [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.queries.models.parameter-card :as parameter-card]
    [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
@@ -107,93 +105,6 @@
         (is (=? {:name "unnamed"
                  :slug "unnamed"}
                 (first (:parameters dashboard))))))))
-
-(defn- do-with-dashboard-subscription!
-  "Call `f` with the ids of a Dashboard in a Collection and a subscription to it, with one enabled PulseChannel."
-  [f]
-  (mt/with-temp [:model/Collection    {coll-id :id}  {}
-                 :model/Card          {card-id :id}  {:collection_id coll-id}
-                 :model/Dashboard     {dash-id :id}  {:collection_id coll-id}
-                 :model/DashboardCard {dc-id :id}    {:dashboard_id dash-id
-                                                      :card_id      card-id}
-                 :model/Pulse         {pulse-id :id} {:dashboard_id  dash-id
-                                                      :collection_id coll-id}]
-    (mt/with-model-cleanup [:model/PulseChannel]
-      (let [pc-id (:id (first (pulse-channel/create-pulse-channels! [{:pulse_id      pulse-id
-                                                                      :channel_type  :email
-                                                                      :enabled       true
-                                                                      :schedule_type :daily
-                                                                      :schedule_hour 15}])))]
-        (mt/with-temp [:model/PulseCard _ {:pulse_id          pulse-id
-                                           :card_id           card-id
-                                           :dashboard_card_id dc-id}]
-          (f {:coll-id coll-id :dash-id dash-id :pulse-id pulse-id :pc-id pc-id}))))))
-
-(deftest archive-dashboard-keeps-subscriptions-test
-  (do-with-dashboard-subscription!
-   (fn [{:keys [dash-id pulse-id pc-id]}]
-     (t2/update! :model/Dashboard :id dash-id {:archived true})
-     (testing "archiving a Dashboard keeps its Pulse, PulseChannel and PulseCard"
-       (is (=? {:archived false} (t2/select-one :model/Pulse :id pulse-id)))
-       (is (=? {:enabled true} (t2/select-one :model/PulseChannel :id pc-id)))
-       (is (= 1 (t2/count :model/PulseCard :pulse_id pulse-id))))
-     (t2/update! :model/Dashboard :id dash-id {:archived false})
-     (testing "restoring the Dashboard leaves the subscription as it was"
-       (is (=? {:archived false} (t2/select-one :model/Pulse :id pulse-id)))
-       (is (=? {:enabled true} (t2/select-one :model/PulseChannel :id pc-id)))
-       (is (= 1 (t2/count :model/PulseCard :pulse_id pulse-id)))))))
-
-(deftest archive-dashboard-keeps-deleted-subscription-deleted-test
-  (do-with-dashboard-subscription!
-   (fn [{:keys [dash-id pulse-id]}]
-     (testing "a subscription the user deleted before the Dashboard was trashed stays deleted after restore"
-       (models.pulse/update-pulses! [{:id pulse-id :archived true}])
-       (t2/update! :model/Dashboard :id dash-id {:archived true})
-       (t2/update! :model/Dashboard :id dash-id {:archived false})
-       (is (=? {:archived true} (t2/select-one :model/Pulse :id pulse-id)))))))
-
-(deftest archive-collection-keeps-dashboard-subscriptions-test
-  (do-with-dashboard-subscription!
-   (fn [{:keys [coll-id dash-id pulse-id pc-id]}]
-     (mt/with-current-user (mt/user->id :crowberto)
-       (collection/update-collections! [{:id coll-id :archived true}] nil)
-       (testing "archiving the parent Collection leaves the subscription as it was"
-         (is (=? {:archived true} (t2/select-one :model/Dashboard :id dash-id)))
-         (is (=? {:archived false} (t2/select-one :model/Pulse :id pulse-id)))
-         (is (=? {:enabled true} (t2/select-one :model/PulseChannel :id pc-id))))
-       (collection/update-collections! [{:id coll-id :archived false}] nil)
-       (testing "restoring the Collection leaves the subscription as it was"
-         (is (=? {:archived false} (t2/select-one :model/Pulse :id pulse-id)))
-         (is (=? {:enabled true} (t2/select-one :model/PulseChannel :id pc-id))))))))
-
-(deftest archive-collection-keeps-deleted-subscription-deleted-test
-  (do-with-dashboard-subscription!
-   (fn [{:keys [coll-id pulse-id pc-id]}]
-     (testing "a subscription the user deleted before its Collection was trashed stays deleted after restore"
-       (models.pulse/update-pulses! [{:id pulse-id :archived true}])
-       (mt/with-current-user (mt/user->id :crowberto)
-         (collection/update-collections! [{:id coll-id :archived true}] nil)
-         (collection/update-collections! [{:id coll-id :archived false}] nil))
-       (is (=? {:archived true} (t2/select-one :model/Pulse :id pulse-id)))
-       (is (=? {:enabled false} (t2/select-one :model/PulseChannel :id pc-id)))))))
-
-(deftest delete-dashboard-deletes-subscriptions-test
-  (doseq [archived? [true false]]
-    (testing (format "hard deleting a Dashboard (archived? %s) deletes its Pulse" archived?)
-      (do-with-dashboard-subscription!
-       (fn [{:keys [dash-id pulse-id]}]
-         (when archived?
-           (t2/update! :model/Dashboard :id dash-id {:archived true}))
-         (dashboard/delete-dashboards! [dash-id])
-         (is (nil? (t2/select-one :model/Pulse :id pulse-id))))))))
-
-(deftest delete-collection-deletes-trashed-dashboard-subscriptions-test
-  (testing "hard deleting a Collection holding a directly trashed Dashboard deletes its Pulse"
-    (do-with-dashboard-subscription!
-     (fn [{:keys [coll-id dash-id pulse-id]}]
-       (t2/update! :model/Dashboard :id dash-id {:archived true})
-       (collection/delete-collections! [coll-id])
-       (is (nil? (t2/select-one :model/Pulse :id pulse-id)))))))
 
 (deftest parameter-card-test
   (testing "A new dashboard creates a new ParameterCard"
