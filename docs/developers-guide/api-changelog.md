@@ -188,6 +188,21 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/session`: with password login disabled, every password login gets `401 Unauthorized` with
   `errors.password` "did not match, or password login is disabled". See the 0.67.0 entry.
 
+- `GET /api/user/current` no longer returns `permissions.can_access_transforms`. It returns
+  `permissions.can_create_transforms` in every edition: `true` when the user is an admin, or a member of the Data
+  Analysts group who holds the transforms permission on some database while the `advanced-permissions` feature is
+  available.
+
+- These endpoints now return `403 Forbidden` to a user who has the transforms permission but is neither an admin nor a
+  member of the Data Analysts group while the `advanced-permissions` feature is available. Before, the transforms
+  permission alone was enough. `GET /api/database/:id/syncable_schemas` still accepts users who can manage the
+  database, and every user for the attached data warehouse.
+
+  - `GET /api/ee/transforms-python/library/:path`
+  - `PUT /api/ee/transforms-python/library/:path`
+  - `POST /api/ee/transforms-python/test-run`
+  - `GET /api/database/:id/syncable_schemas`
+
 ## Metabase 0.66.0
 
 - The save and run endpoints of data tests (`POST /api/ee/<type>-test` and `POST /api/ee/<type>-test/:id/run`, where
