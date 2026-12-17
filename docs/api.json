@@ -3892,6 +3892,167 @@
         },
         "additionalProperties" : false
       },
+      "metabase-enterprise.data-testing.schema..test-fixture.usage" : {
+        "description" : "The saved tests that name a test fixture in an input: those the current user can read, by type and then by name,\n  and the number of the others.",
+        "type" : "object",
+        "properties" : {
+          "tests" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-fixture.using-test"
+            }
+          },
+          "unreadable_test_count" : {
+            "description" : "value must be an integer greater or equal to than zero.",
+            "type" : "integer",
+            "minimum" : 0
+          }
+        },
+        "required" : [ "tests", "unreadable_test_count" ],
+        "additionalProperties" : false
+      },
+      "metabase-enterprise.data-testing.schema..test-fixture.using-test" : {
+        "anyOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "subject_id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.transform"
+            },
+            "test_type" : {
+              "const" : "transform"
+            }
+          },
+          "required" : [ "test_type", "id", "name", "subject_id" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "subject_id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.action"
+            },
+            "test_type" : {
+              "const" : "action"
+            }
+          },
+          "required" : [ "test_type", "id", "name", "subject_id" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "card_type" : {
+              "anyOf" : [ {
+                "$ref" : "#/components/schemas/metabase.lib.schema.metadata..card.type"
+              }, {
+                "type" : "null"
+              } ]
+            },
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "subject_id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.card"
+            },
+            "test_type" : {
+              "const" : "card"
+            }
+          },
+          "required" : [ "test_type", "id", "name", "subject_id", "card_type" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "subject_id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.segment"
+            },
+            "table" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-fixture.using-test.table"
+            },
+            "test_type" : {
+              "const" : "segment"
+            }
+          },
+          "required" : [ "test_type", "id", "name", "subject_id", "table" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "object",
+          "properties" : {
+            "id" : {
+              "description" : "value must be an integer greater than zero.",
+              "type" : "integer",
+              "minimum" : 1
+            },
+            "name" : {
+              "type" : "string"
+            },
+            "subject_id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.measure"
+            },
+            "table" : {
+              "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-fixture.using-test.table"
+            },
+            "test_type" : {
+              "const" : "measure"
+            }
+          },
+          "required" : [ "test_type", "id", "name", "subject_id", "table" ],
+          "additionalProperties" : false
+        } ],
+        "description" : "A saved test whose inputs name a test fixture, with the id of the thing it tests. A card test carries the type of\n  its card, and a segment or measure test the table of its segment or measure."
+      },
+      "metabase-enterprise.data-testing.schema..test-fixture.using-test.table" : {
+        "anyOf" : [ {
+          "type" : "object",
+          "properties" : {
+            "db_id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.database"
+            },
+            "id" : {
+              "$ref" : "#/components/schemas/metabase.lib.schema.id.table"
+            },
+            "schema" : {
+              "anyOf" : [ {
+                "type" : "string"
+              }, {
+                "type" : "null"
+              } ]
+            }
+          },
+          "required" : [ "id", "db_id", "schema" ],
+          "additionalProperties" : false
+        }, {
+          "type" : "null"
+        } ],
+        "description" : "The table of the segment or measure of a test that names a test fixture, nil when that table is gone."
+      },
       "metabase-enterprise.data-testing.schema..test-suite-run.error" : {
         "description" : "Why a member did not pass or fail: the `:error_code` of a refusal, as the test's own run endpoint gives it, and a\n  message.",
         "type" : "object",
@@ -18096,6 +18257,10 @@
           "additionalProperties" : false
         } ]
       },
+      "metabase.lib-metric.schema.curated-dimension" : {
+        "description" : "One entry of the curated dimension list of a metric, as the app DB stores it.",
+        "$ref" : "#/components/schemas/metabase.lib.schema.metadata.curated-dimension"
+      },
       "metabase.lib-metric.schema.dimension" : {
         "description" : "Schema for a dimension definition, plus what the metrics module annotates a dimension with before handing it to a\n  client: the column it came from, its group, its field values status and how interesting it looks.",
         "type" : "object",
@@ -22240,6 +22405,22 @@
         "type" : "string",
         "enum" : [ "retired", "sensitive", "normal", "hidden", "details-only" ]
       },
+      "metabase.lib.schema.metadata..curated-dimension.column-key" : {
+        "description" : "The keys of a `::curated-dimension` that name its column, by name, so that a column key means the same on every\n  instance. A key converted from a list in the earlier format whose column is gone holds a placeholder that names no\n  column: the dimension's id as `:column`, or, when the Field of its foreign key was gone as well, `field-<id>` as\n  `:fk`.\n\n  | Where the column lives                                            | Keys                          |\n  |-------------------------------------------------------------------|-------------------------------|\n  | The Metric's own table, or the Card it is based on                | `:column`                     |\n  | Another table, reached through a foreign key                      | `:column` `:fk`               |\n  | A table joined in the Metric's query                              | `:column` `:join-alias`       |\n  | Another table, reached through a foreign key that sits in a join  | `:column` `:fk` `:join-alias` |",
+        "type" : "object",
+        "properties" : {
+          "column" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "fk" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "join-alias" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          }
+        },
+        "required" : [ "column" ]
+      },
       "metabase.lib.schema.metadata..dimension-mapping.target" : {
         "description" : "Target field reference for a dimension mapping, e.g. [:field {:source-field 1} 2].",
         "$ref" : "#/components/schemas/mbql.clause.field"
@@ -23027,6 +23208,40 @@
         }, {
           "$ref" : "#/components/schemas/metabase.lib.schema.metadata..column.validate-for-source"
         } ]
+      },
+      "metabase.lib.schema.metadata.curated-dimension" : {
+        "description" : "One entry of the curated dimension list of a Metric: a dimension that a user or an import chose, as the app DB\n  stores it. It names its column (see `::curated-dimension.column-key`) and holds what was chosen for the\n  dimension. Everything else about the dimension, such as its types, its group, its field reference and its status,\n  is computed from table metadata when the Metric is read.",
+        "type" : "object",
+        "properties" : {
+          "display-name" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "id" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.metadata.dimension-id"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "column" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "fk" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "join-alias" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.common.non-blank-string"
+          },
+          "default-temporal-unit" : {
+            "$ref" : "#/components/schemas/metabase.lib.schema.temporal-bucketing.unit"
+          },
+          "default" : {
+            "const" : true
+          },
+          "description" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "column", "id", "name" ]
       },
       "metabase.lib.schema.metadata.deduplicated-name" : {
         "anyOf" : [ {
@@ -32871,6 +33086,16 @@
                     "type" : "null"
                   } ]
                 },
+                "curated_dimensions" : {
+                  "anyOf" : [ {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+                    }
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
                 "moderation_reviews" : {
                   "type" : "array",
                   "items" : {
@@ -34647,6 +34872,16 @@
                 "embedding_type" : {
                   "anyOf" : [ {
                     "type" : "string"
+                  }, {
+                    "type" : "null"
+                  } ]
+                },
+                "curated_dimensions" : {
+                  "anyOf" : [ {
+                    "type" : "array",
+                    "items" : {
+                      "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+                    }
                   }, {
                     "type" : "null"
                   } ]
@@ -37049,6 +37284,10 @@
           "pattern" : "\\A[^\\r\\n]*\\z"
         } ]
       },
+      "metabase.queries.schema..card.curated-dimension" : {
+        "description" : "One entry of the `:curated_dimensions` column of a Card, decoded.",
+        "$ref" : "#/components/schemas/metabase.lib-metric.schema.curated-dimension"
+      },
       "metabase.queries.schema..card.dataset-query" : {
         "description" : "The `:dataset_query` column of a Card as stored, decoded, which may be the empty query of an old row.",
         "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-or-empty-query"
@@ -37564,6 +37803,16 @@
           "embedding_type" : {
             "anyOf" : [ {
               "type" : "string"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "curated_dimensions" : {
+            "anyOf" : [ {
+              "type" : "array",
+              "items" : {
+                "$ref" : "#/components/schemas/metabase.queries.schema..card.curated-dimension"
+              }
             }, {
               "type" : "null"
             } ]
@@ -62430,7 +62679,7 @@
           "required" : true,
           "schema" : {
             "type" : "string",
-            "pattern" : "\\d{4}-\\d{2}"
+            "pattern" : "\\A\\d{4}-\\d{2}\\z"
           },
           "description" : "Must be a string like 2020-04 or 2222-11."
         } ],
@@ -67823,6 +68072,42 @@
               "application/json" : {
                 "schema" : {
                   "type" : "null"
+                }
+              }
+            }
+          }
+        },
+        "tags" : [ "/api/ee/test-fixture" ]
+      }
+    },
+    "/api/ee/test-fixture/{id}/tests" : {
+      "get" : {
+        "operationId" : "get-api-ee-test-fixture-id-tests",
+        "summary" : "GET /api/ee/test-fixture/{id}/tests",
+        "description" : "List the saved tests that name the test fixture in an input, by type and then by name. Only the tests that the\n  caller can read are listed; `unreadable_test_count` gives the number of the others.",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "minimum" : 1
+          },
+          "description" : "value must be an integer greater than zero."
+        } ],
+        "responses" : {
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          },
+          "2XX" : {
+            "description" : "Successful response",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase-enterprise.data-testing.schema..test-fixture.usage"
                 }
               }
             }
@@ -77103,7 +77388,7 @@
       "get" : {
         "operationId" : "get-api-metric-id-dimension",
         "summary" : "GET /api/metric/{id}/dimension",
-        "description" : "List a metric's curated dimensions, and (when `with-addable=true`) the columns still available to\n  add, grouped by source table. Both can be filtered with a `query` name substring.",
+        "description" : "List a metric's dimensions: its curated list, or its default list when it has none. With\n  `with-addable=true`, also list the columns that can still be added, grouped by source table. Both lists leave out\n  what the current user may not see, and both can be filtered with a `query` name substring.",
         "parameters" : [ {
           "in" : "path",
           "name" : "id",
@@ -77248,9 +77533,7 @@
                           "minLength" : 1
                         },
                         "id" : {
-                          "description" : "value must be a non-blank string.",
-                          "type" : "string",
-                          "minLength" : 1
+                          "$ref" : "#/components/schemas/metabase.lib-metric.schema.dimension-id"
                         },
                         "mapping_target" : {
                           "type" : "array",
