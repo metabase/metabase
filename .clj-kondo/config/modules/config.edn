@@ -1565,7 +1565,10 @@
   logger
   {:team "Gadget"
    :api  #{metabase.logger.core metabase.logger.init}
-   :uses #{util.classloader util.config}}
+   :uses #{global-system
+           util
+           util.classloader
+           util.config}}
 
   logger.rest
   {:team "Gadget"
@@ -1923,10 +1926,10 @@
 
   metrics
   {:team "UX West"
-   :api  #{metabase.metrics.api
-           metabase.metrics.core}
+   :api  #{metabase.metrics.api metabase.metrics.core metabase.metrics.init}
    :uses #{api
            app-db
+           collections
            lib
            lib.be
            lib.metadata
@@ -1935,10 +1938,13 @@
            models
            parameters
            permissions
+           queries
            query-processor
            request
            serialization
            server
+           settings
+           task
            util}
    :model-imports #{:model/Card
                     :model/Field
@@ -2052,7 +2058,6 @@
            change-log
            channel
            dashboards
-           driver
            dynamic-goals
            embedding
            events
@@ -2326,7 +2331,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -2578,6 +2582,7 @@
            query-processor.cache-backend
            query-processor.pivot
            request
+           serialization
            server
            settings
            sync.analyze
@@ -2914,6 +2919,7 @@
                     :model/Channel
                     :model/Collection
                     :model/Dashboard
+                    :model/DashboardCard
                     :model/DashboardTab
                     :model/Database
                     :model/Dimension
@@ -3245,6 +3251,7 @@
    :uses #{api
            app-db
            lib.schema
+           logger
            models
            permissions
            premium-features
@@ -3645,6 +3652,7 @@
            sso
            sso.auth-identity
            system
+           transforms
            users
            users.schema
            users.tenants
@@ -4689,11 +4697,23 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
+           global-system
+           logger
            metabot
+           notification
+           permissions
            premium-features
+           pulse
            queries
+           request
+           settings
+           sso
+           sso.auth-identity
            task.history
+           users
+           users.tenants
            util
            util.config
            warehouses

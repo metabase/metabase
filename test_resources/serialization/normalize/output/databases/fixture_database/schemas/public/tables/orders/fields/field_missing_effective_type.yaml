@@ -1,0 +1,15 @@
+name: FIELD_MISSING_EFFECTIVE_TYPE
+display_name: Field Missing Effective Type
+visibility_type: normal
+table_id:
+- Fixture Database
+- PUBLIC
+- ORDERS
+database_type: INTEGER
+base_type: type/Integer
+effective_type: type/Instant
+coercion_strategy: Coercion/UNIXSeconds->DateTime
+position: 0
+database_position: 0
+serdes/meta:
+- model: Field

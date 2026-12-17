@@ -25,8 +25,6 @@ import {
 const SECTION_ITEM_MODELS: Record<LibrarySectionType, CollectionItemModel[]> = {
   data: ["table", "collection"],
   metrics: ["metric", "collection"],
-  snippets: ["snippet", "collection"],
-  actions: ["action", "collection"],
 };
 
 /**

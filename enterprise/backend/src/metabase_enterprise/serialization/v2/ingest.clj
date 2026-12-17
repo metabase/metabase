@@ -57,11 +57,11 @@
        (serialization/entity-file-path? (relative-path root-dir file))))
 
 (defn- file-key!
-  "Parses `file` and returns the `[model ref]` key of its entity, or nil on parse failure, recording the exception in
-  the `errors` atom."
+  "Parses `file` and returns the `[model ref]` key of its entity, or nil when it does not parse or names its resources by
+  invalid paths, recording the exception in the `errors` atom."
   [root-dir ^File file errors]
   (try
-    (serialization/key-of (ingest-file file))
+    (serialization/key-of (serialization/read-resources (ingest-file file) (constantly nil)))
     (catch Exception e
       (log/warn (u/strip-error e "Error reading file during ingestion"))
       (swap! errors conj (read-error root-dir file e))
