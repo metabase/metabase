@@ -2,10 +2,14 @@ name: Select runners
 
 # Asks ci-conductor which runner each job of the calling workflow should use,
 # in one request (POST /api/runner-select with `jobs`). The rules are edited at
-# ci-conductor's /settings/runners. Each job is named by its path: the top
-# workflow's file name without .yml, the key of each job that calls a workflow,
-# and the job's own key, for example "run-tests / backend-tests / be-tests". A
-# workflow called twice has two paths, so each call can get its own runners.
+# ci-conductor's /settings/runners. ci-conductor gets each job's path: the file
+# names, without .yml, from the top workflow to the one the job is in, then the
+# job key, such as "run-tests / backend / be-tests". A workflow reached by two
+# paths, such as containerize-jar in release-auto, is asked about once, by its
+# shortest path, so its jobs get the same runner wherever it is called from.
+#
+# The workflows read the answers from a map that names each job
+# "<workflow> - <job>", whichever workflow calls it: "backend - be-tests".
 #
 # Only routed jobs are asked about: a job whose runs-on reads this map or
 # `inputs.runner`. A job on a fixed label or a GitHub variable, such as
@@ -25,21 +29,16 @@ name: Select runners
 #
 #   runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-tests'] }}
 #
-# `map` has an entry for every routed job in the calling file, named
-# "<workflow> - <job>" by the file the job is in, so that a job reads the same
-# entry whichever workflow calls it. It also has an entry for every job that
-# calls a workflow, named by its job key, with the map for that workflow. So the
-# top workflow makes the one request, and passes each workflow its own map:
+# `map` has an entry for every routed job in the calling file and in every
+# workflow it calls, at any depth. So the top workflow makes the one request,
+# and passes the map down:
 #
-#   - to a workflow with several jobs as `runner-map`:
-#       runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).backend-tests) }}
-#     That workflow's own runners job then makes no request and outputs the map
-#     it was given. Its select job still runs, so that the runners job counts as
-#     passed.
-#   - to a workflow with one job as `runner`, the label for that job:
-#       runner: ${{ fromJSON(needs.runners.outputs.map).static-viz['static-viz - build'] }}
-#     That workflow has no runners job, and its job uses
-#     `runs-on: ${{ inputs.runner }}`.
+#   - to a workflow with several jobs as `runner-map`. That workflow's own
+#     runners job then makes no request and outputs the map it was given.
+#     Its select job still runs, so that the runners job counts as passed.
+#   - to a workflow with one job as `runner`, the label for that job, read
+#     from the map by that job's name. That workflow has no runners job, and
+#     its job uses `runs-on: ${{ inputs.runner }}`.
 #
 # A job gets ci-conductor's runner, or DEFAULT_RUNNER_KEY when ci-conductor
 # fails, takes longer than RUNNER_SELECT_TIMEOUT, or has no answer for that job.
@@ -67,7 +66,7 @@ on:
         default: ""
     outputs:
       map:
-        description: 'JSON object of every routed job in the calling workflow, named "<workflow> - <job>", to its runner label, and of every job that calls a workflow to the same object for that workflow'
+        description: 'JSON object of every routed job in the calling workflow and the workflows it calls, named "<workflow> - <job>", to its runner label'
         value: ${{ inputs.map || jobs.select.outputs.map }}
 
 jobs:
@@ -122,32 +121,27 @@ jobs:
 
           # The calling workflow and every workflow it calls, at any depth.
           files=("$FILE")
+          paths=("$(basename "$FILE" .yml)")
           for ((i = 0; i < ${#files[@]}; i++)); do
             callees=$(yq -r '.jobs[].uses // "" | select(test("^[.]/[.]github/workflows/"))' "${files[$i]}") \
               || fail "Could not read ${files[$i]}"
             for callee in $callees; do
               callee=${callee#./}
-              [[ $callee == */select-runners.yml || " ${files[*]} " == *" $callee "* ]] || files+=("$callee")
+              [[ $callee == */select-runners.yml || " ${files[*]} " == *" $callee "* ]] && continue
+              files+=("$callee")
+              paths+=("${paths[$i]} / $(basename "$callee" .yml)")
             done
           done
-          # The output map, with each routed job's path in place of its runner.
-          tree=$(for f in "${files[@]}"; do
-              yq -o=json -I=0 '.jobs' "$f" | jq -c --arg file "$f" '{($file): .}' || exit 1
-            done | jq -sc --arg file "$FILE" '
-              add as $files
-              | def name: sub(".*/"; "") | sub("[.]yml$"; "");
-                def tree($file; $path):
-                  $files[$file] | with_entries(
-                    .key as $job
-                    | "\($path) / \($job)" as $path
-                    | (.value.uses // "" | ltrimstr("./")) as $callee
-                    | if .value["runs-on"] | strings // "" | test("needs[.]runners[.]outputs[.]map|inputs[.]runner")
-                      then {key: "\($file | name) - \($job)", value: $path}
-                      elif $files[$callee] then {key: $job, value: tree($callee; $path)}
-                      else empty end);
-                tree($file; $file | name)') \
+          # The routed jobs in those files, "<workflow> - <job>" to the job's path.
+          jobs=$(for i in "${!files[@]}"; do
+              yq -o=json -I=0 '[.jobs | to_entries[]
+                | select((.value["runs-on"] | tag) == "!!str"
+                    and (.value["runs-on"] | test("needs[.]runners[.]outputs[.]map|inputs[.]runner")))
+                | .key]' "${files[$i]}" \
+                | jq -c --arg workflow "$(basename "${files[$i]}" .yml)" --arg path "${paths[$i]}" \
+                  'map({("\($workflow) - \(.)"): "\($path) / \(.)"}) | add // {}' || exit 1
+            done | jq -sc 'add // {}') \
             || fail "Could not read the jobs from ${files[*]}"
-          jobs=$(jq -c '[.. | strings]' <<<"$tree")
           echo "Asking about ${#files[@]} workflow files: ${files[*]}"
 
           if ! [[ ${TIMEOUT:=1} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
@@ -163,7 +157,7 @@ jobs:
             fi
             local body response status=0
             body=$(jq -c --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg target "$TARGET" \
-              '{jobs: ., repo: $repo, branch: $branch, pr_target_branch: $target}' <<<"$jobs")
+              '{jobs: [.[]], repo: $repo, branch: $branch, pr_target_branch: $target}' <<<"$jobs")
             response=$(curl -sS -f --max-time "$TIMEOUT" -X POST "$BASE_URL/api/runner-select" \
               -H 'content-type: application/json' -d "$body") || status=$?
             if [ "$status" -eq 28 ]; then
@@ -180,6 +174,6 @@ jobs:
 
           # Every job gets a runner: ci-conductor's, else DEFAULT_RUNNER_KEY.
           map=$(jq -c --argjson answer "$answer" --arg default "$DEFAULT_RUNNER" '
-            (.. | strings) |= (($answer[.] | objects | .runner | strings | select(. != "")) // $default)' <<<"$tree")
+            map_values(($answer[.] | objects | .runner | strings | select(. != "")) // $default)' <<<"$jobs")
           echo "$map" | jq .
           echo "map=$map" >> "$GITHUB_OUTPUT"

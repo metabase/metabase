@@ -182,7 +182,7 @@ jobs:
     uses: ./.github/workflows/tag-for-release.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).trigger-release) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ needs.prepare.outputs.version }}
       commit: ${{ needs.prepare.outputs.commit }}
 
@@ -192,6 +192,6 @@ jobs:
     uses: ./.github/workflows/release.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).auto-publish-release) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ needs.prepare.outputs.version }}
       commit: ${{ needs.prepare.outputs.commit }}

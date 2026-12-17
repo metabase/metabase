@@ -287,7 +287,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).containerize-oss) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: oss
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_STAGING_REPO }}
@@ -299,7 +299,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).containerize-ee) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: ee
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_STAGING_REPO }}

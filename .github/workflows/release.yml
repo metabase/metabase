@@ -320,7 +320,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).containerize-oss) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: oss
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_REPO }}
@@ -332,7 +332,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).containerize-ee) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: ee
       commit: ${{ inputs.commit }}
       repo: ${{ vars.DOCKERHUB_REPO }}-enterprise
@@ -419,7 +419,7 @@ jobs:
     uses: ./.github/workflows/release-tag.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).add-extra-tags) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ inputs.version }}
       tag_name: ${{ matrix.tag }}
       # For version tags (v0.x, v1.x), apply to matching edition only

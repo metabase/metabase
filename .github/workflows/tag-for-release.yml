@@ -191,7 +191,7 @@ jobs:
     uses: ./.github/workflows/release-milestone-manage.yml
     secrets: inherit
     with:
-      runner: ${{ fromJSON(needs.runners.outputs.map).manage-milestones['release-milestone-manage - manage-milestones'] }}
+      runner: ${{ fromJSON(needs.runners.outputs.map)['release-milestone-manage - manage-milestones'] }}
       version: ${{ inputs.version }}
 
   tag-uberjar-for-release:
@@ -297,7 +297,7 @@ jobs:
     uses: ./.github/workflows/pre-release.yml
     secrets: inherit
     with:
-      runner-map: ${{ toJSON(fromJSON(needs.runners.outputs.map).run-pre-release-tests) }}
+      runner-map: ${{ needs.runners.outputs.map }}
       commit: ${{ inputs.commit }}
       version: ${{ inputs.version }}
 
