@@ -1058,6 +1058,11 @@
     {:notifications                           (count notification-ids)
      :notifications_with_no_other_destination (count stopping-ids)}))
 
+(mu/defn dashboard-subscription-count-for-channel :- ms/IntGreaterThanOrEqualToZero
+  "The number of active dashboard subscriptions of an unarchived Dashboard that send to the Channel with `channel-id`."
+  [channel-id :- ms/PositiveInt]
+  (notification.db/dashboard-notification-count-for-channel channel-id))
+
 ;;; ---------------------------------------------- Writes ----------------------------------------------
 
 (defn- throw-template-mismatch!
