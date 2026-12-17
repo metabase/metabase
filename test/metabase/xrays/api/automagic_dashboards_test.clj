@@ -159,6 +159,15 @@
 (defn- has-segment? [filters segment-id]
   (boolean (some #(= ["segment" segment-id] [(first %) (last %)]) filters)))
 
+(def ^:private required-filter-default
+  {:type "relative-date" :value -30 :unit "day"})
+
+(defn- default-created-at-filter
+  "The filter that `required-filter-default` adds on orders.created_at."
+  []
+  ["time-interval" {} ["field" {} (mt/id :orders :created_at)]
+   (:value required-filter-default) (:unit required-filter-default)])
+
 (defn- set-orders-rule!
   [rule]
   (mt/user-http-request :crowberto :put 200 (str "table/" (mt/id :orders)) rule))
@@ -175,31 +184,45 @@
   (with-rollback-only-transaction
     (let [mp          (mt/metadata-provider)
           created-at  (lib.metadata/field mp (mt/id :orders :created_at))
-          table-xray! #(mt/user-http-request :crowberto :get %1 (format "automagic-dashboards/table/%d" (mt/id :orders)))]
-      (mt/with-temp [:model/Segment {segment-id :id} {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}
-                     :model/Card    {card-id :id}    {:dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                                                                         (lib/filter (lib/> created-at "2016-01-01"))
-                                                                         (lib/aggregate (lib/count))
-                                                                         (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
+          table-xray! #(mt/user-http-request :crowberto :get %
+                                             (format "automagic-dashboards/table/%d" (mt/id :orders)))]
+      (mt/with-temp [:model/Segment {segment-id :id}
+                     {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}
+                     :model/Segment {quantity-segment-id :id}
+                     {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 2)}
+                     :model/Card    {card-id :id}
+                     {:dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                         (lib/filter (lib/> created-at "2016-01-01"))
+                                         (lib/aggregate (lib/count))
+                                         (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
         (let [question-filters-with-no-rule (question-xray-filters card-id)]
           (testing "a Table with no rule: cards get no default filter and no segment"
             (let [card-filters (orders-card-filters (table-xray! 200))]
               (is (some #(empty? (created-at-filters %)) card-filters))
               (is (not-any? #(has-segment? % segment-id) card-filters))))
           (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
-                             :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                             :required_filter_default  required-filter-default
                              :default_segment_id       segment-id})
           (testing "a Table x-ray: every card on orders gets the default filter and the default segment"
             (let [dashboard    (table-xray! 200)
                   card-filters (orders-card-filters dashboard)]
               (is (seq card-filters))
               (doseq [filters card-filters]
-                (is (=? [["time-interval" {} ["field" {} (mt/id :orders :created_at)] -30 "day"]]
+                (is (=? [(default-created-at-filter)]
                         (created-at-filters filters)))
                 (is (has-segment? filters segment-id)))
               (testing "saving the dashboard succeeds"
                 (is (=? {:id pos-int?}
                         (mt/user-http-request :crowberto :post 200 "dashboard/save" dashboard))))))
+          (testing "a segment x-ray of a segment on quantity: every card on orders gets the default filter only"
+            (let [card-filters (orders-card-filters
+                                (mt/user-http-request :crowberto :get 200
+                                                      (format "automagic-dashboards/segment/%d" quantity-segment-id)))]
+              (is (seq card-filters))
+              (doseq [filters card-filters]
+                (is (=? [(default-created-at-filter)]
+                        (created-at-filters filters)))
+                (is (not (has-segment? filters segment-id))))))
           (testing "a question x-ray of a question with a filter on created_at: no filter or segment is added"
             (is (seq question-filters-with-no-rule))
             (is (= question-filters-with-no-rule (question-xray-filters card-id))))
@@ -229,21 +252,26 @@
           orders         (lib/query mp (lib.metadata/table mp (mt/id :orders)))
           filters-of     (fn [filters] (set (map first (created-at-filters filters))))
           cell-query     (magic.util/encode-base64-json
-                          (mbql5-cell-query [:= [:field (mt/id :orders :created_at) {:temporal-unit :month}] "2019-03-01"]))]
-      (mt/with-temp [:model/Segment {segment-id :id}       {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}
-                     :model/Card    {created-at-card :id}  {:dataset_query (-> orders
-                                                                               (lib/filter (lib/between created-at "2019-01-01" "2019-12-31"))
-                                                                               (lib/aggregate (lib/count))
-                                                                               (lib/breakout (lib/with-temporal-bucket created-at :month)))}
-                     :model/Card    {quantity-card :id}    {:dataset_query (-> orders
-                                                                               (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 2))
-                                                                               (lib/aggregate (lib/count))
-                                                                               (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
+                          (mbql5-cell-query
+                           [:= [:field (mt/id :orders :created_at) {:temporal-unit :month}] "2019-03-01"]))]
+      (mt/with-temp [:model/Segment {segment-id :id}
+                     {:definition (segment-definition (mt/id :orders) (mt/id :orders :quantity) 4)}
+                     :model/Card    {created-at-card :id}
+                     {:dataset_query (-> orders
+                                         (lib/filter (lib/between created-at "2019-01-01" "2019-12-31"))
+                                         (lib/aggregate (lib/count))
+                                         (lib/breakout (lib/with-temporal-bucket created-at :month)))}
+                     :model/Card    {quantity-card :id}
+                     {:dataset_query (-> orders
+                                         (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 2))
+                                         (lib/aggregate (lib/count))
+                                         (lib/breakout (lib/with-temporal-bucket created-at :month)))}]
         (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
-                           :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                           :required_filter_default  required-filter-default
                            :default_segment_id       segment-id})
         (doseq [[description url] [["a question filtered on created_at, compared with its Table"
-                                    (format "automagic-dashboards/question/%d/compare/table/%d" created-at-card (mt/id :orders))]
+                                    (format "automagic-dashboards/question/%d/compare/table/%d"
+                                            created-at-card (mt/id :orders))]
                                    ["a cell on created_at of a question, compared with its Table"
                                     (format "automagic-dashboards/question/%d/cell/%s/compare/table/%d"
                                             quantity-card cell-query (mt/id :orders))]]]
@@ -255,7 +283,8 @@
                   (is (seq (filters-of filters)))
                   (is (not (contains? (filters-of filters) "time-interval")))
                   (is (not (has-segment? filters segment-id)))))
-              (testing "the Table side gets the default segment, and the default filter on cards with no created_at filter"
+              (testing (str "the Table side gets the default segment, and the default filter on cards with no "
+                            "created_at filter")
                 (is (some #(= #{"time-interval"} (filters-of %)) right))
                 (doseq [filters right]
                   (is (has-segment? filters segment-id)))))))))))

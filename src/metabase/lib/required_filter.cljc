@@ -88,8 +88,8 @@
 
 (mu/defn apply-required-filter-default :- ::defaults-result
   "Adds the required filter with its default value to the first stage of `query` when the query starts from a Table
-  whose rule is in effect and has no filter on the required field. Adds no segment. Returns `{:query query}`. When
-  there is no default value that fits the field, adds no filter and also returns the violation under `:needs-value`."
+  whose rule is in effect and has no filter on the required field. Adds no segment. When there is no default value
+  that fits the field, adds no filter and returns the violation under `:needs-value`."
   [query :- ::lib.schema/query]
   (if-let [violation (required-filter-violation query)]
     (if-let [clause (default-filter-clause violation)]

@@ -810,6 +810,8 @@
                       :source         (:source root)
                       :query-filter   (:query-filter root)
                       :database       (:database root)
+                      ;; opts first: a comparison passes :deferred, and each side gets its defaults after its own
+                      ;; filters
                       :query-defaults (:query-defaults opts (:query-defaults root))))
               (catch Throwable e
                 (throw (ex-info (tru "Error decomposing question: {0}" (ex-message e))
