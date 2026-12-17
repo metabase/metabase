@@ -88,7 +88,7 @@
 (t2/define-before-update :model/TableUserSettings
   [settings]
   (let [changes (t2/changes settings)]
-    (when (some #(contains? changes %) [:is_published :collection_id])
+    (when (some #(contains? changes %) user-settings/publication-columns)
       (check-publication settings))
     (with-set-flags settings changes changes)))
 

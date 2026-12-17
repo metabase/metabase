@@ -32,6 +32,10 @@
   "The user-settable Table columns only `metabase_table_user_settings` holds."
   #{:is_published :collection_id :default_segment_id})
 
+(def publication-columns
+  "The two Table settings columns that say whether a Table is published, and into which Collection."
+  [:is_published :collection_id])
+
 (def user-settable-table-columns
   "The Table columns users can set, whose values `metabase_table` holds, all but [[settings-only-table-columns]],
   while `metabase_table_user_settings` records which ones a user set."
