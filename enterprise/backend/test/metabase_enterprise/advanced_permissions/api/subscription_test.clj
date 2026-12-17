@@ -209,7 +209,10 @@
                 (testing "should fail if `advanced-permissions` is enabled"
                   (mt/with-premium-features #{:advanced-permissions}
                     (create! 403)
-                    (update! 403))))
+                    (update! 403)
+                    (testing "update that changes the payload type"
+                      (mt/user-http-request user :put 403 (format "notification/%d" (:id notification))
+                                            (assoc body :payload_type "notification/system-event"))))))
               (testing "user's group with subscription permission"
                 (perms/grant-application-permissions! group :subscription)
                 (mt/with-premium-features #{:advanced-permissions}

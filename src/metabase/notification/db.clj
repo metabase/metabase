@@ -491,6 +491,11 @@
   (mdb/select-batched #(t2/select :model/NotificationHandler :notification_id [:in %] {:order-by [[:id :asc]]})
                       notification-ids))
 
+(mu/defn existing-handler-ids
+  "The set of `handler-ids` whose NotificationHandler still exists, nil when none does."
+  [handler-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched-set #(t2/select-pks-set :model/NotificationHandler :id [:in %]) handler-ids))
+
 (mu/defn handlers-for-channels
   "The NotificationHandlers that send to the Channels with `channel-ids`."
   [channel-ids :- [:sequential ms/PositiveInt]]

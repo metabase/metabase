@@ -210,6 +210,12 @@
   (and (#{:notification/card :notification/dashboard} payload_type)
        (not-any? deliverable-handler? handlers)))
 
+(defn archived-dashboard?
+  "Whether `notification` is a stored dashboard notification whose Dashboard is archived."
+  [{:keys [payload_type payload_id]}]
+  (boolean (when (and (= :notification/dashboard payload_type) payload_id)
+             (notification.db/dashboard-archived? (notification.db/notification-dashboard-dashboard-id payload_id)))))
+
 (defmulti do-after-notification-sent
   "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
   `skipped?` is true when the send sent nothing and nothing failed: the payload gave a skip reason, or the handlers
@@ -286,7 +292,8 @@
                                                               (record-handlers update-map [:task_details :notification_handlers]))
                                            :on-fail-info    (fn [update-map _error]
                                                               (record-handlers update-map [:task_details :original-info :notification_handlers]))}
-            (let [hydrated-notification (-> (hydrate-notification notification-info)
+            (let [archived?             (archived-dashboard? notification-info)
+                  hydrated-notification (-> (hydrate-notification notification-info)
                                             ;; an inactive handler never sends. Remove it before the payload is built,
                                             ;; since an impl can tailor the execution to the handlers.
                                             (update :handlers #(some->> % (into [] (remove inactive-handler?))))
@@ -296,13 +303,14 @@
                   undeliverable?        (no-deliverable-handler? hydrated-notification)
                   ;; :handlers stays on the info so payload impls can tailor execution to them
                   ;; (e.g. attachment-only dashboard subscriptions skip non-attached cards)
-                  notification-payload  (when-not undeliverable?
+                  notification-payload  (when-not (or archived? undeliverable?)
                                           (-> hydrated-notification
                                               notification.payload/notification-payload
                                               (dissoc :handlers)))
-                  payload-skip-reason   (if undeliverable?
-                                          :no-recipients
-                                          (notification.payload/skip-reason notification-payload))
+                  payload-skip-reason   (cond
+                                          archived?      :archived
+                                          undeliverable? :no-recipients
+                                          :else          (notification.payload/skip-reason notification-payload))
                   ;; per handler, for a handler that has nothing worth sending although the others do
                   handler-skip-reasons  (when-not payload-skip-reason
                                           (mapv #(notification.payload/handler-skip-reason notification-payload %) handlers))

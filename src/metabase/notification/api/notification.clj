@@ -434,7 +434,7 @@
   [id   :- ms/PositiveInt
    body :- ::NotificationApiUpdateInput]
   (check-request-shape ::NotificationApiUpdateInput body)
-  (let [existing-notification (fetch-notification id)]
+  (let [existing-notification (api/write-check (fetch-notification id))]
     (check-payload-type-unchanged! body existing-notification)
     (api/update-check existing-notification body)
     (check-handler-templates! (:handlers body) (:handlers existing-notification))

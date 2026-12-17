@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase.channel.email.messages :as messages]
+   [metabase.config.core :as config]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -107,6 +108,25 @@
           (testing "Retrying Undo does not add another recipient"
             (is (= "Email already exist." (undo 400 token)))
             (is (= 1 (t2/count :model/NotificationRecipient :notification_handler_id handler-id)))))))))
+
+(defn- undo-audit-handler-ids
+  "The handler ids among `handler-ids` that have an undo audit row, one entry per row."
+  [handler-ids]
+  (sort (t2/select-fn-vec :model_id :model/AuditLog
+                          :topic "notification-unsubscribe-undo-ex" :model_id [:in handler-ids])))
+
+(deftest unsubscribe-undo-deleted-handler-test
+  (testing "undo of a handler-id link whose handler was deleted is a 404"
+    (let [email "test@metabase.com"]
+      (notification.tu/with-card-notification
+        [notification {:handlers [{:channel_type :channel/email
+                                   :recipients   [{:type    :notification-recipient/raw-value
+                                                   :details {:value email}}]}]}]
+        (let [handler-id (-> notification :handlers first :id)
+              token      (:undo_token (api:unsubscribe 200 handler-id email))]
+          (t2/delete! :model/NotificationHandler :id handler-id)
+          (is (= "Not found."
+                 (mt/client :post 404 "notification/unsubscribe/undo" {:undo_token token}))))))))
 
 (deftest unsubscribe-undo-expired-token-test
   (notification.tu/with-card-notification
@@ -223,3 +243,51 @@
         (testing "a valid hash for an address that is not subscribed is a 400"
           (is (= "Email doesn't exist." (api:unsubscribe-pulse 400 987654 "nobody@metabase.com"))))
         (is (untouched?))))))
+
+(deftest unsubscribe-old-pulse-link-undo-deleted-handler-test
+  (mt/with-premium-features #{:audit-app}
+    (let [email "test@metabase.com"]
+      (doseq [[deleted-label pick-deleted] [["first" first] ["second" second]]]
+        (testing (str "undo of a pulse link whose " deleted-label " handler was deleted restores the other one")
+          (notification.tu/with-dashboard-notification
+            [notification {:handlers [(email-handler email) (email-handler email)]}]
+            (legacy! notification 987654)
+            (let [handler-ids (mapv :id (:handlers notification))
+                  deleted     (pick-deleted handler-ids)
+                  [survivor]  (remove #{deleted} handler-ids)
+                  token       (:undo_token (api:unsubscribe-pulse 200 987654 email))]
+              (t2/delete! :model/NotificationHandler :id deleted)
+              (is (= {:status "success" :title notification.tu/default-dashboard-name}
+                     (mt/client :post 200 "notification/unsubscribe/undo" {:undo_token token})))
+              (is (= {survivor #{email}} (handler-emails notification)))
+              (when config/ee-available?
+                (is (= [survivor] (undo-audit-handler-ids handler-ids)))))))))))
+
+(deftest unsubscribe-old-pulse-link-undo-deleted-notification-test
+  (testing "undo of a pulse link whose handlers are all gone is a 404"
+    (let [email "test@metabase.com"]
+      (notification.tu/with-dashboard-notification
+        [notification {:handlers [(email-handler email) (email-handler email)]}]
+        (legacy! notification 987654)
+        (let [token (:undo_token (api:unsubscribe-pulse 200 987654 email))]
+          (t2/delete! :model/Notification :id (:id notification))
+          (is (= "Not found."
+                 (mt/client :post 404 "notification/unsubscribe/undo" {:undo_token token}))))))))
+
+(deftest unsubscribe-old-pulse-link-undo-audits-only-restored-test
+  (testing "undo audits only the handlers it restored, not one that already had the address again"
+    (mt/with-premium-features #{:audit-app}
+      (let [email "test@metabase.com"]
+        (notification.tu/with-dashboard-notification
+          [notification {:handlers [(email-handler email) (email-handler email)]}]
+          (legacy! notification 987654)
+          (let [[h1 h2 :as handler-ids] (mapv :id (:handlers notification))
+                token                   (:undo_token (api:unsubscribe-pulse 200 987654 email))]
+            (t2/insert! :model/NotificationRecipient {:type                    :notification-recipient/raw-value
+                                                      :details                 {:value email}
+                                                      :notification_handler_id h2})
+            (is (=? {:status "success"}
+                    (mt/client :post 200 "notification/unsubscribe/undo" {:undo_token token})))
+            (is (= {h1 #{email} h2 #{email}} (handler-emails notification)))
+            (when config/ee-available?
+              (is (= [h1] (undo-audit-handler-ids handler-ids))))))))))
