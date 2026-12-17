@@ -3,6 +3,8 @@ import { t } from "ttag";
 
 // eslint-disable-next-line boundaries/element-types -- PROTOTYPE: to ship this, the caching policy's parts come from the caching plugin
 import { useCacheConfigs } from "metabase/admin/performance/hooks/useCacheConfigs";
+// eslint-disable-next-line boundaries/element-types -- PROTOTYPE: to ship this, the caching policy's parts come from the caching plugin
+import { useInvalidateTarget } from "metabase/admin/performance/hooks/useInvalidateTarget";
 import {
   getLabelString,
   getShortStrategyLabel,
@@ -11,6 +13,8 @@ import {
 } from "metabase/admin/performance/utils";
 import { defaultCron } from "metabase/common/components/Schedule/cron";
 import { ToolbarButton } from "metabase/common/components/ToolbarButton";
+import { useConfirmation } from "metabase/common/hooks/use-confirmation";
+import { useToast } from "metabase/common/hooks/use-toast";
 import {
   applyDraftParameterValues,
   setDashboardAttributes,
@@ -38,51 +42,93 @@ import { useFullWidth } from "./use-full-width";
 /**
  * PROTOTYPE (Version D): the "…" menu at the right end of the toolbar of a dashboard that is
  * being edited, with the dashboard's settings. Like every other edit, they are applied by "Save"
- * and dropped by "Cancel".
- * Figma: "Replace the visualizer", nodes 257:3952 and 257:4046.
+ * and dropped by "Cancel". Only clearing the cache happens right away, once it is confirmed.
+ * Figma: "Replace the visualizer", nodes 257:3103 and 257:4046.
  */
 export function DashboardSettingsMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const dashboard = useSelector(getDashboard);
+  // kept outside the menu, which closes when the confirmation opens
+  const { confirmClearCache, confirmationModal } = useClearCache(dashboard);
   if (!dashboard) {
     return null;
   }
   return (
-    <Popover
-      opened={isOpen}
-      position="bottom-end"
-      width={320}
-      offset={{ mainAxis: 8, crossAxis: 8 }}
-      radius="md"
-      shadow="sm_outline"
-      trapFocus
-      onChange={setIsOpen}
-    >
-      <Popover.Target>
-        {/* the box is what the menu is placed against: it takes the target's ref and props */}
-        <Box>
-          <ToolbarButton
-            className={S.Target}
-            icon="ellipsis"
-            aria-label={t`Dashboard settings`}
-            // the tooltip would cover the open menu
-            tooltipLabel={isOpen ? undefined : t`Dashboard settings`}
-            onClick={() => setIsOpen(!isOpen)}
-          />
-        </Box>
-      </Popover.Target>
-      <Popover.Dropdown
-        aria-label={t`Dashboard settings`}
-        data-testid="dashboard-settings-menu"
+    <>
+      <Popover
+        opened={isOpen}
+        position="bottom-end"
+        width={320}
+        offset={{ mainAxis: 8, crossAxis: 8 }}
+        radius="md"
+        shadow="sm_outline"
+        trapFocus
+        onChange={setIsOpen}
       >
-        <MenuSteps dashboard={dashboard} />
-      </Popover.Dropdown>
-    </Popover>
+        <Popover.Target>
+          {/* the box is what the menu is placed against: it takes the target's ref and props */}
+          <Box>
+            <ToolbarButton
+              className={S.Target}
+              icon="ellipsis"
+              aria-label={t`Dashboard settings`}
+              // the tooltip would cover the open menu
+              tooltipLabel={isOpen ? undefined : t`Dashboard settings`}
+              onClick={() => setIsOpen(!isOpen)}
+            />
+          </Box>
+        </Popover.Target>
+        <Popover.Dropdown
+          aria-label={t`Dashboard settings`}
+          data-testid="dashboard-settings-menu"
+        >
+          <MenuSteps
+            dashboard={dashboard}
+            onClearCache={() => {
+              setIsOpen(false);
+              confirmClearCache();
+            }}
+          />
+        </Popover.Dropdown>
+      </Popover>
+      {confirmationModal}
+    </>
   );
 }
 
+function useClearCache(dashboard?: StoreDashboard) {
+  const { show, modalContent } = useConfirmation();
+  const [sendToast] = useToast();
+  const clearCache = useInvalidateTarget(
+    typeof dashboard?.id === "number" ? dashboard.id : null,
+    "dashboard",
+    { shouldThrowErrors: true },
+  );
+  const handleConfirm = async () => {
+    try {
+      await clearCache();
+      sendToast({ message: t`Cache cleared` });
+    } catch {
+      // `useInvalidateTarget` has shown what went wrong
+    }
+  };
+  const confirmClearCache = () =>
+    show({
+      title: t`Clear all cached results for ${dashboard?.name}?`,
+      confirmButtonText: t`Clear cache`,
+      onConfirm: handleConfirm,
+    });
+  return { confirmClearCache, confirmationModal: modalContent };
+}
+
 /** Mounted only while the menu is open, so the menu always opens on its first step. */
-function MenuSteps({ dashboard }: { dashboard: StoreDashboard }) {
+function MenuSteps({
+  dashboard,
+  onClearCache,
+}: {
+  dashboard: StoreDashboard;
+  onClearCache: () => void;
+}) {
   const dispatch = useDispatch();
   const [isPickingPolicy, setIsPickingPolicy] = useState(false);
   const [isFullWidth, setIsFullWidth] = useFullWidth();
@@ -142,14 +188,21 @@ function MenuSteps({ dashboard }: { dashboard: StoreDashboard }) {
         />
       </Box>
       {canSetPolicy && typeof dashboardId === "number" && (
-        <Box className={S.Section}>
-          <Text className={S.SectionTitle}>{t`Caching policy`}</Text>
-          <CachingPolicyItem
-            dashboardId={dashboardId}
-            draft={dashboard.prototypeCacheStrategy}
-            onClick={() => showPolicies(true)}
-          />
-        </Box>
+        <>
+          <Box className={S.Section}>
+            <Text className={S.SectionTitle}>{t`Caching policy`}</Text>
+            <CachingPolicyItem
+              dashboardId={dashboardId}
+              draft={dashboard.prototypeCacheStrategy}
+              onClick={() => showPolicies(true)}
+            />
+          </Box>
+          <Box className={S.Section}>
+            <UnstyledButton className={S.Item} onClick={onClearCache}>
+              {t`Clear cache for this dashboard`}
+            </UnstyledButton>
+          </Box>
+        </>
       )}
     </Box>
   );
