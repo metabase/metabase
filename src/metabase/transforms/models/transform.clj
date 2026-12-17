@@ -131,7 +131,10 @@
 
 (t2/define-before-update :model/Transform
   [transform]
-  (let [changes    (t2/changes transform)
+  (let [transform  (cond-> transform
+                     (nil? (:source_database_id (t2/changes transform) :unchanged))
+                     (assoc :source_database_id (source-database-id transform)))
+        changes    (t2/changes transform)
         definition (when (definition-changed? transform) (merge transform (derived-columns transform)))]
     (when (and (or (contains? changes :source_type)
                    (and (contains? changes :source_database_id) (source-database-id transform)))

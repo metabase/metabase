@@ -1,0 +1,86 @@
+document:
+  content:
+  - content:
+    - marks:
+      - unexpected: true
+      - type: bold
+        unexpected: true
+      - type:
+          unexpected: true
+      - {}
+      type: text
+    - type:
+        unexpected: true
+    - {}
+    - text:
+        unexpected: true
+      type: text
+    - marks:
+        unexpected: true
+      type: text
+    type: paragraph
+  - attrs:
+      _id: text
+      id:
+      - unexpected: true
+      - model: Card
+        unexpected: true
+      - id:
+          unexpected: true
+        model: Card
+      - model:
+          unexpected: true
+      - {}
+    type: cardEmbed
+  - attrs:
+      entityId:
+      - unexpected: true
+      - model: Card
+        unexpected: true
+      - id:
+          unexpected: true
+        model: Card
+      - model:
+          unexpected: true
+      - {}
+    type: smartLink
+  - attrs:
+      label:
+        unexpected: true
+    type: cardEmbed
+  - attrs:
+      entityId:
+        unexpected: true
+    type: smartLink
+  - attrs:
+      _id:
+        unexpected: true
+    type: cardEmbed
+  - attrs:
+      chart_href:
+        unexpected: true
+    type: cardEmbed
+  - attrs:
+      child_target_id:
+        unexpected: true
+    type: cardEmbed
+  - attrs:
+      id:
+        unexpected: true
+    type: cardEmbed
+  - attrs:
+      model:
+        unexpected: true
+    type: smartLink
+  - unexpected: true
+  - type: paragraph
+    unexpected: true
+  - content:
+      unexpected: true
+    type: paragraph
+  - attrs: unexpected
+    type: cardEmbed
+  type:
+    unexpected: true
+serdes/meta:
+- model: Document

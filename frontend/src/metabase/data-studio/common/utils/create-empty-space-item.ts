@@ -22,14 +22,6 @@ const getEmptyStateConfig = (
       description: t`Standardized calculations with known dimensions`,
       actionLabel: t`New metric`,
     },
-    snippets: {
-      description: t`Reusable bits of code that save your time`,
-      actionLabel: t`New snippet`,
-    },
-    actions: {
-      description: t`Queries that change data`,
-      actionLabel: t`New action`,
-    },
   };
 
   return config[sectionType];
@@ -45,10 +37,6 @@ export const createEmptyStateItem = (
   let actionUrl: string | undefined;
   if (sectionType === "metrics" && collectionId && !hideAction) {
     actionUrl = Urls.newDataStudioMetric({ collectionId: collectionId });
-  } else if (sectionType === "snippets" && !hideAction) {
-    actionUrl = Urls.newDataStudioSnippet();
-  } else if (sectionType === "actions" && !hideAction) {
-    actionUrl = Urls.newDataStudioAction();
   }
   // The "data" section opens a modal, so no actionUrl
 

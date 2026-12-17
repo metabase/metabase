@@ -19,6 +19,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.metrics.core :as metrics]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -1151,6 +1152,21 @@
           (finally
             (.shutdownNow pool)))))))
 
+(deftest rescan-values-runs-a-rescan-test
+  (testing "POST /api/table/:id/rescan_values runs a rescan of the Table"
+    (let [rescanned (promise)
+          ;; Isolated pool, for the same reasons as in `sync-schema-with-manage-table-metadata-permission-test`.
+          pool      (Executors/newSingleThreadExecutor)]
+      (try
+        (mt/with-temp [:model/Database {db-id :id} {:engine "h2", :details (:details (mt/db))}
+                       :model/Table    table       {:db_id db-id :schema "PUBLIC"}]
+          (with-redefs [quick-task/executor (delay pool)]
+            (mt/with-dynamic-fn-redefs [sync/rescan-field-values-for-table! (fn [t] (deliver rescanned (:id t)))]
+              (mt/user-http-request :crowberto :post 200 (format "table/%d/rescan_values" (:id table)))
+              (is (= (:id table) (deref rescanned (* 60 1000) :never-rescanned))))))
+        (finally
+          (.shutdownNow pool))))))
+
 (deftest sync-schema-mirror-database-test
   (testing "POST /api/table/:id/sync_schema"
     (testing "Mirror databases (with router_database_id set) return 404"
@@ -1598,12 +1614,10 @@
       [(thunk) @calls])))
 
 (defn- make-pre-curation-metric!
-  "Put `card-id` back into the pre-64 shape: `card_schema` 23 with no stored dimensions. Needs a raw UPDATE because
-  before-insert forces `:card_schema` to current."
+  "Put `card-id` back into the pre-64 shape: no stored dimensions, and `card_schema` 23 in the column kept for a
+  downgrade."
   [card-id]
-  (t2/query-one {:update (t2/table-name :model/Card)
-                 :set    {:card_schema 23, :dimensions nil, :dimension_mappings nil}
-                 :where  [:= :id card-id]}))
+  (metrics.tu/make-old-metric! card-id))
 
 (deftest query-metadata-does-not-compute-metric-dimensions-test
   (testing "query_metadata must not compute the default dimensions of a table's metrics (#83937)"
@@ -1642,10 +1656,8 @@
                                                         (format "dashboard/%d/query_metadata" dash-id)))]
           (is (zero? calls)
               "dimensions were computed while loading dashboard query metadata")))
-      (testing "the stored row is untouched — still schema 23, so a later write still upgrades it"
-        (is (= 23 (:card_schema (t2/query-one {:select [:card_schema]
-                                               :from   [(t2/table-name :model/Card)]
-                                               :where  [:= :id metric-id]}))))))))
+      (testing "the stored row is untouched — still schema 23 for a downgrade"
+        (is (= 23 (t2/select-one-fn :card_schema_for_downgrade (t2/table-name :model/Card) :id metric-id)))))))
 
 (deftest query-metadata-does-not-resolve-curated-metric-dimensions-test
   (testing "query_metadata must not resolve the curated dimensions of a table's metrics"
@@ -1679,7 +1691,7 @@
           (is (zero? calls)
               "dimensions were resolved while hydrating a table's metrics")
           (is (=? {:id                 metric-id
-                   :dimensions         nil
+                   :dimensions         (symbol "nil #_\"key is not present.\"")
                    :curated_dimensions (symbol "nil #_\"key is not present.\"")}
                   metric)
               "the metric is hydrated without its dimensions, and without the list it stores"))))))

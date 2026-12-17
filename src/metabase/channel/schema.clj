@@ -6,6 +6,7 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.schema :as models.schema]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
 
@@ -39,7 +40,7 @@
   - `\"throw\"` -- the `ex-data` of the thrown exception, which the endpoint hands back as the 400's `:data`. The
     field-keyed error map a connection check reports a bad detail with, as in `{:errors {:email \"Invalid email\"}}`."
   [:multi {:dispatch #(get % :return-type "unset")}
-   ["unset"        [:map {:closed true}]]
+   ["unset"        [:= {} {}]]
    ["return-value" [:map {:closed true}
                     [:return-type  [:= "return-value"]]
                     [:return-value :boolean]]]
@@ -65,77 +66,45 @@
    #(and (or (keyword? %) (string? %)) (contains? channel-type->details-schema (keyword %)))])
 
 (mr/def ::channel.details
-  "The `:details` column of a Channel, decoded, when the channel's `:type` is not at hand to pick the schema by. Decoding
-  an `:or` keeps the first branch the value satisfies once decoded, and the request decoder strips undeclared keys, so
-  the branches run from the most to the least demanding: the empty `::email-details` would swallow anything."
+  "The decoded `:details` of a Channel of any type. The strictest branches come first, since decoding keeps the first
+  one that matches."
   (into [:or]
         (keep channel-type->details-schema)
-        [:channel/metabase-test :channel/slack :channel/http :channel/email]))
+        [:channel/slack :channel/http :channel/metabase-test :channel/email]))
 
-(defn- details-by-type
-  "A `:multi` on the `:type` of a Channel whose branches each hold the `:details` entry that `details-entry` returns
-  for that type and its details schema, to merge with the other columns of a Channel."
-  [details-entry]
-  (into [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-                 :dispatch         (fn [channel]
-                                     (let [channel-type (some-> (:type channel) keyword)]
-                                       (when (and channel-type (= "channel" (namespace channel-type)))
-                                         channel-type)))}]
-        (for [[channel-type details-schema] channel-type->details-schema]
-          [channel-type [:map {:closed true} (details-entry channel-type details-schema)]])))
-
-(def ^:private details-without-type
-  "The branch of [[details-by-type]] for a request that gives no type, which takes the details of any."
-  [nil [:map {:closed true}
-        [:details {:optional true} [:maybe ::channel.details]]]])
-
-(mr/def ::channel.details-by-type
-  "The `:details` of a Channel that fit its `:type`, to merge with its other columns. An email channel needs none, as
-  settings configure email."
-  (conj (details-by-type (fn [channel-type details-schema]
-                           (if (= channel-type :channel/email)
-                             [:details {:optional true} [:maybe details-schema]]
-                             [:details details-schema])))
-        details-without-type))
-
-(mr/def ::channel.changed-details-by-type
-  "[[::channel.details-by-type]] for an update, which need not give the details."
-  (conj (details-by-type (fn [_channel-type details-schema]
-                           [:details {:optional true} [:maybe details-schema]]))
-        details-without-type))
-
-(mr/def ::channel.row
-  "Every column of a Channel, with its default if it has one. The schemas of a Channel select theirs from it and say
-  which they require."
-  [:map {:closed true}
-   [:id          ms/PositiveInt]
-   [:name        :string]
-   [:description [:maybe :string]]
-   [:type        ::channel.type]
-   [:details     [:maybe ::channel.details]]
-   [:active      [:boolean {:default true}]]
-   [:created_at  ms/TemporalInstant]
-   [:updated_at  ms/TemporalInstant]])
+(def ^:private properties
+  "The schema of each property of a Channel, with the key that serialization adds."
+  {:id          ms/PositiveInt
+   :name        :string
+   :description :string
+   :type        ::channel.type
+   :details     ::channel.details
+   :active      [:boolean {:default true}]
+   :created_at  ms/TemporalInstant
+   :updated_at  ms/TemporalInstant
+   :serdes/meta ::models.schema/external-meta})
 
 (mr/def ::channel
-  "A Channel as selected from the app DB: every column of `:channel`, with the `:details` that fit its `:type`."
-  [:merge
-   [:require-only
-    [:select-keys ::channel.row [:id :name :description :type :active :created_at :updated_at]]
-    [:id :name :type :created_at :updated_at]]
-   ::channel.details-by-type])
+  "A Channel as selected from the app DB: every column of `:channel`."
+  (mu/map-of
+   properties
+   {:required         [:id :name :type :created_at :updated_at]
+    :optional         [:description :details]
+    :optional-not-nil [:active]}))
 
 (mr/def ::channel.update
   "What an update of a Channel takes: its `:id` and the columns to change, every column of `:channel`."
-  [:partial
-   [:select-keys ::channel.row [:id :name :description :type :details :active :created_at :updated_at]]
-   [:id]])
+  (mu/map-of
+   properties
+   {:required [:id]
+    :optional [:name :description :type :details :active :created_at :updated_at]}))
 
 (mr/def ::channel.create
   "What a caller gives to create a Channel."
-  [:partial
-   [:select-keys ::channel.row [:name :type :description :details :active]]
-   [:name :type]])
+  (mu/map-of
+   properties
+   {:required [:name :type]
+    :optional [:description :details :active]}))
 
 (def channel-template-details-types
   "The `:type`s an email template's details can have: a Handlebars template written inline, or one shipped as a resource."
@@ -174,46 +143,42 @@
   "The `:details` column of a ChannelTemplate, decoded. Only email templates exist."
   ::channel-template.email-details)
 
-(mr/def ::channel-template.row
-  "Every column of a ChannelTemplate. The schemas of a ChannelTemplate select theirs from it and say which they
-  require."
-  [:map {:closed true}
-   [:id           ms/PositiveInt]
-   [:name         [:maybe :string]]
-   [:channel_type [:or :keyword :string]]
-   [:details      [:maybe ::channel-template.details]]
-   [:created_at   [:maybe ms/TemporalInstant]]
-   [:updated_at   [:maybe ms/TemporalInstant]]])
+(def ^:private channel-template-properties
+  "The schema of each property of a ChannelTemplate."
+  {:name         :string
+   :channel_type [:or :keyword :string]
+   :details      ::channel-template.details
+   :created_at   ms/TemporalInstant
+   :updated_at   ms/TemporalInstant
+   :id           ms/PositiveInt})
 
 (mr/def ::channel-template
   "A ChannelTemplate as selected from the app DB: every column of `:channel_template`."
-  [:require-only ::channel-template.row [:id]])
+  (mu/map-of
+   channel-template-properties
+   {:required [:id]
+    :optional [:name :channel_type :details :created_at :updated_at]}))
 
 (mr/def ::channel-template.update
   "What an update (or insert) of a ChannelTemplate accepts: every column of `:channel_template` except `id`, all optional."
-  [:partial
-   [:select-keys ::channel-template.row [:name :channel_type :details :created_at :updated_at]]
-   []])
+  (mu/map-of
+   channel-template-properties
+   {:optional [:name :channel_type :details :created_at :updated_at]}))
 
 (mr/def ::channel-template.create
   "What a caller gives to create a ChannelTemplate."
-  [:partial
-   [:select-keys ::channel-template.row [:channel_type :name :details]]
-   [:channel_type]])
+  (mu/map-of
+   channel-template-properties
+   {:required [:channel_type]
+    :optional [:name :details]}))
 
 (mr/def ::external-channel
   "A Channel as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   [:merge
-    [:require-only
-     [:select-keys ::channel.row [:name :description :type :active]]
-     [:name :type :active]]
-    (details-by-type (fn [channel-type details-schema]
-                       (if (= channel-type :channel/email)
-                         [:details [:and {:default {}} details-schema]]
-                         [:details details-schema])))
-    [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
+   (mu/map-of
+    properties
+    {:required [:name :type :details :active]
+     :optional [:description :serdes/meta]})])
 
 (mr/def ::bug-report.object
   "A JSON object of diagnostic information in a bug report, forwarded as it arrived."

@@ -25,7 +25,7 @@
 ;; NOTE: the `use_verified_content` column now means "use only verified OR curated content" — when on,
 ;; Metabot search is restricted via the `curated` flag (see metabase.collections.curation).
 ;; The column keeps its original name on purpose: renaming it would need an appdb migration and
-;; would break the serdes `:copy` contract and the API/FE field, for no behavioural gain.
+;; would break the serdes `:copy`/`:defaults` contract and the API/FE field, for no behavioural gain.
 ;; The user-facing label ("Verified or curated content") carries the broadened meaning instead.
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
@@ -93,6 +93,7 @@
    :copy                [:name :description :entity_id :use_verified_content]
    :transform           {:collection_id (serialization/fk-transform :model/Collection)}
    :children            {:prompts :model/MetabotPrompt}
+   :defaults            {:use_verified_content false}
    :storage-paths       storage-paths
    :import-dependencies import-dependencies
    :insert!             create-metabots!
