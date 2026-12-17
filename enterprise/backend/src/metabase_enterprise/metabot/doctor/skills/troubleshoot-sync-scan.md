@@ -5,7 +5,7 @@ description: New tables, views or columns don't show up in Metabase, renamed or 
 tools: [database_status]
 priority: 50
 ---
-If the problem is filter dropdown values that are missing or out of date, say that this skill does not cover it. Call `filter_status` for the dashboard or the column, and work through it with the admin one cause at a time.
+If the problem is filter dropdown values that are missing or out of date, load the `troubleshoot-filters` skill instead.
 
 Ask one question at a time, and skip any the admin has already answered.
 
