@@ -30,6 +30,12 @@ export function useRememberedCardDraft(dashcardId: DashCardId) {
   return useSyncExternalStore(subscribe, () => drafts.get(dashcardId));
 }
 
+export function forgetCardDraft(dashcardId: DashCardId) {
+  if (drafts.delete(dashcardId)) {
+    listeners.forEach((listener) => listener());
+  }
+}
+
 export function forgetCardDrafts() {
   drafts.clear();
   listeners.forEach((listener) => listener());

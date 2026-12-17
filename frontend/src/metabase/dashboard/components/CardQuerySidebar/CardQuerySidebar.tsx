@@ -43,7 +43,7 @@ import { type DashboardMode, useDashboardMode } from "../DashboardMode";
 import { CardDataEditor } from "./CardDataEditor";
 import { CardFilterSettings, CardFiltersTab } from "./CardFilters";
 import { CardNotebookPanel } from "./CardNotebookPanel";
-import { CardPanelMenu } from "./CardPanelMenu";
+import { CardActionsMenu, CardPanelMenu } from "./CardPanelMenu";
 import S from "./CardQuerySidebar.module.css";
 import { AxesSettings } from "./DisplayAxes";
 import { SeriesDetail, getSeriesItems } from "./DisplaySeries";
@@ -346,18 +346,79 @@ function CardPanel({
  */
 export function StandaloneCardPanel({
   cardId,
+  onDuplicate,
+  onDelete,
   onClose,
 }: {
   /** The id of the standalone card, as `createStandaloneCard` gave it */
   cardId: DashCardId;
+  /** Version D: these two are in the "…" menu, which takes both */
+  onDuplicate: () => void;
+  onDelete: () => void;
   onClose: () => void;
 }) {
   const dispatch = useDispatch();
   const dashcard = useStandaloneCard(cardId)?.dashcard;
   const [mode, setMode] = useState<DashboardMode>("build");
+  const [version] = usePrototypeSetting(PROTOTYPE_VERSION);
 
   if (dashcard == null) {
     return null;
+  }
+
+  const modeSwitch = (
+    <SegmentedControl
+      aria-label={t`Editing mode`}
+      value={mode}
+      itemPaddingX="lg"
+      data={[
+        {
+          value: "build",
+          ariaLabel: t`Build`,
+          icon: <PrototypeIcon name="pen" />,
+          withTooltip: true,
+        },
+        {
+          value: "style",
+          ariaLabel: t`Style`,
+          icon: <PrototypeIcon name="paintbrush" />,
+          withTooltip: true,
+        },
+      ]}
+      onChange={setMode}
+    />
+  );
+  const isNotebook = version === "vd" && isInNotebookMode(dashcard);
+  const hasQuery = isQuestionDashCard(dashcard);
+  const menu = version === "vd" && (
+    <CardActionsMenu
+      hasQuery={hasQuery}
+      // SQL has no notebook
+      canEditInNotebook={
+        hasQuery && !isNativeDatasetQuery(dashcard.card.dataset_query)
+      }
+      onEditInNotebook={
+        isNotebook
+          ? undefined
+          : () => {
+              setMode("build");
+              dispatch(switchToNotebookMode(cardId));
+            }
+      }
+      onDuplicate={onDuplicate}
+      onDelete={onDelete}
+    />
+  );
+
+  if (isNotebook && mode === "build") {
+    return (
+      <StandaloneNotebookPanel
+        dashcard={dashcard}
+        title={modeSwitch}
+        menu={menu}
+        onClose={onClose}
+      />
+    );
   }
 
   return (
@@ -367,34 +428,18 @@ export function StandaloneCardPanel({
       data-testid="card-query-sidebar"
     >
       <Flex className={S.Header}>
-        <SegmentedControl
-          aria-label={t`Editing mode`}
-          value={mode}
-          itemPaddingX="lg"
-          data={[
-            {
-              value: "build",
-              ariaLabel: t`Build`,
-              icon: <PrototypeIcon name="pen" />,
-              withTooltip: true,
-            },
-            {
-              value: "style",
-              ariaLabel: t`Style`,
-              icon: <PrototypeIcon name="paintbrush" />,
-              withTooltip: true,
-            },
-          ]}
-          onChange={setMode}
-        />
-        <ActionIcon
-          className={S.HeaderButton}
-          variant="subtle"
-          aria-label={t`Close`}
-          onClick={onClose}
-        >
-          <Icon name="close" />
-        </ActionIcon>
+        {modeSwitch}
+        <Flex align="center" gap="md">
+          {menu}
+          <ActionIcon
+            className={S.HeaderButton}
+            variant="subtle"
+            aria-label={t`Close`}
+            onClick={onClose}
+          >
+            <Icon name="close" />
+          </ActionIcon>
+        </Flex>
       </Flex>
       {mode === "build" && (
         <ScrollArea className={S.TabPanel}>
@@ -418,6 +463,30 @@ export function StandaloneCardPanel({
         <Button fullWidth variant="filled" onClick={onClose}>{t`Done`}</Button>
       </Box>
     </Box>
+  );
+}
+
+function StandaloneNotebookPanel({
+  dashcard,
+  title,
+  menu,
+  onClose,
+}: {
+  dashcard: DashboardCard;
+  title: ReactNode;
+  menu: ReactNode;
+  onClose: () => void;
+}) {
+  const draft = useCardDraft(dashcard);
+  return (
+    <CardNotebookPanel
+      dashcard={dashcard}
+      draft={draft}
+      title={title}
+      menu={menu}
+      onClose={onClose}
+      onFinish={onClose}
+    />
   );
 }
 

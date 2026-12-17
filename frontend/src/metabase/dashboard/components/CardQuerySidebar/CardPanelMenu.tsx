@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { supportsInlineParameters } from "metabase/dashboard/utils";
@@ -48,6 +49,56 @@ export function CardPanelMenu({
     canEditQuestion(question);
 
   return (
+    <CardActionsMenu
+      hasQuery={isQuestion}
+      onEditInNotebook={onEditInNotebook}
+      onDuplicate={() => dispatch(duplicateCard({ id: dashcard.id }))}
+      onDelete={() =>
+        dispatch(
+          removeCardFromDashboard({
+            dashcardId: dashcard.id,
+            cardId: dashcard.card_id,
+          }),
+        )
+      }
+    >
+      {canAddClickBehavior && (
+        <Menu.Item
+          leftSection={<Icon name="click" />}
+          onClick={() => dispatch(showClickBehaviorSidebar(dashcard.id))}
+        >{t`Add click behavior`}</Menu.Item>
+      )}
+      {canAddFilter && (
+        <AddFilterSubMenu
+          onAdd={(options) =>
+            dispatch(addParameter({ options, dashcardId: dashcard.id }))
+          }
+        />
+      )}
+    </CardActionsMenu>
+  );
+}
+
+/** The "…" menu itself, of a dashboard card or of a chart in a document. */
+export function CardActionsMenu({
+  hasQuery,
+  canEditInNotebook = hasQuery,
+  onEditInNotebook,
+  onDuplicate,
+  onDelete,
+  children,
+}: {
+  /** A card with nothing on it yet has no query to edit and nothing to copy */
+  hasQuery: boolean;
+  canEditInNotebook?: boolean;
+  /** Without it the menu has no "Edit in Notebook" */
+  onEditInNotebook?: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  /** More actions, after "Duplicate" */
+  children?: ReactNode;
+}) {
+  return (
     <Menu position="bottom-end">
       <Menu.Target>
         <ActionIcon
@@ -62,41 +113,20 @@ export function CardPanelMenu({
         {onEditInNotebook != null && (
           <Menu.Item
             leftSection={<Icon name="notebook" />}
-            // a card with nothing on it yet has no query to edit
-            disabled={!isQuestion}
+            disabled={!canEditInNotebook}
             onClick={onEditInNotebook}
           >{t`Edit in Notebook`}</Menu.Item>
         )}
         <Menu.Item
           leftSection={<Icon name="copy" />}
-          // a card with nothing on it yet has nothing to copy
-          disabled={!isQuestion}
-          onClick={() => dispatch(duplicateCard({ id: dashcard.id }))}
+          disabled={!hasQuery}
+          onClick={onDuplicate}
         >{t`Duplicate`}</Menu.Item>
-        {canAddClickBehavior && (
-          <Menu.Item
-            leftSection={<Icon name="click" />}
-            onClick={() => dispatch(showClickBehaviorSidebar(dashcard.id))}
-          >{t`Add click behavior`}</Menu.Item>
-        )}
-        {canAddFilter && (
-          <AddFilterSubMenu
-            onAdd={(options) =>
-              dispatch(addParameter({ options, dashcardId: dashcard.id }))
-            }
-          />
-        )}
+        {children}
         <Menu.Divider />
         <Menu.Item
           leftSection={<Icon name="trash" />}
-          onClick={() =>
-            dispatch(
-              removeCardFromDashboard({
-                dashcardId: dashcard.id,
-                cardId: dashcard.card_id,
-              }),
-            )
-          }
+          onClick={onDelete}
         >{t`Delete`}</Menu.Item>
       </Menu.Dropdown>
     </Menu>

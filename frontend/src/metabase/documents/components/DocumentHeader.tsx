@@ -53,6 +53,8 @@ interface DocumentHeaderProps {
   isBookmarked: boolean;
   onTitleChange: (title: string) => void;
   onTitleSubmit?: () => void;
+  /** PROTOTYPE: opens or closes the "Add" panel. Without it, there is no "Add chart" button. */
+  onAddChart?: () => void;
   onSave: () => void;
   onMove: () => void;
   onDuplicate: () => void;
@@ -70,6 +72,7 @@ export const DocumentHeader = ({
   isBookmarked,
   onTitleChange,
   onTitleSubmit,
+  onAddChart,
   onSave,
   onMove,
   onDuplicate,
@@ -170,6 +173,11 @@ export const DocumentHeader = ({
         )}
       </Flex>
       <Flex gap="lg" align="center" className={S.actionsContainer}>
+        {canWrite && onAddChart != null && (
+          <Button onClick={onAddChart} data-hide-on-print>
+            {t`Add chart`}
+          </Button>
+        )}
         <Transition
           mounted={showSaveButton}
           transition={saveButtonTransition}
@@ -178,6 +186,8 @@ export const DocumentHeader = ({
         >
           {(style) => (
             <Box
+              // hidden, it still has a gap on each side
+              ms={showSaveButton ? undefined : "-lg"}
               style={
                 style.display === "none" ? saveButtonTransition.out : style
               }

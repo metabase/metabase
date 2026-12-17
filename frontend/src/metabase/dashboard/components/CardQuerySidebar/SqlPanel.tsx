@@ -56,6 +56,10 @@ import QueryS from "./CardQuerySidebar.module.css";
 import S from "./SqlPanel.module.css";
 import { applySqlCard, dismissSqlCard } from "./actions";
 import { getDefaultSqlDisplay } from "./sql-default-display";
+import {
+  updateStandaloneDashCard,
+  useStandaloneCard,
+} from "./standalone-cards";
 import { isNativeDatasetQuery } from "./summarized-query";
 
 /** What the panel shows under its top rows: the SQL, or one of the SQL editor's helpers */
@@ -433,9 +437,15 @@ type ResultMode = "table" | "chart";
  */
 export function QueryResult({ dashcard }: { dashcard: DashboardCard }) {
   const card = isQuestionDashCard(dashcard) ? dashcard.card : null;
-  const result = useSelector((state) =>
+  // a standalone card, e.g. a chart in a document, has its results outside the dashboard
+  const standaloneCard = useStandaloneCard(dashcard.id);
+  const dashboardResult = useSelector((state) =>
     card == null ? null : getDashcardData(state, dashcard.id)?.[card.id],
   );
+  const result =
+    standaloneCard != null && card != null
+      ? standaloneCard.data[card.id]
+      : dashboardResult;
   const data =
     result != null && !("error" in result && result.error) ? result.data : null;
   const dispatch = useDispatch();
@@ -466,14 +476,14 @@ export function QueryResult({ dashcard }: { dashcard: DashboardCard }) {
     setPickedMode(nextMode);
     // a card that is a table becomes a chart when the person asks for one
     if (nextMode === "chart" && card != null && result != null && !hasChart) {
-      dispatch(
-        setDashCardAttributes({
-          id: dashcard.id,
-          attributes: {
-            card: { ...card, display: getChartDisplay(card, result) },
-          },
-        }),
-      );
+      const attributes = {
+        card: { ...card, display: getChartDisplay(card, result) },
+      };
+      if (standaloneCard != null) {
+        updateStandaloneDashCard(dashcard.id, attributes);
+      } else {
+        dispatch(setDashCardAttributes({ id: dashcard.id, attributes }));
+      }
     }
   };
 

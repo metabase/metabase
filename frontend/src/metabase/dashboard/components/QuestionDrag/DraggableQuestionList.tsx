@@ -16,7 +16,7 @@ import {
   type PrototypeIconName,
   getPrototypeIconName,
 } from "metabase/prototype";
-import { useDispatch, useSelector } from "metabase/redux";
+import { useSelector } from "metabase/redux";
 import {
   Box,
   Card,
@@ -44,7 +44,6 @@ import type {
 } from "metabase-types/api";
 
 import { DIMENSION_ICONS } from "../CardQuerySidebar/CardDataEditor";
-import { addQuestionPartToDashboard } from "../CardQuerySidebar/actions";
 import type { QuestionPart } from "../CardQuerySidebar/question-parts";
 import { useQuestionParts } from "../CardQuerySidebar/use-question-parts";
 
@@ -125,6 +124,8 @@ function ItemIcon({ name }: { name: IconName }) {
   );
 }
 
+type OnAddPart = (added: { cardId: CardId; part: QuestionPart }) => void;
+
 type MeasureTable = { tableId: TableId; name: string; measures: Measure[] };
 
 /**
@@ -133,17 +134,24 @@ type MeasureTable = { tableId: TableId; name: string; measures: Measure[] };
  * measures in their tables: a click on a collection or a table shows what is in it, with
  * breadcrumbs to go back. A search lists what matches, without the collections. Drag a question
  * or a measure onto the dashboard to add a card, or onto a card to add it as a series. A click
- * adds a card.
+ * adds a card. Where there is nothing to drag onto, e.g. in a document, `isDraggable` is off.
  * Figma: "Replace the visualizer", nodes 202:23953, 202:24948, 202:24635 and 202:24388.
  */
 export function DraggableQuestionList({
   dashboardId,
+  isDraggable = true,
   onAdd,
+  onAddMetric = onAdd,
   onAddMeasure,
+  onAddPart,
 }: {
   dashboardId: DashboardId | undefined;
+  isDraggable?: boolean;
   onAdd: (cardId: CardId) => void;
+  /** Without it, a metric is added as a question is */
+  onAddMetric?: (cardId: CardId) => void;
   onAddMeasure: (measure: { measureId: MeasureId; tableId: TableId }) => void;
+  onAddPart: OnAddPart;
 }) {
   const [searchText, setSearchText] = useState("");
   const debouncedSearch = useDebouncedValue(searchText, SEARCH_DEBOUNCE_MS);
@@ -257,7 +265,8 @@ export function DraggableQuestionList({
             key={item.cardId}
             item={item}
             searchText={searchText}
-            onClick={onAdd}
+            onClick={item.isMetric ? onAddMetric : onAdd}
+            onAddPart={onAddPart}
           />
         ))}
       </Box>
@@ -436,7 +445,9 @@ export function DraggableQuestionList({
 
   return (
     <Card
-      className={cx(S.listCard, S.isFlat)}
+      className={cx(S.listCard, S.isFlat, {
+        [S.isClickOnly]: !isDraggable,
+      })}
       radius={0}
       shadow="none"
       p={0}
@@ -598,10 +609,12 @@ function QuestionListItem({
   item,
   searchText,
   onClick,
+  onAddPart,
 }: {
   item: QuestionItem;
   searchText: string;
   onClick: (cardId: CardId) => void;
+  onAddPart: OnAddPart;
 }) {
   const data: DraggedQuestion = {
     kind: "question",
@@ -649,7 +662,9 @@ function QuestionListItem({
           </UnstyledButton>
         )}
       </Box>
-      {isExpanded && <QuestionPartList cardId={item.cardId} />}
+      {isExpanded && (
+        <QuestionPartList cardId={item.cardId} onAddPart={onAddPart} />
+      )}
     </li>
   );
 }
@@ -659,7 +674,13 @@ function QuestionListItem({
  * measures. Each can be dragged onto the dashboard or onto a card on its own, without the rest
  * of the question. A click adds a new card.
  */
-function QuestionPartList({ cardId }: { cardId: CardId }) {
+function QuestionPartList({
+  cardId,
+  onAddPart,
+}: {
+  cardId: CardId;
+  onAddPart: OnAddPart;
+}) {
   const { parts, isLoading } = useQuestionParts(cardId);
 
   if (isLoading) {
@@ -700,6 +721,7 @@ function QuestionPartList({ cardId }: { cardId: CardId }) {
           key={`${item.part.kind}:${item.part.index}`}
           cardId={cardId}
           item={item}
+          onAddPart={onAddPart}
         />
       ))}
     </Box>
@@ -715,11 +737,12 @@ type QuestionPartItem = {
 function QuestionPartListItem({
   cardId,
   item,
+  onAddPart,
 }: {
   cardId: CardId;
   item: QuestionPartItem;
+  onAddPart: OnAddPart;
 }) {
-  const dispatch = useDispatch();
   const { part, name, icon } = item;
   const data: DraggedQuestionPart = {
     kind: "question-part",
@@ -741,7 +764,7 @@ function QuestionPartListItem({
         className={cx(S.item, { [S.isDragging]: isDragging })}
         aria-label={name}
         {...listeners}
-        onClick={() => dispatch(addQuestionPartToDashboard({ cardId, part }))}
+        onClick={() => onAddPart({ cardId, part })}
       >
         <PrototypeIcon className={S.itemIcon} name={icon} />
         <Ellipsified>{name}</Ellipsified>

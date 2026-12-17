@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import _ from "underscore";
 
 import {
+  CARD_MODE_SETTING,
   LINKED_CARD_IDS_SETTING,
   SPLIT_COUNTS_SETTING,
   StandaloneCardPanel,
@@ -10,6 +11,7 @@ import {
   getStandaloneCardId,
   linkStandaloneCard,
   loadStandaloneCardData,
+  unlinkStandaloneCard,
   useStandaloneCardOfQuestion,
   // eslint-disable-next-line boundaries/element-types -- PROTOTYPE: the card panel lives with the dashboard; to ship this it moves to a module that documents may use
 } from "metabase/dashboard/components/CardQuerySidebar";
@@ -27,7 +29,11 @@ import {
   loadMetadataForDocumentCard,
 } from "../documents.slice";
 import { useCardData } from "../hooks/use-card-data";
-import { updateCardEmbedNodeId } from "../utils/editorNodeUtils";
+import {
+  deleteCardEmbed,
+  duplicateCardEmbed,
+  updateCardEmbedNodeId,
+} from "../utils/editorNodeUtils";
 
 /**
  * PROTOTYPE: a chart in a document is one question, so there is nowhere to keep the other series
@@ -86,7 +92,12 @@ export function ensureStandaloneCard(card: Card, dispatch: Dispatch) {
     },
     series,
     // what the panel needs to read the card's data back, e.g. after a reload
-    settings: _.pick(settings, LINKED_CARD_IDS_SETTING, SPLIT_COUNTS_SETTING),
+    settings: _.pick(
+      settings,
+      CARD_MODE_SETTING,
+      LINKED_CARD_IDS_SETTING,
+      SPLIT_COUNTS_SETTING,
+    ),
   });
   [card, ...series].forEach((seriesCard) => {
     loadStandaloneCardData(dispatch, id, seriesCard);
@@ -105,7 +116,7 @@ function getDatabaseId(card: Card) {
 }
 
 /** What the document keeps of a standalone card: its first question, with the rest in its settings. */
-function getDraftChanges(dashcard: DashboardCard): Partial<Card> | null {
+export function getDraftChanges(dashcard: DashboardCard): Partial<Card> | null {
   if (!isQuestionDashCard(dashcard)) {
     return null;
   }
@@ -157,6 +168,7 @@ export function DocumentCardPanel({
   }, [card, standaloneId, dispatch]);
 
   // what the document already has: the card as it was when the panel opened, then each change
+  const replacedCardIdRef = useRef<CardId>(undefined);
   const writtenRef = useRef<{ id: number; dashcard: DashboardCard }>(undefined);
   useEffect(() => {
     if (card == null || dashcard == null || standaloneId == null) {
@@ -183,6 +195,7 @@ export function DocumentCardPanel({
     if (!isDraft) {
       linkStandaloneCard(draftId, standaloneId);
       updateCardEmbedNodeId(editorInstance, embedIndex, draftId);
+      replacedCardIdRef.current = cardId;
     }
   }, [
     card,
@@ -194,14 +207,44 @@ export function DocumentCardPanel({
     embedIndex,
   ]);
 
+  // The chart shows its draft now. Another chart in the document may still show the saved
+  // question, and must not follow the changes.
+  useEffect(() => {
+    const replacedCardId = replacedCardIdRef.current;
+    if (replacedCardId != null && replacedCardId !== cardId) {
+      replacedCardIdRef.current = undefined;
+      unlinkStandaloneCard(replacedCardId);
+    }
+  }, [cardId]);
+
   if (standaloneId == null) {
     return null;
   }
+
+  // the copy is a question of its own, so that a change to one chart leaves the other alone
+  const handleDuplicate = () => {
+    const changes = dashcard && getDraftChanges(dashcard);
+    if (card == null || changes == null) {
+      return;
+    }
+    const draftId = generateDraftCardId();
+    dispatch(
+      createDraftCard({ originalCard: card, modifiedData: changes, draftId }),
+    );
+    duplicateCardEmbed(editorInstance, embedIndex, draftId);
+  };
+
+  const handleDelete = () => {
+    dispatch(closeSidebar());
+    deleteCardEmbed(editorInstance, embedIndex);
+  };
 
   return (
     <StandaloneCardPanel
       key={standaloneId}
       cardId={standaloneId}
+      onDuplicate={handleDuplicate}
+      onDelete={handleDelete}
       onClose={() => dispatch(closeSidebar())}
     />
   );

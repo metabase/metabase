@@ -93,6 +93,7 @@ import {
 import { readQuestionSeries, restoreCardDraft } from "./restore-session";
 import { getDefaultSqlDisplay } from "./sql-default-display";
 import {
+  createEmptyStandaloneCard,
   getStandaloneDashCard,
   isStandaloneCard,
   loadStandaloneCardData,
@@ -230,6 +231,77 @@ export const addMeasureCard =
   };
 
 /**
+ * A new standalone card, e.g. for a document, that shows a measure as a number. `null` when the
+ * measure can't be shown.
+ */
+export const createStandaloneMeasureCard =
+  ({ measureId, tableId }: { measureId: number; tableId: TableId }) =>
+  async (dispatch: Dispatch) => {
+    const id = createEmptyStandaloneCard();
+    await dispatch(
+      addCardSeries({
+        dashcardId: id,
+        draft: EMPTY_DRAFT,
+        sourceId: tableId,
+        measureId,
+      }),
+    );
+    return getStandaloneQuestionDashCard(id);
+  };
+
+/**
+ * A new standalone card, e.g. for a document, that shows a saved metric by its default dimension.
+ * On a dashboard, the server adds that grouping when it runs the metric; elsewhere the metric
+ * alone is one number. `null` when the panel can't build the metric's query.
+ */
+export const createStandaloneMetricCard =
+  (metricId: CardId) => async (dispatch: Dispatch, getState: GetState) => {
+    const source = await resolveSource(
+      getQuestionVirtualTableId(metricId),
+      dispatch,
+      getState,
+    );
+    if (source?.kind !== "metric") {
+      return null;
+    }
+    const id = createEmptyStandaloneCard();
+    await dispatch(
+      addCardSeries({
+        dashcardId: id,
+        draft: EMPTY_DRAFT,
+        sourceId: getQuestionVirtualTableId(metricId),
+      }),
+    );
+    const dashcard = getStandaloneQuestionDashCard(id);
+    const draft = getRememberedCardDraft(id);
+    const series = draft?.series[0];
+    if (dashcard == null || series?.kind !== "built" || series.value == null) {
+      return null;
+    }
+    // the chart type saved with the metric, unless that is made for the number alone
+    const { display } = source.card;
+    if (
+      draft != null &&
+      draft.breakouts.length > 0 &&
+      !SINGLE_VALUE_DISPLAYS.has(display)
+    ) {
+      updateStandaloneDashCard(id, { card: { ...dashcard.card, display } });
+    }
+    return getStandaloneQuestionDashCard(id);
+  };
+
+const SINGLE_VALUE_DISPLAYS: ReadonlySet<Card["display"]> = new Set([
+  "scalar",
+  "gauge",
+  "progress",
+]);
+
+function getStandaloneQuestionDashCard(id: DashCardId) {
+  const dashcard = getStandaloneDashCard(id);
+  return dashcard != null && isQuestionDashCard(dashcard) ? dashcard : null;
+}
+
+/**
  * A chart type picked by hand stays while the card's data changes; otherwise the chart type follows
  * the data. A pivot table is never carried over.
  */
@@ -289,7 +361,7 @@ export function getOriginQuestions(
  * PROTOTYPE (Version D): the setting, on the dashboard card, that says its panel is in "advanced
  * mode": the notebook. Without it the panel is in "simple mode".
  */
-const CARD_MODE_SETTING = "prototype.card_mode";
+export const CARD_MODE_SETTING = "prototype.card_mode";
 const NOTEBOOK_MODE = "notebook";
 
 export const isInNotebookMode = (dashcard: DashboardCard) =>
@@ -733,6 +805,67 @@ function getDashCardDraft(dashcardId: DashCardId, getState: GetState) {
 }
 
 /**
+ * `draft` with one part of a saved question added. `null`, with a message when it is the card
+ * that can't take the part, when there is nothing to add.
+ */
+async function buildDraftWithQuestionPart(
+  {
+    cardId,
+    part,
+    draft,
+  }: { cardId: CardId; part: QuestionPart; draft: CardDraft | null },
+  dispatch: Dispatch,
+  getState: GetState,
+): Promise<CardDraft | null> {
+  const source = await resolveSource(
+    getQuestionVirtualTableId(cardId),
+    dispatch,
+    getState,
+  );
+  if (source?.kind !== "question") {
+    return null;
+  }
+  const question = selectQuestionFromCardBuilder(getState())(source.card);
+  const parts = readQuestionParts(question, source.card.name, {
+    id: source.card.id,
+    name: source.card.name,
+  });
+  if (parts == null || draft == null) {
+    return null;
+  }
+  const nextDraft = addQuestionPart(draft, parts, part);
+  if (nextDraft == null) {
+    dispatch(
+      addUndo({
+        message: t`This card can’t be grouped by that column, or is already.`,
+        icon: "warning",
+      }),
+    );
+  }
+  return nextDraft;
+}
+
+/**
+ * A new standalone card, e.g. for a document, with one part of a saved question. `null` when the
+ * part can't be shown.
+ */
+export const createStandaloneQuestionPartCard =
+  ({ cardId, part }: { cardId: CardId; part: QuestionPart }) =>
+  async (dispatch: Dispatch, getState: GetState) => {
+    const draft = await buildDraftWithQuestionPart(
+      { cardId, part, draft: EMPTY_DRAFT },
+      dispatch,
+      getState,
+    );
+    if (draft == null) {
+      return null;
+    }
+    const id = createEmptyStandaloneCard();
+    dispatch(applyCardDraft({ dashcardId: id, draft }));
+    return getStandaloneQuestionDashCard(id);
+  };
+
+/**
  * Adds one part of a saved question, picked in the "Add" side panel: to the card it was dropped
  * on, or else to a new card, at `position` when it was dropped on the grid. The saved question
  * doesn't change, and the "Add" panel stays open so that more can be added.
@@ -750,32 +883,19 @@ export const addQuestionPartToDashboard =
     position?: DroppedCardPosition;
   }) =>
   async (dispatch: Dispatch, getState: GetState) => {
-    const source = await resolveSource(
-      getQuestionVirtualTableId(cardId),
+    const nextDraft = await buildDraftWithQuestionPart(
+      {
+        cardId,
+        part,
+        draft:
+          dashcardId == null
+            ? EMPTY_DRAFT
+            : getDashCardDraft(dashcardId, getState),
+      },
       dispatch,
       getState,
     );
-    if (source?.kind !== "question") {
-      return;
-    }
-    const question = selectQuestionFromCardBuilder(getState())(source.card);
-    const parts = readQuestionParts(question, source.card.name, {
-      id: source.card.id,
-      name: source.card.name,
-    });
-    const draft =
-      dashcardId == null ? EMPTY_DRAFT : getDashCardDraft(dashcardId, getState);
-    if (parts == null || draft == null) {
-      return;
-    }
-    const nextDraft = addQuestionPart(draft, parts, part);
     if (nextDraft == null) {
-      dispatch(
-        addUndo({
-          message: t`This card can’t be grouped by that column, or is already.`,
-          icon: "warning",
-        }),
-      );
       return;
     }
     const targetId =

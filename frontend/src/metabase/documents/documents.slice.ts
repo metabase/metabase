@@ -86,6 +86,9 @@ const documentsSlice = createSlice({
         embedIndex: action.payload.embedIndex,
       };
     },
+    openAddChartSidebar: (state) => {
+      state.sidebar = { mode: "add-chart" };
+    },
     openTimelineEventsSidebar: (
       state,
       action: PayloadAction<{
@@ -228,6 +231,7 @@ export const {
   setSidebarEmbedIndex,
   openVizSettingsSidebar,
   openCardPanelSidebar,
+  openAddChartSidebar,
   openTimelineEventsSidebar,
   openCommentsSidebar,
   openHistorySidebar,

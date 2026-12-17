@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { loadMetadataForCard } from "metabase/questions/actions";
@@ -30,13 +30,23 @@ import { isNativeDatasetQuery } from "./summarized-query";
 export function CardNotebookPanel({
   dashcard,
   draft,
+  title,
+  menu,
   onClose,
+  onFinish,
 }: {
   dashcard: DashboardCard;
   draft: CardDraft;
+  /** In place of the "Card" title */
+  title?: ReactNode;
+  /** In place of the "…" menu of a dashboard card */
+  menu?: ReactNode;
   onClose: () => void;
+  /** After "Done" or "Dismiss". Without it, the dashboard's "Add" panel opens */
+  onFinish?: () => void;
 }) {
   const dispatch = useDispatch();
+  const finish = onFinish ?? (() => dispatch(openAddQuestionSidebar()));
   const [isExpanded, setIsExpanded] = useState(false);
   // what "Dismiss" goes back to: the card as it was before the first change made here, if any
   const originalDraftRef = useRef<CardDraft | null>(null);
@@ -95,7 +105,7 @@ export function CardNotebookPanel({
 
   const handleDismiss = () => {
     const originalDraft = originalDraftRef.current;
-    if (originalDraft?.series.length === 0) {
+    if (originalDraft?.series.length === 0 && onFinish == null) {
       // the card was empty before: there is nothing to go back to
       dispatch(dismissSqlCard({ original: dashcard, removesCard: true }));
       return;
@@ -105,7 +115,7 @@ export function CardNotebookPanel({
         applyCardDraft({ dashcardId: dashcard.id, draft: originalDraft }),
       );
     }
-    dispatch(openAddQuestionSidebar());
+    finish();
   };
 
   return (
@@ -115,9 +125,9 @@ export function CardNotebookPanel({
       data-testid="card-query-sidebar"
     >
       <Flex className={S.Header}>
-        <Text className={S.Title}>{t`Card`}</Text>
+        {title ?? <Text className={S.Title}>{t`Card`}</Text>}
         <Flex align="center" gap="md">
-          <CardPanelMenu dashcard={dashcard} />
+          {menu ?? <CardPanelMenu dashcard={dashcard} />}
           <ActionIcon
             className={S.HeaderButton}
             variant="subtle"
@@ -194,11 +204,7 @@ export function CardNotebookPanel({
               color="neutral"
               onClick={handleDismiss}
             >{t`Dismiss`}</Button>
-            <Button
-              flex={1}
-              variant="light"
-              onClick={() => dispatch(openAddQuestionSidebar())}
-            >{t`Done`}</Button>
+            <Button flex={1} variant="light" onClick={finish}>{t`Done`}</Button>
           </Flex>
         </Box>
       </Box>

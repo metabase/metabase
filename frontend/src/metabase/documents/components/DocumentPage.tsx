@@ -25,6 +25,7 @@ import {
 } from "metabase/common/components/LeaveConfirmModal";
 import { CollectionPickerModal } from "metabase/common/components/Pickers/CollectionPicker";
 import { usePageTitle } from "metabase/hooks/use-page-title";
+import { PROTOTYPE_VERSION, usePrototypeSetting } from "metabase/prototype";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
 import { Outlet, useLocation, useNavigate, useParams } from "metabase/router";
@@ -47,12 +48,14 @@ import { PrintContext } from "../contexts/PrintContext";
 import { ScrollContainerProvider } from "../contexts/ScrollContainerContext";
 import {
   closeSidebar,
+  openAddChartSidebar,
   openHistorySidebar,
   resetDocuments,
   setChildTargetId,
   setHasUnsavedChanges,
 } from "../documents.slice";
 import { useDocumentEditor } from "../hooks/use-document-editor";
+import { useInsertCardEmbed } from "../hooks/use-insert-card-embed";
 import { usePrintContextValue } from "../hooks/use-print-context-value";
 import { useSyncCommentsSidebar } from "../hooks/use-sync-comments-sidebar";
 import {
@@ -61,6 +64,7 @@ import {
   getSidebarMode,
 } from "../selectors";
 
+import { DocumentAddPanel } from "./DocumentAddPanel";
 import { DocumentArchivedEntityBanner } from "./DocumentArchivedEntityBanner";
 import { DocumentCardPanel } from "./DocumentCardPanel";
 import { DocumentHeader } from "./DocumentHeader";
@@ -220,6 +224,16 @@ export const DocumentPage = () => {
     dispatch(openHistorySidebar());
   }, [dispatch]);
 
+  // PROTOTYPE (Version D): the dashboard's "Add" panel, in a document
+  const [prototypeVersion] = usePrototypeSetting(PROTOTYPE_VERSION);
+  const canAddCharts = canWrite && prototypeVersion === "vd";
+  const insertCardEmbed = useInsertCardEmbed(editorInstance);
+  const handleAddChart = () => {
+    dispatch(
+      sidebarMode === "add-chart" ? closeSidebar() : openAddChartSidebar(),
+    );
+  };
+
   const focusEditorBody = useCallback(() => {
     editorInstance?.commands.focus("start");
   }, [editorInstance]);
@@ -261,6 +275,7 @@ export const DocumentPage = () => {
                     isBookmarked={isBookmarked}
                     onTitleChange={setDocumentTitle}
                     onTitleSubmit={focusEditorBody}
+                    onAddChart={canAddCharts ? handleAddChart : undefined}
                     onSave={() => {
                       if (isNewDocument) {
                         setCollectionPickerMode("save");
@@ -313,6 +328,10 @@ export const DocumentPage = () => {
                   editorInstance={editorInstance}
                 />
               )}
+
+            {sidebarMode === "add-chart" && canAddCharts && (
+              <DocumentAddPanel onAddCard={insertCardEmbed} />
+            )}
 
             {sidebarMode === "timeline-events" &&
               selectedQuestionId &&

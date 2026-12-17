@@ -29,6 +29,8 @@ export type DocumentsSidebar =
       focusedEventIds: TimelineEventId[] | null;
       selectedEventIds: TimelineEventId[];
     }
+  // PROTOTYPE: the "Add" panel of the dashboard, to add a chart to the document
+  | { mode: "add-chart" }
   | { mode: "comments" }
   | { mode: "history" };
 

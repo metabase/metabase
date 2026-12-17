@@ -15,6 +15,8 @@ import type {
   RawSeries,
 } from "metabase-types/api";
 
+import { forgetCardDraft } from "./card-drafts";
+
 // PROTOTYPE: a card that the card panel edits outside a dashboard, e.g. a chart in a document.
 // It is shaped like a dashboard card so that the panel works on it unchanged, and lives in
 // memory only: whoever shows the card keeps what should outlive the page.
@@ -58,6 +60,21 @@ export function linkStandaloneCard(questionId: CardId, id: DashCardId) {
   }
 }
 
+/** The question `questionId` is shown as it is saved again, and not by a standalone card. */
+export function unlinkStandaloneCard(questionId: CardId) {
+  if (cardIdsByQuestion.delete(questionId)) {
+    notify();
+  }
+}
+
+function getNextStandaloneId(): DashCardId {
+  const id = nextStandaloneId--;
+  // when this file is hot reloaded the ids start over, and the drafts of the cards that had them
+  // before are still there
+  forgetCardDraft(id);
+  return id;
+}
+
 /** A new standalone card that shows `card` and, with it on one chart, `series`. */
 export function createStandaloneCard({
   card,
@@ -68,7 +85,7 @@ export function createStandaloneCard({
   series?: Card[];
   settings?: DashboardCard["visualization_settings"];
 }): DashCardId {
-  const id = nextStandaloneId--;
+  const id = getNextStandaloneId();
   // only what the panel reads: a standalone card isn't on a dashboard's grid
   const dashcard: Partial<QuestionDashboardCard> = {
     id,
@@ -81,6 +98,17 @@ export function createStandaloneCard({
   // the fields of a dashboard's grid are never read on a standalone card
   cards.set(id, { dashcard: dashcard as QuestionDashboardCard, data: {} });
   cardIdsByQuestion.set(card.id, id);
+  notify();
+  return id;
+}
+
+/** A new standalone card with nothing on it yet, to add a series to. */
+export function createEmptyStandaloneCard(): DashCardId {
+  const id = getNextStandaloneId();
+  // without `card_id` it isn't taken for a question's card, until it gets its first series
+  const dashcard: Partial<DashboardCard> = { id, visualization_settings: {} };
+  // the fields of a dashboard's grid are never read on a standalone card
+  cards.set(id, { dashcard: dashcard as DashboardCard, data: {} });
   notify();
   return id;
 }

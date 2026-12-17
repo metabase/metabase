@@ -423,6 +423,15 @@
   height: 0.75rem;
 }
 
+/* A click adds the item, there is nothing to drag it onto */
+.isClickOnly .item {
+  cursor: pointer;
+}
+
+.isClickOnly .grabber {
+  display: none;
+}
+
 .isFlat .listEmpty {
   padding: 0 var(--mantine-spacing-lg);
 }
