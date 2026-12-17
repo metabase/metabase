@@ -328,7 +328,10 @@ export {
   getSmallMultiplesNote,
   isSmallMultiplesCard,
 } from "./lib/small-multiples";
-export { SMALL_MULTIPLES_SETTINGS } from "./lib/settings/small-multiples";
+export {
+  SMALL_MULTIPLES_SETTINGS,
+  isProductAnalysisSeries,
+} from "./lib/settings/small-multiples";
 export type { SmallMultiple, SmallMultiples } from "./lib/small-multiples";
 export {
   getSensibleDisplays,
