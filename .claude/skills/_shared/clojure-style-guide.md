@@ -273,7 +273,6 @@ files has the form for a `.cljc` file.
 | `(Math/round x)`, `(Math/floor x)`, `(Math/pow x y)`                  | `(math/round x)` … from `[clojure.math :as math]`      |
 | `(Long/parseLong s)`, `(Double/parseDouble s)`, `(UUID/fromString s)` | `(parse-long s)`, `(parse-double s)`, `(parse-uuid s)` |
 | `(instance? java.util.UUID x)`                                        | `(uuid? x)`                                            |
-| `(class x)`                                                           | `(type x)`                                             |
 | `(.getMessage e)`, `(.getCause e)`                                    | `(ex-message e)`, `(ex-cause e)`                       |
 | `(Character/isWhitespace c)`                                          | `(str/blank? (str c))`                                 |
 | `(.toUpperCase s Locale/ENGLISH)`, `(.toLowerCase s Locale/ENGLISH)`  | `(u/upper-case-en s)`, `(u/lower-case-en s)`           |
