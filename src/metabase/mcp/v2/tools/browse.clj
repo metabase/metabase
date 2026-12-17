@@ -376,8 +376,8 @@
             tables))))
 
 (defn- rule-metadata-provider
-  "The Lib metadata provider of Database `db-id`, with the Tables, required fields and default segments of `db-tables`
-  loaded in one bulk read per kind."
+  "The Lib metadata provider of Database `db-id`, with what the rules of `db-tables` read loaded in one bulk read per
+  kind."
   [db-id db-tables]
   (u/prog1 (lib-be/application-database-metadata-provider db-id)
     (lib.metadata/bulk-metadata <> :metadata/table (map :id db-tables))
@@ -386,12 +386,26 @@
     (when-let [segment-ids (seq (keep :default_segment_id db-tables))]
       (lib.metadata/bulk-metadata <> :metadata/segment segment-ids))))
 
+(defn- database-new-query-rules
+  "`[table-id rule]` pairs for `db-tables`, Tables of the Database of `mp` that have a rule. `visible-field?` says
+  whether the current user can see a column."
+  [mp db-tables visible-field?]
+  (for [{:keys [id]} db-tables
+        :let  [table (lib.metadata/table mp id)
+               rule  (when table
+                       (metabot.required-filter/table-rule-details (lib/query mp table) visible-field?))]
+        :when rule]
+    [id rule]))
+
 (defn- attach-new-query-rules
   "Assoc `:new_query_rule` onto each table in `tables` that has a required field or a default segment in effect. Tables
   with neither setting cost nothing. A rule masks a required field that the user's column sandbox hides, by the same
   filter as the columns of related tables."
   [tables]
-  (let [tables-by-db   (group-by :db_id (filter #(or (:required_filter_field_id %) (:default_segment_id %)) tables))
+  ;; a table whose required field the user's column sandbox hides comes with only `:required_filter_set_at`
+  (let [tables-by-db   (group-by :db_id (filter (some-fn :required_filter_field_id :required_filter_set_at
+                                                         :default_segment_id)
+                                                tables))
         mps            (into {} (map (fn [[db-id db-tables]] [db-id (rule-metadata-provider db-id db-tables)]))
                              tables-by-db)
         required       (for [[db-id db-tables] tables-by-db
@@ -407,15 +421,9 @@
                                                    (partial mapv #(select-keys % [:id :name])))))))
         visible-field? #(contains? visible-ids (:id %))
         rules          (into {}
-                             (for [[db-id db-tables] tables-by-db
-                                   {:keys [id]} db-tables
-                                   :let  [mp    (mps db-id)
-                                          table (lib.metadata/table mp id)
-                                          rule  (when table
-                                                  (metabot.required-filter/table-rule-details (lib/query mp table)
-                                                                                              visible-field?))]
-                                   :when rule]
-                               [id rule]))]
+                             (mapcat (fn [[db-id db-tables]]
+                                       (database-new-query-rules (mps db-id) db-tables visible-field?)))
+                             tables-by-db)]
     (mapv #(m/assoc-some % :new_query_rule (rules (:id %))) tables)))
 
 (defn- brief-row

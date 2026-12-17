@@ -19,7 +19,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   Table responses, such as `GET /api/table/:id`, `GET /api/table/:id/query_metadata`, `GET /api/database/:id/metadata`
   and the Tables of `GET /api/database` and `GET /api/database/:id` with `include=tables`, return these keys and
   `required_filter_set_at`, the time the server last set or changed the required field. They return a
-  `default_segment_id` of `null` while the default segment is archived. `PUT /api/table` does not accept the new keys.
+  `default_segment_id` of `null` while the default segment is archived. They return a `required_filter_field_id` and
+  a `required_filter_default` of `null` to a user whose column sandbox hides the required field. `PUT /api/table` does
+  not accept the new keys.
 
 - Endpoints that save a question, model or metric return `400 Bad Request` when the new or changed query starts from a
   table with a required field and has no first-stage filter on that field. The error message names the table and the

@@ -17,13 +17,23 @@
   (when (and instance (mi/can-read? (t2/hydrate instance :can_read)))
     instance))
 
+(defenterprise hide-sandboxed-required-filters
+  "`tables` with the required filter set to nil on each Table whose required field the current user's column sandbox
+  hides. OSS no-op."
+  metabase-enterprise.sandbox.api.column-filter
+  [tables]
+  tables)
+
 (defn present-table
   "Given a table, shape it for the API."
   [table]
   (-> table
       (update :db dissoc :router_database_id)
       (m/update-existing :collection nil-if-unreadable)
-      (update :schema str)))
+      (update :schema str)
+      vector
+      hide-sandboxed-required-filters
+      first))
 
 (defn present-tables
   "Given tables, shape each for the API like [[present-table]], reading the readability of all their Collections at
@@ -32,12 +42,13 @@
   (let [readable-ids (into #{}
                            (comp (filter mi/can-read?) (map :id))
                            (t2/hydrate (into [] (comp (keep :collection) (distinct)) tables) :can_read))]
-    (mapv (fn [table]
-            (-> table
-                (update :db dissoc :router_database_id)
-                (m/update-existing :collection #(when (contains? readable-ids (:id %)) %))
-                (update :schema str)))
-          tables)))
+    (hide-sandboxed-required-filters
+     (mapv (fn [table]
+             (-> table
+                 (update :db dissoc :router_database_id)
+                 (m/update-existing :collection #(when (contains? readable-ids (:id %)) %))
+                 (update :schema str)))
+           tables))))
 
 (defn- format-fields-for-response [resp]
   (update resp :fields
@@ -271,5 +282,6 @@
          hydration-keys   (cond-> [:collection :default_segment_id]
                             (premium-features/any-transforms-enabled?)   (conj :transform)
                             include-measures? (conj :measures))]
-     (map #(update % :collection nil-if-unreadable)
-          (apply t2/hydrate filtered-tables hydration-keys)))))
+     (hide-sandboxed-required-filters
+      (map #(update % :collection nil-if-unreadable)
+           (apply t2/hydrate filtered-tables hydration-keys))))))

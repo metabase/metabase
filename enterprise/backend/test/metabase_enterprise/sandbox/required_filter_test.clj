@@ -18,32 +18,42 @@
 (deftest ^:synchronized sandboxed-user-required-filter-test
   (testing "a user in a sandbox on orders whose question leaves created_at out"
     (met/with-gtaps! {:gtaps {:orders {:query (mt/mbql-query orders {:fields [$id $user_id $product_id $total]})}}}
-      (doseq [default [nil {:type "relative-date" :value -30 :unit "day"}]]
-        (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
-                                                               :required_filter_default  default
-                                                               :required_filter_set_at   (t/offset-date-time)}
-          (testing (str "with the default " (pr-str default))
-            (testing "gets a 400 that does not name created_at for a new query on orders with no filter on it"
-              (is (=? {:status "failed"
-                       :error  masked-message}
-                      (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))
-            (testing "gets the same message when saving a new question on orders with no filter on created_at"
-              (mt/with-model-cleanup [:model/Card]
-                (is (= masked-message
-                       (mt/user-http-request :rasta :post 400 "card" (card-body (mt/mbql-query orders)))))))
-            (testing "gets the same message from the table data and from an x-ray of orders"
-              (is (re-find (re-pattern masked-message)
-                           (pr-str (mt/user-http-request :rasta :get 400 (format "table/%d/data" (mt/id :orders))))))
-              (is (re-find (re-pattern masked-message)
-                           (pr-str (mt/user-http-request :rasta :get 400
-                                                         (format "automagic-dashboards/table/%d" (mt/id :orders)))))))
-            (testing "can still run a saved question on orders"
-              (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query orders {:limit 1})}]
-                (is (=? {:status    "completed"
-                         :row_count 1}
-                        (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card))))))))))
+      (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
+                                                             :required_filter_default  {:type  "relative-date"
+                                                                                        :value -30
+                                                                                        :unit  "day"}
+                                                             :required_filter_set_at   (t/offset-date-time)}
+        (testing "reads no required filter in the query metadata of orders"
+          (is (=? {:required_filter_field_id nil
+                   :required_filter_default  nil}
+                  (mt/user-http-request :rasta :get 200 (format "table/%d/query_metadata" (mt/id :orders))))))
+        (testing "gets a 400 that does not name created_at for a new query on orders with no filter on it"
+          (is (=? {:status "failed"
+                   :error  masked-message}
+                  (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))
+        (testing "gets the same message when saving a new question on orders with no filter on created_at"
+          (mt/with-model-cleanup [:model/Card]
+            (is (= masked-message
+                   (mt/user-http-request :rasta :post 400 "card" (card-body (mt/mbql-query orders)))))))
+        (testing "can still run a saved question on orders"
+          (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query orders {:limit 1})}]
+            (is (=? {:status    "completed"
+                     :row_count 1}
+                    (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card)))))))
+        (doseq [default [nil {:type "relative-date" :value -30 :unit "day"}]]
+          (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_default default}
+            (testing (str "with the default " (pr-str default) " gets the same message from the table data and from "
+                          "an x-ray of orders")
+              (is (= masked-message
+                     (mt/user-http-request :rasta :get 400 (format "table/%d/data" (mt/id :orders)))))
+              (is (= masked-message
+                     (mt/user-http-request :rasta :get 400
+                                           (format "automagic-dashboards/table/%d" (mt/id :orders)))))))))
       (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :total)
                                                              :required_filter_set_at   (t/offset-date-time)}
+        (testing "reads a required field that the sandbox keeps in the query metadata of orders"
+          (is (=? {:required_filter_field_id (mt/id :orders :total)}
+                  (mt/user-http-request :rasta :get 200 (format "table/%d/query_metadata" (mt/id :orders))))))
         (testing "gets the 400 that names a required field that the sandbox keeps"
           (is (=? {:status "failed"
                    :error  "Queries on Orders need a filter on Total."}

@@ -69,7 +69,8 @@
         filtered-tables (cond->> (mi/readable all-tables)
                           can-query?          (#(t2/hydrate % :can_query))
                           can-query?          (filter mi/can-query?))
-        db-id->tables (group-by :db_id (t2/hydrate filtered-tables :default_segment_id))]
+        db-id->tables (group-by :db_id (schema.table/hide-sandboxed-required-filters
+                                        (t2/hydrate filtered-tables :default_segment_id)))]
     (for [db dbs]
       (assoc db :tables (get db-id->tables (:id db) [])))))
 
@@ -312,6 +313,7 @@
                             true                        (filter (every-pred #(not= :hidden (:data_layer %)) mi/can-read?))
                             true                        (map (fn [table] (update table :schema str)))
                             true                        (#(t2/hydrate % :default_segment_id))
+                            true                        schema.table/hide-sandboxed-required-filters
                             ; filter hidden fields
                             (= include "tables.fields") (map #(update % :fields filter-sensitive-fields))
                             ; filter columns the user's column-restricting sandbox hides
@@ -529,7 +531,7 @@
                           (fn [tables]
                             (filter :active tables))
                           identity))
-        (update :tables #(t2/hydrate % :default_segment_id)))))
+        (update :tables #(schema.table/hide-sandboxed-required-filters (t2/hydrate % :default_segment_id))))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API

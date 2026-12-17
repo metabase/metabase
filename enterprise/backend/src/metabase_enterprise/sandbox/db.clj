@@ -168,6 +168,11 @@
    field-names :- [:set :string]]
   (mdb/select-batched #(t2/select [:model/Field :id :name] :table_id table-id :name [:in %]) field-names))
 
+(mu/defn fields-by-id :- [:map-of ::lib.schema.id/field :map]
+  "The `:id` and `:name` of each Field with an id among `field-ids`, by Field id."
+  [field-ids :- [:sequential {:min 1} ::lib.schema.id/field]]
+  (u/index-by :id (mdb/select-batched #(t2/select [:model/Field :id :name] :id [:in %]) field-ids)))
+
 (mu/defn cards-by-id
   "A map of Card ID to the query-related columns of the Cards with `card-ids`."
   [card-ids :- [:set ::lib.schema.id/card]]

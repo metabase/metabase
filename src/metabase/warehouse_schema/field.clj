@@ -21,7 +21,8 @@
   "Get `Field` with ID."
   [id {:keys [include-editable-data-model?]}]
   (let [field (-> (api/check-404 (warehouse-schema.db/field id))
-                  (t2/hydrate [:table :db] :has_field_values :dimensions :name_field))
+                  (t2/hydrate [:table :db] :has_field_values :dimensions :name_field)
+                  (update :table #(first (schema.table/hide-sandboxed-required-filters [%]))))
         field (if include-editable-data-model?
                 (hydrate-target-with-data-model-perms field)
                 (t2/hydrate field :target))]

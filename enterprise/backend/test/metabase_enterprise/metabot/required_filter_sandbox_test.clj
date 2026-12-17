@@ -69,6 +69,12 @@
                             :structured-output :new_query_rule))))
           (testing "MCP get_fields name no part of the required filter, and keep the segment"
             (is (= rule (get-fields-rule)))))
+        (set-orders-rule! {:default_segment_id nil})
+        (testing "MCP get_fields tell of a required field that the sandbox hides on a Table with no default segment"
+          (is (= {:note (str "New queries on this table need a filter on a column the user cannot access, so the "
+                             "user cannot start a new query from this table and should use saved questions or "
+                             "queries built on them.")}
+                 (get-fields-rule))))
         (set-orders-rule! {:required_filter_field_id (mt/id :orders :total)
                            :required_filter_default  nil
                            :default_segment_id       nil})
@@ -104,7 +110,8 @@
       (let [session-id (str (random-uuid))
             stored     (mt/with-current-user (mt/user->id :rasta)
                          (let [outcome (registry/call-tool v2.tu/all-scopes session-id "visualize_query"
-                                                           {:query (agent-orders-query "Sandboxed copy")} {:supports-mcp-ui? true})]
+                                                           {:query (agent-orders-query "Sandboxed copy")}
+                                                           {:supports-mcp-ui? true})]
                            (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta)
                                                                      (-> outcome :result :structuredContent
                                                                          :query_handle)))))]
