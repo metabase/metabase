@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { FixedSizeIcon, Group, Menu, Text, UnstyledButton } from "metabase/ui";
 
 import S from "./DefinitionVariantBar.module.css";
+import { FloatingBar } from "./FloatingBar";
 
 /** The metric tree's own iterations, picked in the floating bar. */
 const TREE_ITERATIONS = [5, 6, 7] as const;
@@ -37,7 +38,7 @@ export function TreeIterationBar() {
   const iteration = useTreeIteration();
 
   return (
-    <Group className={S.controls} gap="xs" wrap="nowrap">
+    <FloatingBar>
       <Menu position="top" shadow="md">
         <Menu.Target>
           <UnstyledButton className={S.bar} px="md" py={9}>
@@ -63,6 +64,6 @@ export function TreeIterationBar() {
           ))}
         </Menu.Dropdown>
       </Menu>
-    </Group>
+    </FloatingBar>
   );
 }

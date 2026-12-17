@@ -74,6 +74,8 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   formula as a custom aggregation, like `Sum([Total]) / Count()`.
 - `ReadOnlyContext` (`useIsReadOnly`) hides editing for the non-admin view.
 - The storage keys end in `-v7`: bumping the suffix resets everyone's stored choice to the new default.
+- Every floating bar is wrapped in `P/definition_variants/FloatingBar.tsx`, which minimizes it into a
+  draggable ball. Whether it's minimized and where the ball is are shared by all pages, in localStorage.
 - The bar UI: `P/definition_variants/DefinitionVariantBar.tsx`. Its "Examples" menu stores the chosen
   example per variant and card in `P/definition_variants/exampleChoice.ts` (in-memory `SessionStore`).
 

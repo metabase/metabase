@@ -25,6 +25,7 @@ import {
 } from "metabase/ui";
 
 import S from "./DefinitionVariantBar.module.css";
+import { FloatingBar } from "./FloatingBar";
 import {
   type PrototypeVariant,
   pickerExamples,
@@ -120,7 +121,7 @@ export function DefinitionVariantBar({
   const currentOption = allOptions.find((option) => option.value === "current");
 
   return (
-    <Group className={S.controls} data-raised={isRaised} gap="xs" wrap="nowrap">
+    <FloatingBar isRaised={isRaised}>
       <Menu position="top" shadow="md">
         <Menu.Target>
           <UnstyledButton className={S.bar} px="md" py={9}>
@@ -222,7 +223,7 @@ export function DefinitionVariantBar({
           emptyLabel={emptyLabel}
         />
       )}
-    </Group>
+    </FloatingBar>
   );
 }
 

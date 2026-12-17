@@ -43,6 +43,7 @@ import {
 import type { CardId } from "metabase-types/api";
 
 import S from "../definition_variants/DefinitionVariantBar.module.css";
+import { FloatingBar } from "../definition_variants/FloatingBar";
 import { useChosenExample } from "../definition_variants/exampleChoice";
 import { V5SideBySide } from "../dimension_side_by_side/V5SideBySide";
 import {
@@ -68,7 +69,7 @@ function MainAppVariantBar() {
   const variants = MAIN_APP_VARIANTS.filter((option) => option.group === group);
 
   return (
-    <Group className={S.controls} gap="xs" wrap="nowrap">
+    <FloatingBar>
       <Menu position="top" shadow="md">
         <Menu.Target>
           <UnstyledButton className={S.bar} px="md" py={9}>
@@ -120,7 +121,7 @@ function MainAppVariantBar() {
           ))}
         </Group>
       )}
-    </Group>
+    </FloatingBar>
   );
 }
 
