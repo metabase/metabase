@@ -51,7 +51,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   Eleven of the Agent API scopes are no longer registered scopes: `agent:query`, `agent:query:construct`,
   `agent:query:execute`, `agent:sql:construct`, `agent:sql:execute`, `agent:question:update`,
   `agent:question:execute`, `agent:metric:create`, `agent:metric:update`, `agent:dashboard:update` and
-  `agent:collection:create`. Neither are three scopes of MCP v1, which no surface accepted any more:
+  `agent:collection:create`. The same goes for three MCP v1 scopes that no surface accepted any more:
   `agent:viz:mcp-ui:query`, `agent:viz:mcp-ui:drill-through` and `agent:viz:navigate`. The OAuth server treats them
   as any other scope that is not registered:
 
