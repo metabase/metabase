@@ -8,6 +8,15 @@
 (mr/def ::two-or-more-strings
   [:repeat {:min 2} :string])
 
+(mr/def ::declared-with-ref
+  [:and {:json-schema {:type "array"}} [:ref ::two-or-more-strings] [:fn vector?]])
+
+(deftest ^:parallel declared-json-schema-test
+  (testing "a schema that spells its JSON Schema itself adds no definitions of its children"
+    (is (= {:$ref        "#/definitions/metabase.util.malli.json-schema-test.declared-with-ref"
+            :definitions {"metabase.util.malli.json-schema-test.declared-with-ref" {:type "array"}}}
+           (mu.json-schema/transform [:ref ::declared-with-ref])))))
+
 (deftest ^:parallel sequence-schema-test
   (testing "fixed items become required prefix items"
     (is (= {:type "array" :prefixItems [{:type "integer"} {:type "string"}] :items false :minItems 2 :maxItems 2}

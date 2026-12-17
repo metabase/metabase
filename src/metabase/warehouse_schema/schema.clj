@@ -1,15 +1,24 @@
 (ns metabase.warehouse-schema.schema
   (:require
+   [medley.core :as m]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.schema :as models.schema]
+   [metabase.settings.core :as setting]
+   [metabase.types.core :as types]
+   [metabase.util.humanization :as u.humanization]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.schema]))
+   [metabase.warehouses.schema])
+  (:import
+   (java.time Instant)
+   (java.time.format DateTimeParseException)))
+
+(set! *warn-on-reflection* true)
 
 (mr/def ::dimension.type
   [:enum {:decode/normalize lib.schema.common/normalize-keyword} :internal :external])
@@ -21,7 +30,7 @@
   (when (and (map? dimension)
              (contains? dimension :type)
              (contains? dimension :human_readable_field_id)
-             (= "external" (some-> dimension-type name))
+             (contains? #{:external "external"} dimension-type)
              (nil? human_readable_field_id))
     (throw (ex-info (tru "Foreign key based remappings require a human readable field id") {:status-code 400})))
   dimension)
@@ -75,6 +84,37 @@
   "The `:settings` column of a Field, decoded."
   ::lib.schema.visualization/visualization-settings)
 
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (Instant/parse s)
+    true
+    (catch DateTimeParseException _
+      false)))
+
+(mr/def ::field.fingerprint-origin
+  "Where the fingerprint of a Field came from, for the whole fingerprint. `:source` is `:sample` for a fingerprint
+  from a sample of rows. `:method` is how the sample was read: `:unspecified` when [[metabase.driver/table-rows-sample]]
+  read it. `:fraction` is the part of the Table's rows that the sample read, and `:runs` the number of separate runs of
+  rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
+  when the fingerprint was taken (nil when the Table has none). `:collected-at` is the time the fingerprint was taken,
+  as an ISO-8601 instant in UTC.
+
+  The map is closed: a write with a key that this schema does not name is refused. A read drops such a key, so an
+  origin that a newer version wrote reads as the part this version knows. A nil origin means that the origin is
+  unknown, as for a fingerprint taken before origins were recorded. A Metabase version that does not record origins
+  leaves the stored origin in place when it saves a fingerprint, so an origin can describe an older fingerprint."
+  [:map {:closed true}
+   [:source       :keyword]
+   [:method       {:optional true} [:maybe :keyword]]
+   [:fraction     {:optional true} [:maybe number?]]
+   [:runs         {:optional true} [:maybe :int]]
+   [:row-count    {:optional true} [:maybe :int]]
+   [:collected-at {:optional true} [:maybe [:and
+                                            [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+                                            [:fn instant-string?]]]]])
+
 (def ^:private field-properties
   "The schema of each property of a Field, with the keys that hydration and serialization add."
   {:id                         ::lib.schema.id/field
@@ -97,6 +137,7 @@
    :caveats                    :string
    :fingerprint                ::lib.schema.metadata.fingerprint/fingerprint
    :fingerprint_version        :int
+   :fingerprint_origin         [:ref ::field.fingerprint-origin]
    :database_type              [:string {:decode/normalize lib.schema.common/normalize-string-key}]
    :has_field_values           ::lib.schema.common/keyword
    :settings                   ::field.settings
@@ -136,7 +177,9 @@
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
                :database_is_generated :database_default :dimension_interestingness :data_sensitivity
-               :unique_field_helper :dimensions :name_field :target :table]}))
+               :unique_field_helper :dimensions :name_field :target :table
+               ;; the model does not return it; `fingerprint-origins` in the Field model reads it
+               :fingerprint_origin]}))
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."
@@ -149,7 +192,8 @@
                :settings :database_position :custom_position :effective_type :coercion_strategy :nfc_path
                :database_required :json_unfolding :database_is_auto_increment :database_indexed
                :database_partitioned :is_defective_duplicate :database_is_pk :database_is_nullable
-               :database_is_generated :database_default :dimension_interestingness :data_sensitivity]}))
+               :database_is_generated :database_default :dimension_interestingness :data_sensitivity
+               :fingerprint_origin]}))
 
 (mr/def ::field.create
   "What a caller gives to create a Field: the columns of an update without the `:id`, and its Table and name."
@@ -162,7 +206,7 @@
                :database_position :custom_position :effective_type :coercion_strategy :nfc_path :database_required
                :json_unfolding :database_is_auto_increment :database_indexed :database_partitioned
                :is_defective_duplicate :database_is_pk :database_is_nullable :database_is_generated
-               :database_default :dimension_interestingness :data_sensitivity]}))
+               :database_default :dimension_interestingness :data_sensitivity :fingerprint_origin]}))
 
 (mr/def ::field-user-settings.settings
   "The `:settings` column of a FieldUserSettings, decoded."
@@ -234,8 +278,8 @@
   neither empty nor one for each value."
   [{values :values, human-readable-values :human_readable_values, :as field-values}]
   (when (and (map? field-values)
-             (contains? field-values :values)
-             (contains? field-values :human_readable_values)
+             (sequential? values)
+             (sequential? human-readable-values)
              (seq human-readable-values)
              (not= (count human-readable-values) (count values)))
     (throw (ex-info (tru "If remapped values are specified, they must be specified for all field values")
@@ -454,17 +498,47 @@
      {:required [:name :type :entity_id]
       :optional [:field_id :human_readable_field_id :serdes/meta]})]])
 
+(defn- display-name
+  "The display name a Table or Field named `entity-name` gets when it has none."
+  [entity-name]
+  (u.humanization/name->human-readable-name (setting/get :humanization-strategy) entity-name))
+
+(defn- add-display-name
+  "The serialized Table or Field `entity` with the display name of its name when it has none, as an import gives it."
+  [{entity-name :name, :as entity}]
+  (cond-> entity
+    (and (map? entity) (nil? (:display_name entity)) (string? entity-name))
+    (assoc :display_name (display-name entity-name))))
+
+(defn- add-effective-type
+  "The serialized `field` with the effective type an import gives it: that of its coercion strategy when it has none,
+  and its base type when it has no coercion strategy."
+  [{:keys [base_type effective_type coercion_strategy] :as field}]
+  (let [type-of #(when ((some-fn string? keyword?) %) (keyword %))]
+    (cond
+      (and coercion_strategy (nil? effective_type))
+      (m/assoc-some field :effective_type (some-> (type-of coercion_strategy) types/effective-type-for-coercion))
+
+      (and (nil? coercion_strategy) effective_type base_type
+           (isa? (type-of effective_type) :type/*) (isa? (type-of base_type) :type/*))
+      (assoc field :effective_type base_type)
+
+      :else
+      field)))
+
 (mr/def ::external-field
   "A Field as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (mu/map-of
-    (assoc field-properties :dimensions [:sequential [:ref ::external-nested-dimension]])
-    {:required [:name :base_type :active :preview_display :table_id :database_type :database_required
-                :json_unfolding :database_is_auto_increment :position :database_position :visibility_type]
-     :optional [:semantic_type :description :parent_id :display_name :fk_target_field_id :points_of_interest :caveats
-                :has_field_values :settings :effective_type :coercion_strategy :nfc_path :database_indexed
-                :database_partitioned :database_is_pk :database_is_nullable :database_is_generated :database_default
-                :data_sensitivity :dimensions :serdes/meta]})])
+   [:merge
+    [:map {:closed true, :decode/normalize {:leave (comp add-effective-type add-display-name)}}]
+    (mu/map-of
+     (assoc field-properties :dimensions [:sequential [:ref ::external-nested-dimension]])
+     {:required [:name :base_type :active :preview_display :table_id :database_type :database_required
+                 :json_unfolding :database_is_auto_increment :position :database_position :visibility_type]
+      :optional [:semantic_type :description :parent_id :display_name :fk_target_field_id :points_of_interest :caveats
+                 :has_field_values :settings :effective_type :coercion_strategy :nfc_path :database_indexed
+                 :database_partitioned :database_is_pk :database_is_nullable :database_is_generated :database_default
+                 :data_sensitivity :dimensions :serdes/meta]})]])
 
 (mr/def ::external-field-user-settings
   "A FieldUserSettings as serialization writes it, with portable references in place of ids."
@@ -499,10 +573,12 @@
 (mr/def ::external-table
   "A Table as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
-   (mu/map-of
-    (assoc table-properties
-           :deactivated_at ::models.schema/external-date
-           :archived_at    ::models.schema/external-date)
-    {:required [:name :active :db_id :show_in_getting_started :is_upload :field_order :data_authority :data_layer]
-     :optional [:description :entity_type :display_name :schema :points_of_interest :caveats :database_require_filter
-                :deactivated_at :archived_at :is_writable :data_source :owner_email :owner_user_id :serdes/meta]})])
+   [:merge
+    [:map {:closed true, :decode/normalize {:leave add-display-name}}]
+    (mu/map-of
+     (assoc table-properties
+            :deactivated_at ::models.schema/external-date
+            :archived_at    ::models.schema/external-date)
+     {:required [:name :active :db_id :show_in_getting_started :is_upload :field_order :data_authority :data_layer]
+      :optional [:description :entity_type :display_name :schema :points_of_interest :caveats :database_require_filter
+                 :deactivated_at :archived_at :is_writable :data_source :owner_email :owner_user_id :serdes/meta]})]])
