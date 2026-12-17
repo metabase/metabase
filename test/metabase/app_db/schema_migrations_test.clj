@@ -6548,3 +6548,12 @@
           (liquibase/with-liquibase [liquibase conn]
             (rollback/rollback-to-deployment! conn liquibase boundary)))
         (is (= {:dimensions "[1]", :dimension_mappings "[2]"} (stored)))))))
+
+(deftest rename-remote-sync-object-for-downgrade-test
+  (testing "idq4ap : rollback gives back the rows of remote_sync_object"
+    (impl/test-migrations ["idq4ap" "c5vx8n"] [migrate!]
+      (let [id (insert-legacy-collection-rso! 1 "synced")]
+        (migrate!)
+        (is (= "synced" (t2/select-one-fn :status :remote_sync_object_for_downgrade :id id)))
+        (migrate! :down 64)
+        (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id id)))))))
