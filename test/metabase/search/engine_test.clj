@@ -35,6 +35,7 @@
 
 (defmacro ^:private with-engine-gauges
   "Run `body` with a fresh refresh slot and a Prometheus system bound to `system`, as if the app DB were set up."
+  {:clj-kondo/lint-as 'clojure.core/fn}
   [[system] & body]
   `(mc/with-bindings {@#'search/engine-refresh (volatile! nil)}
      (mt/with-prometheus-system! [_# ~system]
@@ -103,6 +104,7 @@
 
 (defmacro ^:private with-blocked-refresh
   "Run `body` with every refresh job parked until `release` is delivered, after `started` reports that it began."
+  {:clj-kondo/lint-as 'clojure.core/fn}
   [[started release] & body]
   `(let [~started (promise)
          ~release (promise)]
