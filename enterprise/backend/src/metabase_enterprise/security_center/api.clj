@@ -7,6 +7,7 @@
    [metabase-enterprise.security-center.schema :as security-center.schema]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase-enterprise.security-center.task.sync-advisories :as sync-advisories]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :as routes.common :refer [+auth]]
@@ -68,7 +69,8 @@
   "List all security advisories with match status."
   []
   (api/check-superuser)
-  (let [advisories (t2/hydrate (t2/select :model/SecurityAdvisory {:order-by [[:published_at :desc]]})
+  (let [advisories (t2/hydrate (version/assoc-effective-match-statuses
+                                (t2/select :model/SecurityAdvisory {:order-by [[:published_at :desc]]}))
                                :acknowledged_by_user)]
     {:last_checked_at        (settings/security-center-last-synced-at)
      :last_sync_attempted_at (settings/security-center-last-sync-attempted-at)
