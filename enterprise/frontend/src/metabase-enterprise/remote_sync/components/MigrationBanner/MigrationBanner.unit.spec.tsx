@@ -44,6 +44,18 @@ describe("MigrationBanner", () => {
     ).toHaveAttribute("href", "/admin/settings/git-sync");
   });
 
+  it("says that automatic pulls stopped while instance is read-only", () => {
+    setup({
+      "git-sync-type": "read-only",
+      "git-sync-original-type": "read-only",
+      "git-sync-original-auto-import": true,
+    });
+
+    expect(screen.getByTestId("app-banner")).toHaveTextContent(
+      "Git integration no longer pulls automatically because some content isn't in your repository. Switch to read-write to push it.",
+    );
+  });
+
   it("can be dismissed", async () => {
     setup({ "git-sync-original-type": "read-only" });
     expect(screen.getByTestId("app-banner")).toHaveTextContent(

@@ -1,0 +1,11 @@
+## idq4ap dropped remote_sync_object in releases up to v66.1 and now renames it to remote_sync_object_for_downgrade.
+
+databaseChangeLog:
+  - changeSet:
+      id: c5vx8n
+      author: ranquild
+      comment: Record the checksum that releases up to v66.1 expect for idq4ap, so that they still start on this database
+      changes:
+        - sql:
+            sql: UPDATE DATABASECHANGELOG SET MD5SUM = '9:049b33efe34d981e66d22ddecb3ac85b' WHERE ID = 'idq4ap'
+      rollback:

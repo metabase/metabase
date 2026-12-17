@@ -3505,8 +3505,8 @@
                                                                 "git-sync-branch-read-only"     "true"
                                                                 "git-sync-original-type"        "read-only"
                                                                 "git-sync-original-auto-import" "true"}]
-                                           ["read-write" "false" {"git-sync-type"        "read-write"
-                                                                  "git-sync-auto-import" "false"}]]]
+                                           ["read-write" "true" {"git-sync-type"        "read-write"
+                                                                 "git-sync-auto-import" "true"}]]]
     (testing (str "dx32ga : unsynced Library content on an instance that is " sync-type)
       (impl/test-migrations ["dx32ga" "tes70v"] [migrate!]
         (let [before      {"remote-sync-url"         git-sync-url

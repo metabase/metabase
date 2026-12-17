@@ -41,7 +41,7 @@ export function getCanPush(state: State): boolean {
   return isReadWrite && !(isBranchReadOnly && isSyncedBranch);
 }
 
-function getIsRemoteSyncConfigured(state: State): boolean {
+export function getIsRemoteSyncConfigured(state: State): boolean {
   return (
     getUserIsAdmin(state) &&
     Boolean(getSetting(state, "git-sync-enabled")) &&

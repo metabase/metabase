@@ -6556,4 +6556,10 @@
         (migrate!)
         (is (= "synced" (t2/select-one-fn :status :remote_sync_object_for_downgrade :id id)))
         (migrate! :down 64)
-        (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id id)))))))
+        (is (= "synced" (t2/select-one-fn :status :remote_sync_object :id id))))))
+  (testing "idq4ap : rollback creates remote_sync_object empty where an earlier v66 release dropped it"
+    (impl/test-migrations ["idq4ap" "c5vx8n"] [migrate!]
+      (migrate!)
+      (t2/query "DROP TABLE remote_sync_object_for_downgrade")
+      (migrate! :down 64)
+      (is (= 0 (t2/count :remote_sync_object))))))

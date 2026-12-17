@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { jt, t } from "ttag";
 
 import { Banner } from "metabase/common/components/Banner";
@@ -5,7 +6,7 @@ import { Link } from "metabase/common/components/Link";
 import {
   getCanPush,
   getIsDefaultWorktree,
-  getIsSyncUiVisible,
+  getIsRemoteSyncConfigured,
 } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { useSetting, useUserSetting } from "metabase/settings";
@@ -13,10 +14,13 @@ import { Anchor, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 export function MigrationBanner() {
-  const isSyncUiVisible = useSelector(getIsSyncUiVisible);
+  const isConfigured = useSelector(getIsRemoteSyncConfigured);
   const isDefaultWorktree = useSelector(getIsDefaultWorktree);
   const canPush = useSelector(getCanPush);
-  const isTypeChanged = useSetting("git-sync-original-type") != null;
+  const isFolder = useSetting("git-sync-mode") === "folder";
+  const isReadWrite = useSetting("git-sync-type") === "read-write";
+  const isTypeChanged =
+    useSetting("git-sync-original-type") != null && isReadWrite;
   const isAutoImportChanged =
     useSetting("git-sync-original-auto-import") != null;
   const [isDismissed, setIsDismissed] = useUserSetting(
@@ -25,8 +29,9 @@ export function MigrationBanner() {
   );
 
   if (
-    !isSyncUiVisible ||
+    !isConfigured ||
     !isDefaultWorktree ||
+    isFolder ||
     isDismissed ||
     (!isTypeChanged && !isAutoImportChanged)
   ) {
@@ -41,9 +46,7 @@ export function MigrationBanner() {
       body={
         <Text lh="inherit">
           {getChangeMessage(isTypeChanged, isAutoImportChanged)}{" "}
-          {canPush
-            ? t`Push your changes to add it.`
-            : t`Turn off main branch protection to push it.`}
+          {getPushMessage(isReadWrite, canPush)}
         </Text>
       }
       closable
@@ -77,4 +80,15 @@ function getChangeMessage(
     return jt`${settingsLink} is now read-write because some content isn't in your repository.`;
   }
   return jt`${settingsLink} no longer pulls automatically because some content isn't in your repository.`;
+}
+
+function getPushMessage(isReadWrite: boolean, canPush: boolean) {
+  return match({ isReadWrite, canPush })
+    .with({ isReadWrite: false }, () => t`Switch to read-write to push it.`)
+    .with(
+      { canPush: false },
+      () => t`Turn off main branch protection to push it.`,
+    )
+    .with({ canPush: true }, () => t`Push your changes to add it.`)
+    .exhaustive();
 }

@@ -1,8 +1,8 @@
 ## Remote sync compares the app DB with git on every sync and no longer tracks the sync state of each entity.
 ## The rename keeps the rows, so that `migrate down` to the previous major release gives them back.
 ##
-## Releases up to v66.1 dropped the table in this changeset. validCheckSum accepts it there, and
-## 20261217_remote_sync_object_for_downgrade.yaml makes the rollback work for those databases too.
+## Releases up to v66.1 dropped the table in this changeset. validCheckSum accepts it there, and the rollback creates
+## the table empty when it is missing.
 ##
 ## ieqgfs creates another remote_sync_object, so the names that are unique in the schema cannot stay with this table:
 ## the index is dropped, and the primary key and the Postgres sequence are renamed.
@@ -35,6 +35,71 @@ databaseChangeLog:
               DROP TABLE IF EXISTS remote_sync_object_for_downgrade;
               ALTER TABLE remote_sync_object DROP INDEX idx_remote_sync_object_model_lookup, RENAME TO remote_sync_object_for_downgrade;
       rollback:
+        - createTable:
+            tableName: remote_sync_object_for_downgrade
+            ifNotExists: true
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: model_type
+                  type: varchar(32)
+                  remarks: Type of model
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_id
+                  type: int
+                  remarks: ID of the model
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(32)
+                  remarks: Status of the object
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status_changed_at
+                  type: ${timestamp_type}
+                  remarks: When the status changed
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_name
+                  type: varchar(255)
+                  remarks: Copy of the name of the object
+                  constraints:
+                    nullable: false
+              - column:
+                  name: model_collection_id
+                  type: int
+                  remarks: Copy of the collection of the object
+              - column:
+                  name: model_display
+                  type: varchar(50)
+                  remarks: Copy of the display field of the object
+              - column:
+                  name: model_table_id
+                  type: int
+                  remarks: Parent table ID for Field, Segment and Table models
+              - column:
+                  name: model_table_name
+                  type: varchar(255)
+                  remarks: Parent table name for Field, Segment and Table models
+              - column:
+                  name: file_path
+                  type: ${text.type}
+                  remarks: Repo-relative path of the serialized file as of the last export
+              - column:
+                  name: content_hash
+                  type: ${text.type}
+                  remarks: SHA-256 (hex) of the serialized YAML as of the last sync
         - sql:
             sql: ALTER TABLE remote_sync_object_for_downgrade RENAME TO remote_sync_object
         - sql:
