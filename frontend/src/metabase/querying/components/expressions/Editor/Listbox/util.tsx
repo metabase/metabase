@@ -22,6 +22,9 @@ export function useCompletions(state: EditorState) {
 
   const prevCompletions = usePrevious(completions) ?? completions;
 
-  // when pending render the previous completions to avoid flickering
-  return completions.status === "pending" ? prevCompletions : completions;
+  // when pending render the previous completions to avoid flickering, unless CodeMirror still
+  // offers options from a source that already answered, so Enter accepts what the list shows
+  const isWaitingForOptions =
+    completions.status === "pending" && completions.options.length === 0;
+  return isWaitingForOptions ? prevCompletions : completions;
 }

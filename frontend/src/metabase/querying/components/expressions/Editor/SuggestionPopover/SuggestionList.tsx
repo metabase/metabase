@@ -73,7 +73,7 @@ export function SuggestionList({
                 !isEmpty(previous) &&
                 getSectionName(option) !== getSectionName(previous);
               return (
-                <Fragment key={option.displayLabel ?? option.label}>
+                <Fragment key={option.label}>
                   {isNewSection && (
                     <Box
                       component="li"

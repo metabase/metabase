@@ -7,21 +7,15 @@ import { delay } from "metabase/utils/promise";
 import * as Lib from "metabase-lib";
 import type { FieldValue } from "metabase-types/api";
 
-const SEARCH_DELAY = 300;
-// the server returns the first matches in alphabetical order, so a larger page leaves room
-// for the values that start with the search
+const SEARCH_DELAY_MS = 300;
+// values that only contain the search can crowd out the ones that start with it
 const SEARCH_LIMIT = 100;
-
-type QueryRequest<T> = {
-  unwrap: () => Promise<T>;
-  unsubscribe: () => void;
-};
 
 export function useGetColumnValues(query: Lib.Query): GetColumnValues {
   const dispatch = useDispatch();
 
   return useCallback(
-    async (column, search, limit, signal) => {
+    async (column, search, signal) => {
       try {
         const fieldInfo = Lib.fieldSearchInfo(query, column);
         const values = await fetchFieldValues(
@@ -30,7 +24,7 @@ export function useGetColumnValues(query: Lib.Query): GetColumnValues {
           search,
           signal,
         );
-        return filterTextValues(getTextValues(values), search).slice(0, limit);
+        return filterTextValues(getTextValues(values), search);
       } catch {
         // the formula works without suggestions when the values can't load
         return [];
@@ -41,8 +35,9 @@ export function useGetColumnValues(query: Lib.Query): GetColumnValues {
 }
 
 /**
- * Searchable fields wait for a typed prefix. A request that started is never aborted, because
- * another picker can share it, and the editor ignores its late answer.
+ * Searchable fields wait for a typed prefix, and only search their own values, so that the
+ * matches are in the values that the formula compares. A request that started is never aborted,
+ * because another picker can share it, and the editor ignores its late answer.
  */
 async function fetchFieldValues(
   dispatch: DispatchFn,
@@ -51,41 +46,29 @@ async function fetchFieldValues(
   signal: AbortSignal,
 ): Promise<FieldValue[]> {
   if (fieldId !== null && hasFieldValues === "list") {
-    const { values } = await getResult(
-      dispatch(fieldApi.endpoints.getFieldValues.initiate(fieldId)),
-    );
+    const { values } = await dispatch(
+      fieldApi.endpoints.getFieldValues.initiate(fieldId, { subscribe: false }),
+    ).unwrap();
     return values;
   }
   const canSearch =
     fieldId !== null &&
-    searchFieldId !== null &&
+    searchFieldId === fieldId &&
     hasFieldValues === "search" &&
-    search !== "";
+    search.trim() !== "";
   if (!canSearch) {
     return [];
   }
-  await delay(SEARCH_DELAY, signal);
+  await delay(SEARCH_DELAY_MS, signal);
   if (signal.aborted) {
     return [];
   }
-  return getResult(
-    dispatch(
-      fieldApi.endpoints.searchFieldValues.initiate({
-        fieldId,
-        searchFieldId,
-        value: search,
-        limit: SEARCH_LIMIT,
-      }),
+  return dispatch(
+    fieldApi.endpoints.searchFieldValues.initiate(
+      { fieldId, searchFieldId: fieldId, value: search, limit: SEARCH_LIMIT },
+      { subscribe: false },
     ),
-  );
-}
-
-async function getResult<T>(request: QueryRequest<T>) {
-  try {
-    return await request.unwrap();
-  } finally {
-    request.unsubscribe();
-  }
+  ).unwrap();
 }
 
 function getTextValues(values: FieldValue[]) {

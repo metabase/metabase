@@ -1,5 +1,14 @@
+import { createMockMetadata } from "__support__/metadata";
 import * as Lib from "metabase-lib";
-import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
+import {
+  SAMPLE_PROVIDER,
+  createMetadataProvider,
+} from "metabase-lib/test-helpers";
+import {
+  createMockDatabase,
+  createMockField,
+  createMockTable,
+} from "metabase-types/api/mocks";
 import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 
 import { columnsForExpressionMode } from "../mode";
@@ -7,12 +16,17 @@ import { columnsForExpressionMode } from "../mode";
 import { complete } from "./__support__";
 import { type GetColumnValues, suggestColumnValues } from "./values";
 
-const VALUES = ["Doohickey", "Gadget", "Gizmo", "Widget"];
+type SetupOpts = {
+  values?: string[];
+  query?: Lib.Query;
+};
 
-function setup(values = VALUES) {
-  const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
+function setup({
+  values = ["Doohickey", "Gadget", "Gizmo", "Widget"],
+  query = Lib.createTestQuery(SAMPLE_PROVIDER, {
     stages: [{ source: { type: "table", id: ORDERS_ID } }],
-  });
+  }),
+}: SetupOpts = {}) {
   const stageIndex = 0;
   const getColumnValues = jest.fn<
     ReturnType<GetColumnValues>,
@@ -33,13 +47,65 @@ function setup(values = VALUES) {
   async function getResult(doc: string) {
     return complete(source, doc);
   }
+  async function getLabels(doc: string) {
+    return (await getResult(doc))?.options.map((option) => option.label);
+  }
   function getRequests() {
     return getColumnValues.mock.calls.map(([column, search]) => ({
       column: Lib.displayInfo(query, stageIndex, column).longDisplayName,
       search,
     }));
   }
-  return { getResult, getRequests };
+  return { getResult, getLabels, getRequests };
+}
+
+/** Joins whose names make `[A.B.C]` spell both `A → B.C` and `A.B → C`. */
+function createDottedJoinsQuery() {
+  const createTextTable = (id: number, fieldName: string) =>
+    createMockTable({
+      id,
+      fields: [
+        createMockField({ id: id * 10, table_id: id, name: "ID" }),
+        createMockField({
+          id: id * 10 + 1,
+          table_id: id,
+          name: fieldName,
+          display_name: fieldName,
+          base_type: "type/Text",
+          effective_type: "type/Text",
+        }),
+      ],
+    });
+  const createForeignKey = (id: number, displayName: string, target: number) =>
+    createMockField({
+      id,
+      table_id: 1,
+      display_name: displayName,
+      base_type: "type/Integer",
+      semantic_type: "type/FK",
+      fk_target_field_id: target,
+    });
+  const database = createMockDatabase({
+    tables: [
+      createMockTable({
+        id: 1,
+        fields: [
+          createMockField({ id: 10, table_id: 1, name: "ID" }),
+          createForeignKey(11, "A ID", 20),
+          createForeignKey(12, "A.B ID", 30),
+        ],
+      }),
+      createTextTable(2, "B.C"),
+      createTextTable(3, "C"),
+    ],
+  });
+  const provider = createMetadataProvider({
+    databaseId: database.id,
+    metadata: createMockMetadata({ databases: [database] }),
+  });
+  return Lib.createTestQuery(provider, {
+    stages: [{ source: { type: "table", id: 1 } }],
+  });
 }
 
 describe("suggestColumnValues", () => {
@@ -67,7 +133,7 @@ describe("suggestColumnValues", () => {
   });
 
   it("should replace a closed text, keep its quote and highlight the typed prefix", async () => {
-    const { getResult, getRequests } = setup(["Gizmo"]);
+    const { getResult, getRequests } = setup({ values: ["Gizmo"] });
 
     const result = await getResult("[Product → Category] != 'Gi|'");
 
@@ -82,7 +148,7 @@ describe("suggestColumnValues", () => {
   });
 
   it("should replace an unclosed text only up to the cursor", async () => {
-    const { getResult } = setup(["Gizmo"]);
+    const { getResult } = setup({ values: ["Gizmo"] });
 
     const result = await getResult(
       '[Product → Category] = "Gi| and [Total] > 1',
@@ -92,7 +158,7 @@ describe("suggestColumnValues", () => {
   });
 
   it("should quote a typed word and escape quotes in values", async () => {
-    const { getResult, getRequests } = setup(['Say "hi"']);
+    const { getResult, getRequests } = setup({ values: ['Say "hi"'] });
 
     const result = await getResult("contains([User → City], Sa|)");
 
@@ -101,10 +167,18 @@ describe("suggestColumnValues", () => {
     expect(result?.options[0].label).toBe('"Say \\"hi\\""');
   });
 
+  it("should skip values that would read back as a different text", async () => {
+    const { getLabels } = setup({ values: ["C:\\temp", "A\\", "Gizmo"] });
+
+    expect(await getLabels('[Product → Category] = "|"')).toEqual(['"Gizmo"']);
+    expect(await getLabels("[Product → Category] = '|'")).toEqual(["'Gizmo'"]);
+  });
+
   it.each([
     'in([Product → Category], "Gizmo", "|")',
     'notIn([Product → Category], "|")',
     'startsWith([Product → Category], "|")',
+    "contains([User → City], |)",
     '[Total] > 1 and ([Product → Category] = "|")',
   ])("should offer values in %s", async (doc) => {
     const { getResult } = setup();
@@ -114,6 +188,7 @@ describe("suggestColumnValues", () => {
   it.each([
     ["after the closing quote", '[Product → Category] = "Gizmo"|'],
     ['right after "="', "[Product → Category] =|"],
+    ["before another value", '[Product → Category] = |"Gizmo"'],
     ["after another token", "[Product → Category] = lower(|"],
     ["in the flags of contains", 'contains([User → City], "Sa", "|")'],
     ["for the first argument", 'contains("|", [User → City])'],
@@ -128,8 +203,20 @@ describe("suggestColumnValues", () => {
     expect(getRequests()).toEqual([]);
   });
 
+  it("should offer nothing for a name that more than one column has with any separator", async () => {
+    const { getResult, getRequests } = setup({
+      query: createDottedJoinsQuery(),
+    });
+
+    expect(await getResult('[A.B.C] = "|"')).toBeNull();
+    expect(getRequests()).toEqual([]);
+
+    expect(await getResult('[A → B.C] = "|"')).not.toBeNull();
+    expect(getRequests()).toEqual([{ column: "A → B.C", search: "" }]);
+  });
+
   it("should offer nothing when no value matches", async () => {
-    const { getResult } = setup([]);
+    const { getResult } = setup({ values: [] });
     expect(await getResult('[Product → Category] = "x|"')).toBeNull();
   });
 });

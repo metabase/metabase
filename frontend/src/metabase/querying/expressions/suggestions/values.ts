@@ -7,6 +7,7 @@ import { c } from "ttag";
 import * as Lib from "metabase-lib";
 
 import { getMBQLName } from "../clause";
+import { EDITOR_FK_SYMBOLS, getDisplayNameWithSeparator } from "../identifier";
 import {
   CALL,
   COMMA,
@@ -35,11 +36,10 @@ import { isOnPlaceholder } from "./placeholders";
 import { SUGGESTION_SECTIONS } from "./sections";
 import type { CompletionResult, ExpressionSuggestion } from "./types";
 
-/** Resolves to at most `limit` text values of the column that match `search`. */
+/** Resolves to the text values of the column that match `search`, the best matches first. */
 export type GetColumnValues = (
   column: Lib.ColumnMetadata,
   search: string,
-  limit: number,
   signal: AbortSignal,
 ) => Promise<string[]>;
 
@@ -61,6 +61,13 @@ const TOKENS_BEFORE_COMPARED_FIELD = new Set([
   LOGICAL_NOT,
 ]);
 
+const TOKENS_AFTER_EMPTY_VALUE = new Set([
+  GROUP_CLOSE,
+  COMMA,
+  LOGICAL_AND,
+  LOGICAL_OR,
+]);
+
 type ValuePosition = {
   columnName: string;
   from: number;
@@ -77,22 +84,12 @@ type Options = {
   getColumnValues?: GetColumnValues;
 };
 
-export function suggestColumnValues({
-  query,
-  stageIndex,
-  expressionMode,
-  availableColumns,
-  getColumnValues,
-}: Options): CompletionSource | null {
+export function suggestColumnValues(options: Options): CompletionSource | null {
+  const { getColumnValues } = options;
   if (getColumnValues === undefined) {
     return null;
   }
-  const findTextColumn = textColumnFinder({
-    query,
-    stageIndex,
-    expressionMode,
-    availableColumns,
-  });
+  const findTextColumn = textColumnFinder(options);
 
   return async function (
     context: CompletionContext,
@@ -116,12 +113,14 @@ export function suggestColumnValues({
     context.addEventListener("abort", () => controller.abort(), {
       onDocChange: true,
     });
-    const values = await getColumnValues(
+    const matchingValues = await getColumnValues(
       match.column,
       position.search,
-      MAX_COLUMN_VALUES,
       controller.signal,
     );
+    const values = matchingValues
+      .filter((value) => canQuote(value, position.quote))
+      .slice(0, MAX_COLUMN_VALUES);
     if (context.aborted || values.length === 0) {
       return null;
     }
@@ -147,9 +146,10 @@ export function suggestColumnValues({
 
 /**
  * Finds a column the way the compiler does, so a value is only suggested for the column that the
- * formula compares it to. A name that more than one column has finds nothing.
+ * formula compares it to. A name that matches more than one column, with any separator that the
+ * compiler accepts, finds nothing.
  */
-function textColumnFinder(options: Omit<Options, "getColumnValues">) {
+function textColumnFinder(options: Options) {
   const { query, stageIndex, availableColumns } = options;
   const resolve = resolver(options);
   const columns = availableColumns.map((column) => {
@@ -157,7 +157,14 @@ function textColumnFinder(options: Omit<Options, "getColumnValues">) {
     return {
       column,
       displayName: info.displayName,
-      longName: info.longDisplayName.toLowerCase(),
+      names: new Set(
+        EDITOR_FK_SYMBOLS.symbols.map((separator) =>
+          getDisplayNameWithSeparator(
+            info.longDisplayName,
+            separator,
+          ).toLowerCase(),
+        ),
+      ),
     };
   });
 
@@ -175,10 +182,16 @@ function textColumnFinder(options: Omit<Options, "getColumnValues">) {
     if (match === undefined || !Lib.isStringOrStringLike(match.column)) {
       return null;
     }
+    const typedName = name.toLowerCase();
     const isAmbiguous =
-      columns.filter(({ longName }) => longName === match.longName).length > 1;
+      columns.filter(({ names }) => names.has(typedName)).length > 1;
     return isAmbiguous ? null : match;
   };
+}
+
+/** Some texts, like a single backslash before a letter, would read back as a different text. */
+function canQuote(value: string, quote: StartDelimiter) {
+  return unquoteString(quoteString(value, quote), quote) === value;
 }
 
 function getMatches(value: string, search: string): [number, number][] {
@@ -206,9 +219,12 @@ function getValuePosition(source: string, pos: number): ValuePosition | null {
       ? tokens.slice(0, index)
       : tokens.filter((token) => token.end <= pos);
   const previous = before.at(-1);
-  const isAfterSpacesOnly =
-    previous !== undefined && source.slice(previous.end, pos).trim() === "";
-  if (token === undefined && !isAfterSpacesOnly) {
+  const next = tokens.find((token) => token.start >= pos);
+  const isEmptyValue =
+    previous !== undefined &&
+    source.slice(previous.end, pos).trim() === "" &&
+    (next === undefined || TOKENS_AFTER_EMPTY_VALUE.has(next.type));
+  if (token === undefined && !isEmptyValue) {
     return null;
   }
 

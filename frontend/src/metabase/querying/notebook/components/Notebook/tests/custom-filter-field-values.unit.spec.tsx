@@ -68,9 +68,7 @@ describe("Notebook > custom filter editor > field values", () => {
     expect(screen.getByText("Values of Category")).toBeInTheDocument();
 
     await typeText("Gi");
-    await waitFor(() =>
-      expect(waitForCompletions()).resolves.toEqual(["Gizmo"]),
-    );
+    expect(await waitForCompletions()).toEqual(["Gizmo"]);
     await pressKey("Enter");
 
     expect(getEditorValue()).toBe('[Product → Category] = "Gizmo"');
@@ -89,10 +87,14 @@ describe("Notebook > custom filter editor > field values", () => {
     expect(getEditorValue()).toBe('[Product → Category] = "Gizmo"');
   });
 
-  it("should search a searchable column only after a prefix is typed, and show the values that start with it first", async () => {
+  it("should search a searchable column only after a prefix is typed, and show at most 20 values with the ones that start with it first", async () => {
     setup();
+    const containingCities = Array.from(
+      { length: 22 },
+      (_, index) => `Big Sandy ${index + 1}`,
+    );
     setupFieldSearchValuesEndpoint(PEOPLE.CITY, PEOPLE.CITY, "Sa", [
-      ["Big Sandy"],
+      ...containingCities.map((city): [string] => [city]),
       ["San Diego"],
       ["Santa Fe"],
     ]);
@@ -103,17 +105,15 @@ describe("Notebook > custom filter editor > field values", () => {
     expect(getRequestCount(searchPath)).toBe(0);
 
     await typeText("Sa");
-    await waitFor(() =>
-      expect(waitForCompletions()).resolves.toEqual([
-        "San Diego",
-        "Santa Fe",
-        "Big Sandy",
-      ]),
-    );
+    expect(await waitForCompletions()).toEqual([
+      "San Diego",
+      "Santa Fe",
+      ...containingCities.slice(0, 18),
+    ]);
     expect(getRequestCount(searchPath)).toBe(1);
   });
 
-  it("should show only the values of the column that the formula compares", async () => {
+  it("should close the values with Escape, keep the editor open, and show only the values of the column that the formula compares", async () => {
     setup();
     setupCategoryValues();
     setupFieldValuesEndpoint(
@@ -127,12 +127,12 @@ describe("Notebook > custom filter editor > field values", () => {
     await waitForCompletions();
 
     await pressKey("Escape");
+    expect(completionStatus(getEditorView().state)).toBeNull();
+    expect(queryEditor()).toBeInTheDocument();
+
     await setCursorPosition(getEditorValue().length);
     await typeText(' or [User → Source] = "');
-
-    await waitFor(() =>
-      expect(waitForCompletions()).resolves.toEqual(["Affiliate", "Facebook"]),
-    );
+    expect(await waitForCompletions()).toEqual(["Affiliate", "Facebook"]);
   });
 
   it("should offer no values when they fail to load", async () => {
@@ -148,18 +148,5 @@ describe("Notebook > custom filter editor > field values", () => {
     await waitFor(() =>
       expect(completionStatus(getEditorView().state)).toBeNull(),
     );
-  });
-
-  it("should close the values with Escape and keep the editor open", async () => {
-    setup();
-    setupCategoryValues();
-    await openNewCustomFilter();
-    await typeText('[Product → Category] = "');
-    await waitForCompletions();
-
-    await pressKey("Escape");
-
-    expect(completionStatus(getEditorView().state)).toBeNull();
-    expect(queryEditor()).toBeInTheDocument();
   });
 });
