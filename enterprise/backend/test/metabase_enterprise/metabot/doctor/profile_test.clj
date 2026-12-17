@@ -123,11 +123,11 @@
 
 (def ^:private doctor-skill-ids
   #{"troubleshoot-db-connection" "troubleshoot-sync-scan" "troubleshoot-email" "troubleshoot-slack"
-    "troubleshoot-webhook" "troubleshoot-sign-in"})
+    "troubleshoot-webhook" "troubleshoot-sign-in" "troubleshoot-filters"})
 
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
-    (testing "the doctor's catalog has the database, notification and sign-in troubleshooting skills"
+    (testing "the doctor's catalog has the read-resource skill and its own troubleshooting skills"
       (is (= (conj doctor-skill-ids "read-resource")
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
@@ -137,7 +137,7 @@
         (is (= [:doctor] (:profiles (skills/get-skill (keyword id)))) id))
       (is (not-any? (set (map keyword doctor-skill-ids))
                     (map :id (skills/skills-for-profile {:name :internal}
-                                                        ["database_status" "notification_channels"
+                                                        ["database_status" "filter_status" "notification_channels"
                                                          "notification_task_history"])))))))
 
 (deftest ^:parallel doctor-skill-docs-pages-test
@@ -154,6 +154,22 @@
             (str id ": " page " is not a metabase.com/docs/latest URL"))
         (is (some? (:text (doctor.docs/read-doc page)))
             (str id ": " page))))))
+
+(deftest doctor-filters-safety-lines-test
+  (testing "the lines of the filters skill that keep an admin from showing data to the wrong people, or from a wrong fix"
+    (doseq [line ["never suggest unlocking it"
+                  "Keep the locked parameter connected to every card it filters now"
+                  "map it on each card to the same column, reached the same way"
+                  (str "If a card's column is a custom column or a column of a SQL question's results, Metabase "
+                       "gets the values by running the card, and the locked parameter doesn't narrow them")
+                  (str "When some cards map it to a table column and others to such a column, the values come only "
+                       "from the table columns")
+                  (str "A guest embed is a modular embed or a React SDK component, such as StaticDashboard, that "
+                       "loads with a signed token")
+                  "When the values come from the connected columns, \"Dropdown list\" and \"Search box\" don't decide"
+                  "Do not ask the admin for what it shows"
+                  "scheduled scans and re-scans of the table or the database skip it"]]
+      (is (str/includes? (:body (skills/get-skill :troubleshoot-filters)) line) line))))
 
 (deftest doctor-profile-needs-a-superuser-test
   (mt/with-premium-features #{:metabot-doctor}
