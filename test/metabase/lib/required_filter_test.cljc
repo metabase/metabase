@@ -257,7 +257,8 @@
     (testing "the rule is not in effect: the segment only"
       (is (= #{:segment}
              (set (keys (lib/required-filter-rule
-                         (orders-query (provider {} [{:id (meta/id :orders :created-at), :visibility-type :sensitive}]))))))))
+                         (orders-query (provider {} [{:id              (meta/id :orders :created-at)
+                                                      :visibility-type :sensitive}]))))))))
     (testing "the Table has no rule and no default segment"
       (is (nil? (lib/required-filter-rule
                  (orders-query (provider {:required-filter-field-id nil, :default-segment-id nil}))))))))

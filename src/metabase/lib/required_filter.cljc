@@ -89,9 +89,9 @@
    [:segment        {:optional true} ::lib.schema.metadata/segment]])
 
 (mu/defn required-filter-rule :- [:maybe ::rule]
-  "The rule that new queries on the Table that `query` starts from get: the required field while it is in effect, the
-  filter of its default value when there is one that fits the field, and the default segment. Returns nil when none of
-  them is in effect."
+  "The parts of the rule of the Table that `query` starts from that are in effect, or nil when none is. A required field
+  that is inactive, sensitive or retired, a default value that does not fit the field, and an archived default segment
+  are left out."
   [query :- ::lib.schema/query]
   (when-let [table (starting-table query)]
     (let [field   (required-field query table)

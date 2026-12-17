@@ -554,7 +554,8 @@
    `database_name` as a tag attribute so the LLM has the human-readable DB name available
    without a separate `read_resource` call — it's the first slot of every portable FK in
    the representations-format `construct_notebook_query` tool. A table in the audit database
-   also carries `sql_unavailable`, because Metabase runs no SQL there."
+   also carries `sql_unavailable`, because Metabase runs no SQL there. A table with a rule for
+   new queries also carries a \"Rules for new queries\" section with the note of its `new_query_rule`."
   [{:keys [id name database_id database_name database_engine database_schema
            description fields related_tables related_tables_total
            related_tables_without_fields measures segments new_query_rule]}]
