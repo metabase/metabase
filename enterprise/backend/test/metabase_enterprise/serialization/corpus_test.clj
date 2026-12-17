@@ -266,9 +266,13 @@
     (testing "files of older releases import the same once normalized"
       (check-files output (round-trip-older! valid (normalized older))))
     (testing "settings this release retired are skipped, even one whose name normalizes to a live setting"
-      (is (nil? (do-in-empty-app-db
-                 (import-files! (merge valid older))
-                 (setting/get :site-url)))))
+      ;; Blank env vars, so neither setting reads its value from the environment.
+      (mt/with-temp-env-var-value! [mb-site-name "" mb-site-url ""]
+        (is (= {:site-name "Older Site", :site-url nil}
+               (do-in-empty-app-db
+                (import-files! (merge valid older))
+                {:site-name (setting/get :site-name)
+                 :site-url  (setting/get :site-url)})))))
     (testing "a Database file with connection details is imported without their low-level keys"
       (is (=? {:details                     {:host "localhost" :port 5432 :dbname "older" :let-user-control-scheduling true}
                :metadata_sync_schedule      "0 10 * * * ? *"
