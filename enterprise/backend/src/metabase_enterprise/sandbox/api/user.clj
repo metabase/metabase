@@ -11,9 +11,15 @@
 
 (def ^:private UserAttributes
   (mu/with-api-error-message
-   [:map-of
-    :keyword
-    :any]
+   [:and
+    [:map-of
+     :keyword
+     :any]
+    ;; A list value is refused: a sandbox can't filter on one. Checked over the whole map: a `:map-of` entry whose
+    ;; value fails is stripped from the request rather than rejected.
+    [:fn (fn [attributes]
+           (or (not (map? attributes))
+               (not-any? coll? (vals attributes))))]]
    (deferred-tru "value must be a valid user attributes map (name -> value)")))
 
 ;; TODO - not sure we need this endpoint now that we're just letting you edit from the regular `PUT /api/user/:id
