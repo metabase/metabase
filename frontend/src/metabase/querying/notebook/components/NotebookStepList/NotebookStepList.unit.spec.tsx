@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type ComponentType, useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
@@ -19,6 +19,7 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
+import type { NotebookStepProps } from "../../types";
 import { NotebookProvider } from "../Notebook/context";
 
 import { NotebookStepList } from "./NotebookStepList";
@@ -63,9 +64,13 @@ function setup(
 
 interface SetupWithQuestionUpdatesOpts {
   query: Lib.Query;
+  FilterBarStep?: ComponentType<NotebookStepProps>;
 }
 
-function setupWithQuestionUpdates({ query }: SetupWithQuestionUpdatesOpts) {
+function setupWithQuestionUpdates({
+  query,
+  FilterBarStep,
+}: SetupWithQuestionUpdatesOpts) {
   const onQueryChange = jest.fn<void, [Lib.Query]>();
   const initialQuestion = new Question(createMockCard(), metadata).setQuery(
     query,
@@ -80,7 +85,7 @@ function setupWithQuestionUpdates({ query }: SetupWithQuestionUpdatesOpts) {
     };
 
     return (
-      <NotebookProvider>
+      <NotebookProvider FilterBarStep={FilterBarStep}>
         <NotebookStepList
           question={question}
           reportTimezone="UTC"
@@ -107,6 +112,42 @@ function setupWithQuestionUpdates({ query }: SetupWithQuestionUpdatesOpts) {
 
   return { getRecentQuery };
 }
+
+const createQueryWithFilter = () =>
+  Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        filters: [
+          {
+            type: "operator",
+            operator: "=",
+            args: [
+              { type: "column", name: "TAX" },
+              { type: "literal", value: 5 },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+const FilterBarStepMock = ({
+  query,
+  stageIndex,
+  updateQuery,
+}: NotebookStepProps) => (
+  <button
+    onClick={() => {
+      const [filter] = Lib.filters(query, stageIndex);
+      updateQuery(Lib.removeClause(query, stageIndex, filter), {
+        keepOpen: true,
+      });
+    }}
+  >
+    Remove last filter
+  </button>
+);
 
 function createQueryWithJoinedColumnExpression() {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
@@ -184,6 +225,38 @@ describe("NotebookStepList", () => {
         (expression) => Lib.displayInfo(recentQuery, 0, expression).displayName,
       ),
     ).toEqual(["Double total"]);
+  });
+
+  it("should keep the filter step when the filter bar removes its last filter", async () => {
+    const { getRecentQuery } = setupWithQuestionUpdates({
+      query: createQueryWithFilter(),
+      FilterBarStep: FilterBarStepMock,
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove last filter" }),
+    );
+
+    expect(Lib.filters(getRecentQuery(), 0)).toHaveLength(0);
+    expect(screen.getByTestId("step-filter-0-0")).toBeInTheDocument();
+  });
+
+  it("should remove the filter step via Remove step after the filter bar emptied it", async () => {
+    setupWithQuestionUpdates({
+      query: createQueryWithFilter(),
+      FilterBarStep: FilterBarStepMock,
+    });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove last filter" }),
+    );
+    await userEvent.click(
+      within(screen.getByTestId("step-filter-0-0")).getByRole("button", {
+        name: "Remove step",
+      }),
+    );
+
+    expect(screen.queryByTestId("step-filter-0-0")).not.toBeInTheDocument();
   });
 
   it("renders a list of actions for Summarize step with no breakouts", () => {
