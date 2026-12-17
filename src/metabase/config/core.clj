@@ -196,7 +196,7 @@
   13371338)
 
 (def ^:const internal-mb-user-email
-  "The email of the internal Metabase User, [[internal-mb-user-id]]."
+  "The email of the internal metabase user."
   "internal@metabase.com")
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

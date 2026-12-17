@@ -257,6 +257,7 @@
    :skip                [:table_id]
    :transform           {:creator_id serialization/user-transform
                          :definition serialization/mbql-transform}
+   :defaults            {:archived false :show_in_getting_started false}
    :import-dependencies segments.serialization/import-dependencies
    :storage-paths       segments.serialization/storage-paths
    :insert!             create-segments!

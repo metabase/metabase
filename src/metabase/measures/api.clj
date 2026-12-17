@@ -65,13 +65,12 @@
             [:description {:optional true} [:maybe :string]]]]
   (create-measure! body))
 
-(mu/defn- hydrated-measure [id :- ms/PositiveInt
-                            include-orphaned? :- :boolean]
-  (api/read-check (measures.db/measure id))
-  (metrics/sync-dimensions! :metadata/measure [id])
-  (cond-> (-> (t2/hydrate (measures.db/measure id) :creator :table)
-              metrics/filter-dimensions-for-user)
-    (not include-orphaned?) metrics/without-orphaned-dimensions))
+(mu/defn- hydrated-measure
+  "The Measure with `id`, after its read check, with the dimensions that the current user may see."
+  [id :- ms/PositiveInt]
+  (-> (t2/hydrate (api/read-check (measures.db/measure id)) :creator :table)
+      (merge (metrics/compute-dimensions :metadata/measure id))
+      metrics/filter-measure-dimensions-for-user))
 
 (defn- with-api-dimensions
   "Convert a measure's dimensions/mappings from the internal kebab-case shape to the
@@ -83,21 +82,23 @@
     (:dimension_mappings measure) (update :dimension_mappings metrics/->api-dimension-mappings)))
 
 (api.macros/defendpoint :get "/:id" :- ::measure
-  "Fetch `Measure` with ID, a numeric id or an entity id."
+  "Fetch `Measure` with ID, a numeric id or an entity id.
+
+   The dimensions are computed from the columns of the Measure's query on each read, so none is orphaned and
+   `include-orphaned` has no effect."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/IdOrEntityId]]
-   {:keys [include-orphaned]} :- [:map {:closed true}
-                                  [:include-orphaned {:optional true} [:maybe ms/BooleanValue]]]]
-  (let [measure (hydrated-measure (eid-translation/->id-or-404 :model/Measure id) (boolean include-orphaned))]
+   _query-params :- [:map {:closed true}
+                     [:include-orphaned {:optional true} [:maybe ms/BooleanValue]]]]
+  (let [measure (hydrated-measure (eid-translation/->id-or-404 :model/Measure id))]
     (-> measure
         (assoc :result_column_name (metrics/aggregation-column-name (:database (:definition measure)) (:definition measure)))
         with-api-dimensions)))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::measure]
-  "Fetch *all* `Measures`."
+  "Fetch *all* `Measures`, without their dimensions."
   []
-  (->> (t2/hydrate (mi/readable (measures.db/unarchived-measures)) :creator :definition_description)
-       (mapv with-api-dimensions)))
+  (t2/hydrate (mi/readable (measures.db/unarchived-measures)) :creator :definition_description))
 
 (defn write-check-and-update-measure!
   "Applies `body` to the Measure with `id` after its update check, with `revision_message` as the message of the
@@ -115,7 +116,7 @@
     (when changes
       (measure/update-measures! [(assoc (cond-> changes
                                           (:definition changes) (update :definition checked-definition)) :id id)] {:context {:revision-message revision_message}}))
-    (hydrated-measure id false)))
+    (hydrated-measure id)))
 
 (api.macros/defendpoint :put "/:id" :- ::measure
   "Update a `Measure` with ID, a numeric id or an entity id."
@@ -152,7 +153,7 @@
   [{:keys [id dimension-key]} :- [:map {:closed true}
                                   [:id            ms/PositiveInt]
                                   [:dimension-key ms/UUIDString]]]
-  (let [measure (hydrated-measure id false)]
+  (let [measure (hydrated-measure id)]
     (metrics/dimension-values
      (:dimensions measure)
      (:dimension_mappings measure)
@@ -167,7 +168,7 @@
                                   [:id            ms/PositiveInt]
                                   [:dimension-key ms/UUIDString]]
    {:keys [query]}            :- [:map {:closed true} [:query ms/NonBlankString]]]
-  (let [measure (hydrated-measure id false)]
+  (let [measure (hydrated-measure id)]
     (metrics/dimension-search-values
      (:dimensions measure)
      (:dimension_mappings measure)
@@ -183,7 +184,7 @@
                                   [:id            ms/PositiveInt]
                                   [:dimension-key ms/UUIDString]]
    {:keys [value]}             :- [:map {:closed true} [:value :string]]]
-  (let [measure (hydrated-measure id false)]
+  (let [measure (hydrated-measure id)]
     (metrics/dimension-remapped-value
      (:dimensions measure)
      (:dimension_mappings measure)
