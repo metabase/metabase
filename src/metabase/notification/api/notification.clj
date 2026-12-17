@@ -201,27 +201,11 @@
   [notification]
   (= :notification/card (:payload_type notification)))
 
-(defn assoc-payload-dashboards
-  "`notifications` with `[:payload :dashboard]`, the `dashboard-keys` of its Dashboard, on each dashboard notification,
-  with one query for all their Dashboards."
-  [notifications dashboard-keys]
-  (let [dashboard-ids (into #{} (keep #(when (= :notification/dashboard (:payload_type %))
-                                         (get-in % [:payload :dashboard_id])))
-                            notifications)
-        dashboards    (when (seq dashboard-ids)
-                        (into {} (map (juxt :id #(select-keys % dashboard-keys)))
-                              (notification.db/dashboards dashboard-ids)))]
-    (mapv (fn [{:keys [payload] :as notification}]
-            (if-let [dashboard (get dashboards (:dashboard_id payload))]
-              (assoc-in notification [:payload :dashboard] dashboard)
-              notification))
-          notifications)))
-
 (defn- assoc-caller-dashboards
   "`notifications` with the `id`, `name` and `archived` of its Dashboard on each dashboard notification, which every
   caller who may read the notification sees."
   [notifications]
-  (assoc-payload-dashboards notifications [:id :name :archived]))
+  (models.notification/assoc-payload-dashboards notifications [:id :name :archived]))
 
 (defn list-notifications
   "List notifications. See `GET /` for parameters."

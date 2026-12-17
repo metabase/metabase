@@ -14,7 +14,6 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.notification.api :as notification.api]
-   [metabase.notification.api.notification :as notification-api]
    [metabase.notification.core :as notification]
    [metabase.notification.models :as models.notification]
    [metabase.notification.payload.execute :as notification.execute]
@@ -2302,12 +2301,12 @@
                                  (t2/select :model/Notification :id [:in (map :id [a b c card-notification])]))
                   calls         (fn [notifications]
                                   (t2/with-call-count [call-count]
-                                    (notification-api/assoc-payload-dashboards notifications [:id :name])
+                                    (models.notification/assoc-payload-dashboards notifications [:id :name])
                                     (call-count)))]
               (is (= 1 (calls notifications)))
               (is (= #{"A" "B" "C"}
                      (into #{} (keep (comp :name :dashboard :payload))
-                           (notification-api/assoc-payload-dashboards notifications [:id :name]))))
+                           (models.notification/assoc-payload-dashboards notifications [:id :name]))))
               (testing "and none without dashboard notifications"
                 (is (= 0 (calls (filter #(= :notification/card (:payload_type %)) notifications))))))))))))
 

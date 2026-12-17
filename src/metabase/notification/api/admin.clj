@@ -258,7 +258,7 @@
         total        (or (notification.db/admin-notifications-count base-filters) 0)
         decorated    (decorate-runs page-rows)
         hydrated     (-> (models.notification/hydrate-notification (mapv #(apply dissoc % admin-list-keys) decorated))
-                         (notification-api/assoc-payload-dashboards admin-dashboard-keys))]
+                         (models.notification/assoc-payload-dashboards admin-dashboard-keys))]
     {:data    (mapv (fn [notification row]
                       (splice-creator-active (merge notification (select-keys row admin-list-keys))))
                     hydrated
@@ -413,7 +413,7 @@
   [id]
   (when-let [row (notification.db/admin-notification-detail-row id)]
     (let [decorated     (-> (models.notification/hydrate-notification [(apply dissoc row admin-list-keys)])
-                            (notification-api/assoc-payload-dashboards admin-dashboard-keys)
+                            (models.notification/assoc-payload-dashboards admin-dashboard-keys)
                             first
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
