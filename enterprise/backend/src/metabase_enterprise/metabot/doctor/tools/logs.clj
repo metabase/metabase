@@ -215,9 +215,10 @@
                                                              "routing, the events of a query have the router "
                                                              "database as db-id and the destination database that "
                                                              "the query ran on as destination-db-id, so the id of "
-                                                             "each of the two finds them. Other events about the "
-                                                             "database, for example a request log line, have no "
-                                                             "db-id, so read also without this filter.")}]]]]})
+                                                             "each of the two finds them. The event of a query "
+                                                             "timeout has only the router database. Other events "
+                                                             "about the database, for example a request log line, "
+                                                             "have no db-id, so read also without this filter.")}]]]]})
   (handle [_ args _ctx]
     (doctor.common/tool-output (logs-text (logger/buffer-snapshot) args))))
 

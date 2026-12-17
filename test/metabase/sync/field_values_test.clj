@@ -816,11 +816,20 @@
           (is (= [{:rescan? true}] (opts! #(sync/rescan-field-values-for-table! table)))))))))
 
 (deftest update-field-values-for-table-log-context-test
-  (testing "update-field-values-for-table! runs with the database of the table in the log context"
-    (let [seen (atom nil)]
-      (with-redefs-fn {#'sync.field-values/update-field-values-for-tables!
-                       (fn [& _]
-                         (reset! seen (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
-                         {})}
-        #(sync.field-values/update-field-values-for-table! (t2/select-one :model/Table :id (mt/id :venues))))
-      (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))
+  (let [table (t2/select-one :model/Table :id (mt/id :venues))]
+    (doseq [[description scan!]
+            {"the scan of one table"
+             #(sync.field-values/update-field-values-for-table! table)
+             "the rescan of one table"
+             #(sync.field-values/rescan-field-values-for-table! table)
+             "the scan of a group of tables, which each scan of field values goes through"
+             #(#'sync.field-values/update-field-values-for-tables! (driver.u/lib-database (mt/id)) [table]
+                                                                  {:rescan? false})}]
+      (testing (str description " runs with the database in the log context")
+        (let [seen (atom nil)]
+          (with-redefs-fn {#'sync.field-values/fields-to-scan
+                           (fn [& _]
+                             (reset! seen (select-keys (ThreadContext/getImmutableContext) ["mb-db-id" "mb-db-name"]))
+                             {})}
+            scan!)
+          (is (= {"mb-db-id" (str (mt/id)), "mb-db-name" (:name (mt/db))} @seen)))))))
