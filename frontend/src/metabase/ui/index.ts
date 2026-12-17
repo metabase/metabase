@@ -1,6 +1,7 @@
 export {
   rem,
   useCombobox,
+  useVirtualizedCombobox,
   useComputedColorScheme,
   useMantineTheme,
   useMatches,

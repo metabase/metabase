@@ -1,9 +1,5 @@
-import {
-  type SuggestionGroup,
-  type SuggestionItem,
-  getOptions,
-  getVisibleGroups,
-} from "./utils";
+import type { SuggestionGroup, SuggestionItem } from "./types";
+import { getOptions, getVisibleGroups } from "./utils";
 
 const item = (key: string): SuggestionItem<string> => ({
   type: "item",

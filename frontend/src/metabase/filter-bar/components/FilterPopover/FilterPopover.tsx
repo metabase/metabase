@@ -26,7 +26,7 @@ import type { FilterBarAdapter, KeyHandler } from "../../types";
 import { AnchorTarget } from "./AnchorTarget";
 import S from "./FilterPopover.module.css";
 import { SuggestionList } from "./SuggestionList/SuggestionList";
-import type { SuggestionGroup } from "./SuggestionList/utils";
+import type { SuggestionGroup } from "./SuggestionList/types";
 import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
 import { getColumnSuggestions } from "./columns";
 import { getOperatorSuggestions } from "./operators";
