@@ -776,15 +776,14 @@
   nil)
 
 (defn- delete-channels-and-publish!
-  "Delete the PulseChannels of `pulses`, and the SendPulse triggers of those, then publish the delete event of the
-  Pulses."
+  "Delete the PulseChannels of `pulses`, then publish the delete event of the Pulses."
   [opts pulses]
   (pulse-channel/delete-pulse-channels! (mapv :id (pulse.db/pulse-channels-for-pulses (mapv :id pulses))))
   (events/publish-event! :event/pulse-delete (events/delete-event pulses opts)))
 
 (mu/defn delete-pulses! :- :nil
-  "Delete the Pulses with `ids` along with their PulseChannels and the SendPulse triggers of those, in one transaction,
-  publishing their delete event right before the first Pulse statement."
+  "Delete the Pulses with `ids` along with their PulseChannels, in one transaction, publishing their delete event right
+  before the first Pulse statement."
   ([ids :- [:sequential ::lib.schema.id/pulse]]
    (delete-pulses! ids nil))
   ([ids  :- [:sequential ::lib.schema.id/pulse]

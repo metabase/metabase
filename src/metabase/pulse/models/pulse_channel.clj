@@ -10,7 +10,6 @@
    [metabase.notification.models :as notification.models]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.pulse.task.send-pulses-trigger :as task.send-pulses-trigger]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
@@ -135,30 +134,6 @@
 
 ;;; ------------------------------------------------------ Writes --------------------------------------------------------
 
-(defn- trigger-group-key
-  "The pulse id and schedule that decide which SendPulse trigger a PulseChannel belongs to."
-  [{:keys [pulse_id] :as pulse-channel}]
-  [pulse_id (update-vals (select-keys pulse-channel schedule-columns) #(if (keyword? %) (name %) %))])
-
-(defn- update-triggers!
-  "Add the `channels` to their SendPulse triggers when `op` is `:add-pc-ids`, or remove them when it is
-  `:remove-pc-ids`, one update per pulse and schedule."
-  [op channels]
-  (doseq [[[pulse-id schedule] group] (group-by trigger-group-key channels)]
-    (task.send-pulses-trigger/update-send-pulse-trigger-if-needed! pulse-id schedule op (into #{} (map :id) group))))
-
-(defn- move-triggers!
-  "Move the SendPulse triggers of a PulseChannel from its `original` row to its `updated` row, given the `changes`
-  between them."
-  [original updated changes]
-  (when (some #(contains? changes %) schedule-columns)
-    (update-triggers! :remove-pc-ids [original])
-    (update-triggers! :add-pc-ids [updated]))
-  (when (contains? changes :enabled)
-    (if (:enabled changes)
-      (update-triggers! :add-pc-ids [updated])
-      (update-triggers! :remove-pc-ids [original]))))
-
 (def ^:private PulseChannelWithRecipients
   "A PulseChannel and its `:id` and `:recipients`, as [[update-pulse-channels!]] takes it."
   [:merge
@@ -213,8 +188,7 @@
 
 (mu/defn update-pulse-channels! :- [:sequential PulseChannelWithRecipients]
   "Update the PulseChannels of `rows`, each an `:id` with its columns and `:recipients`, along with their
-  PulseChannelRecipients, moving their SendPulse triggers when their schedule or enabled state changes, and return the
-  rows that changed anything."
+  PulseChannelRecipients, and return the rows that changed anything."
   [rows :- [:sequential PulseChannelWithRecipients]]
   (if (empty? rows)
     []
@@ -228,10 +202,6 @@
           writes     (recipient-writes (filterv :recipients? updates) recipients)]
       (doseq [[changes group] (group-by val (into {} (filter (comp seq val)) changes-of))]
         (pulse.db/update-pulse-channels! (mapv key group) changes))
-      (doseq [[id changes] changes-of
-              :when (seq changes)
-              :let  [original (stored id)]]
-        (move-triggers! original (merge original changes) changes))
       (when (seq (:insert writes))
         (pulse.db/insert-pulse-channel-recipients! (:insert writes)))
       (when (seq (:delete writes))
@@ -251,14 +221,11 @@
   nil)
 
 (mu/defn set-pulse-channels-enabled! :- :nil
-  "Enable or disable the PulseChannels of the Pulses with `pulse-ids`, adding or removing the SendPulse triggers of the
-  ones whose state changes."
+  "Enable or disable the PulseChannels of the Pulses with `pulse-ids`."
   [pulse-ids :- [:sequential ::lib.schema.id/pulse]
    enabled?  :- :boolean]
   (when (seq pulse-ids)
-    (let [flipped (vec (remove #(= enabled? (boolean (:enabled %))) (pulse.db/pulse-channels-for-pulses pulse-ids)))]
-      (pulse.db/set-pulse-channels-enabled! pulse-ids enabled?)
-      (update-triggers! (if enabled? :add-pc-ids :remove-pc-ids) flipped)))
+    (pulse.db/set-pulse-channels-enabled! pulse-ids enabled?))
   nil)
 
 (defn- channel-row
@@ -295,8 +262,7 @@
     (check-details-emails channel)))
 
 (mu/defn create-pulse-channels! :- [:sequential ::pulse.schema/pulse-channel]
-  "Insert the PulseChannels of `rows` with their PulseChannelRecipients, adding the enabled ones to their SendPulse
-  triggers, and return the new channels in order."
+  "Insert the PulseChannels of `rows` with their PulseChannelRecipients, and return the new channels in order."
   [rows :- [:sequential ::pulse.schema/pulse-channel.create]]
   (if (empty? rows)
     []
@@ -306,20 +272,17 @@
                                       (map (fn [user-id] {:pulse_channel_id (:id channel) :user_id user-id})
                                            (distinct (first (user-ids-and-emails recipients))))))
                                   rows channels))]
-      (update-triggers! :add-pc-ids (filter :enabled channels))
       (when (seq recipients)
         (pulse.db/insert-pulse-channel-recipients! recipients))
       channels)))
 
 (mu/defn delete-pulse-channels! :- :boolean
-  "Delete the PulseChannels with `channel-ids` and remove them from their SendPulse triggers, returning whether there
-  were any, without archiving the Pulses left without a channel, which
-  [[metabase.pulse.models.pulse/remove-pulse-channels!]] does."
+  "Delete the PulseChannels with `channel-ids`, returning whether there were any, without archiving the Pulses left
+  without a channel, which [[metabase.pulse.models.pulse/remove-pulse-channels!]] does."
   [channel-ids :- [:sequential ms/PositiveInt]]
   (boolean
    (when (seq channel-ids)
      (let [channels (pulse.db/pulse-channels-with-ids channel-ids)]
-       (update-triggers! :remove-pc-ids channels)
        (pulse.db/delete-pulse-channels! channel-ids)
        (seq channels)))))
 

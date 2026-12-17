@@ -2340,7 +2340,6 @@
            channel
            collection-items
            collections
-           driver
            embedding
            events
            lib
@@ -2350,11 +2349,8 @@
            parameters.schema
            permissions
            premium-features
-           query-processor
            request
-           task
            task.history
-           tracing
            users
            util
            util.config}
