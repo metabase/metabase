@@ -3292,7 +3292,10 @@
                                                                      (vec (sort (remote-synced-namespaces opts)))
                                                                      alias
                                                                      opts))
-   :ensure-built-ins     ensure-trash-collection!})
+   :ensure-built-ins     ensure-trash-collection!
+   :pulled-opts          (fn [entity-ids]
+                           (when (some #{library-entity-id} entity-ids)
+                             {:library-synced? true}))})
 
 (defmethod search/spec :model/Collection
   [_model]

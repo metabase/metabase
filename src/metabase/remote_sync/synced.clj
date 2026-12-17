@@ -25,6 +25,16 @@
   [model entity]
   ((:name (remote-sync.spec/spec model) :name) entity))
 
+(defn pulled-opts
+  "The `::metabase.remote-sync.schema/synced-filter-opts` that a pull loading the entities with the keys `loaded`, each
+  `[model ref]`, turns on, as a map."
+  [loaded]
+  (into {}
+        (keep (fn [[model ks]]
+                (when-let [model-opts (:pulled-opts (remote-sync.spec/spec model))]
+                  (model-opts (map second ks)))))
+        (group-by first loaded)))
+
 (defenterprise current-worktree-read-only?
   "Whether remote sync keeps the rows it syncs read-only in the worktree the current thread works in, which it never
   does without remote sync."

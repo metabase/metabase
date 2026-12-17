@@ -10,7 +10,6 @@
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
-   [metabase.collections.core :as collections]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.settings.core :as setting]
@@ -176,16 +175,16 @@
 
 (defn- opts-after-pull
   "The synced filter options `opts` as a pull that loads the documents with the keys `loaded` leaves them: the Library
-  starts to sync with its Collection, and transforms when the pull brings any, unless an environment variable sets
+  and transforms start to sync when the pull brings them, transforms unless an environment variable sets
   `git-sync-transforms`."
   [opts loaded]
-  (cond-> opts
-    (some #{[:model/Collection collections/library-entity-id]} loaded)
-    (assoc :library-synced? true)
+  (let [{:keys [library-synced? transforms-synced?]} (remote-sync/pulled-opts loaded)]
+    (cond-> opts
+      library-synced?
+      (assoc :library-synced? true)
 
-    (and (some (comp #{:model/Transform :model/TransformTag :model/PythonLibrary} first) loaded)
-         (not= :env (setting/get-raw-value-source :git-sync-transforms)))
-    (assoc :transforms-synced? true)))
+      (and transforms-synced? (not= :env (setting/get-raw-value-source :git-sync-transforms)))
+      (assoc :transforms-synced? true))))
 
 (defn- pull-tip!
   "Pulls the content of `tip`, the fetched version at the tip of the branch, into the app DB with the options of

@@ -816,7 +816,8 @@
 (defmethod remote-sync/spec :model/Transform
   [_model]
   {:synced-items         transforms.db/synced-transform-items
-   :synced-filter-clause transforms.db/synced-transforms-clause})
+   :synced-filter-clause transforms.db/synced-transforms-clause
+   :pulled-opts          (constantly {:transforms-synced? true})})
 
 (defmethod revisions/spec :model/Transform [_model]
   {:track     revision-columns
