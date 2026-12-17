@@ -3384,7 +3384,7 @@
   ;; app-db anyway. Skip the whole test there.
   (when (#{:postgres :mysql} (mdb/db-type))
     (testing "v62 backfills task_run.notification_id from the notification-send task_history child"
-      (impl/test-migrations ["v62.2026-06-06T00:00:00"] [migrate!]
+      (impl/test-migrations ["v62.2026-06-06T00:00:00" "v62.2026-06-06T00:00:03"] [migrate!]
         (let [recent    (t/offset-date-time)
               old       (t/minus (t/offset-date-time) (t/days 100))
               new-run!  (fn [started run-type status]
@@ -3438,9 +3438,8 @@
                 (is (= 101 (nid success))))
               (testing "failed send, notification_id nested under original-info"
                 (is (= 102 (nid failed))))
-              ;; v62 attributes subscription runs too, but h4vxe8 then clears their pulse ids
-              (testing "subscription run backfilled by v62 is cleared again by h4vxe8"
-                (is (nil? (nid subscript)))))
+              (testing "subscription run is attributed too"
+                (is (= 107 (nid subscript)))))
             (testing "not attributed"
               (testing "abandoned run with no task_history stays null"
                 (is (nil? (nid abandoned))))
