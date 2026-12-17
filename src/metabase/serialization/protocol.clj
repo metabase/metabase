@@ -16,4 +16,4 @@
     `parent-pks`.")
   (transact [store opts f]
     "What `f` returns when called in one transaction, or a savepoint inside one, with `opts` like
-    `{:isolation :repeatable-read}`, `{:retries 3}` or `{:rollback-only true}`, which rolls back what `f` writes."))
+    `{:isolation :repeatable-read}` or `{:retries 3}`."))

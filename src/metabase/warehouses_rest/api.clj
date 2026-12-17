@@ -1041,9 +1041,7 @@
                                  (sync.schedules/schedule-map->cron-strings schedules)))
             pending-db        (merge existing-database updates)
             driver-supports?  (fn [db feature] (driver.u/supports? (driver.u/database->driver db) feature db))]
-        (when (some (fn [setting-kw]
-                      (and (setting/registered? setting-kw)
-                           (= :admin (:visibility (setting/resolve-setting setting-kw)))))
+        (when (some #(and (setting/registered? %) (setting/admin-write-only? %))
                     (keys settings))
           (api/check-superuser))
         (workspaces/check-database-workspace-schema-write! (:database-workspace-schema existing-settings)
@@ -1197,8 +1195,8 @@
         (if *rescan-values-async*
           (quick-task/submit-task!
            (fn []
-             (sync/update-field-values! (u/the-id db))))
-          (sync/update-field-values! (u/the-id db))))))
+             (sync/rescan-field-values! (u/the-id db))))
+          (sync/rescan-field-values! (u/the-id db))))))
   {:status :ok})
 
 (defn- delete-all-field-values-for-database! [database-or-id]

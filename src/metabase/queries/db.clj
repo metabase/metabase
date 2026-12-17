@@ -13,7 +13,6 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
-   [metabase.queries.card-schema :as queries.card-schema]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor.schema]
    [metabase.remote-sync.core :as remote-sync]
@@ -62,6 +61,10 @@
   [timeline-ids :- [:set ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/Timeline :id [:in %]) timeline-ids))
 
+;; `:id`, `:entity_id` and `:type` let callers key, identify and classify the Cards they get back.
+(def ^:private query-info-columns
+  [:model/Card :id :entity_id :type :dataset_query :result_metadata])
+
 (mu/defn card-query-info
   "The query-related fields of the Card with `card-id`.
 
@@ -70,7 +73,7 @@
   [card-id :- ::lib.schema.id/card
    & {:keys [include]} :- [:maybe [:map {:closed true}
                                    [:include {:optional true} [:seqable :keyword]]]]]
-  (t2/select-one (queries.card-schema/selection include) :id card-id))
+  (t2/select-one (into query-info-columns include) :id card-id))
 
 (mu/defn card-dataset-query
   "The `:dataset_query` of the Card with `card-id`."
@@ -112,11 +115,6 @@
   [card-ids :- [:set ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select [:model/Card :id :table_id :database_id] :id [:in %]) card-ids))
 
-(mu/defn card-schema-versions
-  "The stored `:card_schema` of each of the Cards with `card-ids`, by id."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (mdb/select-batched-map #(t2/select-pk->fn :card_schema [:model/Card :id :card_schema] :id [:in %]) card-ids))
-
 (mu/defn cards-queries-info
   "The IDs and query-related fields of the Cards with `card-ids`.
 
@@ -125,12 +123,12 @@
   [card-ids :- [:seqable ::lib.schema.id/card]
    & {:keys [include]} :- [:maybe [:map {:closed true}
                                    [:include {:optional true} [:seqable :keyword]]]]]
-  (mdb/select-batched #(t2/select (queries.card-schema/selection include) :id [:in %]) card-ids))
+  (mdb/select-batched #(t2/select (into query-info-columns include) :id [:in %]) card-ids))
 
 (mu/defn mbql-model-cards
   "The unarchived MBQL models that query the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (t2/select (queries.card-schema/selection)
+  (t2/select query-info-columns
              :database_id database-id
              :type        :model
              :query_type  :query
@@ -227,8 +225,7 @@
                       card-ids))
 
 (mu/defn card-summary
-  "The name, kind, database, table and trash state of the Card with `card-id`, or nil. It reads none of the query
-  columns, so the card schema upgrade does not run."
+  "The name, kind, database, table and trash state of the Card with `card-id`, or nil."
   [card-id :- ::lib.schema.id/card]
   (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :archived] :id card-id))
 
@@ -677,7 +674,7 @@
 
 (mu/defn stale-card-items
   "The listing columns of the Cards with `card-ids`, with the hydrations the stale content page shows. `:type` is read
-  to label each Card, and the columns after it are there for the Card schema upgrade, not for the listing."
+  to label each Card and `:dataset_query` to tell whether it is fully parameterized."
   [card-ids :- [:set ::lib.schema.id/card]]
   (-> (mdb/select-batched
        (fn [card-ids]
@@ -694,12 +691,7 @@
                      :database_id
                      [nil :location]
                      :dataset_query
-                     :card_schema
                      :type
-                     :entity_id
-                     :result_metadata
-                     :dimensions
-                     :dimension_mappings
                      :last_used_at
                      [^:allow-subquery
                       {:select   [:status]
@@ -831,14 +823,10 @@
                            :card.id
                            :card.database_id
                            :card.display
-                           :card.card_schema
-                           ;; required alongside :card_schema for the Card schema upgrade
                            :card.type
-                           :card.dimensions
-                           :card.dimension_mappings
+                           :card.entity_id
                            :card.result_metadata
                            :card.dataset_query
-                           :card.entity_id
                            :card.visualization_settings
                            [:dashboard.id :dashboard_id]
                            [:dashboard.name :dashboard_name]

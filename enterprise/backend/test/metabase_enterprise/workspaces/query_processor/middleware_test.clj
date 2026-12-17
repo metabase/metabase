@@ -4,6 +4,7 @@
    [metabase-enterprise.workspaces.query-processor.middleware :as ws.middleware]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
@@ -402,7 +403,7 @@
                                            (str "SELECT o.id, u.name "
                                                 "FROM PUBLIC.ORDERS o "
                                                 "JOIN PUBLIC.USERS u ON o.user_id = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten)
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten)
             "ORDERS is remapped to the workspace schema")
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS has no remapping — its canonical reference survives")))))
@@ -416,8 +417,8 @@
                                            (str "SELECT o.id, u.name "
                                                 "FROM PUBLIC.ORDERS o "
                                                 "JOIN PUBLIC.USERS u ON o.user_id = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten))
-        (is (re-find #"(?i)ws_alice\.users_workspace"  rewritten))
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten))
+        (is (re-find #"\"ws_alice\"\.\"users_workspace\""  rewritten))
         (is (not (re-find #"(?i)PUBLIC\.ORDERS\b" rewritten)))
         (is (not (re-find #"(?i)PUBLIC\.USERS\b"  rewritten)))))))
 
@@ -431,8 +432,8 @@
                                                 "FROM PUBLIC.ORDERS o "
                                                 "JOIN PUBLIC.PRODUCTS p ON o.product_id = p.id "
                                                 "JOIN PUBLIC.USERS u    ON o.user_id    = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace"   rewritten))
-        (is (re-find #"(?i)ws_alice\.products_workspace" rewritten))
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\""   rewritten))
+        (is (re-find #"\"ws_alice\"\.\"products_workspace\"" rewritten))
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS is the only un-remapped table; its canonical ref survives")))))
 
@@ -447,7 +448,7 @@
                                                 "SELECT o.id, u.email "
                                                 "FROM recent_orders o "
                                                 "JOIN PUBLIC.USERS u ON o.user_id = u.id"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten)
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten)
             "ORDERS reference inside the CTE body is rewritten")
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS outside the CTE keeps its canonical ref")))))
@@ -460,7 +461,7 @@
                                            (str "SELECT u.id, u.name, "
                                                 "       (SELECT COUNT(*) FROM PUBLIC.ORDERS o WHERE o.user_id = u.id) AS n "
                                                 "FROM PUBLIC.USERS u"))]
-        (is (re-find #"(?i)ws_alice\.orders_workspace" rewritten)
+        (is (re-find #"\"ws_alice\"\.\"orders_workspace\"" rewritten)
             "ORDERS inside the correlated subquery is rewritten")
         (is (re-find #"(?i)PUBLIC\.USERS" rewritten)
             "USERS in the outer query keeps its canonical ref")))))
@@ -587,38 +588,41 @@
           "the canonical schema-qualified reference is gone"))))
 
 (deftest phase-2-cardinality-3-bigquery-project-dataset-table-test
-  (testing "BigQuery-style: project.dataset.table SQL preserves the project, swaps the dataset"
-    (let [rewritten (rewrite-via-phase-2-with-driver
-                     :bigquery-cloud-sdk
-                     {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
-                     "SELECT * FROM `proj`.`ds`.`orders`")]
-      (is (re-find #"(?i)ws_ds" rewritten)
-          "the workspace dataset appears in the rewritten SQL")
-      (is (re-find #"(?i)proj" rewritten)
-          "the project (catalog) is preserved")
-      (is (not (re-find #"`ds`\.`orders`" rewritten))
-          "the canonical dataset.table is gone"))))
+  (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
+    (testing "BigQuery-style: project.dataset.table SQL preserves the project, swaps the dataset"
+      (let [rewritten (rewrite-via-phase-2-with-driver
+                       :bigquery-cloud-sdk
+                       {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
+                       "SELECT * FROM `proj`.`ds`.`orders`")]
+        (is (re-find #"(?i)ws_ds" rewritten)
+            "the workspace dataset appears in the rewritten SQL")
+        (is (re-find #"(?i)proj" rewritten)
+            "the project (catalog) is preserved")
+        (is (not (re-find #"`ds`\.`orders`" rewritten))
+            "the canonical dataset.table is gone")))))
 
 (deftest phase-2-sqlserver-two-part-reference-test
-  (testing "SQL Server: a two-part `dbo.orders` reference is rewritten when the remapping carries the catalog"
-    (let [rewritten (rewrite-via-phase-2-with-driver
-                     :sqlserver
-                     {{:db "mydb" :schema "dbo" :table "orders"} {:db "mydb" :schema "ws_dbo" :table "orders"}}
-                     "SELECT * FROM dbo.orders")]
-      (is (re-find #"(?i)ws_dbo" rewritten)
-          "the workspace schema appears in the rewritten SQL")
-      (is (not (re-find #"(?i)\bdbo\.orders" rewritten))
-          "the canonical schema-qualified reference is gone"))))
+  (when (workspaces.tu/driver-loadable? :sqlserver)
+    (testing "SQL Server: a two-part `dbo.orders` reference is rewritten when the remapping carries the catalog"
+      (let [rewritten (rewrite-via-phase-2-with-driver
+                       :sqlserver
+                       {{:db "mydb" :schema "dbo" :table "orders"} {:db "mydb" :schema "ws_dbo" :table "orders"}}
+                       "SELECT * FROM dbo.orders")]
+        (is (re-find #"(?i)ws_dbo" rewritten)
+            "the workspace schema appears in the rewritten SQL")
+        (is (not (re-find #"(?i)\bdbo\.orders" rewritten))
+            "the canonical schema-qualified reference is gone")))))
 
 (deftest phase-2-bigquery-two-part-reference-test
-  (testing "BigQuery: a dataset-qualified reference without the project is rewritten"
-    (let [rewritten (rewrite-via-phase-2-with-driver
-                     :bigquery-cloud-sdk
-                     {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
-                     "SELECT * FROM `ds`.`orders`")]
-      (is (re-find #"(?i)ws_ds" rewritten))
-      (is (not (re-find #"`ds`\.`orders`" rewritten))
-          "the canonical dataset.table is gone"))))
+  (when (workspaces.tu/driver-loadable? :bigquery-cloud-sdk)
+    (testing "BigQuery: a dataset-qualified reference without the project is rewritten"
+      (let [rewritten (rewrite-via-phase-2-with-driver
+                       :bigquery-cloud-sdk
+                       {{:db "proj" :schema "ds" :table "orders"} {:db "proj" :schema "ws_ds" :table "orders"}}
+                       "SELECT * FROM `ds`.`orders`")]
+        (is (re-find #"(?i)ws_ds" rewritten))
+        (is (not (re-find #"`ds`\.`orders`" rewritten))
+            "the canonical dataset.table is gone")))))
 
 ;;; =========== T0.1 — native-origin queries: stage `:native` must be rewritten ============
 ;;;

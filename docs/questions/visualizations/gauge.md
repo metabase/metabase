@@ -34,15 +34,33 @@ To build a gauge chart, you'll need:
 
   In this case, the gauge chart will use the metric in the first column ("Sum of quantity"). To change the metric, go to the editor and drag the metric you want to the first position in the Summarize block.
 
-- One or more ranges for the metric, for example "Low", "Medium", "High". Currently, Metabase only supports defining static ranges (you can't set range boundaries based on another query).
+- One or more ranges for the metric, for example "Low", "Medium", "High". A range boundary can be a number, a value from another column of the same query, or a value from another question. See [Gauge chart ranges](#gauge-chart-ranges).
 
 ![Gauge chart](https://cdn.metabase.com/docs/2f5bb1f46b01a2af7fa5aa5a05b27aeac1ab51b0e45c6c0ce4a669ff7fe8855a/gauge-labeled.png)
 
-## Gauge chart settings
+## Gauge chart ranges
 
 You can set the ranges, their colors, and optional labels in chart settings.
 
 To open the chart settings, click on the **Visualization** icon at the bottom left of the screen.
+
+
+You can set ranges based on:
+- Constant numbers
+- Values from another column in the same question
+- Values from a different question
+
+Using values from a different question is useful when your thresholds are computed based on another metric, or when you reuse thresholds in several charts.
+
+To take a range boundary from your data instead of typing a number, hover over the **Min** or **Max** field of the range, and click the **hexagon** icon (**Pick a dynamic value**). Then select a column with **Value from this question**, or pick a metric, a measure, or a saved question with **Value from another question**. Not every question can be a source: the rules are the same as for [goal lines](./visualization-settings/goal-lines.md#sources-that-can-be-used-for-a-goal). If Metabase can't get a boundary's value from another question, the gauge leaves out that range.
+
+Metabase gets a boundary from another question each time it loads the gauge. It runs that question without dashboard filters, so a filter changes the gauge's value, but not its ranges.
+
+People who view the gauge need permission to view the source to see the range.
+
+On public links, and in guest embeds, everyone who views the gauge sees the range, unless the embed's token sets a value for any parameter. A locked parameter often keeps each customer to their own data, but Metabase runs the source without it, so in that case the gauge leaves out every range with a boundary from another question.
+
+## Gauge chart formatting
 
 [Format options](./visualization-settings/formatting.md) will apply to both the result of the query and the range boundaries:
 
@@ -59,5 +77,3 @@ Formatting the result as a percentage doesn't show it as a percentage of the gau
 - Metabase doesn't support setting alerts for when a metric moves from one region of the gauge chart to another. Consider using a [progress bar](./progress-bar.md) to create an alert when your metric reaches a certain value.
 
 - Gauge charts don't support breakouts. Depending on your use case, consider using a [bar chart with a goal line](./visualization-settings/goal-lines.md).
-
-- Gauge chart ranges can't be set based on results of another query.

@@ -7,7 +7,7 @@
   (:import
    (com.google.common.jimfs Configuration Jimfs)
    (java.io FileOutputStream)
-   (java.net URI)
+   (java.net URI URL URLClassLoader)
    (java.nio.file ClosedFileSystemException FileSystem Files)
    (java.util.zip ZipEntry ZipOutputStream)))
 
@@ -27,10 +27,10 @@
     (is (not (u.files/regular-file? (u.files/get-path dir))))))
 
 (defn- write-test-zip!
-  "Write a minimal zip file at `path` containing a single `hello.txt` entry with content `hi`."
-  [^String path]
+  "Write a minimal zip file at `path` containing a single entry, `hello.txt` by default, with content `hi`."
+  [^String path & [entry-name]]
   (with-open [zos (ZipOutputStream. (FileOutputStream. path))]
-    (.putNextEntry zos (ZipEntry. "hello.txt"))
+    (.putNextEntry zos (ZipEntry. (str (or entry-name "hello.txt"))))
     (.write zos (.getBytes "hi"))
     (.closeEntry zos)))
 
@@ -64,3 +64,18 @@
       (let [uri (.toUri (.getPath fs "C:\\jar location\\x.jar" (u/varargs String)))]
         (is (= "C:\\jar location\\x.jar"
                (u.files/code-location->path uri)))))))
+
+(deftest get-jar-path-test
+  (testing "the jar's path is where the class loader reads the jar's resources from, not the code source of a class"
+    (mt/with-temp-dir [dir "jar location"]
+      (let [jar    (str (u.files/get-path dir "app.jar"))
+            thread (Thread/currentThread)
+            loader (.getContextClassLoader thread)]
+        (write-test-zip! jar ".keep-me")
+        ;; No parent, so `.keep-me` is found in the jar and not in the resources directory of the test run.
+        (with-open [jar-loader (URLClassLoader. (into-array URL [(.toURL (.toUri (u.files/get-path jar)))]) nil)]
+          (try
+            (.setContextClassLoader thread jar-loader)
+            (is (= jar (u.files/get-jar-path)))
+            (finally
+              (.setContextClassLoader thread loader))))))))

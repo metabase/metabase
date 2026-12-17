@@ -89,7 +89,6 @@
                            {:entity_id     "aaaaaaaaaaaaaaaaaaaaa"
                             :slug          "a"
                             :name          " A "
-                            :version       1
                             :path          "./i.js"
                             :allowed_hosts ["https://API.example.com/"]}))))
 

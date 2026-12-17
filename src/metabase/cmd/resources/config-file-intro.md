@@ -1,6 +1,7 @@
 ---
 title: "Metabase config file template"
 summary: A commented example config file you can copy and adapt to configure Metabase on launch.
+generated: true
 ---
 
 # Metabase config file template

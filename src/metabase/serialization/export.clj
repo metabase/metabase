@@ -18,7 +18,7 @@
   [continue-on-error entity]
   (if (instance? Exception entity)
     (let [^Exception e entity]
-      (when-not (or (serialization.error/target-not-found-error? (ex-cause e)) continue-on-error)
+      (when-not (or (serialization.error/missing-entity-error? (ex-cause e)) continue-on-error)
         (throw e))
       (log/warnf "Skipping %s: %s" (ex-message e) (some-> e ex-cause ex-message)))
     entity))

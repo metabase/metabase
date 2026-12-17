@@ -685,8 +685,7 @@
       "/api/public/something"         "public"
       "/api/embed/something"          "guest-embed"
       "/api/preview_embed/something"  "guest-embed"
-      "/api/metabot/something"        "metabot"
-      "/api/agent/something"          "agent-api"))
+      "/api/metabot/something"        "metabot"))
   (testing "route-surface returns nil for non-matching URIs"
     (is (= nil (sdk/embedding-route "/api/card/1")))
     (is (= nil (sdk/embedding-route nil)))))

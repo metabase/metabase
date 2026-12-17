@@ -1,42 +1,36 @@
 (ns metabase.serialization.normalize
-  "Normalize: the entities an export writes for entities once an import loads them, without keeping the import."
+  "Normalizes entities by the schemas of their models."
   (:require
-   [metabase.serialization.export :as serialization.export]
-   [metabase.serialization.files :as serialization.files]
-   [metabase.serialization.load :as serialization.load]
-   [metabase.serialization.protocol :as protocol]
-   [metabase.serialization.protocol.app-db :as protocol.app-db]
-   [metabase.serialization.spec :as serialization.spec]))
+   [metabase.serialization.entity :as serialization.entity]
+   [metabase.serialization.spec :as serialization.spec]
+   [metabase.util.malli.decoder :as mu.decoder]))
 
 (set! *warn-on-reflection* true)
 
-(defn- export-loaded
-  "The rows of the app DB that the entities with the `[model ref]` keys `ks` loaded into, exported as entities, a
-  model at a time in the order of the models, and in the order of their refs within a model."
-  [ks]
-  (into []
-        (mapcat (fn [[model ks]]
-                  (let [refs (into #{} (map second) ks)
-                        rows (protocol/select-by-refs protocol.app-db/store model refs (serialization.spec/columns model))]
-                    (serialization.export/export model (keep rows (sort-by str refs))))))
-        (sort-by key (group-by first ks))))
+(defn- decode-entity
+  "`entity`, an entity of `model`, decoded by the `:schema` of its spec without the keys it does not declare. Throws the
+  [[metabase.serialization.error/schema-error]] of an entity too malformed to decode."
+  [model entity]
+  (try
+    ((mu.decoder/decoder (serialization.spec/schema model)) entity)
+    (catch Exception e
+      (serialization.entity/check-entity model entity)
+      (throw e))))
+
+(defn- normalize-entity
+  "`entity`, an entity of `model`, decoded by the `:schema` of its spec, without what an export leaves out."
+  [model entity]
+  (->> (serialization.entity/external-entity model entity)
+       (decode-entity model)
+       (serialization.entity/check-entity model)
+       (serialization.entity/without-defaults model)))
 
 (defn normalize-all
-  "Loads the entities with the `[model ref]` keys `ks` into the app DB as [[serialization.load/load-all]] does, with
-  the same `read-batch`, exports the rows they loaded into, and rolls the transaction back. The rollback keeps the
-  primary key values the import used, and does not undo what a model schedules outside the app DB. Returns the
-  exported `:entities`, each `[resolved entity]` with its resolved storage path (see
-  [[serialization.files/resolve-storage-paths]]), which the app DB gives only while they are loaded, and the `:errors`
-  of the entities that failed to load, which have no exported entity."
+  "An eduction of the `[k entity]` of each of the entities with the `[model ref]` keys `ks`, which `read-batch` reads as
+  for [[metabase.serialization.load/load-all]], that an import loads, normalized by the schema of its model. Throws a
+  [[metabase.serialization.error/schema-error]] for an entity that does not match its schema."
   [ks read-batch]
-  (protocol/transact
-   protocol.app-db/store
-   {:rollback-only true}
-   (fn []
-     (let [errors   (serialization.load/load-all ks read-batch :continue-on-error true)
-           failed   (into #{} (map (comp (juxt :model :id) ex-data)) errors)
-           entities (export-loaded (remove failed ks))]
-       {:entities (mapv vector
-                        (serialization.files/resolve-storage-paths (serialization.files/file-namer) entities)
-                        entities)
-        :errors   errors}))))
+  (eduction (mapcat (fn [[model :as k]]
+                      (for [entity (serialization.spec/loaded-entities model (vec (read-batch [k])))]
+                        [k (normalize-entity model entity)])))
+            ks))

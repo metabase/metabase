@@ -85,6 +85,14 @@
   :export?    true
   :doc        false)
 
+(defsetting mcp-execute-sql-enabled
+  (deferred-tru "Whether the MCP `execute_sql` tool is available. Disable to remove the tool entirely; underlying native-query permissions still apply when enabled.")
+  :type       :boolean
+  :visibility :public
+  :default    true
+  :export?    true
+  :doc        false)
+
 (def ^:private ^:const default-query-handle-ttl-hours
   "Default for [[mcp-query-handle-ttl-hours]]. One source, referenced by both the setting's `:default`
    and its getter's fallback, so the two can't drift."
