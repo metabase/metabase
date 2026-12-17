@@ -165,9 +165,10 @@
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.
-  Unknown values return nil with a one-time warning, so a typo in MB_SEARCH_ENGINE cannot break search."
+  Blank values return nil, and unknown values return nil with a one-time warning,
+  so a typo in MB_SEARCH_ENGINE cannot break search."
   [value]
-  (when value
+  (when-not (str/blank? (some-> value u/qualified-name))
     (let [engine (canonical-engine value)]
       (if (known-engine? engine)
         engine
@@ -221,7 +222,7 @@
   []
   (let [raw        (settings/configured-search-engine)
         set?       (not (str/blank? (some-> raw u/qualified-name)))
-        configured (when set? (validated-engine raw))
+        configured (validated-engine raw)
         default    (default-engine configured)]
     {:default   default
      :mismatch? (and set? (not= configured default))}))
