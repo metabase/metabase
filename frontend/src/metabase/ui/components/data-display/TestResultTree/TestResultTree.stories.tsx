@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react";
 
-import { TestResultTree } from "metabase/ui";
+import { Stack, TestResultSummary, TestResultTree } from "metabase/ui";
 
 const meta = {
   title: "Components/Data display/TestResultTree",
@@ -64,4 +64,11 @@ const meta = {
 } satisfies Meta<typeof TestResultTree>;
 export default meta;
 
-export const Default: StoryObj<typeof meta> = {};
+export const Default: StoryObj<typeof meta> = {
+  render: (props) => (
+    <Stack>
+      <TestResultSummary outcomes={["passed", "failed"]} />
+      <TestResultTree {...props} />
+    </Stack>
+  ),
+};

@@ -12,11 +12,11 @@ import {
   formatTestRunDuration,
 } from "metabase/ui";
 
-import type { DependencyTests, SavedTest } from "./types";
-import { countTests, formatStatus, getOutcome } from "./utils";
+import type { FilteredDependency, SavedTest } from "./types";
+import { countTests, formatStatus, getOutcome, getTestStatus } from "./utils";
 
 type DependencyTestTreeProps = {
-  rows: DependencyTests[];
+  rows: FilteredDependency[];
   incompleteDependencies: boolean;
 };
 
@@ -33,7 +33,7 @@ export function DependencyTestTree({
     return {
       id: `${type}-${id}`,
       name,
-      status: formatStatus(run?.status ?? "none"),
+      status: formatStatus(getTestStatus(test)),
       muted: !run,
       outcome: getOutcome(test),
       duration:
@@ -48,7 +48,7 @@ export function DependencyTestTree({
 
   function group(
     name: string,
-    dependencies: DependencyTests[],
+    dependencies: FilteredDependency[],
     partial = false,
   ) {
     const tests = dependencies.flatMap((row) => row.tests);
@@ -62,7 +62,7 @@ export function DependencyTestTree({
     };
   }
 
-  function getDependencyRow(row: DependencyTests): TestResultTreeRow {
+  function getDependencyRow(row: FilteredDependency): TestResultTreeRow {
     const { name, label, tests, emptyStatus } = row;
     const base = { id: `${row.type}-${row.id}`, icon: row.icon, name };
     if (emptyStatus) {
@@ -77,14 +77,15 @@ export function DependencyTestTree({
       ...base,
       ...group(name, [row]),
       count: `${label} · ${countTests(tests.length)}`,
-      children: tests.map(getTestRow),
+      children: row.visibleTests.map(getTestRow),
     };
   }
 
   const groups: TestResultTreeRow[] = [];
   for (const scope of ["direct", "upstream"] as const) {
     const dependencies = rows.filter((row) => row.scope === scope);
-    if (!dependencies.length) {
+    const visible = dependencies.filter((row) => row.visible);
+    if (!visible.length) {
       continue;
     }
     const name =
@@ -93,7 +94,7 @@ export function DependencyTestTree({
       id: scope,
       icon: scope === "direct" ? "app" : "dependencies",
       ...group(name, dependencies, incompleteDependencies),
-      children: dependencies.map(getDependencyRow),
+      children: visible.map(getDependencyRow),
     });
   }
   return (

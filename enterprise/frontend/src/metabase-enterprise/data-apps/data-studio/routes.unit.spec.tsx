@@ -384,6 +384,165 @@ describe("data app routes in Data Studio", () => {
         false,
       );
     });
+
+    it("summarizes latest results per unique test and separates dependency coverage from pass rate", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: {
+            nodes: [
+              createMockTableDependencyNode(),
+              createMockTransformDependencyNode(),
+            ],
+            edges: [],
+          },
+        },
+      ]);
+      const passed = createMockCardTest({
+        name: "Valid amounts",
+        last_run: createMockDataTestRun({
+          test_type: "card",
+          id: 104,
+          start_time: "2026-02-01T00:00:07Z",
+          end_time: "2026-02-01T00:00:07.079Z",
+        }),
+      });
+      setupListDataTestsEndpoint("card", [
+        passed,
+        passed,
+        createMockCardTest({
+          name: "Dates",
+          id: 2,
+          last_run: createMockDataTestRun({
+            id: 105,
+            test_type: "card",
+            test_id: 2,
+            start_time: "2026-02-01T00:00:41Z",
+            end_time: "2026-02-01T00:00:42.500Z",
+          }),
+        }),
+      ]);
+      setupListDataTestsEndpoint("transform", []);
+      setup({ initialRoute });
+      const summary = within(
+        await screen.findByRole("group", { name: "Latest test results" }),
+      );
+      expect(summary.getByRole("status")).toHaveTextContent("All tests passed");
+      expect(summary.getByText("Latest per test · 2 runs")).toBeVisible();
+      expect(summary.getByText("2 of 2 passed")).toBeVisible();
+      expect(summary.getByText("100%")).toBeVisible();
+      const tree = within(screen.getByRole("region", { name: "Test results" }));
+      expect(tree.getByText(/:\d\d:07 [AP]M$/)).toBeVisible();
+      const latest = tree.getByText(/:\d\d:41 [AP]M$/);
+      expect(tree.getByText("79ms")).toBeVisible();
+      expect(tree.getByText("1.5s")).toBeVisible();
+      expect(
+        summary.getByText(`Most recent run started ${latest.textContent}`),
+      ).toHaveAttribute("datetime", "2026-02-01T00:00:41Z");
+      expect(
+        summary.getByText("1 of 2 testable dependencies covered"),
+      ).toBeVisible();
+      expect(screen.getAllByText("2/2 passed")).toHaveLength(2);
+      expect(screen.getByText("Untested")).toBeVisible();
+      expect(screen.getByText("Unsupported")).toBeVisible();
+    });
+
+    it("keeps filtered-out failures in the overall result and group totals", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: {
+            nodes: [createMockTableDependencyNode()],
+            edges: [],
+          },
+        },
+      ]);
+      setupListDataTestsEndpoint("card", [
+        failedTest,
+        createMockCardTest({
+          name: "Totals",
+          id: 2,
+          last_run: createMockDataTestRun({
+            id: 104,
+            test_type: "card",
+            test_id: 2,
+          }),
+        }),
+      ]);
+      setup({ initialRoute });
+      const summary = within(
+        await screen.findByRole("group", { name: "Latest test results" }),
+      );
+      expect(summary.getByText("1 of 2 passed")).toBeVisible();
+      expect(summary.getByText("50%")).toBeVisible();
+      const filter = screen.getByRole("button", { name: "Filter" });
+      expect(filter).toHaveAttribute("data-size", "md");
+      await userEvent.click(filter);
+      await userEvent.click(
+        await screen.findByRole("checkbox", { name: "Passed (1)" }),
+      );
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByText("Has an owner")).not.toBeInTheDocument();
+      expect(screen.getByText("Totals")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Failed (1)" }),
+      );
+      expect(screen.getByText("Has an owner")).toBeVisible();
+      expect(screen.getByText("Totals")).toBeVisible();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Clear filters" }),
+      );
+      expect(
+        screen.getByRole("checkbox", { name: "Passed (1)" }),
+      ).not.toBeChecked();
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Passed (1)" }),
+      );
+      await userEvent.keyboard("{Escape}");
+
+      expect(
+        summary.getByText("Totals include all dependencies"),
+      ).toBeVisible();
+      expect(screen.getAllByText("1/2 passed")).toHaveLength(2);
+      expect(summary.getByRole("status")).toHaveTextContent("1 test failed");
+      expect(
+        screen.getByRole("button", { name: /Projects.*1 test failed/ }),
+      ).toBeVisible();
+      await userEvent.click(screen.getByRole("tab", { name: "Upstream" }));
+      expect(screen.queryByText("Totals")).not.toBeInTheDocument();
+      expect(screen.getByText("Unsupported")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Filter" })).toBeVisible();
+      expect(summary.getByRole("status")).toHaveTextContent("1 test failed");
+      expect(summary.getByText("50%")).toBeVisible();
+    });
+
+    it("withholds the pass rate when the dependency graph is unavailable", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([]);
+      setupListDataTestsEndpoint("card", [
+        createMockCardTest({
+          last_run: createMockDataTestRun({ test_type: "card" }),
+        }),
+      ]);
+      setup({ initialRoute });
+      const summary = within(
+        await screen.findByRole("group", { name: "Latest test results" }),
+      );
+      expect(summary.getByRole("status")).toHaveTextContent(
+        "Results incomplete",
+      );
+      expect(summary.queryByText("100%")).not.toBeInTheDocument();
+      expect(summary.getByText("1 of 1 visible test passed")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: /Direct dependencies.*Partial/ }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: /Projects.*1\/1 passed/ }),
+      ).toBeVisible();
+    });
   });
 
   it("hides the Tests tab without the data testing plugin", async () => {
