@@ -128,3 +128,29 @@
   (testing "a long value that is cut is replaced"
     (let [token (apply str (repeat 1000 "aB3+/="))]
       (is (= "token [redacted]..." (redact (str "token " (subs token 0 4000) "...") [token]))))))
+
+(deftest ^:parallel capped-lines-test
+  (testing "lines over the cap end with a count of the rest"
+    (is (= ["a" "b" "(2 more tables)"] (doctor.common/capped-lines ["a" "b" "c" "d"] 2 "tables"))))
+  (testing "lines within the cap stay as they are"
+    (is (= ["a" "b"] (doctor.common/capped-lines ["a" "b"] 2 "tables")))))
+
+(deftest ^:parallel candidate-lines-test
+  (testing "the first rows, then a line when more match, then how to call again"
+    (let [rows  (mapv (fn [i] {:id i}) (range 12))
+          lines (doctor.common/candidate-lines "Things that match:" rows #(str "id " (:id %)) "Call again with the id.")]
+      (is (= "Things that match:" (first lines)))
+      (is (= doctor.common/max-candidates (count (filter #(str/starts-with? % "- ") lines))))
+      (is (= ["More than 10 match." "Call again with the id."] (take-last 2 lines)))))
+  (testing "no line about more when all are listed"
+    (is (= ["T:" "- 1" "- 2" "Again."] (doctor.common/candidate-lines "T:" [{:id 1} {:id 2}] #(str (:id %)) "Again.")))))
+
+(deftest ^:parallel more-line-test
+  (is (= "(3 more filters)" (doctor.common/more-line 13 10 "filters")))
+  (is (nil? (doctor.common/more-line 10 10 "filters"))))
+
+(deftest ^:parallel database-label-test
+  (testing "a destination database of database routing is named by its id only"
+    (is (= "a destination database of database routing (id 5, router database id 2)"
+           (doctor.common/database-label {:id 5 :name "tenant-secret" :router_database_id 2}))))
+  (is (= "Sales (id 2)" (doctor.common/database-label {:id 2 :name "Sales"}))))

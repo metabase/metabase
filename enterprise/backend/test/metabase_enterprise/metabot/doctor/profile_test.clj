@@ -75,9 +75,9 @@
   (testing "a superuser's unrestricted scope set gets the doctor's tools"
     (binding [scope/*current-user-scope* api-scope/unrestricted]
       (is (= #{"instance_status" "database_overview" "database_status" "check_database_connection" "question_status"
-               "read_logs" "notification_channels" "notification_task_history" "task_history"
-               "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource" "search"
-               "search_docs" "read_doc" "load_skill"}
+               "permission_status" "read_logs" "notification_channels" "notification_task_history"
+               "task_history" "alerts_and_subscriptions" "user_status" "sign_in_status" "settings" "read_resource"
+               "search" "search_docs" "read_doc" "load_skill"}
              (set (keys (profiles/get-tools-for-profile :doctor #{})))))))
   (testing "no Metabot permission grants the doctor scope, so only the shared `read_resource` and `search` stay"
     (binding [scope/*current-user-scope* (scope/user-metabot-perms->scopes scope/all-yes-permissions)]
