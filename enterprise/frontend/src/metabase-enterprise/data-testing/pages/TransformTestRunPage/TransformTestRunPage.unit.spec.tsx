@@ -402,21 +402,21 @@ describe("TransformTestRunPage", () => {
   it("shows the times of the run in the system timezone, as the runs list does", async () => {
     const run = createMockDataTestRunDetail({
       test_id: 2,
-      start_time: "2026-01-01T20:00:00Z",
-      end_time: "2026-01-01T20:05:00Z",
+      start_time: "2026-01-01T20:00:07Z",
+      end_time: "2026-01-01T20:05:41Z",
     });
     setup({ run, systemTimezone: "Asia/Tokyo" });
 
     const info = await screen.findByRole("region", { name: "Info" });
     expect(
       within(info).getByRole("group", { name: "Started at" }),
-    ).toHaveTextContent("Jan 2, 2026 5:00 AM");
+    ).toHaveTextContent("Jan 2, 2026 5:00:07 AM");
     expect(
       within(info).getByRole("group", { name: "Ended at" }),
-    ).toHaveTextContent("Jan 2, 2026 5:05 AM");
+    ).toHaveTextContent("Jan 2, 2026 5:05:41 AM");
     expect(
       within(screen.getByTestId("transform-test-header")).getAllByText(
-        "Run from Jan 2, 2026 5:00 AM",
+        "Run from Jan 2, 2026 5:00:07 AM",
       ),
     ).toHaveLength(2);
   });

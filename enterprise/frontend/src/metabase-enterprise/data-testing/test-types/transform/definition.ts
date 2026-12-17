@@ -48,8 +48,10 @@ export const transformTestDefinition: DataTestTypeDefinition<TransformTest> = {
   icon: modelIconMap.transform,
   getTypeLabel: () => t`Transform test`,
   getListLabel: () => t`Transform tests`,
-  getRunDescription: () =>
-    t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,
   SubjectLink: TransformLink,
-  TestDefinition: TransformTestDefinition,
+  overview: {
+    getRunDescription: () =>
+      t`Runs the transform on the test data and checks its output. The real tables aren't touched.`,
+    TestDefinition: TransformTestDefinition,
+  },
 };

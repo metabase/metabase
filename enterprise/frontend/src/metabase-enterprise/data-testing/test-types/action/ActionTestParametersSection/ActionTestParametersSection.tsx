@@ -5,13 +5,13 @@ import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Card,
   Ellipsified,
+  TestDetailSection,
   Text,
   TreeTable,
   useTreeTableInstance,
 } from "metabase/ui";
 import type { ActionTest, WritebackParameter } from "metabase-types/api";
 
-import { DataTestSection } from "../../../components/DataTestSection";
 import { formatValue } from "../../../utils";
 
 type ActionTestParametersSectionProps = {
@@ -52,8 +52,8 @@ export function ActionTestParametersSection({
   );
 
   return (
-    <DataTestSection
-      label={t`Parameters`}
+    <TestDetailSection
+      title={t`Parameters`}
       description={t`The action runs with these values. A parameter left out takes its default.`}
     >
       <Card withBorder p={0}>
@@ -65,7 +65,7 @@ export function ActionTestParametersSection({
           </Text>
         )}
       </Card>
-    </DataTestSection>
+    </TestDetailSection>
   );
 }
 

@@ -50,8 +50,10 @@ export const actionTestDefinition: DataTestTypeDefinition<ActionTest> = {
   icon: modelIconMap.action,
   getTypeLabel: () => t`Action test`,
   getListLabel: () => t`Tests`,
-  getRunDescription: () =>
-    t`Runs the action on the test data, then checks the test tables. The run is rolled back, but SQL that a rollback can't undo can still change real data.`,
   SubjectLink: ActionLink,
-  TestDefinition: ActionTestDefinition,
+  overview: {
+    getRunDescription: () =>
+      t`Runs the action on the test data, then checks the test tables. The run is rolled back, but SQL that a rollback can't undo can still change real data.`,
+    TestDefinition: ActionTestDefinition,
+  },
 };

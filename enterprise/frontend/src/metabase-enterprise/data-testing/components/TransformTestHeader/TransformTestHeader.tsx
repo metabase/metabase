@@ -1,33 +1,25 @@
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
-import {
-  type PillTab,
-  PillTabNavigation,
-} from "metabase/common/components/PillTabNavigation";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
-import {
-  PaneHeader,
-  PanelHeaderTitle,
-} from "metabase/common/data-studio/components/PaneHeader";
 import { useCollectionPath } from "metabase/common/data-studio/hooks/use-collection-path/useCollectionPath";
 import * as Urls from "metabase/urls";
 import type { DataTestRun, Transform, TransformTest } from "metabase-types/api";
 
-import {
-  DataTestRunTitle,
-  getDataTestRunBreadcrumbs,
-} from "../DataTestRunTitle";
+import type { DataTestTab } from "../../types";
+import { DataTestHeader } from "../DataTestHeader";
 
 type TransformTestHeaderProps = {
   transform: Transform;
   test: TransformTest;
+  selectedTab: DataTestTab;
   run?: DataTestRun;
 };
 
 export function TransformTestHeader({
   transform,
   test,
+  selectedTab,
   run,
 }: TransformTestHeaderProps) {
   const { path, isLoadingPath } = useCollectionPath({
@@ -35,33 +27,14 @@ export function TransformTestHeader({
     namespace: "transforms",
   });
 
-  const runsUrl = Urls.transformTestRuns(transform.id, test.id);
-  const tabs: PillTab[] = [
-    {
-      label: t`Overview`,
-      to: Urls.transformTest(transform.id, test.id),
-    },
-    {
-      label: t`Runs`,
-      to: runsUrl,
-      isSelected: (pathname: string) => pathname.startsWith(runsUrl),
-    },
-  ];
-
   return (
-    <PaneHeader
-      title={
-        <PanelHeaderTitle>
-          {run !== undefined ? (
-            <DataTestRunTitle startTime={run.start_time} />
-          ) : (
-            test.name
-          )}
-        </PanelHeaderTitle>
-      }
-      icon="test_tube"
-      tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
-      breadcrumbs={
+    <DataTestHeader
+      test={test}
+      testUrl={Urls.transformTest(transform.id, test.id)}
+      runsUrl={Urls.transformTestRuns(transform.id, test.id)}
+      selectedTab={selectedTab}
+      run={run}
+      renderBreadcrumbs={(testBreadcrumbs) => (
         <DataStudioBreadcrumbs loading={isLoadingPath}>
           <Link to={Urls.transformList()}>{t`Data transformation`}</Link>
           {path?.map((folder) => (
@@ -75,16 +48,9 @@ export function TransformTestHeader({
           <Link to={Urls.transformTestList(transform.id)}>
             {transform.name}
           </Link>
-          {run !== undefined
-            ? getDataTestRunBreadcrumbs({
-                testName: test.name,
-                testUrl: Urls.transformTest(transform.id, test.id),
-                runsUrl,
-                run,
-              })
-            : test.name}
+          {testBreadcrumbs}
         </DataStudioBreadcrumbs>
-      }
+      )}
       data-testid="transform-test-header"
     />
   );

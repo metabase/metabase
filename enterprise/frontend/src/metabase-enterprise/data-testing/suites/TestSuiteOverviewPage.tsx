@@ -5,11 +5,12 @@ import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErr
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { usePageTitle } from "metabase/hooks/use-page-title";
-import { Center } from "metabase/ui";
+import { Center, TestOverviewRun } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { TestSuite, TestSuiteRun } from "metabase-types/api";
 
-import { DataTestRunSection } from "../components/DataTestOverview/DataTestRunSection";
+import { useTestLink } from "../hooks/use-test-link";
+import { useTestOverviewRun } from "../hooks/use-test-overview-run";
 
 import { SuiteMemberTable } from "./SuiteMemberTable";
 import { RunSuiteButton, SuiteHeader } from "./components";
@@ -22,7 +23,14 @@ import { getSuiteTestKey } from "./utils";
 
 export function TestSuiteOverviewPage() {
   const { suite, isLoading, error } = useRouteTestSuite();
+  const getLink = useTestLink();
   const lastRunId = suite?.last_run?.id;
+  const overviewRun = useTestOverviewRun(
+    suite?.last_run,
+    suite !== undefined && lastRunId !== undefined
+      ? getLink(Urls.dataStudioTestSuiteRun(suite.id, lastRunId))
+      : undefined,
+  );
   const { data: lastRun, error: lastRunError } = useTestSuiteRunWithPolling(
     suite !== undefined && lastRunId !== undefined
       ? { id: suite.id, runId: lastRunId }
@@ -42,15 +50,16 @@ export function TestSuiteOverviewPage() {
   return (
     <PageContainer data-testid="test-suite-overview">
       <SuiteHeader suite={suite} selectedTab="overview" />
-      <DataTestRunSection
-        lastRun={suite.last_run}
-        label={t`Run this suite`}
+      <TestOverviewRun
+        lastRun={overviewRun}
+        title={t`Run this suite`}
         description={t`Runs each test in the suite that you can run, in order, on its own test data. Tests you can't run, and tests that no longer exist, are skipped and count as not passed. Action test runs are rolled back, but SQL that a rollback can't undo can still change real data.`}
         neverRunMessage={t`This suite hasn't been run before.`}
-        runsUrl={Urls.dataStudioTestSuiteRuns(suite.id)}
-        runButton={
-          <RunSuiteButton suite={suite} triggeredFrom="suite_overview" />
-        }
+        runAction={{
+          button: (
+            <RunSuiteButton suite={suite} triggeredFrom="suite_overview" />
+          ),
+        }}
       />
       <TitleSection
         label={t`Tests`}

@@ -9,6 +9,8 @@ export * from "./Kbd";
 export * from "./KeyboardShortcut";
 export * from "./SortableHeaderPill";
 export * from "./Stepper";
+export * from "./TestDataCard";
+export * from "./TestDetailPage";
 export * from "./TestResultTree";
 export * from "./test-formatting";
 export type { TestDestination } from "./test-navigation";

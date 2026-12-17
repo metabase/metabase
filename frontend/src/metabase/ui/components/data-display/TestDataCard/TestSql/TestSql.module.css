@@ -1,0 +1,19 @@
+.code {
+  margin: 0;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.5;
+  white-space: pre;
+  counter-reset: line;
+}
+
+.line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  min-width: 3ch;
+  padding-inline-end: 1.5ch;
+  text-align: end;
+  color: var(--mb-color-text-secondary);
+  user-select: none;
+}

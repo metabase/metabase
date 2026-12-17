@@ -9,6 +9,7 @@ import {
   setupGetDataTestEndpoint,
   setupGetDataTestEndpointError,
   setupGetDataTestEndpointWithResponse,
+  setupListTestFixturesEndpoint,
   setupRunDataTestEndpoint,
   setupRunDataTestEndpointError,
 } from "__support__/server-mocks";
@@ -16,6 +17,7 @@ import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
+  getScrollIntoViewMock,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -33,8 +35,10 @@ import {
   createMockCollection,
   createMockDataTestEmptyExpectation,
   createMockDataTestEqualsExpectation,
+  createMockDataTestFixtureData,
   createMockDataTestRowsData,
   createMockDataTestRun,
+  createMockTestFixture,
 } from "metabase-types/api/mocks";
 
 import { CardTestOverviewPage } from "./CardTestOverviewPage";
@@ -253,12 +257,13 @@ describe("CardTestOverviewPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows a failed last run as failed and links to all runs", async () => {
+  it("links the failure to its exact run and keeps history in the Runs tab", async () => {
     setup({
       test: createMockCardTest({
         id: 2,
         card_id: 1,
         last_run: createMockDataTestRun({
+          id: 9,
           test_type: "card",
           status: "failed",
         }),
@@ -266,14 +271,45 @@ describe("CardTestOverviewPage", () => {
     });
 
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "View run" })).toHaveAttribute(
       "href",
-      Urls.dataStudioMetricTestRuns(1, 2),
+      Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), 9),
     );
+    expect(
+      screen.queryByRole("link", { name: "See all runs" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
       Urls.dataStudioMetricTestRuns(1, 2),
     );
+  });
+
+  it("keeps the last run time current when only the start time is available", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      setup({
+        test: createMockCardTest({
+          last_run: createMockDataTestRun({
+            test_type: "card",
+            status: "passed",
+            start_time: new Date().toISOString(),
+            end_time: null,
+          }),
+        }),
+      });
+
+      expect(
+        await screen.findByText("Last run passed a few seconds ago."),
+      ).toBeInTheDocument();
+      act(() => {
+        jest.advanceTimersByTime(120_000);
+      });
+      expect(
+        screen.getByText("Last run passed 2 minutes ago."),
+      ).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("runs the test and reloads it", async () => {
@@ -428,6 +464,86 @@ describe("CardTestOverviewPage", () => {
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You don't have permission to run this test.",
+    );
+  });
+
+  it("explains a database refusal when the query test cannot run", async () => {
+    const message =
+      "Data tests on this database require a writable connection.";
+    setup({
+      test: createMockCardTest({
+        can_run: false,
+        database_refusal: {
+          error_code: "card-test.shared-write-login",
+          database_id: 1,
+          message,
+        },
+      }),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: /Run now/ })).toBeDisabled();
+    expect(
+      screen.queryByText("You don't have permission to run this test."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the saved description and resolves a fixture to its name, link and rows", async () => {
+    setupListTestFixturesEndpoint([
+      createMockTestFixture({
+        id: 42,
+        entity_id: "orders-fixture",
+        name: "Refunded orders",
+        columns: [{ name: "id", cast_type: "int" }],
+        rows: [{ id: 12 }],
+      }),
+    ]);
+    setup({
+      test: createMockCardTest({
+        description: "Refunds do not count towards revenue.",
+        inputs: [
+          {
+            table: { schema: "public", name: "orders" },
+            ...createMockDataTestFixtureData({ fixture_id: "orders-fixture" }),
+          },
+        ],
+      }),
+    });
+
+    const description = await screen.findByRole("region", {
+      name: "Description",
+    });
+    expect(description).toHaveTextContent(
+      "Refunds do not count towards revenue.",
+    );
+    const orders = screen.getByLabelText("public.orders");
+    expect(
+      await within(orders).findByRole("link", { name: "Refunded orders" }),
+    ).toHaveAttribute("href", Urls.dataStudioTestFixture(42));
+    expect(within(orders).getByText("12")).toBeVisible();
+    expect(orders).not.toHaveTextContent("orders-fixture");
+    expect(
+      within(orders).queryByRole("button", { name: /Refunded orders/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("scrolls to the expected output when opened from a run finding", async () => {
+    const scrollIntoView = jest.mocked(getScrollIntoViewMock());
+    scrollIntoView.mockClear();
+    setup({
+      test: createMockCardTest({
+        id: 2,
+        expectations: [
+          createMockDataTestEqualsExpectation({ name: "total / order" }),
+        ],
+      }),
+      initialRoute: `${Urls.dataStudioMetricTest(1, 2)}#expectation-total%20%2F%20order`,
+    });
+
+    const output = await screen.findByLabelText("total / order");
+    expect(scrollIntoView.mock.contexts).toContain(output);
   });
 
   it("shows the time the query reads as the current time", async () => {
@@ -488,6 +604,10 @@ describe("CardTestOverviewPage", () => {
     const orders = within(inputs).getByLabelText("public.orders");
     expect(within(orders).getByText("2 rows")).toBeInTheDocument();
     expect(within(orders).getByText("refunded")).toBeInTheDocument();
+    expect(within(orders).getByText("numeric")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Description" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the checks on the rows the query returns", async () => {

@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils/errors";
 import type { Dayjs } from "metabase/dayjs";
 import { parseTimestampWithTimezone } from "metabase/transforms/utils";
+import { TEST_RUN_TIME_FORMAT } from "metabase/ui";
 import { getTimeFormatFromStyle } from "metabase/utils/formatting";
 import { parseTimestamp } from "metabase/utils/time-dayjs";
 import type {
@@ -71,7 +72,7 @@ export function formatDataTestRunTime(
   systemTimezone: string | undefined,
 ) {
   const date = parseTimestampWithTimezone(time, systemTimezone);
-  return date.isValid() ? date.format("lll") : time;
+  return date.isValid() ? date.format(TEST_RUN_TIME_FORMAT) : time;
 }
 
 function getUtcOffsetLabel(date: Dayjs) {
@@ -135,10 +136,6 @@ export function getRunDataTestCacheKey(
   testId: DataTestId,
 ) {
   return `run-${testType}-test-${testId}`;
-}
-
-export function getExpectationAnchor(expectationName: string) {
-  return `expectation-${encodeURIComponent(expectationName.toWellFormed())}`;
 }
 
 export function formatValue(value: DataTestRowValue | undefined): string {

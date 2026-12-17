@@ -160,23 +160,21 @@ describe("TransformTestOverviewPage", () => {
       }),
     });
 
-    expect(
-      await screen.findByText(/Last ran .* successfully/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Last run passed .*/)).toBeInTheDocument();
   });
 
-  it("links to all runs of the test", async () => {
+  it("links to the completed run and keeps history in the Runs tab", async () => {
     setup({
       test: createMockTransformTest({
         id: 2,
         transform_id: 1,
-        last_run: createMockDataTestRun({ status: "passed" }),
+        last_run: createMockDataTestRun({ id: 7, status: "passed" }),
       }),
     });
 
     expect(
-      await screen.findByRole("link", { name: "See all runs" }),
-    ).toHaveAttribute("href", Urls.transformTestRuns(1, 2));
+      await screen.findByRole("link", { name: "View run" }),
+    ).toHaveAttribute("href", Urls.dataTestRun(Urls.transformTest(1, 2), 7));
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
       Urls.transformTestRuns(1, 2),
