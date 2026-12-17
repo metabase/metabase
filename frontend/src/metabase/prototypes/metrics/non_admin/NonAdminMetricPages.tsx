@@ -357,7 +357,7 @@ function SectionsDefinition({
         </Text>
         <Paper withBorder shadow="none" p="lg">
           <Stack gap="md">
-            {description && <Text>{description}</Text>}
+            {description && <Text maw={768}>{description}</Text>}
             <Box
               p="md"
               style={{
