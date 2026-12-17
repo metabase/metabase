@@ -13,11 +13,15 @@
    and total node budget."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
    [metabase.api.common :as api]
    [metabase.collection-items.core :as collection-items]
    [metabase.collections.children :as collections.children]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.db :as mcp.db]
    [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.message :as message]
@@ -26,6 +30,7 @@
    [metabase.mcp.v2.resolve :as v2.resolve]
    [metabase.metabot.metadata-perms :as metabot.perms]
    [metabase.metabot.scope :as metabot.scope]
+   [metabase.metabot.tools.shared.required-filter :as metabot.required-filter]
    [metabase.models.interface :as mi]
    [metabase.parameters.field-values :as params.field-values]
    [metabase.request.core :as request]
@@ -71,7 +76,10 @@
    :measures       [{:id 1 :name "x" :description "x"}]
    :segments       [{:id 1 :name "x" :description "x"}]
    :metrics        [{:id 1 :name "x" :description "x"}]
-   :related_tables [{:id 1 :name "x" :display_name "x" :schema "x" :fields ["x"]}]})
+   :related_tables [{:id 1 :name "x" :display_name "x" :schema "x" :fields ["x"]}]
+   :new_query_rule {:note            "x"
+                    :required_filter {:field_id 1 :field_name "x" :field_display_name "x" :default_filter "x"}
+                    :default_segment {:id 1 :name "x"}}})
 
 ;; Registered for the `fields` dot-path catalog; the row itself is built by
 ;; [[table-metadata-row]] (the projection needs the batch-fetched hydrations, not a plain row).
@@ -367,6 +375,28 @@
                 (update :fields (partial mapv #(dissoc % :fingerprint)))))
             tables))))
 
+(defn- attach-new-query-rules
+  "Assoc `:new_query_rule` onto each table in `tables` that has a required field or a default segment in effect. Tables
+  with neither setting cost nothing; the rest load their Lib metadata in one batch per Database."
+  [tables]
+  (let [ruled (filterv #(or (:required_filter_field_id %) (:default_segment_id %)) tables)
+        rules (into {}
+                    (mapcat (fn [[db-id db-tables]]
+                              (let [mp (lib-be/application-database-metadata-provider db-id)]
+                                (lib.metadata/bulk-metadata mp :metadata/table (map :id db-tables))
+                                (when-let [field-ids (seq (keep :required_filter_field_id db-tables))]
+                                  (lib.metadata/bulk-metadata mp :metadata/column field-ids))
+                                (when-let [segment-ids (seq (keep :default_segment_id db-tables))]
+                                  (lib.metadata/bulk-metadata mp :metadata/segment segment-ids))
+                                (for [{:keys [id]} db-tables
+                                      :let [rule (some->> (lib.metadata/table mp id)
+                                                          (lib/query mp)
+                                                          metabot.required-filter/table-rule-details)]
+                                      :when rule]
+                                  [id rule]))))
+                    (group-by :db_id ruled))]
+    (mapv #(m/assoc-some % :new_query_rule (rules (:id %))) tables)))
+
 (defn- brief-row
   [row]
   (u/select-non-nil-keys row [:id :name :description]))
@@ -385,7 +415,8 @@
                :measures       (mapv brief-row (:measures table))
                :segments       (mapv brief-row (:segments table))
                :metrics        (mapv brief-row (:metrics table))
-               :related_tables (get related (:id table) [])))))
+               :related_tables (get related (:id table) []))
+        (m/assoc-some :new_query_rule (:new_query_rule table)))))
 
 (defn- project-table
   [args related table]
@@ -474,7 +505,7 @@
           missing   (into (vec missing) (comp (remove browsable?) (map :id)) fetched)
           detailed? (or (contains? args :fields)
                         (= :detailed (common/response-format args)))
-          rows      (cond-> rows
+          rows      (cond-> (attach-new-query-rules rows)
                       detailed? attach-inline-values
                       detailed? withhold-restricted-fingerprints)
           related   (related-tables-by-requested-table browsable-db-ids rows)

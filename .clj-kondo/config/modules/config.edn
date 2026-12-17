@@ -1742,6 +1742,7 @@
               metabase.metabot.tools
               metabase.metabot.tools.construct
               metabase.metabot.tools.search
+              metabase.metabot.tools.shared.required-filter
               metabase.metabot.usage-controls}
    :module-exports #{metabot.agent-api
                      metabot.llm

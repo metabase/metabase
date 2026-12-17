@@ -557,7 +557,7 @@
    also carries `sql_unavailable`, because Metabase runs no SQL there."
   [{:keys [id name database_id database_name database_engine database_schema
            description fields related_tables related_tables_total
-           related_tables_without_fields measures segments]}]
+           related_tables_without_fields measures segments new_query_rule]}]
   (let [fqn (fully-qualified-name database_schema name)]
     (render-llm-template
      :table
@@ -577,7 +577,8 @@
       :table_measures_xml       (when (seq measures)
                                   (str/join "\n" (map measure->xml measures)))
       :table_segments_xml       (when (seq segments)
-                                  (str/join "\n" (map segment->xml segments)))})))
+                                  (str/join "\n" (map segment->xml segments)))
+      :table_new_query_rule     (some-> new_query_rule :note escape-xml-content)})))
 
 (defn- model-fully-qualified-name
   "Get fully qualified name for a model (uses slug format)."
