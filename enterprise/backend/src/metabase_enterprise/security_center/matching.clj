@@ -4,7 +4,6 @@
   (:require
    [clojure.edn :as edn]
    [clojure.set :as set]
-   [clojure.string :as str]
    [clojure.walk :as walk]
    [honey.sql :as sql]
    [metabase-enterprise.security-center.db :as security-center.db]

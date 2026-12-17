@@ -486,11 +486,11 @@
 (deftest evaluate-advisory!-matching-queries-test
   (testing "the entry with the highest engine version this code runs is picked over matching_query"
     (is (= :active (versioned-match-status! [{:engine_version 1 :query {:default misses-query}}
-                                            {:engine_version 2 :query {:default matches-query}}])))
+                                             {:engine_version 2 :query {:default matches-query}}])))
     (testing "control: with the engine at version 1, the v1 entry is picked"
       (with-redefs [matching/engine-version 1]
         (is (= :not_affected (versioned-match-status! [{:engine_version 1 :query {:default misses-query}}
-                                                      {:engine_version 2 :query {:default matches-query}}]))))))
+                                                       {:engine_version 2 :query {:default matches-query}}]))))))
   (testing "an entry stored as EDN strings is read when picked"
     (is (= :active (versioned-match-status! [{:engine_version 2 :query {:default (pr-str matches-query)}}]))))
   (testing "with only an entry for a newer engine, matching_query runs"
