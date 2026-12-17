@@ -14,7 +14,8 @@ endpoints read or write it, and all of them follow from the spec of the model an
   references and calls the write functions of the model. A column whose key the file lacks is
   reset to the default of its schema, or to nil.
 - **Lint** reports every schema error and missing reference without writing. It must never throw on a malformed file.
-- **Normalize** rewrites a file as an export would: decoded by the external schema, without defaults and unknown keys.
+- **Normalize** rewrites a file as an export would: decoded by the external schema, without defaults and unknown keys, and
+  with an empty list for each key of children it lacks.
 
 | What | Where |
 |---|---|
