@@ -4,6 +4,10 @@ import { addLocale, useLocale } from "ttag";
 
 import { setupUpdateNotificationEndpoint } from "__support__/server-mocks/notification";
 import { screen, waitFor, within } from "__support__/ui";
+import type {
+  DashboardNotification,
+  NotificationDashboardHandlerEmail,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDashboardCard,
@@ -165,6 +169,198 @@ describe("DashboardSubscriptionsSidebar", () => {
           ],
         },
       ],
+    });
+  });
+
+  describe("an email channel that shows no recipients", () => {
+    const slackHandler = createMockNotificationHandlerSlack({
+      id: 13,
+      details: createMockNotificationHandlerDetails(),
+      recipients: [
+        {
+          id: 41,
+          type: "notification-recipient/raw-value",
+          details: { value: "#general", channel_id: "C001" },
+        },
+      ],
+    });
+    const createNotification = (
+      emailRecipients: NotificationDashboardHandlerEmail["recipients"],
+    ) =>
+      createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            details: createMockNotificationHandlerDetails({
+              subject: "Weekly numbers",
+            }),
+            recipients: emailRecipients,
+          }),
+          slackHandler,
+        ],
+      });
+    const waitForPut = async () => {
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/notification/10", {
+            method: "PUT",
+          }),
+        ).toHaveLength(1),
+      );
+      return getLastRequestBody("path:/api/notification/10", "PUT");
+    };
+    // the subscription shows only its Slack channel
+    const saveFromSlackRow = async (notification: DashboardNotification) => {
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Sent to #general hourly"));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      return waitForPut();
+    };
+    const removeEveryRecipientAndSave = async (
+      notification: DashboardNotification,
+      isAdmin: boolean,
+    ) => {
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification], isAdmin });
+
+      await userEvent.click(await screen.findByText("Emailed hourly"));
+      await screen.findAllByLabelText("Remove");
+      while (screen.queryAllByLabelText("Remove").length > 0) {
+        await userEvent.click(screen.getAllByLabelText("Remove")[0]);
+      }
+      expect(screen.queryByLabelText("Remove")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+      return waitForPut();
+    };
+
+    it("should show only the Slack row and keep an email handler whose recipients are all deactivated users", async () => {
+      const notification = createNotification([
+        createMockNotificationRecipientUser({
+          id: 40,
+          user_id: 99,
+          user: null,
+        }),
+      ]);
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
+
+      expect(
+        await screen.findByText("Sent to #general hourly"),
+      ).toBeInTheDocument();
+      expect(screen.getAllByLabelText("Pulse Card")).toHaveLength(1);
+      expect(screen.queryByText(/^Emailed/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Weekly numbers")).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("Sent to #general hourly"));
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      expect(await waitForPut()).toMatchObject({
+        handlers: [
+          { id: 13, channel_type: "channel/slack" },
+          {
+            id: 12,
+            channel_type: "channel/email",
+            active: true,
+            details: { subject: "Weekly numbers" },
+            recipients: [
+              { id: 40, type: "notification-recipient/user", user_id: 99 },
+            ],
+          },
+        ],
+      });
+    });
+
+    it("should keep an email handler whose recipients the server hid", async () => {
+      const notification = createNotification([]);
+
+      expect(await saveFromSlackRow(notification)).toMatchObject({
+        handlers: [
+          { id: 13, channel_type: "channel/slack" },
+          {
+            id: 12,
+            channel_type: "channel/email",
+            details: { subject: "Weekly numbers" },
+            recipients: [],
+          },
+        ],
+      });
+    });
+
+    it("should keep, empty, an email handler whose recipients the editor removed", async () => {
+      const notification = createNotification([
+        createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+      ]);
+
+      // toMatchObject matches arrays by length, so there is one email handler
+      expect(
+        await removeEveryRecipientAndSave(notification, false),
+      ).toMatchObject({
+        handlers: [
+          { id: 13, channel_type: "channel/slack" },
+          { id: 12, channel_type: "channel/email", recipients: [] },
+        ],
+      });
+    });
+
+    it("should keep, empty, an email handler whose recipients a superuser removed", async () => {
+      const notification = createNotification([
+        createMockNotificationRecipientUser({ id: 40, user_id: user.id }),
+        {
+          id: 42,
+          type: "notification-recipient/raw-value",
+          details: { value: "external@example.com" },
+        },
+      ]);
+
+      expect(
+        await removeEveryRecipientAndSave(notification, true),
+      ).toMatchObject({
+        handlers: [
+          { id: 13, channel_type: "channel/slack" },
+          { id: 12, channel_type: "channel/email", recipients: [] },
+        ],
+      });
+    });
+
+    it("should reuse the id of an empty email handler when the editor adds a recipient", async () => {
+      const notification = createMockSubscriptionNotification({
+        id: 10,
+        subscriptions: [createCronSubscription("0 0 * * * ? *")],
+        handlers: [
+          createMockNotificationDashboardHandlerEmail({
+            id: 12,
+            recipients: [],
+          }),
+        ],
+      });
+      setupUpdateNotificationEndpoint(notification);
+      setup({ notifications: [notification] });
+
+      await userEvent.click(await screen.findByText("Emailed hourly"));
+      await userEvent.click(
+        screen.getByPlaceholderText("Enter user names or email addresses"),
+      );
+      await userEvent.click(
+        await screen.findByText(`${user.first_name} ${user.last_name}`),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Done" }));
+
+      // toMatchObject matches arrays by length, so there is one email handler
+      expect(await waitForPut()).toMatchObject({
+        handlers: [
+          {
+            id: 12,
+            channel_type: "channel/email",
+            recipients: [
+              { type: "notification-recipient/user", user_id: user.id },
+            ],
+          },
+        ],
+      });
     });
   });
 

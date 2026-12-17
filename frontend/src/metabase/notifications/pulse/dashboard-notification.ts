@@ -19,6 +19,7 @@ import type {
   DraftDashboardSubscription,
   NotificationCronSubscription,
   NotificationDashboardCard,
+  NotificationDashboardHandlerEmail,
   NotificationHandlerDetails,
   NotificationRecipientRawValue,
   NotificationRecipientUser,
@@ -178,6 +179,28 @@ function getSubscriptionCard(
   };
 }
 
+function isShownRecipient(recipient: DashboardNotificationRecipient): boolean {
+  return (
+    recipient.type === "notification-recipient/raw-value" ||
+    recipient.user != null
+  );
+}
+
+/**
+ * The handlers the sidebar shows as channels: an email handler that shows no
+ * recipient is left out, unless it is the only handler.
+ */
+function getShownHandlers(
+  handlers: DashboardNotificationHandler[],
+): DashboardNotificationHandler[] {
+  const shownHandlers = handlers.filter(
+    (handler) =>
+      handler.channel_type !== "channel/email" ||
+      handler.recipients.some(isShownRecipient),
+  );
+  return shownHandlers.length > 0 ? shownHandlers : handlers;
+}
+
 type GetDashboardSubscriptionOpts = {
   dashboardName: string;
   dashboardCards: SubscriptionSupportingCard[];
@@ -205,7 +228,7 @@ export function getDashboardSubscription(
     creator_id: notification.creator_id,
     parameters: notification.payload.parameters ?? [],
     skip_if_empty: notification.payload.skip_if_empty ?? false,
-    channels: notification.handlers.map((handler) =>
+    channels: getShownHandlers(notification.handlers).map((handler) =>
       getHandlerChannel(handler, schedule, users),
     ),
     cards: (notification.payload.dashboard_subscription_dashcards ?? [])
@@ -328,6 +351,62 @@ function getChannelHandler(
     .exhaustive();
 }
 
+/**
+ * The saved email handlers that no channel holds, because the sidebar hid or
+ * dropped them, sent back by id with their deactivated-user recipients, so
+ * the server keeps them and restores their hidden recipients. A handler left
+ * with no recipient stays, empty, and sends nothing.
+ *
+ * GDGT-3673: a saved email handler is never dropped from the PUT, because its
+ * hidden recipients exist only on the server. Whatever replaces this adapter
+ * must keep that rule.
+ */
+function getDroppedEmailHandlers(
+  channels: Channel[],
+  savedHandlers: DashboardNotificationHandler[],
+): NotificationDashboardHandlerEmail[] {
+  return getUnclaimedEmailHandlers(channels, savedHandlers).map((handler) => ({
+    id: handler.id,
+    channel_type: "channel/email",
+    active: handler.active,
+    details: handler.details,
+    recipients: getDeactivatedUserRecipients(handler),
+  }));
+}
+
+function getUnclaimedEmailHandlers(
+  channels: Channel[],
+  savedHandlers: DashboardNotificationHandler[],
+): NotificationDashboardHandlerEmail[] {
+  return savedHandlers.filter(
+    (handler): handler is NotificationDashboardHandlerEmail =>
+      handler.channel_type === "channel/email" &&
+      handler.id != null &&
+      !channels.some((channel) => channel.id === handler.id),
+  );
+}
+
+/**
+ * The channels, with each new email channel given the id of a saved email
+ * handler that no channel holds, so that adding email again doesn't create a
+ * second email handler.
+ */
+function withSavedEmailHandlerIds(
+  channels: Channel[],
+  savedHandlers: DashboardNotificationHandler[],
+): Channel[] {
+  const unclaimedIds = getUnclaimedEmailHandlers(channels, savedHandlers).map(
+    (handler) => handler.id,
+  );
+  const newEmailChannels = channels.filter(
+    (channel) => channel.channel_type === "email" && channel.id == null,
+  );
+  return channels.map((channel) => {
+    const id = unclaimedIds[newEmailChannels.indexOf(channel)];
+    return id != null ? { ...channel, id } : channel;
+  });
+}
+
 function getDashcards(
   cards: SubscriptionSupportingCard[],
 ): NotificationDashboardCard[] {
@@ -392,6 +471,10 @@ export function getUpdateDashboardNotificationRequest(
   subscription: DraftDashboardSubscription,
   notification: DashboardNotification,
 ): UpdateDashboardNotificationRequest {
+  const channels = withSavedEmailHandlerIds(
+    subscription.channels,
+    notification.handlers,
+  );
   return {
     id: notification.id,
     active: notification.active,
@@ -402,9 +485,12 @@ export function getUpdateDashboardNotificationRequest(
       skip_if_empty: subscription.skip_if_empty ?? false,
       dashboard_subscription_dashcards: getDashcards(subscription.cards),
     },
-    handlers: subscription.channels
-      .map((channel) => getChannelHandler(channel, notification.handlers))
-      .filter(isNotNull),
+    handlers: [
+      ...channels
+        .map((channel) => getChannelHandler(channel, notification.handlers))
+        .filter(isNotNull),
+      ...getDroppedEmailHandlers(channels, notification.handlers),
+    ],
     subscriptions: [
       getCronSubscription(subscription, notification.subscriptions[0]),
     ],
