@@ -2477,10 +2477,11 @@
                                                  {:aad (mdb.setting/setting-aad stored-key)})}]}))))
 
 (defn- v65-git-sync-setting-env
-  "The environment value of the setting `setting-key`, under its key or its key before the rename."
+  "The environment value of the setting `setting-key`, under its key or, when that variable is absent, its key before
+  the rename."
   [setting-key]
-  (some #(not-empty (env/env (keyword (str "mb-" %))))
-        [setting-key (get v65-git-sync-setting-old-keys setting-key setting-key)]))
+  (not-empty (some #(env/env (keyword (str "mb-" %)))
+                   [setting-key (get v65-git-sync-setting-old-keys setting-key setting-key)])))
 
 (defn- v65-git-sync-setting
   "The value of the setting `setting-key`, from the environment or else from the application database."
@@ -2557,21 +2558,22 @@
       (and (not (v65-transforms-synced?)) (v65-transforms-content?))))
 
 (defn- v65-make-git-sync-read-write!
-  "Make git integration read-write, keeping the original value of each setting this changes. An instance that was
-  read-only also gets auto-import turned off, which only a read-only instance uses, and a read-only synced branch, so
-  synced content stays read-only in the main app."
+  "Make read-only git integration read-write, with a read-only synced branch, so synced content stays read-only in the
+  main app, and turn its auto-import off. Keeps the original value of each setting this changes, and leaves the settings
+  that an environment variable sets."
   []
-  (let [stored-type (or (v65-git-sync-setting-value "git-sync-type") "read-only")
-        read-only?  (not= "read-write" (v65-git-sync-setting "git-sync-type"))]
-    (when (not= "read-write" stored-type)
-      (v65-save-git-sync-setting! "git-sync-original-type" stored-type)
-      (v65-save-git-sync-setting! "git-sync-type" "read-write")
-      (when read-only?
-        (v65-save-git-sync-setting! "git-sync-branch-read-only" "true")))
-    (when (and read-only?
-               (= "true" (some-> (v65-git-sync-setting-value "git-sync-auto-import") u/lower-case-en)))
-      (v65-save-git-sync-setting! "git-sync-original-auto-import" "true")
-      (v65-save-git-sync-setting! "git-sync-auto-import" nil))))
+  (let [original-type        (or (v65-git-sync-setting "git-sync-type") "read-only")
+        original-auto-import (some-> (v65-git-sync-setting "git-sync-auto-import") u/lower-case-en)]
+    (when (not= "read-write" original-type)
+      (when-not (v65-git-sync-setting-env "git-sync-type")
+        (v65-save-git-sync-setting! "git-sync-original-type" original-type)
+        (v65-save-git-sync-setting! "git-sync-type" "read-write")
+        (when-not (v65-git-sync-setting-env "git-sync-branch-read-only")
+          (v65-save-git-sync-setting! "git-sync-branch-read-only" "true")))
+      (when (and (= "true" original-auto-import)
+                 (not (v65-git-sync-setting-env "git-sync-auto-import")))
+        (v65-save-git-sync-setting! "git-sync-original-auto-import" original-auto-import)
+        (v65-save-git-sync-setting! "git-sync-auto-import" nil)))))
 
 (defn- v65-restore-git-sync-settings!
   "Undo [[v65-make-git-sync-read-write!]], restoring only the settings whose original value is still kept."

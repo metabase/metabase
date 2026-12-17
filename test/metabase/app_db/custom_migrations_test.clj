@@ -3501,17 +3501,20 @@
               (is (nil? (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))))
 
 (deftest make-git-sync-read-write-over-unsynced-content-test
-  (doseq [[sync-type auto-import changed] [["read-only" "true" {"git-sync-type"                 "read-write"
-                                                                "git-sync-branch-read-only"     "true"
-                                                                "git-sync-original-type"        "read-only"
-                                                                "git-sync-original-auto-import" "true"}]
-                                           ["read-write" "true" {"git-sync-type"        "read-write"
-                                                                 "git-sync-auto-import" "true"}]]]
-    (testing (str "dx32ga : unsynced Library content on an instance that is " sync-type)
+  (doseq [[env-type changed]
+          [[nil {"git-sync-type"                 "read-write"
+                 "git-sync-branch-read-only"     "true"
+                 "git-sync-original-type"        "read-only"
+                 "git-sync-original-auto-import" "true"}]
+           ["read-only" {"git-sync-type"                 "read-only"
+                         "git-sync-original-auto-import" "true"}]
+           ["read-write" {"git-sync-type"        "read-only"
+                          "git-sync-auto-import" "true"}]]]
+    (testing (str "dx32ga : unsynced Library content on a read-only instance, with MB_REMOTE_SYNC_TYPE " (pr-str env-type))
       (impl/test-migrations ["dx32ga" "tes70v"] [migrate!]
         (let [before      {"remote-sync-url"         git-sync-url
-                           "remote-sync-type"        sync-type
-                           "remote-sync-auto-import" auto-import}
+                           "remote-sync-type"        "read-only"
+                           "remote-sync-auto-import" "true"}
               settings    #(t2/select-fn->fn :key :value :setting {:where [:like :key "%-sync-%"]})
               collection! #(t2/insert-returning-pk! :collection {:name       "Library"
                                                                  :slug       "library"
@@ -3523,7 +3526,8 @@
               ids         [library-id (collection! (u/generate-nano-id) (format "/%d/" library-id))]
               synced      #(t2/select-fn-set :is_remote_synced :collection :id [:in ids])]
           (t2/insert! :setting (for [[k v] before] {:key k, :value v, :value_with_aad v}))
-          (migrate!)
+          (mt/with-temp-env-var-value! [mb-remote-sync-type env-type]
+            (migrate!))
           (is (= (merge {"git-sync-url" git-sync-url, "git-sync-library" "false"} changed)
                  (settings)))
           (is (= #{true} (synced)))
