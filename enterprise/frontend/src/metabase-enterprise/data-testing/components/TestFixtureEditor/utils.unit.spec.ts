@@ -38,6 +38,26 @@ describe("parseCsvDraft", () => {
     });
   });
 
+  it("guesses bigint or numeric for whole numbers too large for an integer", () => {
+    const result = parseCsvDraft(
+      "small,big,huge\n2147483647,2147483648,9223372036854775808\n-2147483648,-9223372036854775808,1",
+      [],
+    );
+
+    expect(result.draft?.columns).toEqual([
+      { name: "small", cast_type: "integer" },
+      { name: "big", cast_type: "bigint" },
+      { name: "huge", cast_type: "numeric" },
+    ]);
+  });
+
+  it("keeps whole numbers with leading zeros as text", () => {
+    expect(parseCsvDraft("zip\n007\n12345", []).draft).toEqual({
+      columns: [{ name: "zip", cast_type: "text" }],
+      rows: [["007"], ["12345"]],
+    });
+  });
+
   it("keeps the type of a column it already knows", () => {
     const result = parseCsvDraft("id\n1", [
       { name: "id", cast_type: "varchar(10)" },
@@ -68,6 +88,13 @@ describe("parseCsvDraft", () => {
     expect(parseCsvDraft('id,note\n1,\n2,""', []).draft?.rows).toEqual([
       [1, null],
       [2, ""],
+    ]);
+  });
+
+  it("skips blank lines between rows when a header name holds a line break", () => {
+    expect(parseCsvDraft('"a\nb",c\n1,2\n\n3,4', []).draft?.rows).toEqual([
+      [1, 2],
+      [3, 4],
     ]);
   });
 
@@ -353,6 +380,16 @@ describe("draft changes", () => {
     "keeps %s in a numeric column as text",
     (text) => {
       expect(setCell(draft, 0, 0, text).rows).toEqual([[text, 2]]);
+    },
+  );
+
+  it.each(["9007199254740992", "-1152921504606846976"])(
+    "keeps %s, an integer too large to keep exactly, in a numeric column as text",
+    (text) => {
+      const withText = setCell(draft, 0, 0, text);
+
+      expect(withText.rows).toEqual([[text, 2]]);
+      expect(getDraftError(withText)).toBeUndefined();
     },
   );
 

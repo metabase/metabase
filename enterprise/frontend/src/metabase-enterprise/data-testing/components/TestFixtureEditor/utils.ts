@@ -23,12 +23,13 @@ type CsvField = string | null;
 
 const TEXT_CAST_TYPE = "text";
 export const INTEGER_CAST_TYPE = "integer";
+const BIGINT_CAST_TYPE = "bigint";
 const NUMERIC_CAST_TYPE = "numeric";
 const BOOLEAN_CAST_TYPE = "boolean";
 
 export const CAST_TYPE_SUGGESTIONS: readonly string[] = [
   INTEGER_CAST_TYPE,
-  "bigint",
+  BIGINT_CAST_TYPE,
   NUMERIC_CAST_TYPE,
   "decimal(10,2)",
   "double precision",
@@ -43,6 +44,9 @@ const NUMERIC_CAST_TYPE_PATTERN =
   /^(int|integer|bigint|smallint|tinyint|signed|unsigned|numeric|decimal|float|double|real|number)\b/i;
 const BOOLEAN_CAST_TYPE_PATTERN = /^(bool|boolean)\b/i;
 const INTEGER_TEXT = /^-?\d+$/;
+const LEADING_ZERO_TEXT = /^-?0\d/;
+const INT32_MAX = 2n ** 31n - 1n;
+const INT64_MAX = 2n ** 63n - 1n;
 const NUMBER_TEXT = /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const BOOLEAN_TEXT = /^(true|false)$/i;
 const CSV_FIELD_COUNT_ERROR = "CSV_RECORD_INCONSISTENT_FIELDS_LENGTH";
@@ -61,7 +65,8 @@ export function parseCellText(
   const isNumberText =
     NUMERIC_CAST_TYPE_PATTERN.test(castType) &&
     Number.isFinite(number) &&
-    String(number) === text;
+    String(number) === text &&
+    !isUnsafeInteger(number);
   if (isNumberText) {
     return number;
   }
@@ -76,8 +81,17 @@ export function inferCastType(texts: string[]): string {
   if (values.length === 0) {
     return TEXT_CAST_TYPE;
   }
+  if (values.some((text) => LEADING_ZERO_TEXT.test(text))) {
+    return TEXT_CAST_TYPE;
+  }
   if (values.every((text) => INTEGER_TEXT.test(text))) {
-    return INTEGER_CAST_TYPE;
+    if (values.every((text) => isIntegerTextInRange(text, INT32_MAX))) {
+      return INTEGER_CAST_TYPE;
+    }
+    if (values.every((text) => isIntegerTextInRange(text, INT64_MAX))) {
+      return BIGINT_CAST_TYPE;
+    }
+    return NUMERIC_CAST_TYPE;
   }
   if (values.every((text) => NUMBER_TEXT.test(text))) {
     return NUMERIC_CAST_TYPE;
@@ -86,6 +100,11 @@ export function inferCastType(texts: string[]): string {
     return BOOLEAN_CAST_TYPE;
   }
   return TEXT_CAST_TYPE;
+}
+
+function isIntegerTextInRange(text: string, max: bigint) {
+  const value = BigInt(text);
+  return value >= -max - 1n && value <= max;
 }
 
 export function isColumnNameTaken(name: string, otherNames: string[]) {
@@ -159,7 +178,7 @@ export function parseCsvDraft(
 
 function parseCsvRecords(text: string): CsvField[][] | { error: string } {
   try {
-    const firstLine: unknown = parse(text, { bom: true, to_line: 1 });
+    const firstLine: unknown = parse(text, { bom: true, to: 1 });
     const columnCount = isCsvRecordList(firstLine)
       ? (firstLine[0]?.length ?? 0)
       : 0;

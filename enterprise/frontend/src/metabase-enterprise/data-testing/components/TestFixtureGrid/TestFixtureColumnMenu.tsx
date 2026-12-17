@@ -39,6 +39,7 @@ export function TestFixtureColumnMenu({
   onRemove,
 }: TestFixtureColumnMenuProps) {
   const [isOpened, { open, close }] = useDisclosure(false);
+  const [isTypeListOpened, setIsTypeListOpened] = useState(false);
   const [name, setName] = useState(column.name);
   const [castType, setCastType] = useState(column.cast_type);
 
@@ -50,6 +51,7 @@ export function TestFixtureColumnMenu({
   const handleOpen = () => {
     setName(column.name);
     setCastType(column.cast_type);
+    setIsTypeListOpened(false);
     open();
   };
 
@@ -70,6 +72,7 @@ export function TestFixtureColumnMenu({
     <Popover
       returnFocus
       trapFocus
+      closeOnEscape={!isTypeListOpened}
       opened={isOpened}
       onChange={(opened) => !opened && close()}
     >
@@ -109,6 +112,8 @@ export function TestFixtureColumnMenu({
               error={castTypeError}
               classNames={{ input: S.castTypeInput }}
               onChange={setCastType}
+              onDropdownOpen={() => setIsTypeListOpened(true)}
+              onDropdownClose={() => setIsTypeListOpened(false)}
             />
             <Group justify="space-between">
               <Button

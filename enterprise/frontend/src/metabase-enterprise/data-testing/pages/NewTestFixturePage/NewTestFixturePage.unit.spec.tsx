@@ -230,6 +230,29 @@ describe("NewTestFixturePage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("closes the type suggestions on Escape and keeps the column edits", async () => {
+    setup();
+
+    await editColumn("id", { name: "user_id" });
+    await userEvent.click(screen.getByLabelText("Type"));
+    expect(
+      await screen.findByRole("option", { name: "timestamp" }),
+    ).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("option", { name: "timestamp" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Name")).toHaveValue("user_id");
+
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Name")).not.toBeInTheDocument(),
+    );
+  });
+
   it("does not let two columns share a name", async () => {
     setup();
 
@@ -531,6 +554,9 @@ describe("NewTestFixturePage", () => {
   it("is not available when synced content is read-only", () => {
     setup({ isRemoteSyncReadOnly: true });
 
+    expect(
+      screen.getByText("Sorry, you don’t have permission to see that."),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument();
