@@ -14,40 +14,41 @@
 (defn- simulate-queue! [queue &
                         {:keys [realtime-threads realtime-events backfill-events]
                          :or   {realtime-threads 5}}]
-  (let [sent          (atom 0)
-        dropped       (atom 0)
-        skipped       (atom 0)
-        realtime-done (atom false)
-        backfill-done (atom false)]
-    ;; Backfill thread
-    (future
-      (doseq [e backfill-events]
-        (queue/blocking-put! queue timeout-ms {:thread "back", :payload e}))
-      (reset! backfill-done true))
-    ;; Realtime threads
-    (dotimes [_ realtime-threads]
-      (future
-        (let [id (rand-int 1000)]
-          (doseq [e realtime-events]
-            (case (queue/maybe-put! queue {:thread (str "real-" id) :payload e})
-              true  (swap! sent inc)
-              false (swap! dropped inc)
-              nil   (swap! skipped inc)))))
-      (reset! realtime-done true))
+  (let [sent      (atom 0)
+        dropped   (atom 0)
+        skipped   (atom 0)
+        producers (into [;; Backfill thread
+                         (future
+                           (doseq [e backfill-events]
+                             (queue/blocking-put! queue timeout-ms {:thread "back", :payload e})))]
+                        ;; Realtime threads
+                        (repeatedly realtime-threads
+                                    #(future
+                                       (let [id (rand-int 1000)]
+                                         (doseq [e realtime-events]
+                                           (case (queue/maybe-put! queue {:thread (str "real-" id) :payload e})
+                                             true  (swap! sent inc)
+                                             false (swap! dropped inc)
+                                             nil   (swap! skipped inc)))))))
+        processed (atom [])]
     ;; Consumer
-    (let [processed (atom [])]
-      (u/with-timeout timeout-ms
-        (try
-          ;; Stop the consumer once we are sure that there are no more events coming.
-          (while (not (and @realtime-done @backfill-done))
-            (swap! processed conj (:payload (queue/blocking-take! queue timeout-ms)))
-            ;; Sleep to provide some backpressure
-            (Thread/sleep 1))
-          (catch Exception _)))
-      {:processed @processed
-       :sent      @sent
-       :dropped   @dropped
-       :skipped   @skipped})))
+    (u/with-timeout timeout-ms
+      (try
+        ;; Stop the consumer once the producers had finished before a take that found the queue empty.
+        (loop []
+          (let [producers-done? (every? future-done? producers)]
+            (if-let [msg (queue/blocking-take! queue 100)]
+              (do (swap! processed conj (:payload msg))
+                  ;; Sleep to provide some backpressure
+                  (Thread/sleep 1)
+                  (recur))
+              (when-not producers-done?
+                (recur)))))
+        (catch Exception _)))
+    {:processed @processed
+     :sent      @sent
+     :dropped   @dropped
+     :skipped   @skipped}))
 
 (deftest bounded-transfer-queue-test
   (let [realtime-event-count 500
