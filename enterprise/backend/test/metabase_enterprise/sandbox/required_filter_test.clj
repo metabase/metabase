@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.test :as met]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (def ^:private masked-message "Queries on Orders need a filter on a column you cannot access.")
 
@@ -58,3 +59,24 @@
           (is (=? {:status "failed"
                    :error  "Queries on Orders need a filter on Total."}
                   (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))))))
+
+(deftest ^:synchronized query-metadata-statement-count-does-not-grow-with-sandboxed-rules-test
+  (testing "the query metadata asks the sandbox once for all the Tables of a batch that have a rule"
+    (met/with-gtaps! {:gtaps {:orders   {:query (mt/mbql-query orders)}
+                              :products {:query (mt/mbql-query products)}
+                              :people   {:query (mt/mbql-query people)}}}
+      (let [rule      (fn [table]
+                        {:required_filter_field_id (mt/id table :created_at)
+                         :required_filter_default  {:type "relative-date" :value -30 :unit "day"}
+                         :required_filter_set_at   (t/offset-date-time)})
+            count-for (fn [people-rule]
+                        (mt/with-temp-vals-in-db :model/Table (mt/id :orders) (rule :orders)
+                          (mt/with-temp-vals-in-db :model/Table (mt/id :products) (rule :products)
+                            (mt/with-temp-vals-in-db :model/Table (mt/id :people) people-rule
+                              (t2/with-call-count [call-count]
+                                (mt/user-http-request :rasta :post 200 "dataset/query_metadata"
+                                                      (mt/mbql-query orders {:limit 1}))
+                                (call-count))))))]
+        (count-for {:required_filter_field_id nil})
+        (is (= (count-for {:required_filter_field_id nil})
+               (count-for (rule :people))))))))

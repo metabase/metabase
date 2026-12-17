@@ -24,16 +24,16 @@
   [tables]
   tables)
 
-(defn present-table
-  "Given a table, shape it for the API."
-  [table]
+(defn- shape-table [table]
   (-> table
       (update :db dissoc :router_database_id)
       (m/update-existing :collection nil-if-unreadable)
-      (update :schema str)
-      vector
-      hide-sandboxed-required-filters
-      first))
+      (update :schema str)))
+
+(defn present-table
+  "Given a table, shape it for the API."
+  [table]
+  (first (hide-sandboxed-required-filters [(shape-table table)])))
 
 (defn present-tables
   "Given tables, shape each for the API like [[present-table]], reading the readability of all their Collections at
@@ -125,17 +125,18 @@
            tables (filter can-access-table-for-query-metadata? tables)
            sensitive-table-ids (sensitive-fields-table-ids include-sensitive-fields? tables)
            tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics :default_segment_id)]
-       (for [table tables
-             :let [excluded-visibility-types (cond-> #{}
-                                               (not include-hidden-fields?)
-                                               (conj :hidden)
-                                               (not (contains? sensitive-table-ids (:id table)))
-                                               (conj :sensitive))]]
-         (-> table
-             (m/dissoc-in [:db :details])
-             format-fields-for-response
-             present-table
-             (update :fields #(remove (comp excluded-visibility-types :visibility_type) %))))))))
+       (hide-sandboxed-required-filters
+        (for [table tables
+              :let [excluded-visibility-types (cond-> #{}
+                                                (not include-hidden-fields?)
+                                                (conj :hidden)
+                                                (not (contains? sensitive-table-ids (:id table)))
+                                                (conj :sensitive))]]
+          (-> table
+              (m/dissoc-in [:db :details])
+              format-fields-for-response
+              shape-table
+              (update :fields #(remove (comp excluded-visibility-types :visibility_type) %)))))))))
 
 (defenterprise fetch-table-query-metadata
   "Returns the query metadata used to power the Query Builder for the given table `id`. `include-sensitive-fields?`,
