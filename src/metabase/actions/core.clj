@@ -58,7 +58,6 @@
   query-with-parameter-values
   remap-parameter-keys]
  [metabase.actions.models
-  adhoc-action
   adhoc-actions
   check-action-databases-enabled
   check-implicit-actions-table-pk

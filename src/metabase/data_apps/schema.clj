@@ -18,6 +18,14 @@
   "Slugs that collide with literal `/api/ee/apps/*` sub-routes, so an app with one would be unreachable."
   #{"repo-status" "generate"})
 
+(def ^:private reserved-export-names
+  "The names a generated file cannot export: the reserved words of JavaScript, and the functions the file imports. The
+  CLI keeps a copy of this list."
+  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "defineAction"
+    "defineQuery" "delete" "do" "else" "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if"
+    "implements" "import" "in" "instanceof" "interface" "let" "new" "null" "package" "private" "protected" "public"
+    "return" "static" "super" "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
+
 (defn- trim [x]
   (cond-> x (string? x) str/trim))
 
@@ -40,6 +48,12 @@
    [:string {:max 100}]
    [:re #"^[a-z0-9]+(?:-[a-z0-9]+)*(?![\s\S])"]
    [:fn {:error/message "must not be a reserved slug"} (complement reserved-slugs)]])
+
+(mr/def ::export-name
+  "A name that a generated TypeScript file can export."
+  [:and
+   [:re {:error/message "must be a JavaScript identifier"} #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"]
+   [:fn {:error/message "must not be a reserved name"} (complement reserved-export-names)]])
 
 (mr/def ::name
   "A data app's name, which people see."

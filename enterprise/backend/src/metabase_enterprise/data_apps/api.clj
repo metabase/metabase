@@ -15,6 +15,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.server.middleware.security :as mw.security]
@@ -95,20 +96,6 @@
    [:path     ms/NonBlankString]
    [:contents :string]])
 
-(def ^:private reserved-names
-  "The names a generated file cannot export: the reserved words of JavaScript, and the functions the file imports. The
-  CLI keeps a copy of this list."
-  #{"arguments" "await" "break" "case" "catch" "class" "const" "continue" "debugger" "default" "defineAction"
-    "defineQuery" "delete" "do" "else" "enum" "eval" "export" "extends" "false" "finally" "for" "function" "if"
-    "implements" "import" "in" "instanceof" "interface" "let" "new" "null" "package" "private" "protected" "public"
-    "return" "static" "super" "switch" "this" "throw" "true" "try" "typeof" "var" "void" "while" "with" "yield"})
-
-(def ^:private ExportName
-  "A name that a TypeScript file can export."
-  [:and
-   [:re {:error/message "must be a JavaScript identifier"} #"\A[A-Za-z_$][A-Za-z0-9_$]*\z"]
-   [:fn {:error/message "must not be a reserved name"} (complement reserved-names)]])
-
 (defn- exports-schema
   "A list of `export-schema` with distinct `:name`s."
   [export-schema]
@@ -120,7 +107,7 @@
   [:map {:closed true}
    [:queries (exports-schema
               [:map {:closed true}
-               [:name      ExportName]
+               [:name      ::data-apps.schema/export-name]
                [:entity_id ms/NanoIdString]
                [:query     ::lib-be.schema/maybe-legacy-query]])]])
 
@@ -128,7 +115,7 @@
   [:map {:closed true}
    [:actions (exports-schema
               [:map {:closed true}
-               [:name      ExportName]
+               [:name      ::data-apps.schema/export-name]
                [:entity_id ms/NanoIdString]
                [:kind      ::actions.schema/implicit-action.kind]
                [:table_id  ::lib.schema.id/table]])]])
