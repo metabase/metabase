@@ -983,9 +983,8 @@ describe("backend-test-shadow-reconcile", () => {
       .map((ns) => `${ns} {:path "test/${ns}.clj"}`)
       .join(" ");
     const edn = `{:identity {:schema 1 :repository "${identity.repository}" :run-id "${identity.run_id}" :attempt 1 :base "${identity.base}" :tested "${identity.tested}"} :affected {${affectedEntries}} :changes [] :reasons {}}`;
-    const raw = Buffer.from(edn, "utf8");
-    const digest = createHash("sha256").update(raw).digest("hex");
-    const gz = gzipSync(raw);
+    const digest = createHash("sha256").update(edn, "utf8").digest("hex");
+    const gz = new Uint8Array(gzipSync(edn));
     const meta: ShadowPlanMeta = {
       schema: 1,
       identity,

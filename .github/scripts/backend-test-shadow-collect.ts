@@ -804,10 +804,7 @@ function main(): void {
     join(env.RUNNER_TEMP || "/tmp", "backend-shadow-bundle");
   mkdirSync(outDir, { recursive: true });
   const bundlePath = join(outDir, "shard-evidence.json.gz");
-  writeFileSync(
-    bundlePath,
-    gzipSync(Buffer.from(JSON.stringify(bundle), "utf8")),
-  );
+  writeFileSync(bundlePath, new Uint8Array(gzipSync(JSON.stringify(bundle))));
   const totalCollectMs = Math.max(0, Date.now() - cliStartMs);
   writeFileSync(
     join(outDir, "collect-timing.json"),

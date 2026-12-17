@@ -445,7 +445,7 @@ export function verifyShadowPlan(opts: {
   producerPlanStatus: string;
   producerPlanDigest: string;
   meta: ShadowPlanMeta | null;
-  planEdnGzBytes: Buffer | null;
+  planEdnGzBytes: Uint8Array | null;
 }): PlanVerificationResult {
   const {
     expectedIdentity,
@@ -559,7 +559,9 @@ export function verifyShadowPlan(opts: {
     };
   }
 
-  const computedDigest = createHash("sha256").update(rawEdn).digest("hex");
+  const computedDigest = createHash("sha256")
+    .update(new Uint8Array(rawEdn))
+    .digest("hex");
   if (producerPlanDigest && computedDigest !== producerPlanDigest) {
     errors.push("edn-digest-differs-from-producer-output");
   }
@@ -1853,11 +1855,11 @@ async function fetchAttemptJobs(
 
 function loadArtifactsFromDir(dir: string): {
   planMeta: ShadowPlanMeta | null;
-  planEdnGzBytes: Buffer | null;
+  planEdnGzBytes: Uint8Array | null;
   shardBundles: { artifactName: string; bundle: ShardEvidenceBundle }[];
 } {
   let planMeta: ShadowPlanMeta | null = null;
-  let planEdnGzBytes: Buffer | null = null;
+  let planEdnGzBytes: Uint8Array | null = null;
   const shardBundles: { artifactName: string; bundle: ShardEvidenceBundle }[] =
     [];
   if (!dir || !existsSync(dir)) {
@@ -1880,14 +1882,16 @@ function loadArtifactsFromDir(dir: string): {
       }
       const ednPath = join(full, "plan.edn.gz");
       if (existsSync(ednPath)) {
-        planEdnGzBytes = readFileSync(ednPath);
+        planEdnGzBytes = new Uint8Array(readFileSync(ednPath));
       }
       const shardPath = join(full, "shard-evidence.json.gz");
       if (existsSync(shardPath)) {
         try {
           // Schema and identity fields are validated in bundleIdentityMatches.
           const bundle = JSON.parse(
-            gunzipSync(readFileSync(shardPath)).toString("utf8"),
+            gunzipSync(new Uint8Array(readFileSync(shardPath))).toString(
+              "utf8",
+            ),
           ) as ShardEvidenceBundle;
           const collectTimingPath = join(full, "collect-timing.json");
           if (existsSync(collectTimingPath)) {
@@ -1962,11 +1966,11 @@ function loadArtifactsFromDir(dir: string): {
         // Schema and identity fields are validated in verifyShadowPlan.
         planMeta = JSON.parse(readFileSync(full, "utf8")) as ShadowPlanMeta;
       } else if (entry.name === "plan.edn.gz") {
-        planEdnGzBytes = readFileSync(full);
+        planEdnGzBytes = new Uint8Array(readFileSync(full));
       } else if (entry.name === "shard-evidence.json.gz") {
         // Schema and identity fields are validated in bundleIdentityMatches.
         const bundle = JSON.parse(
-          gunzipSync(readFileSync(full)).toString("utf8"),
+          gunzipSync(new Uint8Array(readFileSync(full))).toString("utf8"),
         ) as ShardEvidenceBundle;
         shardBundles.push({ artifactName: basename(dir), bundle });
       }
@@ -2025,7 +2029,7 @@ async function runMode(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
   writeFileSync(
     join(outDir, "reconcile-report.json.gz"),
-    gzipSync(Buffer.from(JSON.stringify(report), "utf8")),
+    new Uint8Array(gzipSync(JSON.stringify(report))),
   );
   writeFileSync(
     join(outDir, "reconcile-summary.json"),
@@ -2210,7 +2214,7 @@ async function downloadJsonFromArtifact(
       redirect: "follow",
     });
     const zipPath = join(dir, "artifact.zip");
-    writeFileSync(zipPath, Buffer.from(await res.arrayBuffer()));
+    writeFileSync(zipPath, new Uint8Array(await res.arrayBuffer()));
     const extracted = join(dir, "out");
     mkdirSync(extracted, { recursive: true });
     const unzip = spawnSync("unzip", ["-qq", "-o", zipPath, "-d", extracted]);
