@@ -1141,7 +1141,7 @@
                    (items)))))
         (testing "Check that updating a dashboard at position 3 to position 1 will increment the positions before 3, not after"
           (api.card-test/with-ordered-items collection [:model/Card      a
-                                                        :model/Pulse     b
+                                                        :model/Document  b
                                                         :model/Dashboard c
                                                         :model/Dashboard d]
             (move-dashboard! c 1)
@@ -1150,7 +1150,7 @@
         (testing "Check that updating position 1 to 3 will cause b and c to be decremented"
           (api.card-test/with-ordered-items collection [:model/Dashboard a
                                                         :model/Card      b
-                                                        :model/Pulse     c
+                                                        :model/Document  c
                                                         :model/Dashboard d]
             (move-dashboard! a 3)
             (is (= {"b" 1, "c" 2, "a" 3, "d" 4}
@@ -1158,14 +1158,14 @@
         (testing "Check that updating position 1 to 4 will cause a through c to be decremented"
           (api.card-test/with-ordered-items collection [:model/Dashboard a
                                                         :model/Card      b
-                                                        :model/Pulse     c
-                                                        :model/Pulse     d]
+                                                        :model/Document  c
+                                                        :model/Document  d]
             (move-dashboard! a 4)
             (is (= {"b" 1, "c" 2, "d" 3, "a" 4}
                    (items)))))
         (testing "Check that updating position 4 to 1 will cause a through c to be incremented"
           (api.card-test/with-ordered-items collection [:model/Card      a
-                                                        :model/Pulse     b
+                                                        :model/Document  b
                                                         :model/Card      c
                                                         :model/Dashboard d]
             (move-dashboard! d 1)
@@ -1180,9 +1180,9 @@
         (api.card-test/with-ordered-items collection-1 [:model/Dashboard a
                                                         :model/Card      b
                                                         :model/Card      c
-                                                        :model/Pulse     d]
-          (api.card-test/with-ordered-items collection-2 [:model/Pulse     e
-                                                          :model/Pulse     f
+                                                        :model/Document  d]
+          (api.card-test/with-ordered-items collection-2 [:model/Document  e
+                                                          :model/Document  f
                                                           :model/Dashboard g
                                                           :model/Card      h]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection-1)
@@ -1211,9 +1211,9 @@
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/Collection collection]
           (mt/with-model-cleanup [:model/Dashboard]
-            (api.card-test/with-ordered-items collection [:model/Card  a
-                                                          :model/Pulse b
-                                                          :model/Card  d]
+            (api.card-test/with-ordered-items collection [:model/Card     a
+                                                          :model/Document b
+                                                          :model/Card     d]
               (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
               (is (= {"a" 1
                       "b" 2
@@ -1235,7 +1235,7 @@
         (mt/with-temp [:model/Collection collection]
           (api.card-test/with-ordered-items collection [:model/Dashboard a
                                                         :model/Card      b
-                                                        :model/Pulse     d]
+                                                        :model/Document  d]
             (perms/grant-collection-readwrite-permissions! (perms-group/all-users) collection)
             (is (= {"a" 1
                     "b" 2

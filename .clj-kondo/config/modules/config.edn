@@ -747,7 +747,6 @@
                     :model/ModerationReview
                     :model/NativeQuerySnippet
                     :model/Permissions
-                    :model/Pulse
                     :model/Table
                     :model/TableUserSettings
                     :model/Timeline

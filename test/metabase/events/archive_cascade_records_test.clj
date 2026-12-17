@@ -47,13 +47,11 @@
                      :model/Document   {doc :id}   {:collection_id coll}
                      :model/Card       {dc :id}    {:collection_id coll :document_id doc}
                      :model/Timeline   {tl :id}    {:collection_id coll}
-                     :model/TimelineEvent {te :id} {:timeline_id tl}
-                     :model/Pulse      {pulse :id} {:collection_id coll}]
+                     :model/TimelineEvent {te :id} {:timeline_id tl}]
         (let [entities #{["Collection" coll] ["Collection" child] ["Card" card] ["Card" nested] ["Dashboard" dash]
-                         ["Card" dq] ["Document" doc] ["Card" dc] ["Timeline" tl] ["TimelineEvent" te] ["Pulse" pulse]}
+                         ["Card" dq] ["Document" doc] ["Card" dc] ["Timeline" tl] ["TimelineEvent" te]}
               carried  [[:model/Collection child] [:model/Card card] [:model/Card nested] [:model/Dashboard dash]
-                        [:model/Card dq] [:model/Document doc] [:model/Card dc] [:model/Timeline tl]
-                        [:model/Pulse pulse]]
+                        [:model/Card dq] [:model/Document doc] [:model/Card dc] [:model/Timeline tl]]
               expected {:audit #{} :revisions #{}}]
           (is (= expected
                  (records entities #(mt/user-http-request :crowberto :put 200 (str "collection/" coll) {:archived true}))))
