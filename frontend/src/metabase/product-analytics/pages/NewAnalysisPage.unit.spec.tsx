@@ -1017,6 +1017,52 @@ describe("NewAnalysisPage", () => {
       }),
     });
 
+    describe("on a database that can't run cohorts", () => {
+      const UNSUPPORTED_TABLE: Table = {
+        ...SET_UP_TABLE,
+        db: createMockDatabase({
+          id: DATABASE.id,
+          features: COHORTS_DATABASE_FEATURES.filter(
+            (feature) => feature !== "row-generators",
+          ),
+        }),
+      };
+
+      it("says so, and builds and runs nothing", async () => {
+        setup({ initialRoute: COHORTS_ROUTE, tables: [UNSUPPORTED_TABLE] });
+
+        expect(
+          await screen.findByRole("heading", {
+            name: "This table's database doesn't support this kind of analysis.",
+          }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText("Pick a table from another database."),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole("heading", {
+            name: "Do people keep coming back?",
+          }),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByText("What marks the start of a cohort?"),
+        ).not.toBeInTheDocument();
+        expect(getRunRequests()).toHaveLength(0);
+      });
+
+      it("still runs a kind that the database supports", async () => {
+        setup({
+          initialRoute: `/product-analysis/new?kind=habit&table=${UNSUPPORTED_TABLE.id}`,
+          tables: [UNSUPPORTED_TABLE],
+        });
+
+        await waitFor(() => expect(getRunRequests()).toHaveLength(1));
+        expect(
+          screen.queryByText(/doesn't support this kind of analysis/),
+        ).not.toBeInTheDocument();
+      });
+    });
+
     it("asks whether people keep coming back, by week, with no breakout", async () => {
       setup({ initialRoute: COHORTS_ROUTE });
 
