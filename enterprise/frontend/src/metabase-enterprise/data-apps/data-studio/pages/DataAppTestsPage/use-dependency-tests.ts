@@ -1,7 +1,9 @@
 import { useMemo } from "react";
+import { useInterval } from "react-use";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import {
   useGetDependencyGraphQuery,
   useListActionTestsQuery,
@@ -58,11 +60,29 @@ export function useDependencyTests(app: DataApp) {
     segment: segments.isError ? undefined : segments.currentData,
     measure: measures.isError ? undefined : measures.currentData,
   });
+  const runningTypes = new Set(
+    rows.flatMap((row) =>
+      row.tests
+        .filter((test) => test.run?.status === "started")
+        .map((test) => test.type),
+    ),
+  );
+  useInterval(
+    () => {
+      for (const type of runningTypes) {
+        catalogs[type].refetch();
+      }
+    },
+    runningTypes.size ? POLLING_INTERVAL : null,
+  );
+
   return {
     rows,
     isLoading: queries.some((query) => query.isFetching && !query.currentData),
+    isFetching: queries.some((query) => query.isFetching),
     itemsError: items.isError,
     graphError: graph.isError,
     catalogError: Object.values(catalogs).some((query) => query.isError),
+    refreshCatalog: (type: DataTestType) => catalogs[type].refetch(),
   };
 }

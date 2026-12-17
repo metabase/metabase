@@ -1,3 +1,4 @@
+import * as Urls from "metabase/urls";
 import {
   createMockActionDependencyNode,
   createMockActionDependencyNodeData,
@@ -59,15 +60,24 @@ describe("data app test dependencies", () => {
     expect(rows).toHaveLength(3);
     expect(rows.find((row) => row.type === "action")).toMatchObject({
       scope: "direct",
-      tests: [{ name: "Save", type: "action" }],
+      tests: [
+        {
+          name: "Save",
+          type: "action",
+          canRun: false,
+          url: Urls.dataStudioActionTest(1, 1),
+        },
+      ],
     });
     expect(rows.find((row) => row.type === "segment")).toMatchObject({
       scope: "upstream",
-      tests: [{ name: "Active", type: "segment" }],
+      tests: [
+        { name: "Active", type: "segment", url: undefined, canRun: false },
+      ],
     });
     expect(rows.find((row) => row.type === "measure")).toMatchObject({
       scope: "upstream",
-      tests: [{ name: "Revenue", type: "measure" }],
+      tests: [{ name: "Revenue", type: "measure", canRun: true }],
     });
     expect(
       Object.fromEntries(
@@ -80,6 +90,11 @@ describe("data app test dependencies", () => {
       measure: "passed",
       segment: "none",
     });
+    const tests = rows.flatMap((row) => row.tests);
+    const active = tests.find((test) => test.type === "measure");
+    expect(
+      tests.filter((test) => getOutcome(test, active) === "running"),
+    ).toEqual([active]);
   });
 
   it("marks implicit actions unsupported even when the collection lists them first", () => {
