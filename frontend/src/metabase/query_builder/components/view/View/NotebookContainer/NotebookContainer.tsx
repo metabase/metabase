@@ -9,6 +9,7 @@ import {
   Notebook,
   type NotebookProps,
 } from "metabase/querying/notebook/components/Notebook";
+import { getPreExistingQuestionId } from "metabase/querying/required-filter";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Box, Flex, rem } from "metabase/ui";
@@ -145,7 +146,7 @@ export const NotebookContainer = ({
             isDirty={isDirty}
             isRunnable={isRunnable}
             requiredFilter={requiredFilter}
-            editedQuestionId={originalQuestion?.id()}
+            editedQuestionId={getPreExistingQuestionId(originalQuestion)}
             isResultDirty={isResultDirty}
             reportTimezone={reportTimezone}
             readOnly={readOnly}

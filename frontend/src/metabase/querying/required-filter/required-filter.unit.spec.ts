@@ -9,6 +9,7 @@ import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 import { RULE_SET_AT, createRequiredFilterDatabase } from "./test-utils";
 
 import {
+  getPreExistingQuestionId,
   getRequiredColumnName,
   getRequiredFilterState,
   isLockedRequiredFilter,
@@ -148,5 +149,33 @@ describe("withRequiredFilterDefault", () => {
       query,
       defaultFilterName: null,
     });
+  });
+});
+
+describe("getPreExistingQuestionId", () => {
+  it("is the id of a question that predates the rule", () => {
+    const { originalQuestion } = setup({
+      savedCard: { id: 1, created_at: BEFORE_RULE },
+    });
+    expect(getPreExistingQuestionId(originalQuestion)).toBe(1);
+  });
+
+  it("is undefined for a question created after the rule", () => {
+    const { originalQuestion } = setup({
+      savedCard: { id: 1, created_at: AFTER_RULE },
+    });
+    expect(getPreExistingQuestionId(originalQuestion)).toBeUndefined();
+  });
+
+  it("is undefined on a Table with no rule", () => {
+    const { originalQuestion } = setup({
+      ordersOpts: {
+        required_filter_field_id: null,
+        required_filter_default: null,
+        required_filter_set_at: null,
+      },
+      savedCard: { id: 1, created_at: BEFORE_RULE },
+    });
+    expect(getPreExistingQuestionId(originalQuestion)).toBeUndefined();
   });
 });

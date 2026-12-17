@@ -1,5 +1,6 @@
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
+import type { CardId } from "metabase-types/api";
 
 export type RequiredFilterState = {
   /** False while a person edits a saved question that predates the Table's rule. */
@@ -34,6 +35,26 @@ export function getRequiredFilterState(
     violation:
       isEnforced && !runsAsStored ? Lib.requiredFilterViolation(query) : null,
   };
+}
+
+/**
+ * The id to send as `question-id` when a person runs or downloads an edit of `originalQuestion`: its id when it is
+ * pre-existing for a Table with a rule, so the backend exempts the edit, and otherwise undefined.
+ */
+export function getPreExistingQuestionId(
+  originalQuestion: Question | null | undefined,
+): CardId | undefined {
+  if (originalQuestion == null) {
+    return undefined;
+  }
+  const storedQuery = originalQuestion.query();
+  return Lib.isPreExistingQuestion(
+    storedQuery,
+    originalQuestion.card().created_at,
+    storedQuery,
+  )
+    ? originalQuestion.id()
+    : undefined;
 }
 
 /** Whether `filter` is the required filter, which a person can change but not remove. */
