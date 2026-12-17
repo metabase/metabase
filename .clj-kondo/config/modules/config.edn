@@ -1433,7 +1433,10 @@
   lib.agent-lib
   {:team "Metabot"
    :ns-prefix "metabase.agent-lib"
-   :api #{metabase.agent-lib.representations metabase.agent-lib.representations.repair metabase.agent-lib.representations.resolve}
+   :api #{metabase.agent-lib.native-sql
+          metabase.agent-lib.representations
+          metabase.agent-lib.representations.repair
+          metabase.agent-lib.representations.resolve}
    :uses #{lib
            lib.be
            lib.metadata

@@ -3,6 +3,7 @@
    [clojure.core.async :as a]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.agent-lib.native-sql :as native-sql]
    [metabase.api-scope.core :as api-scope]
    [metabase.driver.settings :as driver.settings]
    [metabase.lib-be.core :as lib-be]
@@ -848,7 +849,7 @@
 (deftest run-query-sql-found-by-normalizing-test
   (testing "with SQL execution off, SQL that only normalizing finds still gets the SQL refusal"
     ;; No stored spelling is known to get past the first check, so the test makes that check miss.
-    (mt/with-dynamic-fn-redefs [run-query/native-query? (constantly false)]
+    (mt/with-dynamic-fn-redefs [native-sql/native-query? (constantly false)]
       (is (= sql-refused
              (run-sql-off-tool! {"q1" (mt/native-query {:query "SELECT 1"})} {:query_id "q1"}))))))
 
