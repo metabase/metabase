@@ -54,6 +54,16 @@
   "The longest error text that a doctor tool shows for one task, connection test or query run."
   500)
 
+(def ^:private line-breaks
+  "A run of whitespace, also the Unicode line and paragraph separators and the next-line character, which a reader of
+  the output can take for the end of a line."
+  #"(?U)\s+")
+
+(mu/defn- joined-lines :- :string
+  "`s` on one line: each run of whitespace in it is one space."
+  [s :- :string]
+  (str/trim (str/replace s line-breaks " ")))
+
 (mu/defn error-text :- :string
   "`error` as one line of at most `max-length` characters, by default [[max-error-length]]. It first puts the whole
   error through [[redact/redact]], so that a secret is not split by a line break or by the cut. Then it joins the lines
@@ -63,7 +73,7 @@
    (error-text error max-error-length))
   ([error      :- [:maybe :string]
     max-length :- pos-int?]
-   (u.str/elide (str/trim (str/replace (redact/redact error) #"\s+" " ")) max-length)))
+   (u.str/elide (joined-lines (redact/redact error)) max-length)))
 
 (mu/defn label :- :string
   "The name and the id of a database, a table or a question, as a tool shows it."
@@ -102,6 +112,57 @@
                         (-> address
                             (str/replace #"(?s)^.*@" "")
                             (str/replace #"(?s)([?#;]).*" "$1[not shown]")))))))
+
+(mu/defn one-line :- :string
+  "`s`, a name or other text that a person wrote, on one line of at most [[max-name-length]] characters."
+  [s :- [:maybe :string]]
+  (u.str/elide (joined-lines (str s)) max-name-length))
+
+(mu/defn quoted :- :string
+  "`text`, a name that a person wrote, in quotes, and `(id <id>)` after it, as a tool names a thing."
+  [text :- [:maybe :string]
+   id   :- [:or :string :int]]
+  (str "\"" (one-line text) "\" (id " (one-line (str id)) ")"))
+
+(mu/defn qualified-name :- :string
+  "A table name with its schema in front, as `schema.name`, each on one line."
+  [schema :- [:maybe :string]
+   name   :- [:maybe :string]]
+  (str (some-> schema one-line (str ".")) (one-line name)))
+
+(def max-candidates
+  "How many things that match a name a tool lists."
+  10)
+
+(mu/defn candidate-lines :- [:sequential :string]
+  "The lines that list `rows`, the things that match a name, when more than one matches: the heading `title`, one line
+  `- <line-fn row>` for each of the first [[max-candidates]] rows, a line when more match, and `call-again`, which tells
+  the model how to call again for one of them."
+  [title      :- :string
+   rows       :- [:sequential :map]
+   line-fn    :- ifn?
+   call-again :- :string]
+  (concat [title]
+          (for [row (take max-candidates rows)]
+            (str "- " (line-fn row)))
+          (when (> (count rows) max-candidates)
+            [(str "More than " max-candidates " match.")])
+          [call-again]))
+
+(mu/defn more-line :- [:maybe :string]
+  "The line `(N more <unit>)` when `total`, the number of items, is more than `cap`, the number shown, else nil."
+  [total :- :int
+   cap   :- pos-int?
+   unit  :- :string]
+  (when (> total cap)
+    (str "(" (- total cap) " more " unit ")")))
+
+(mu/defn capped-lines :- [:sequential :string]
+  "The first `cap` of `lines`, then a line `(N more <unit>)` when `lines` has more."
+  [lines :- [:sequential :string]
+   cap   :- pos-int?
+   unit  :- :string]
+  (into (vec (take cap lines)) (some-> (more-line (count lines) cap unit) vector)))
 
 (mu/defn format-time :- :string
   "`time` to the second, with its offset, or `not yet` when it is nil."

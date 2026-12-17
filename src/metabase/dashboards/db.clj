@@ -53,6 +53,14 @@
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one :model/Dashboard :id dashboard-id))
 
+(mu/defn dashboard-with-cards
+  "The Dashboard with `dashboard-id`, with its `:dashcards`, each with its `:card` and its `:series`, or nil. The
+  dashcards are those that the Dashboard shows: a DashboardCard of an archived Card is left out, unless the Card is a
+  dashboard question that was archived with its Dashboard and not by itself."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (some-> (dashboard dashboard-id)
+          (t2/hydrate [:dashcards :card :series])))
+
 (mu/defn dashcards
   "The DashboardCards of the Dashboard with `dashboard-id`."
   [dashboard-id :- ::lib.schema.id/dashboard]
