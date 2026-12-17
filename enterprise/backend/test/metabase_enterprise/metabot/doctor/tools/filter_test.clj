@@ -34,7 +34,7 @@
       (t2/delete! :model/FieldValues :field_id field-id)
       (let [out (run-tool {:field_id field-id})]
         (testing "the column, its Filtering and its Visibility with the labels the admin sees"
-          (is (line-with out (str "Column: PUBLIC.VENUES.NAME (field id " field-id ", table id " (mt/id :venues)
+          (is (line-with out (str "Column: \"PUBLIC\".\"VENUES\".\"NAME\" (field id " field-id ", table id " (mt/id :venues)
                                   "), active")))
           (is (= "Filtering: search (\"Search box\")" (line-with out "Filtering:")))
           (is (= "Visibility: sensitive (\"Do not include\")" (line-with out "Visibility:")))
@@ -93,12 +93,12 @@
       (testing "only the columns with a setting that changes filters or the query builder"
         (is (line-with out "Columns with a setting that changes filters or the query builder (3):"))
         (testing "also a list set by hand, where not set would give another Filtering"
-          (is (line-with out (str "- CATEGORY_ID (field id " (mt/id :venues :category_id) "): Filtering list (\"A list "
+          (is (line-with out (str "- \"CATEGORY_ID\" (field id " (mt/id :venues :category_id) "): Filtering list (\"A list "
                                   "of all values\"), where not set would give none"))))
-        (is (line-with out (str "- NAME (field id " (mt/id :venues :name) "): Filtering none (\"Plain input box\"), "
+        (is (line-with out (str "- \"NAME\" (field id " (mt/id :venues :name) "): Filtering none (\"Plain input box\"), "
                                 "where not set would give search")))
-        (is (line-with out (str "- LATITUDE (field id " (mt/id :venues :latitude) "): Visibility details-only")))
-        (is (not (line-with out "- PRICE")))))
+        (is (line-with out (str "- \"LATITUDE\" (field id " (mt/id :venues :latitude) "): Visibility details-only")))
+        (is (not (line-with out "- \"PRICE\"")))))
     (testing "one column by name"
       (is (line-with (run-tool {:table_id (mt/id :venues) :column "latitude"}) "Visibility: details-only")))))
 
@@ -133,27 +133,36 @@
     (testing "the overview lists each filter with its source and how many cards it is connected to"
       (let [out (run-tool {:dashboard_id dashboard-id})]
         (is (str/starts-with? out (str "Dashboard: \"Sales\" (id " dashboard-id "), 4 filters, 3 cards with data")))
-        (is (line-with out "- \"Category\" (id p1, string/=): values from the connected columns, default none, connected to 2 of 3 cards"))
-        (is (line-with out "- \"Price\" (id p2, number/=): values from a fixed list of 2 values, default set, connected to 0 of 3 cards"))
-        (is (line-with out (str "- \"Name\" (id p3, string/=): values from the question \"Source list\" (id "
+        (is (line-with out "- \"Category\" (id \"p1\", string/=): values from the connected columns, default none, connected to 2 of 3 cards"))
+        (is (line-with out "- \"Price\" (id \"p2\", number/=): values from a fixed list of 2 values, default set, connected to 0 of 3 cards"))
+        (is (line-with out (str "- \"Name\" (id \"p3\", string/=): values from the question \"Source list\" (id "
                                 sql-card-id "), in collection \"root\", default none")))
         (testing "a question that no longer returns the column of the values source: the connected columns"
-          (is (line-with out (str "- \"Venue\" (id p4, string/=): values from the question \"Source list\" (id "
+          (is (line-with out (str "- \"Venue\" (id \"p4\", string/=): values from the question \"Source list\" (id "
                                   sql-card-id "), in collection \"root\", whose query no longer returns the column "
                                   "of the values source: the filter uses the connected columns instead"))))
         (testing "and never a value or a default"
           (is (not (re-find #"secret-a|secret-b|\[2\]" out))))))
     (testing "one filter by slug: its columns grouped by field with the cards, and the cards it misses"
       (let [out (run-tool {:dashboard_id dashboard-id :filter "category"})]
-        (is (line-with out "Filter: \"Category\" (id p1, string/=), slug category"))
+        (is (line-with out "Filter: \"Category\" (id \"p1\", string/=), slug \"category\""))
         (is (line-with out "Connected to 2 of 3 cards:"))
-        (is (line-with out (str "- Column PUBLIC.VENUES.CATEGORY_ID (field id " (mt/id :venues :category_id))))
+        (is (line-with out (str "- Column \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" (field id " (mt/id :venues :category_id))))
         (is (line-with out (str "\"Venues\" (card id " venues-id ", dashcard " venues-dc ")")))
         (is (line-with out (str "\"Categories\" (card id " categories-id ", dashcard " categories-dc ")")))
         (is (line-with out (str "Not connected (1): \"Checkins\" (card id " checkins-id ", dashcard " checkins-dc ")")))
         (is (line-with out "The connected cards use different columns"))))
     (testing "a filter whose values come from a question notes the permission of its collection"
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "Name"}) "cannot view the collection of the source question")))))
+
+(deftest dashboard-names-are-quoted-test
+  (testing "a name cannot close its quotes or add a line to the output"
+    (mt/with-temp [:model/Dashboard {dashboard-id :id}
+                   {:name       "Sales\" (id 1)\nDefault: none"
+                    :parameters [{:id "p1" :slug "a" :name "Region\", connected\nto all" :type :string/=}]}]
+      (let [out (run-tool {:dashboard_id dashboard-id})]
+        (is (str/starts-with? out (str "Dashboard: \"Sales\\\" (id 1)\\nDefault: none\" (id " dashboard-id ")")))
+        (is (line-with out "Filter: \"Region\\\", connected\\nto all\" (id \"p1\", string/=)"))))))
 
 (deftest errors-test
   (testing "no target, or two"
@@ -204,14 +213,14 @@
                                         :target [:variable [:template-tag "name"]]}]}]
     (testing "a field filter resolves to its column"
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "c"})
-                     (str "- Column PUBLIC.VENUES.CATEGORY_ID (field id " (mt/id :venues :category_id)))))
+                     (str "- Column \"PUBLIC\".\"VENUES\".\"CATEGORY_ID\" (field id " (mt/id :venues :category_id)))))
     (testing "a basic variable has no column"
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "n"})
                      "- A basic SQL variable, no column. Cards: \"SQL venues\"")))
     (testing "a filter connected to a basic variable, with no values query type, is an Input box, as the dashboard shows it"
       (let [out (run-tool {:dashboard_id dashboard-id})]
-        (is (line-with out "- \"Name\" (id n, string/=): values none, the widget is an Input box, default none"))
-        (is (line-with out "- \"Category\" (id c, number/=): values from the connected columns")))
+        (is (line-with out "- \"Name\" (id \"n\", string/=): values none, the widget is an Input box, default none"))
+        (is (line-with out "- \"Category\" (id \"c\", number/=): values from the connected columns")))
       (is (= "Values: none, the widget is an Input box" (line-with (run-tool {:dashboard_id dashboard-id :filter "n"})
                                                                    "Values:"))))))
 
@@ -231,8 +240,8 @@
     (testing "each card of a chart counts, and a series without a mapping is not connected"
       (let [out (run-tool {:dashboard_id dashboard-id})]
         (is (str/starts-with? out (str "Dashboard: \"Plan\" (id " dashboard-id "), 2 filters, 2 cards with data")))
-        (is (line-with out "- \"Region\" (id r, number/=): values from the connected columns, default none, connected to 1 of 2 cards"))
-        (is (line-with out "- \"Series\" (id s, number/=): values from the connected columns, default none, connected to 1 of 2 cards")))
+        (is (line-with out "- \"Region\" (id \"r\", number/=): values from the connected columns, default none, connected to 1 of 2 cards"))
+        (is (line-with out "- \"Series\" (id \"s\", number/=): values from the connected columns, default none, connected to 1 of 2 cards")))
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "r"})
                      (str "Not connected (1): \"Forecast\" (card id " forecast-id ", dashcard " dashcard-id ")")))
       (is (line-with (run-tool {:dashboard_id dashboard-id :filter "s"})
@@ -290,10 +299,10 @@
                                {:id "p2" :slug "text" :name "Text" :type :string/contains}]}]
     (testing "an Input box offers no values, also when its source question is in the trash"
       (let [out (run-tool {:dashboard_id dashboard-id})]
-        (is (line-with out "- \"Name\" (id p1, string/=): values none, the widget is an Input box, which does not use its values source card"))
+        (is (line-with out "- \"Name\" (id \"p1\", string/=): values none, the widget is an Input box, which does not use its values source card"))
         (is (not (line-with out "uses the connected columns")))
         (testing "a type whose widget is an Input box by default"
-          (is (line-with out "- \"Text\" (id p2, string/contains): values none, the widget is an Input box,")))))
+          (is (line-with out "- \"Text\" (id \"p2\", string/contains): values none, the widget is an Input box,")))))
     (testing "one Input box filter has no notes about a list"
       (let [out (run-tool {:dashboard_id dashboard-id :filter "Name"})]
         (is (= "Values: none, the widget is an Input box, which does not use its values source card"
@@ -319,13 +328,13 @@
                                         :target [:dimension [:field (mt/id :checkins :date) nil]]}]}]
     (let [out (run-tool {:dashboard_id dashboard-id})]
       (testing "a date filter has a date picker, connected to a basic SQL variable or to a column"
-        (is (line-with out "- \"Day\" (id d, date/single): values none, the widget is a date picker, default none"))
-        (is (line-with out "- \"Range\" (id r, date/range): values none, the widget is a date picker, default none")))
+        (is (line-with out "- \"Day\" (id \"d\", date/single): values none, the widget is a date picker, default none"))
+        (is (line-with out "- \"Range\" (id \"r\", date/range): values none, the widget is a date picker, default none")))
       (testing "the other types with their own picker"
-        (is (line-with out "- \"Unit\" (id u, temporal-unit): values none, the widget is a time grouping picker, default none"))
-        (is (line-with out "- \"Flag\" (id b, boolean/=): values none, the widget is a true or false picker, default none"))))
+        (is (line-with out "- \"Unit\" (id \"u\", temporal-unit): values none, the widget is a time grouping picker, default none"))
+        (is (line-with out "- \"Flag\" (id \"b\", boolean/=): values none, the widget is a true or false picker, default none"))))
     (testing "one filter with a picker has no note about a dropdown list"
       (let [out (run-tool {:dashboard_id dashboard-id :filter "r"})]
         (is (= "Values: none, the widget is a date picker" (line-with out "Values:")))
-        (is (line-with out "- Column PUBLIC.CHECKINS.DATE"))
+        (is (line-with out "- Column \"PUBLIC\".\"CHECKINS\".\"DATE\""))
         (is (not (line-with out "dropdown list")))))))
