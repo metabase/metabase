@@ -79,3 +79,13 @@
       (mt/with-current-user (mt/user->id :rasta)
         (is (:unchecked? (shared.content-store/query-for-export query false)))
         (is (nil? (rendered-source query)))))))
+
+(deftest ^:parallel export-withholds-a-native-marker-off-the-nesting-edges-test
+  (testing "an unchecked query is withheld when a native marker appears anywhere, not only along its nesting edges"
+    (is (nil? (query-export/export->text
+               {:query      {:stages [{:lib/type     :mbql.stage/mbql
+                                       :source-table 1
+                                       :unknown-key  {:native "SELECT * FROM secrets"}}]}
+                :mp         nil
+                :unchecked? true}
+               shared.content-store/default-store)))))
