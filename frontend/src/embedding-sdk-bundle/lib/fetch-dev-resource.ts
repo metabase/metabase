@@ -67,14 +67,15 @@ async function toInstanceQuery(
   store: SdkStore,
   query: ExternalDatasetQuery,
 ): Promise<DatasetQuery> {
-  const response: GetInstanceQueryResponse = await runRtkEndpoint(
+  const response: unknown = await runRtkEndpoint(
     { query },
     store.dispatch,
     datasetApi.endpoints.getInstanceQuery,
     { forceRefetch: false },
   );
 
-  return response.query;
+  // `runRtkEndpoint` drops the result type of the endpoint.
+  return (response as GetInstanceQueryResponse).query;
 }
 
 /** The id of the table of `reference`, which the instance gives in a query of it. */
