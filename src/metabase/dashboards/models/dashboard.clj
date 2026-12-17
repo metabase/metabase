@@ -252,6 +252,12 @@
         (collection/can-move-all-or-404? dashboards changes)
         (every? #(can-share? % changes) dashboards))))
 
+(mu/defn dashboard-with-cards
+  "The Dashboard with `dashboard-id`, with its `:dashcards`, each with its `:card` and its `:series`, or nil. It does
+  not check that the current user can read it."
+  [dashboard-id :- ::lib.schema.id/dashboard]
+  (dashboards.db/dashboard-with-cards dashboard-id))
+
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
 (methodical/defmethod t2/batched-hydrate [:default :tabs]

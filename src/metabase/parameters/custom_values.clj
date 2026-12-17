@@ -203,13 +203,37 @@
 
 ;;; --------------------------------------------- Putting it together ----------------------------------------------
 
+(defn- card-source
+  "Whether a filter takes its values from `card`: `{:query q}`, the prebuilt value-source query, when it does; else
+  `{:fallback reason}`, `:archived` or `:no-value-column` when the Card's query no longer returns the column
+  `value-field`. Then the filter uses its connected columns."
+  [card value-field]
+  (if (:archived card)
+    {:fallback :archived}
+    (let [query (card-query (:id card) (some-> (:dataset_query card) not-empty lib-be/normalize-query))]
+      (if (can-get-card-values? query value-field)
+        {:query query}
+        {:fallback :no-value-column}))))
+
+(mu/defn card-source-fallback :- [:maybe [:enum :not-found :archived :no-value-column]]
+  "Why a filter with the values source `config`, a Card, does not take its values from the Card, or nil when it does:
+  `:not-found` when the Card does not exist, `:archived` when it is in the trash, `:no-value-column` when its query no
+  longer returns the column of the values source. For the last two the filter uses its connected columns instead. Reads
+  the app DB only, and does not run the Card."
+  [config :- ::parameters.schema/values-source-config]
+  (let [card (some-> (:card_id config) parameters.db/card)]
+    (cond
+      (nil? card)                   :not-found
+      (nil? (:value_field config))  (if (:archived card) :archived :no-value-column)
+      :else                         (:fallback (card-source card (:value_field config))))))
+
 (def ^:private input-box-by-default-types
   "Parameter types whose widget is an Input box unless `values_query_type` says otherwise.
   Mirrors `getDefaultQueryType` in `parameter-source.ts`."
   #{:string/contains :string/does-not-contain :string/starts-with :string/ends-with
     :number/<= :number/>= :number/between})
 
-(defn- input-box?
+(defn input-box?
   "Is `parameter`'s widget an Input box (`values_query_type` `none`), the setting that says to offer no list of values?
   The frontend never asks for values for such a widget, so the values routes should not hand them out either."
   [parameter]
@@ -238,10 +262,8 @@
                          card   (parameters.db/card (:card_id config))]
                      (when-not (mi/can-read? (t2/hydrate card :can_read))
                        (throw (ex-info "You don't have permissions to do that." {:status-code 403})))
-                     (or (when-not (:archived card)
-                           (when-let [query (card-query (:id card) (some-> (:dataset_query card) not-empty lib-be/normalize-query))]
-                             (when (can-get-card-values? query (:value_field config))
-                               (card-values query config query-string))))
+                     (or (when-let [query (:query (card-source card (:value_field config)))]
+                           (card-values query config query-string))
                          (default-case-thunk)))
       nil          (default-case-thunk)
       (throw (ex-info (tru "Invalid parameter source {0}" (:values_source_type parameter))
