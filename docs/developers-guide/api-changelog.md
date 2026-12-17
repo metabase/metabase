@@ -66,6 +66,9 @@ summary: Breaking changes to the Metabase API, listed by release.
   granted it, and it gives no access. As before, when such a client sends no `resource` parameter and names one of them
   together with MCP scopes, the request is a request for a REST token, so its token holds no MCP scope.
 
+- `POST /api/metabot/custom-expression/generate` moves to `POST /api/custom-expression/generate`, and the old route is
+  removed. The request body no longer requires `metabot_id` and ignores it if present.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
