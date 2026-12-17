@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment -- FIXME: any-typed values */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import _ from "underscore";
 
 import {
   skipToken,
@@ -10,10 +9,21 @@ import {
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import { useSetArchive } from "metabase/archive/hooks";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import type { ScheduleChangeProp } from "metabase/common/components/Schedule/types";
 import { Sidebar } from "metabase/common/components/Sidebar";
 import { getUser, getUserIsAdmin } from "metabase/current-user";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
+import {
+  type DashboardNotificationDraft,
+  type DashboardSubscriptionDraft,
+  getDashboardNotificationUpdate,
+  getNewSubscriptionDraft,
+  getSaveRequest,
+  getSubscriptionCards,
+  getSubscriptionDraft,
+  getTestSendRequest,
+  withPickedRecipients,
+  withSavedSlackRecipientIds,
+} from "metabase/notifications/dashboard-subscription";
 import {
   cancelEditingPulse,
   fetchPulseFormInput,
@@ -22,30 +32,26 @@ import {
   updateEditingPulse,
 } from "metabase/notifications/pulse/actions";
 import {
-  type SavedDashboardSubscription,
-  getDashboardNotificationUpdate,
-  getDashboardSubscription,
-} from "metabase/notifications/pulse/dashboard-notification";
-import {
   getEditingPulse,
   getPulseFormInput,
 } from "metabase/notifications/pulse/selectors";
-import { NEW_PULSE_TEMPLATE, cleanPulse, createChannel } from "metabase/pulse";
+import type { RecipientPickerValue } from "metabase/pulse";
 import { connect, useDispatch, useSelector } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import type {
-  Channel,
   ChannelApiResponse,
   ChannelSpec,
-  ChannelSpecs,
   ChannelType,
+  CreateDashboardNotificationRequest,
   Dashboard,
-  DashboardId,
   DashboardNotification,
-  DraftDashboardSubscription,
+  DashboardNotificationHandler,
+  NotificationDashboardHandlerEmail,
+  NotificationHandlerSlack,
   ScheduleSettings,
   SubscriptionSupportingCard,
+  UpdateDashboardNotificationRequest,
   User,
 } from "metabase-types/api";
 
@@ -73,61 +79,9 @@ const CHANNEL_TYPES = {
   SLACK: "slack",
 } as const;
 
-const cardsToPulseCards = (
-  cards: SubscriptionSupportingCard[],
-  pulseCards: DraftDashboardSubscription["cards"],
-) => {
-  return cards.map((card) => {
-    const pulseCard =
-      pulseCards.find(
-        (pc) =>
-          pc.id === card.id && pc.dashboard_card_id === card.dashboard_card_id,
-      ) || card;
-    return {
-      ...card,
-      format_rows: pulseCard.format_rows,
-      pivot_results: pulseCard.pivot_results,
-      include_csv: pulseCard.include_csv,
-      include_xls: pulseCard.include_xls,
-      download_perms: pulseCard.download_perms,
-    };
-  });
-};
-
-const getEditingPulseWithDefaults = (
-  state: State,
-  props: { dashboard: Dashboard },
-): DraftDashboardSubscription => {
-  const pulse = getEditingPulse(state);
-  const dashboardWrapper = state.dashboard;
-  const dashboardId = dashboardWrapper.dashboardId;
-
-  if (dashboardId == null) {
-    return {
-      ...pulse,
-      cards: cardsToPulseCards(
-        getSupportedCardsForSubscriptions(props.dashboard),
-        pulse.cards,
-      ),
-    };
-  }
-
-  const currentDashboard = dashboardWrapper.dashboards[dashboardId];
-
-  return {
-    ...pulse,
-    name: pulse.name ?? currentDashboard.name,
-    dashboard_id: pulse.dashboard_id ?? currentDashboard.id,
-    cards: cardsToPulseCards(
-      getSupportedCardsForSubscriptions(props.dashboard),
-      pulse.cards,
-    ),
-  };
-};
-
-const mapStateToProps = (state: State, props: { dashboard: Dashboard }) => ({
+const mapStateToProps = (state: State) => ({
   isAdmin: getUserIsAdmin(state),
-  pulse: getEditingPulseWithDefaults(state, props),
+  pulse: getEditingPulse(state),
   // Unjustified type cast. FIXME
   formInput: getPulseFormInput(state) as ChannelApiResponse,
   user: getUser(state),
@@ -143,7 +97,7 @@ const mapDispatchToProps = {
 
 function shouldDisplayNewPulse(
   editingMode: EditingMode,
-  pulses?: SavedDashboardSubscription[],
+  pulses?: DashboardNotification[],
 ): boolean {
   if (editingMode === EDITING_MODES.NEW_PULSE) {
     return true;
@@ -159,22 +113,43 @@ function shouldDisplayNewPulse(
   return false;
 }
 
+/** The first active handler of a channel, with its index in the draft. */
+function findEditedHandler<T extends DashboardNotificationHandler>(
+  pulse: DashboardSubscriptionDraft,
+  isOfChannel: (handler: DashboardNotificationHandler) => handler is T,
+): [T, number] | null {
+  const { handlers } = pulse.notification;
+  const index = handlers.findIndex(
+    (handler) => handler.active !== false && isOfChannel(handler),
+  );
+  const handler = handlers[index];
+  return index >= 0 && isOfChannel(handler) ? [handler, index] : null;
+}
+
+const isEmailHandler = (
+  handler: DashboardNotificationHandler,
+): handler is NotificationDashboardHandlerEmail =>
+  handler.channel_type === "channel/email";
+
+const isSlackHandler = (
+  handler: DashboardNotificationHandler,
+): handler is NotificationHandlerSlack =>
+  handler.channel_type === "channel/slack";
+
 interface DashboardSubscriptionsSidebarInnerProps {
   dashboard: Dashboard;
   fetchPulseFormInput: () => void;
   formInput: ChannelApiResponse;
   initialCollectionId?: number;
   isAdmin?: boolean;
-  pulse: DraftDashboardSubscription;
-  saveEditingPulse: (opts: {
-    dashboardId: DashboardId;
-    notification?: DashboardNotification;
-  }) => Promise<unknown>;
-  testPulse: (
-    pulse: DraftDashboardSubscription,
-    dashboardId: DashboardId,
+  pulse: DashboardSubscriptionDraft | null;
+  saveEditingPulse: (
+    request:
+      | CreateDashboardNotificationRequest
+      | UpdateDashboardNotificationRequest,
   ) => Promise<unknown>;
-  updateEditingPulse: (pulse: DraftDashboardSubscription) => void;
+  testPulse: (request: CreateDashboardNotificationRequest) => Promise<unknown>;
+  updateEditingPulse: (pulse: DashboardSubscriptionDraft) => void;
   cancelEditingPulse: () => void;
   notifications?: DashboardNotification[];
   onCancel: () => void;
@@ -205,18 +180,19 @@ function DashboardSubscriptionsSidebarInner({
   const [isSaving, setIsSaving] = useState(false);
   const [users, setUsers] = useState<User[] | undefined>(undefined);
 
+  // the list waits for the users, which it shows as recipients
   const pulses = useMemo(
-    () =>
-      notifications && users
-        ? notifications.map((notification) =>
-            getDashboardSubscription(notification, {
-              dashboardName: dashboard.name,
-              dashboardCards: getSupportedCardsForSubscriptions(dashboard),
-              users,
-            }),
-          )
-        : undefined,
-    [notifications, users, dashboard],
+    () => (notifications && users ? notifications : undefined),
+    [notifications, users],
+  );
+
+  const dashboardCards = useMemo(
+    () => getSupportedCardsForSubscriptions(dashboard),
+    [dashboard],
+  );
+
+  const savedNotification = notifications?.find(
+    (notification) => notification.id === pulse?.notification.id,
   );
 
   const prevPulsesRef = useRef(pulses);
@@ -224,10 +200,21 @@ function DashboardSubscriptionsSidebarInner({
   pulseRef.current = pulse;
 
   const setPulse = useCallback(
-    (p: DraftDashboardSubscription) => {
+    (p: DashboardSubscriptionDraft) => {
       updateEditing(p);
     },
     [updateEditing],
+  );
+
+  // the draft as it is now, for callbacks that edit it
+  const updatePulse = useCallback(
+    (update: (p: DashboardSubscriptionDraft) => DashboardSubscriptionDraft) => {
+      const p = pulseRef.current;
+      if (p != null) {
+        setPulse(update(p));
+      }
+    },
+    [setPulse],
   );
 
   const setPulseWithChannel = useCallback(
@@ -237,16 +224,9 @@ function DashboardSubscriptionsSidebarInner({
         return;
       }
 
-      const channel = createChannel(channelSpec);
-
-      const newPulse: DraftDashboardSubscription = {
-        ...NEW_PULSE_TEMPLATE,
-        channels: [channel],
-        cards: getSupportedCardsForSubscriptions(dashboard),
-      };
-      setPulse(newPulse);
+      setPulse(getNewSubscriptionDraft(dashboard.id, channelSpec));
     },
-    [dashboard, formInput, setPulse],
+    [dashboard.id, formInput, setPulse],
   );
 
   // componentDidMount
@@ -333,83 +313,92 @@ function DashboardSubscriptionsSidebarInner({
     }
   }, [isAdmin, editingMode, formInput, pulses, setPulseWithChannel]);
 
-  const onChannelPropertyChange = useCallback(
-    (index: number, name: string, value: unknown) => {
-      const p = pulseRef.current;
-      const channels = [...p.channels];
-      channels[index] = { ...channels[index], [name]: value };
-      setPulse({ ...p, channels });
-    },
-    [setPulse],
-  );
-
-  // a notification has one schedule, so a change applies to every channel
-  const onChannelScheduleChange = useCallback(
+  const onHandlerChange = useCallback(
     (
-      _index: number,
-      newSchedule: ScheduleSettings,
-      _changedProp: ScheduleChangeProp,
-    ) => {
-      const p = pulseRef.current;
-      const channels = p.channels.map((channel) => ({
-        ...channel,
-        ...newSchedule,
-      }));
-      setPulse({ ...p, channels });
-    },
-    [setPulse],
+      index: number,
+      update: (
+        handler: DashboardNotificationHandler,
+      ) => DashboardNotificationHandler,
+    ) =>
+      updatePulse((p) => ({
+        ...p,
+        notification: {
+          ...p.notification,
+          handlers: p.notification.handlers.map((handler, handlerIndex) =>
+            handlerIndex === index ? update(handler) : handler,
+          ),
+        },
+      })),
+    [updatePulse],
   );
 
-  const toggleSkipIfEmpty = useCallback(() => {
-    const p = pulseRef.current;
-    setPulse({ ...p, skip_if_empty: !p.skip_if_empty });
-  }, [setPulse]);
+  // a notification has one schedule, shared by every handler
+  const onScheduleChange = useCallback(
+    (schedule: ScheduleSettings) => updatePulse((p) => ({ ...p, schedule })),
+    [updatePulse],
+  );
+
+  const setNotification = useCallback(
+    (notification: DashboardNotificationDraft) =>
+      updatePulse((p) => ({ ...p, notification })),
+    [updatePulse],
+  );
+
+  const toggleSkipIfEmpty = useCallback(
+    () =>
+      updatePulse((p) => ({
+        ...p,
+        notification: {
+          ...p.notification,
+          payload: {
+            ...p.notification.payload,
+            skip_if_empty: !p.notification.payload.skip_if_empty,
+          },
+        },
+      })),
+    [updatePulse],
+  );
 
   const setPulseParameters = useCallback(
-    (parameters: UiParameter[]) => {
-      const p = pulseRef.current;
-      setPulse({ ...p, parameters });
-    },
-    [setPulse],
+    (parameters: UiParameter[]) =>
+      updatePulse((p) => ({
+        ...p,
+        notification: {
+          ...p.notification,
+          payload: { ...p.notification.payload, parameters },
+        },
+      })),
+    [updatePulse],
   );
 
   const handleSave = useCallback(async () => {
-    if (isSaving) {
+    if (isSaving || pulse == null) {
       return;
     }
 
-    // Unjustified type cast. FIXME
-    const cleanedPulse = cleanPulse(pulse, formInput.channels as ChannelSpecs);
-    cleanedPulse.name = dashboard.name;
-
     try {
       setIsSaving(true);
-      await updateEditing(cleanedPulse);
-      await saveEditing({
-        dashboardId: dashboard.id,
-        notification: notifications?.find(
-          (notification) => notification.id === pulse.id,
-        ),
-      });
+      await saveEditing(
+        getSaveRequest(pulse, {
+          dashboardCards,
+          channelSpecs: formInput.channels,
+        }),
+      );
       setEditingMode(EDITING_MODES.LIST_PULSES_OR_NEW_PULSE);
       setReturnMode([]);
     } finally {
       setIsSaving(false);
     }
-  }, [
-    isSaving,
-    pulse,
-    formInput,
-    dashboard.name,
-    dashboard.id,
-    notifications,
-    updateEditing,
-    saveEditing,
-  ]);
+  }, [isSaving, pulse, dashboardCards, formInput, saveEditing]);
 
   const handleTestPulse = useCallback(
-    (p: DraftDashboardSubscription) => testPulseFn(p, dashboard.id),
-    [testPulseFn, dashboard.id],
+    (handler: DashboardNotificationHandler) => {
+      const p = pulseRef.current;
+      return p != null
+        ? testPulseFn(getTestSendRequest(p, handler, dashboardCards))
+        : Promise.resolve();
+    },
+    [testPulseFn, dashboardCards],
   );
 
   const createSubscription = useCallback(() => {
@@ -418,8 +407,8 @@ function DashboardSubscriptionsSidebarInner({
   }, [editingMode]);
 
   const editPulse = useCallback(
-    (p: SavedDashboardSubscription, channelType: ChannelType) => {
-      setPulse(p);
+    (notification: DashboardNotification, channelType: ChannelType) => {
+      setPulse(getSubscriptionDraft(notification));
       const editingModeMap: Partial<Record<ChannelType, EditingMode>> = {
         [CHANNEL_TYPES.EMAIL]: EDITING_MODES.ADD_EMAIL,
         [CHANNEL_TYPES.SLACK]: EDITING_MODES.ADD_SLACK,
@@ -436,13 +425,12 @@ function DashboardSubscriptionsSidebarInner({
   );
 
   const handleArchive = useCallback(async () => {
-    const notification = notifications?.find(({ id }) => id === pulse.id);
-    if (notification != null) {
+    if (savedNotification != null) {
       await archive(
         {
-          id: notification.id,
+          id: savedNotification.id,
           model: "dashboard-notification",
-          notification: getDashboardNotificationUpdate(notification),
+          notification: getDashboardNotificationUpdate(savedNotification),
         },
         true,
       );
@@ -454,7 +442,7 @@ function DashboardSubscriptionsSidebarInner({
       setEditingMode(EDITING_MODES.LIST_PULSES_OR_NEW_PULSE);
       setReturnMode([]);
     }
-  }, [pulse.id, notifications, pulses, archive, onCancel]);
+  }, [savedNotification, pulses, archive, onCancel]);
 
   // Because you can navigate down the sidebar, we need to wrap
   // onCancel from props and either call that or reset back a screen
@@ -469,7 +457,7 @@ function DashboardSubscriptionsSidebarInner({
     cancelEditing();
   }, [returnMode, onCancel, cancelEditing]);
 
-  const isLoading = !pulses || !users || !pulse || !formInput?.channels;
+  const isLoading = !pulses || !users || !formInput?.channels;
 
   if (isLoading) {
     return (
@@ -486,6 +474,7 @@ function DashboardSubscriptionsSidebarInner({
     return (
       <PulsesListSidebar
         pulses={pulses}
+        users={users}
         formInput={formInput}
         createSubscription={createSubscription}
         onCancel={handleCancel}
@@ -494,20 +483,14 @@ function DashboardSubscriptionsSidebarInner({
     );
   }
 
-  if (
-    editingMode === EDITING_MODES.ADD_EMAIL &&
-    pulse.channels &&
-    pulse.channels.length > 0
-  ) {
-    const channelDetails = pulse.channels
-      .map((c, i) => [c, i] as const)
-      .filter(([c]) => c.enabled && c.channel_type === CHANNEL_TYPES.EMAIL);
-    // protection from a failure where the channels aren't loaded yet
-    if (channelDetails.length === 0) {
+  if (editingMode === EDITING_MODES.ADD_EMAIL && pulse != null) {
+    const editedHandler = findEditedHandler(pulse, isEmailHandler);
+    // protection from a failure where the handlers aren't loaded yet
+    if (editedHandler == null) {
       return <Sidebar>{null}</Sidebar>;
     }
 
-    const [channel, index] = channelDetails[0];
+    const [handler, index] = editedHandler;
     const channelSpec = formInput.channels.email;
 
     return (
@@ -515,15 +498,19 @@ function DashboardSubscriptionsSidebarInner({
         index={index}
         pulse={pulse}
         formInput={formInput}
-        channel={channel}
+        handler={handler}
         channelSpec={channelSpec}
+        cards={getSubscriptionCards(
+          dashboardCards,
+          pulse.notification.payload.dashboard_subscription_dashcards,
+        )}
         handleSave={handleSave}
         onCancel={handleCancel}
-        onChannelPropertyChange={onChannelPropertyChange}
-        onChannelScheduleChange={onChannelScheduleChange}
+        onHandlerChange={onHandlerChange}
+        onScheduleChange={onScheduleChange}
         testPulse={handleTestPulse}
         toggleSkipIfEmpty={toggleSkipIfEmpty}
-        setPulse={setPulse}
+        setNotification={setNotification}
         users={users}
         handleArchive={handleArchive}
         dashboard={dashboard}
@@ -532,36 +519,39 @@ function DashboardSubscriptionsSidebarInner({
     );
   }
 
-  if (
-    editingMode === EDITING_MODES.ADD_SLACK &&
-    pulse.channels &&
-    pulse.channels.length > 0
-  ) {
-    const channelDetails = pulse.channels
-      .map((c, i) => [c, i] as const)
-      .filter(([c]) => c.enabled && c.channel_type === CHANNEL_TYPES.SLACK);
-
-    // protection from a failure where the channels aren't loaded yet
-    if (channelDetails.length === 0) {
-      return <Sidebar>{null}</Sidebar>;
-    }
-
-    const [channel, index] = channelDetails[0];
+  if (editingMode === EDITING_MODES.ADD_SLACK && pulse != null) {
+    const editedHandler = findEditedHandler(pulse, isSlackHandler);
     const channelSpec = formInput.channels.slack;
-    if (!channelSpec) {
+
+    // protection from a failure where the handlers aren't loaded yet
+    if (editedHandler == null || !channelSpec) {
       return <Sidebar>{null}</Sidebar>;
     }
+
+    const [handler, index] = editedHandler;
+    const savedHandler = savedNotification?.handlers.find(
+      ({ id }) => handler.id != null && id === handler.id,
+    );
+
     return (
       <AddEditSlackSidebar
         pulse={pulse}
         formInput={formInput}
-        channel={channel}
+        handler={handler}
         channelSpec={channelSpec}
+        cards={getSubscriptionCards(
+          dashboardCards,
+          pulse.notification.payload.dashboard_subscription_dashcards,
+        )}
         handleSave={handleSave}
         onCancel={handleCancel}
-        onChannelPropertyChange={_.partial(onChannelPropertyChange, index)}
-        onChannelScheduleChange={_.partial(onChannelScheduleChange, index)}
-        testPulse={handleTestPulse}
+        onHandlerChange={(newHandler) =>
+          onHandlerChange(index, () =>
+            withSavedSlackRecipientIds(newHandler, savedHandler),
+          )
+        }
+        onScheduleChange={onScheduleChange}
+        testPulse={() => handleTestPulse(handler)}
         toggleSkipIfEmpty={toggleSkipIfEmpty}
         handleArchive={handleArchive}
         dashboard={dashboard}
@@ -602,25 +592,23 @@ function DashboardSubscriptionsSidebarInner({
 
 interface AddEditEmailSidebarWithHooksProps {
   index: number;
-  pulse: DraftDashboardSubscription;
+  pulse: DashboardSubscriptionDraft;
   formInput: ChannelApiResponse;
-  channel: Channel;
+  handler: NotificationDashboardHandlerEmail;
   channelSpec: ChannelSpec | undefined;
+  cards: SubscriptionSupportingCard[];
   handleSave: () => void;
   onCancel: () => void;
-  onChannelPropertyChange: (
+  onHandlerChange: (
     index: number,
-    name: string,
-    value: unknown,
+    update: (
+      handler: DashboardNotificationHandler,
+    ) => DashboardNotificationHandler,
   ) => void;
-  onChannelScheduleChange: (
-    index: number,
-    schedule: ScheduleSettings,
-    changedProp: ScheduleChangeProp,
-  ) => void;
-  testPulse: (pulse: DraftDashboardSubscription) => Promise<unknown>;
+  onScheduleChange: (schedule: ScheduleSettings) => void;
+  testPulse: (handler: DashboardNotificationHandler) => Promise<unknown>;
   toggleSkipIfEmpty: () => void;
-  setPulse: (pulse: DraftDashboardSubscription) => void;
+  setNotification: (notification: DashboardNotificationDraft) => void;
   users: User[];
   handleArchive: () => void;
   dashboard: Dashboard;
@@ -631,15 +619,16 @@ function AddEditEmailSidebarWithHooks({
   index,
   pulse,
   formInput,
-  channel,
+  handler,
   channelSpec,
+  cards,
   handleSave,
   onCancel,
-  onChannelPropertyChange,
-  onChannelScheduleChange,
+  onHandlerChange,
+  onScheduleChange,
   testPulse: testPulseFn,
   toggleSkipIfEmpty,
-  setPulse,
+  setNotification,
   users,
   handleArchive,
   dashboard,
@@ -648,14 +637,14 @@ function AddEditEmailSidebarWithHooks({
   /**
    * Memoized because it's used in `AddEditEmailSidebar.tsx` as a dependency
    */
-  const handleChannelPropertyChange = useMemo(
-    () => _.partial(onChannelPropertyChange, index),
-    [index, onChannelPropertyChange],
-  );
-
-  const handleChannelScheduleChange = useMemo(
-    () => _.partial(onChannelScheduleChange, index),
-    [index, onChannelScheduleChange],
+  const handleRecipientsChange = useCallback(
+    (recipients: RecipientPickerValue[]) =>
+      onHandlerChange(index, (handler) =>
+        isEmailHandler(handler)
+          ? withPickedRecipients(handler, recipients)
+          : handler,
+      ),
+    [index, onHandlerChange],
   );
 
   if (!channelSpec) {
@@ -666,15 +655,17 @@ function AddEditEmailSidebarWithHooks({
     <AddEditEmailSidebar
       pulse={pulse}
       formInput={formInput}
-      channel={channel}
+      handler={handler}
       channelSpec={channelSpec}
+      cards={cards}
       handleSave={handleSave}
       onCancel={onCancel}
-      onChannelPropertyChange={handleChannelPropertyChange}
-      onChannelScheduleChange={handleChannelScheduleChange}
-      testPulse={testPulseFn}
+      onHandlerChange={(newHandler) => onHandlerChange(index, () => newHandler)}
+      onRecipientsChange={handleRecipientsChange}
+      onScheduleChange={onScheduleChange}
+      testPulse={() => testPulseFn(handler)}
       toggleSkipIfEmpty={toggleSkipIfEmpty}
-      setPulse={setPulse}
+      setNotification={setNotification}
       users={users}
       handleArchive={handleArchive}
       dashboard={dashboard}

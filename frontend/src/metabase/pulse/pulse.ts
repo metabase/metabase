@@ -142,7 +142,7 @@ export function cleanPulse<T extends DashboardSubscriptionData>(
     channels: pulse.channels.filter((channel) =>
       shouldKeepChannel(channel, channelSpecs?.[channel.channel_type]),
     ),
-    parameters: cleanPulseParameters(getPulseParameters(pulse)),
+    parameters: cleanPulseParameters(pulse.parameters ?? []),
   };
 }
 
@@ -177,17 +177,13 @@ export function createChannel(
   };
 }
 
-export function getPulseParameters(pulse: DashboardSubscriptionData) {
-  return pulse?.parameters || [];
-}
-
 // pulse parameters list cannot be trusted for existence/up-to-date defaults
 // rely on given parameters list but take pulse parameter values if they are not null
 export function getActivePulseParameters(
-  pulse: DashboardSubscriptionData,
+  pulseParameters: Parameter[],
   parameters: Parameter[],
 ) {
-  const parameterValues = getPulseParameters(pulse).reduce<
+  const parameterValues = pulseParameters.reduce<
     Record<string, Parameter["value"]>
   >((map, parameter) => {
     map[parameter.id] = parameter.value;

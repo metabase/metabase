@@ -70,6 +70,14 @@ function getLastDetails(spy: jest.MockedFunction<OnChange>) {
   return handler.recipients[0]?.details;
 }
 
+describe("SlackChannelFieldNew", () => {
+  it("labels the field with the name of the channel field", () => {
+    setup();
+
+    expect(screen.getByText("Post to")).toBeInTheDocument();
+  });
+});
+
 describe("SlackChannelFieldNew channel_id storage", () => {
   it("stores channel_id when user selects a known channel", async () => {
     const { spy } = setup();

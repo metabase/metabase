@@ -1,11 +1,9 @@
 import cx from "classnames";
 import { useEffect } from "react";
 import { t } from "ttag";
-import _ from "underscore";
 
 import { Schedule } from "metabase/common/components/Schedule";
 import type { ScheduleValue } from "metabase/common/components/Schedule/domain";
-import type { ScheduleChangeProp } from "metabase/common/components/Schedule/types";
 import { SendTestPulse } from "metabase/common/components/SendTestPulse";
 import { Sidebar } from "metabase/common/components/Sidebar";
 import CS from "metabase/css/core/index.css";
@@ -13,11 +11,19 @@ import { canAccessSettings, getUser } from "metabase/current-user";
 import { isEmbeddingSdk } from "metabase/embedding-sdk/config";
 import { RecipientPicker } from "metabase/notifications/channels/RecipientPicker";
 import {
+  type DashboardNotificationDraft,
+  type DashboardSubscriptionDraft,
+  getHandlerDetails,
+  getShownRecipients,
+  isHandlerTargetValid,
+  isSubscriptionDraftValid,
+} from "metabase/notifications/dashboard-subscription";
+import {
   getScheduleDefaultsWithoutHour,
   toScheduleSettings,
 } from "metabase/notifications/utils";
 import { PLUGIN_DASHBOARD_SUBSCRIPTION_PARAMETERS_SECTION_OVERRIDE } from "metabase/plugins";
-import { channelTargetIsValid, dashboardPulseIsValid } from "metabase/pulse";
+import type { RecipientPickerValue } from "metabase/pulse";
 import { useSelector } from "metabase/redux";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { getSetting } from "metabase/settings";
@@ -32,13 +38,13 @@ import {
 } from "metabase/ui";
 import type { UiParameter } from "metabase-lib/v1/parameters/types";
 import {
-  type Channel,
   type ChannelApiResponse,
   type ChannelSpec,
   type Dashboard,
   DataPermissionValue,
-  type DraftDashboardSubscription,
+  type NotificationDashboardHandlerEmail,
   type ScheduleSettings,
+  type SubscriptionSupportingCard,
   type User,
 } from "metabase-types/api";
 
@@ -52,24 +58,23 @@ import { getSubscriptionScheduleDescription } from "./utils";
 const SUBJECT_MAX_LENGTH = 255;
 
 interface AddEditEmailSidebarProps {
-  pulse: DraftDashboardSubscription;
+  pulse: DashboardSubscriptionDraft;
   formInput: ChannelApiResponse;
-  channel: Channel;
+  handler: NotificationDashboardHandlerEmail;
   channelSpec: ChannelSpec;
+  cards: SubscriptionSupportingCard[];
   users: User[];
   parameters: UiParameter[];
   hiddenParameters?: string;
   dashboard: Dashboard;
   handleSave: () => void;
   onCancel: () => void;
-  onChannelPropertyChange: (property: string, value: unknown) => void;
-  onChannelScheduleChange: (
-    schedule: ScheduleSettings,
-    changedProp: ScheduleChangeProp,
-  ) => void;
-  testPulse: (pulse: DraftDashboardSubscription) => Promise<unknown>;
+  onHandlerChange: (handler: NotificationDashboardHandlerEmail) => void;
+  onRecipientsChange: (recipients: RecipientPickerValue[]) => void;
+  onScheduleChange: (schedule: ScheduleSettings) => void;
+  testPulse: () => Promise<unknown>;
   toggleSkipIfEmpty: () => void;
-  setPulse: (pulse: DraftDashboardSubscription) => void;
+  setNotification: (notification: DashboardNotificationDraft) => void;
   handleArchive: () => void;
   setPulseParameters: (parameters: UiParameter[]) => void;
 }
@@ -77,8 +82,9 @@ interface AddEditEmailSidebarProps {
 export const AddEditEmailSidebar = ({
   pulse,
   formInput,
-  channel,
+  handler,
   channelSpec,
+  cards,
   users,
   parameters,
   hiddenParameters,
@@ -87,16 +93,18 @@ export const AddEditEmailSidebar = ({
   // form callbacks
   handleSave,
   onCancel,
-  onChannelPropertyChange,
-  onChannelScheduleChange,
+  onHandlerChange,
+  onRecipientsChange,
+  onScheduleChange,
   testPulse,
   toggleSkipIfEmpty,
-  setPulse,
+  setNotification,
   handleArchive,
   setPulseParameters,
 }: AddEditEmailSidebarProps) => {
-  const isValid = dashboardPulseIsValid(pulse, formInput.channels);
-  const hasValidTarget = channelTargetIsValid(channel, channelSpec);
+  const isValid = isSubscriptionDraftValid(pulse, formInput.channels);
+  const hasValidTarget = isHandlerTargetValid(handler, formInput.channels);
+  const isNewSubscription = pulse.notification.id == null;
   const userCanAccessSettings = useSelector(canAccessSettings);
   const currentUser = useSelector(getUser);
   const applicationName = useSelector(getApplicationName);
@@ -115,15 +123,17 @@ export const AddEditEmailSidebar = ({
   };
 
   // Return true if the results of all cards can be downloaded
-  const allowDownload = pulse.cards.every(
+  const allowDownload = cards.every(
     (card) => card.download_perms !== DataPermissionValue.NONE,
   );
 
+  // a new subscription in the SDK goes to the current user only; an existing
+  // one keeps its recipients
   useEffect(() => {
-    if (isEmbeddingSdk()) {
-      onChannelPropertyChange("recipients", [currentUser]);
+    if (isEmbeddingSdk() && isNewSubscription && currentUser != null) {
+      onRecipientsChange([currentUser]);
     }
-  }, [currentUser, onChannelPropertyChange]);
+  }, [currentUser, isNewSubscription, onRecipientsChange]);
 
   return (
     <Sidebar
@@ -144,11 +154,9 @@ export const AddEditEmailSidebar = ({
             <Input.Label>{t`To`}</Input.Label>
             <RecipientPicker
               autoFocus={false}
-              recipients={channel.recipients}
+              recipients={getShownRecipients(handler, users)}
               users={users}
-              onRecipientsChange={(recipients) =>
-                onChannelPropertyChange("recipients", recipients)
-              }
+              onRecipientsChange={onRecipientsChange}
               invalidRecipientText={(domains) =>
                 userCanAccessSettings
                   ? t`You're only allowed to email subscriptions to addresses ending in ${domains}`
@@ -161,40 +169,31 @@ export const AddEditEmailSidebar = ({
           mt="lg"
           label={t`Subject`}
           placeholder={dashboard.name}
-          value={channel.details?.subject ?? ""}
+          value={handler.details?.subject ?? ""}
           maxLength={SUBJECT_MAX_LENGTH}
           onChange={({ target: { value } }) =>
-            onChannelPropertyChange("details", {
-              ...channel.details,
-              subject: value.trim() ? value : undefined,
+            onHandlerChange({
+              ...handler,
+              details: {
+                ...getHandlerDetails(handler.details),
+                subject: value.trim() ? value : null,
+              },
             })
           }
         />
         <Schedule
           mt="lg"
-          value={_.pick(
-            channel,
-            "schedule_day",
-            "schedule_frame",
-            "schedule_hour",
-            "schedule_type",
-          )}
+          value={pulse.schedule}
           scheduleOptions={channelSpec.schedules}
           verb={t`Sent`}
           getDefaults={getScheduleDefaultsWithoutHour}
           renderScheduleDescription={renderScheduleDescription}
           onScheduleChange={({ value }) =>
-            onChannelScheduleChange(toScheduleSettings(value), {
-              name: "schedule_type",
-              value: value.schedule_type,
-            })
+            onScheduleChange(toScheduleSettings(value))
           }
         />
         <div className={cx(CS.py2)}>
           <SendTestPulse
-            channel={channel}
-            channelSpecs={formInput.channels}
-            pulse={pulse}
             testPulse={testPulse}
             normalText={t`Send email now`}
             successText={t`Email sent`}
@@ -207,7 +206,7 @@ export const AddEditEmailSidebar = ({
             parameters={parameters}
             hiddenParameters={hiddenParameters}
             dashboard={dashboard}
-            pulse={pulse}
+            subscriptionParameters={pulse.notification.payload.parameters ?? []}
             setPulseParameters={setPulseParameters}
           />
         ) : (
@@ -218,7 +217,7 @@ export const AddEditEmailSidebar = ({
         )}
         <Stack gap="lg" py="xl" className={CS.borderTop}>
           <Switch
-            checked={pulse.skip_if_empty || false}
+            checked={pulse.notification.payload.skip_if_empty || false}
             onChange={toggleSkipIfEmpty}
             label={
               <Text fw="bold">{t`Don't send if there aren't results`}</Text>
@@ -229,16 +228,17 @@ export const AddEditEmailSidebar = ({
             }}
           />
           <EmailAttachmentPicker
-            cards={pulse.cards}
-            pulse={pulse}
-            setPulse={setPulse}
+            cards={cards}
+            notification={pulse.notification}
+            setNotification={setNotification}
             allowDownload={allowDownload}
           />
         </Stack>
 
-        {pulse.id != null && (
+        {pulse.notification.id != null && (
           <DeleteSubscriptionAction
             pulse={pulse}
+            dashboardName={dashboard.name}
             handleArchive={handleArchive}
           />
         )}
