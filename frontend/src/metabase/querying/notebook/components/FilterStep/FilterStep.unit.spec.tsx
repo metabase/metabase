@@ -215,8 +215,13 @@ describe("FilterStep", () => {
       ).toBeInTheDocument();
     });
 
-    it("asks for a value when the rule has no default value", async () => {
-      setupRequiredFilter({ ordersOpts: { required_filter_default: null } });
+    it("asks for a value in place of the add filters text when the rule has no default value", async () => {
+      setupRequiredFilter({
+        ordersOpts: { required_filter_default: null, default_segment_id: null },
+      });
+      expect(
+        screen.queryByText("Add filters to narrow your answer"),
+      ).not.toBeInTheDocument();
       await userEvent.click(
         screen.getByText("Add a filter on Created At (required)"),
       );

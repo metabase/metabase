@@ -114,7 +114,9 @@ export function FilterStep({
             />
           )
         }
-        initialAddText={t`Add filters to narrow your answer`}
+        initialAddText={
+          requiredColumnName ? undefined : t`Add filters to narrow your answer`
+        }
         readOnly={readOnly}
         color={color}
         isLastOpened={isLastOpened}
