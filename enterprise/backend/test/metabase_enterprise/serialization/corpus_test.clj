@@ -2,25 +2,21 @@
   "Tests of the SerDes endpoints over the files of `test_resources/serialization`:
 
   - `import_export/input`, an export with every model and every value its schema takes. Importing it into an empty app DB
-    and exporting that gives the same files. `import_export/export.edn` has those that an export with each of its
-    parameters takes, or its error.
+    and exporting that gives the same files.
   - `lint/input`, files with every mistake that the lint reports, next to those of `import_export`, and
     `lint/findings.edn`, what it reports.
   - `normalize/input`, files in every form that normalization changes, and `normalize/output`, the normalized ones.
   - `refused/input`, files that the import refuses with other checks than those of the lint, and `refused/errors.edn`,
     what it logs about them.
-  - `older/input`, files in formats that only older releases export, written by hand, and `older/output`, what an export
-    adds after importing them next to those of `import_export`.
-
-  [[regenerate!]] makes all but `older/input` and `refused` again from the schemas of the models."
+  - `older/input`, files in formats that only older releases export, and `older/output`, what an export
+    adds after importing them next to those of `import_export`."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.set :as set]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.serialization.test-util.corpus :as corpus]
-   [metabase-enterprise.serialization.test-util.entities :as entities]
+   [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
    [metabase.lib-be.json-schema :as json-schema]
    [metabase.search.test-util :as search.tu]
@@ -29,7 +25,6 @@
    [metabase.serialization.spec :as serialization.spec]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.compress :as u.compress]
    [metabase.util.json :as json])
   (:import
    (com.github.erosb.jsonsKema FormatValidationPolicy JsonParser SchemaLoader Validator ValidatorConfig)
@@ -50,29 +45,6 @@
                 :when      (.isFile file)]
             [(str/replace (str (.relativize (.toPath root) (.toPath file))) "\\" "/") (slurp file)]))))
 
-(defn- post-bytes
-  "The response to the bytes `archive` that `user` sends to the SerDes `endpoint`."
-  [user status endpoint archive]
-  (mt/user-http-request user :post status (str "ee/serialization/" endpoint)
-                        {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                        {:file archive}))
-
-(defn- post-archive
-  "The response to `files` sent to the SerDes `endpoint` as an archive."
-  [status endpoint files]
-  (post-bytes :crowberto status endpoint
-              (u.compress/tgz-bytes
-               (into {} (map (fn [[path text]] [(str "corpus/" path) (.getBytes ^String text "UTF-8")])) files))))
-
-(defn- unpacked
-  "The text of each file of the `archive` of a response, but its log, by path under its one directory."
-  [archive]
-  (into (sorted-map)
-        (for [[path content] (u.compress/untgz-files archive)
-              :let           [path (subs path (inc (str/index-of path "/")))]
-              :when          (not= path "export.log")]
-          [path (String. ^bytes content "UTF-8")])))
-
 (defmacro ^:private do-with-features
   "Evaluates `body` with the features that every exported model needs."
   [& body]
@@ -91,20 +63,21 @@
 (defn- import-files!
   "The log of the import of `files`, which leaves out those that fail with `params`."
   [files & [params]]
-  (slurp (io/input-stream (post-archive 200 (str "import?reindex=false" params) files))))
+  (slurp (io/input-stream (ts/post-archive 200 (str "import?reindex=false" params) files))))
 
 (defn- export-files
-  "The files of an export with `params`."
-  [params]
-  (unpacked (apply mt/user-http-request :crowberto :post 200 "ee/serialization/export" {}
-                   (mapcat identity (merge {:field_values true} params)))))
+  "The files of an export of everything that an export can take, without its log."
+  []
+  (dissoc (ts/unpacked (mt/user-http-request :crowberto :post 200 "ee/serialization/export" {}
+                                             :all_collections true :data_model true :field_values true :settings true))
+          "export.log"))
 
 (defn- round-trip!
   "The files of the export of an empty app DB that `files` were imported into."
   [files]
   (do-in-empty-app-db
    (import-files! files)
-   (export-files {})))
+   (export-files)))
 
 (defn- error-counts
   "How often each error of `detail`, the parsed detail of a schema error, occurs, by its message after the keys that lead
@@ -128,7 +101,7 @@
   "What the lint reports for `files`, by the path of the file."
   [files]
   (do-with-features
-   (->> (:results (post-archive 200 "lint" files))
+   (->> (:results (ts/post-archive 200 "lint" files))
         (map (fn [{:keys [rule_id] :as result}]
                (cond-> (into (sorted-map) result)
                  (= "schema-error" rule_id) schema-finding)))
@@ -136,7 +109,7 @@
         (into (sorted-map) (map (fn [[file results]] [file (mapv #(dissoc % :file) results)]))))))
 
 (defn- normalized [files]
-  (do-with-features (unpacked (post-archive 200 "normalize" files))))
+  (do-with-features (ts/unpacked (ts/post-archive 200 "normalize" files))))
 
 (defn- round-trip-older!
   "The files that importing the files `older` next to the files `valid` adds to an export."
@@ -152,44 +125,113 @@
     (testing path
       (is (= text (get actual path))))))
 
-(defn- export-results
-  "For each of `params`, the parameters of an export, the paths of the files it takes, or the message of its error."
-  [params]
-  (into {}
-        (for [params params]
-          [params (let [response (apply mt/user-http-request-full-response :crowberto :post "ee/serialization/export" {}
-                                        (mapcat identity (merge {:settings false} params)))]
-                    (if (= 200 (:status response))
-                      (into (sorted-set) (keys (unpacked (:body response))))
-                      (let [body (:body response)]
-                        (or (:errors body) (:message body) body))))])))
-
 (defn- read-edn [file]
   (edn/read-string (slurp (io/file corpus-dir file))))
 
 (deftest import-export-corpus-test
-  (let [files (read-files "import_export/input")]
-    (do-in-empty-app-db
-     (import-files! files)
-     (testing "importing the corpus into an empty app DB and exporting it gives the same files"
-       (check-files files (export-files {})))
-     (testing "an export takes the files that its parameters select, as a full export writes them"
-       (let [expected (read-edn "import_export/export.edn")]
-         (doseq [[params result] (export-results (keys expected))]
-           (testing params
-             (is (= (get expected params) result)))))
-       (let [params {:collection "library_0000000000000"}]
-         (is (= {} (into {} (remove (set files)) (export-files params)))))))))
+  (testing "importing the corpus into an empty app DB and exporting it gives the same files"
+    (let [files (read-files "import_export/input")]
+      (check-files files (round-trip! files)))))
+
+(defn- identity-keys
+  "The keys of the identity of the entities of `model`, with those that no version of an entity can do without."
+  [model]
+  (let [transforms (serialization.spec/transforms model)]
+    (into #{:serdes/meta :serdes/resources :entity_id}
+          (map #(get-in transforms [% :as] %))
+          (serialization.spec/identity-columns model))))
+
+(defn- update-entities
+  "`files` with each entity that `f`, a function of a model and all its entities, returns in place of theirs."
+  [files f]
+  (let [entities (for [[path text] files
+                       :when       (serialization/entity-file-path? path)
+                       :let        [entity (serialization/parse-entity-yaml text)]]
+                   [path (serialization.entity/model-of entity) entity])]
+    (into files
+          (mapcat (fn [[model entities]]
+                    (map (fn [[path] entity] [path (serialization/yaml-content entity)])
+                         entities
+                         (f model (mapv peek entities)))))
+          (group-by second entities))))
+
+(def ^:private fixed-keys
+  "The optional keys that an import needs, or whose value it cannot change later."
+  {:model/Channel    #{:active}
+   :model/Collection #{:namespace :type :parent_id}
+   :model/DataApp    #{:collection :version}
+   :model/Database   #{:engine}
+   :model/Dimension  #{:human_readable_field_id}})
+
+(defn- minimal-files
+  "`files` with only the keys that the schemas of their entities require."
+  [files]
+  (letfn [(missing-keys [model entity]
+            (try
+              (serialization.entity/check-entity model entity)
+              nil
+              (catch Exception e
+                (keys (:error (ex-data e))))))
+          (minimal [model entity]
+            (loop [ks (into (identity-keys model) (fixed-keys model))]
+              (let [smaller (select-keys entity ks)
+                    missing (remove ks (missing-keys model smaller))]
+                (if (seq missing)
+                  (recur (into ks missing))
+                  smaller))))]
+    (update-entities files (fn [model entities] (map #(minimal model %) entities)))))
+
+(def ^:private unswapped-keys
+  "The keys that [[swapped-files]] leaves alone besides [[fixed-keys]]: names, the places of entities, references that
+  would make a cycle, and columns that a model sets from others."
+  {:model/Action            #{:type :model_id :query :http :implicit :archived :archived_directly}
+   :model/Card              #{:type :dashboard_id :document_id :source_card_id :dataset_query :parameters
+                              :visualization_settings :result_metadata :archived :archived_directly}
+   :model/Collection        #{:slug :is_remote_synced :archived :archived_directly}
+   :model/Dashboard         #{:archived :archived_directly}
+   :model/Dimension         #{:type}
+   :model/Document          #{:archived :archived_directly}
+   :model/FieldUserSettings #{:description :semantic_type :fk_target_field_id}
+   :model/Table             #{:active :deactivated_at :archived_at :data_authority :data_source :field_order}
+   :model/TableUserSettings #{:data_authority :data_source :data_source_set :data_layer :data_layer_set :description
+                              :is_published}})
+
+(defn- rename-children
+  "`entity`, an entity of `model`, with other entity ids for its children."
+  [model entity]
+  (let [ids (into [] (comp (mapcat #(get entity %)) (keep :entity_id)) (keys (serialization.spec/children model)))]
+    (serialization/parse-entity-yaml
+     (reduce (fn [text id] (str/replace text id (str "other" (subs id 5))))
+             (serialization/yaml-content entity)
+             ids))))
+
+(defn- swapped-files
+  "`files` with each entity that holds the values of the next one of its model: an earlier version of the same entities,
+  with other values, other children, and values where there are none. Those that others refer to stay as they are."
+  [files]
+  (letfn [(referenced? [{entity-name :name}]
+            (str/ends-with? (str entity-name) "referenced"))
+          (swapped [model entity other]
+            (let [fixed (-> (identity-keys model)
+                            (into [:name :slug :path :collection_id :parent_id :public_uuid])
+                            (into (fixed-keys model))
+                            (into (unswapped-keys model)))]
+              (merge (select-keys entity fixed) (apply dissoc (rename-children model other) fixed))))]
+    (update-entities files
+                     (fn [model entities]
+                       (map (fn [entity other] (if (referenced? entity) entity (swapped model entity other)))
+                            entities
+                            (concat (rest entities) (take 1 entities)))))))
 
 (deftest import-over-other-files-test
   (let [files (read-files "import_export/input")]
-    (doseq [[message earlier] {"files with only the keys that the schemas require" (corpus/minimal-files files)
-                               "files with the values of other entities"           (corpus/swapped-files files)}]
+    (doseq [[message earlier] {"files with only the keys that the schemas require" (minimal-files files)
+                               "files with the values of other entities"           (swapped-files files)}]
       (testing (str "importing the corpus over " message " gives the same files")
         (check-files files (do-in-empty-app-db
                             (import-files! earlier)
                             (import-files! files)
-                            (export-files {})))))))
+                            (export-files)))))))
 
 (deftest import-with-broken-files-test
   (testing "an import with `continue_on_error` leaves out the files that it refuses, and takes the rest"
@@ -207,31 +249,15 @@
          (doseq [[path error] errors]
            (testing path
              (is (str/includes? log error)))))
-       (check-files files (export-files {}))
+       (check-files files (export-files))
        (testing "those that the lint reports too"
          (import-files! (merge files broken) "&continue_on_error=true")
-         (is (= #{} (set/difference (set (vals files)) (set (vals (export-files {}))))))))))
+         (is (= #{} (set/difference (set (vals files)) (set (vals (export-files))))))))))
   (testing "an import without it takes nothing"
     (do-in-empty-app-db
-     (let [before (export-files {})]
-       (post-archive 500 "import?reindex=false" (merge (read-files "import_export/input") (read-files "refused/input")))
-       (is (= before (export-files {})))))))
-
-(deftest refused-requests-test
-  (let [endpoints ["export" "import" "lint" "normalize"]]
-    (testing "only an admin can use the endpoints"
-      (do-with-features
-       (doseq [endpoint endpoints]
-         (is (= "You don't have permissions to do that."
-                (post-bytes :rasta 403 endpoint (byte-array 0)))))))
-    (testing "the endpoints need the feature"
-      (mt/with-premium-features #{}
-        (doseq [endpoint endpoints]
-          (post-bytes :crowberto 402 endpoint (byte-array 0)))))
-    (testing "a file that is not an archive is refused"
-      (do-with-features
-       (doseq [endpoint (rest endpoints)]
-         (post-bytes :crowberto 422 endpoint (.getBytes "text" "UTF-8")))))))
+     (let [before (export-files)]
+       (ts/post-archive 500 "import?reindex=false" (merge (read-files "import_export/input") (read-files "refused/input")))
+       (is (= before (export-files)))))))
 
 (deftest lint-corpus-test
   (let [valid (read-files "import_export/input")]
@@ -316,7 +342,7 @@
   #{:model/Metabot :model/MetabotPrompt :model/OsiAiContext})
 
 (def ^:private keys-without-values
-  "The keys that only the built-in rows hold, and those that the generator gives no value."
+  "The keys that no file of the corpus holds, since only built-in rows do or an import sets them."
   {:model/Action       #{:public_uuid}
    :model/Collection   #{:archive_operation_id}
    :model/TransformJob #{:built_in_type}
@@ -341,61 +367,8 @@
                    import-only (set (for [[k transform] (serialization.spec/transforms model)
                                           :when         (not (:export transform))]
                                       (:as transform k)))]]
-      (testing (str model " -- add the missing keys with `regenerate!`")
+      (testing (str model " -- add the missing keys to files of `import_export/input` and `normalize/input`")
         (is (= no-values (set/difference ks (get input model))))
         (when-not (models-not-exported model)
           (is (= (into (disj no-values :built_in_type) (get keys-not-exported model))
                  (set/difference ks import-only (get exported model)))))))))
-
-(defn- write-files! [dir files]
-  (let [root (io/file corpus-dir dir)]
-    (run! #(io/delete-file % true) (reverse (file-seq root)))
-    (doseq [[path text] files]
-      (doto (io/file root path) io/make-parents (spit text)))))
-
-(defn- write-findings! [results-by-file]
-  (spit (io/file corpus-dir "lint/findings.edn")
-        (str "{"
-             (str/join "\n\n " (for [[file results] results-by-file]
-                                 (str (pr-str file) "\n [" (str/join "\n  " (map pr-str results)) "]")))
-             "}\n")))
-
-(defn- write-results! [results]
-  (spit (io/file corpus-dir "import_export/export.edn")
-        (str "{"
-             (str/join "\n\n " (for [[params result] (sort-by (comp pr-str key) results)]
-                                 (str (pr-str params) "\n "
-                                      (if (set? result)
-                                        (str "#{" (str/join "\n   " (map pr-str result)) "}")
-                                        (pr-str result)))))
-             "}\n")))
-
-(defn- write-corpus!
-  "Writes the files of the corpus made of the files `imported`, `broken` and `input`, and returns the paths of those of
-  `broken` that the lint reports nothing for, which it leaves out."
-  [imported broken input]
-  (let [valid      (round-trip! imported)
-        by-file    (findings (merge valid broken))
-        unreported (into (sorted-set)
-                         (remove #(or (contains? by-file %) (not (str/ends-with? % ".yaml"))))
-                         (keys broken))]
-    (when (< (count valid) (count imported))
-      (throw (ex-info "The import of the corpus failed, see the log" {:imported (count imported), :exported (count valid)})))
-    (write-files! "import_export/input" valid)
-    (write-files! "lint/input" (apply dissoc broken unreported))
-    (write-findings! by-file)
-    (write-files! "normalize/input" input)
-    (write-files! "normalize/output" (normalized input))
-    (write-files! "older/output" (round-trip-older! valid (read-files "older/input")))
-    (write-results! (do-in-empty-app-db
-                     (import-files! valid)
-                     (export-results (keys (read-edn "import_export/export.edn")))))
-    unreported))
-
-(defn regenerate!
-  "Writes the corpus again, after a change to a schema or to `metabase-enterprise.serialization.test-util.*`, and returns
-  the paths of the malformed files that the lint accepts, for you to explain or fix. Takes about 15 minutes. Review the
-  diff of the files: it is what the change does to exports, the lint and normalization."
-  []
-  (let [cases (entities/cases)]
-    (write-corpus! (corpus/import-files cases) (corpus/lint-files cases) (corpus/normalize-files cases))))
