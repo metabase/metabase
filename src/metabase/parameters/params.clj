@@ -375,8 +375,7 @@
                    (:card dashcard))
                (:card dashcard))]
     (cond-> card
-      (string? (:type card))          (update :type keyword)
-      (seq (:dataset_query card))     (update :dataset_query lib-be/normalize-query))))
+      (string? (:type card)) (update :type keyword))))
 
 (mu/defn- mapping->param-dashcard-info :- ::param-dashcard-info
   "Build the `param-dashcard-info` for a parameter `mapping` on `dashcard`, resolving `:param-target-field-id` when the
