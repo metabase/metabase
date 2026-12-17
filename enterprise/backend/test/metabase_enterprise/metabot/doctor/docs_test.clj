@@ -3,6 +3,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase-enterprise.metabot.doctor.docs :as doctor.docs]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
@@ -555,22 +556,26 @@
         (is (nil? (doctor.docs/read-doc "embedding/sdk/api/snippets/MetabaseQuestion.md")))))))
 
 (deftest ^:parallel sdk-type-pages-search-test
-  (with-docs {"embedding/sdk/api/snippets/LinkedType.md"   "## Properties\n\nThe linkedword."
-              "embedding/sdk/api/snippets/IncludedType.md" (str "<!-- [<snippet properties>] -->\nThe includedword.\n"
-                                                                "<!-- [<endsnippet properties>] -->")
-              "embedding/sdk/api/snippets/index.md"        "## LinkedType\n\nThe indexword."
-              "embedding/types.md"
-              (str "# Types\n\nA [type](./sdk/api/LinkedType.html).\n\n"
-                   "{% include_file \"{{ dirname }}/sdk/api/snippets/IncludedType.md\" snippet=\"properties\" %}")}
+  (with-docs {"embedding/sdk/api/snippets/ThingProps.md"
+              (str "The introword.\n\n## Properties\n\n<!-- [<snippet properties>] -->\n\nThe tableword.\n\n"
+                   "<!-- [<endsnippet properties>] -->\n\n## Thing()\n\n<!-- [<snippet thing()>] -->\n\n"
+                   "`Thing: (props: ThingProps)`\n\n<!-- [<endsnippet thing()>] -->")
+              "embedding/sdk/api/snippets/index.md" "## ThingProps\n\nThe indexword."
+              "embedding/things.md"
+              (str "# Things\n\n"
+                   "{% include_file \"{{ dirname }}/sdk/api/snippets/ThingProps.md\" snippet=\"properties\" %}")}
     (fn []
-      (testing "the search finds the page of an SDK type that no page includes"
-        (is (= ["embedding/sdk/api/LinkedType.md"] (map :path (doctor.docs/search "linkedword")))))
-      (testing "the search finds an included SDK type only in the page that includes it"
-        (is (= ["embedding/types.md"] (map :path (doctor.docs/search "includedword")))))
-      (testing "the search skips the list of all the SDK types"
-        (is (= [] (doctor.docs/search "indexword"))))
-      (testing "read_doc reads the pages that the search skips"
-        (is (some? (doctor.docs/read-doc "embedding/sdk/api/IncludedType.md")))
+      (testing "the search finds the text of an SDK type that the page that includes the type does not show"
+        (is (= ["embedding/sdk/api/ThingProps.md"] (map :path (doctor.docs/search "introword")))))
+      (testing "the search finds the included part on both pages"
+        (is (= #{"embedding/sdk/api/ThingProps.md" "embedding/things.md"}
+               (set (map :path (doctor.docs/search "tableword"))))))
+      (testing "the snippet markers of a type page are not in its text, and not the matching line of a hit"
+        (is (= "`Thing: (props: ThingProps)`"
+               (:snippet (m/find-first #(= "thing" (:anchor %)) (doctor.docs/search "Thing")))))
+        (is (not (str/includes? (:text (doctor.docs/read-doc "embedding/sdk/api/ThingProps.md")) "<!--"))))
+      (testing "the search skips the list of all the SDK types, which read_doc reads"
+        (is (= [] (doctor.docs/search "indexword")))
         (is (some? (doctor.docs/read-doc "embedding/sdk/api/index.md")))))))
 
 (deftest ^:parallel read-md-tree-test
