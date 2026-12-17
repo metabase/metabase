@@ -657,7 +657,6 @@
            models
            notification
            permissions
-           pulse
            settings
            system
            util
@@ -931,6 +930,8 @@
                     :model/Collection
                     :model/DashboardBookmark
                     :model/ModerationReview
+                    :model/Notification
+                    :model/NotificationDashboard
                     :model/ParameterCard
                     :model/Pulse
                     :model/PulseCard
@@ -2327,11 +2328,7 @@
 
   pulse
   {:team "Gadget"
-   :api  #{metabase.pulse.api
-           metabase.pulse.broken-subscriptions
-           metabase.pulse.core
-           metabase.pulse.init
-           metabase.pulse.models.pulse}
+   :api  #{metabase.pulse.api metabase.pulse.init metabase.pulse.models.pulse}
    :uses #{api
            api.eid-translation
            app-db
@@ -2350,7 +2347,6 @@
            permissions
            premium-features
            request
-           task.history
            users
            util
            util.config}
@@ -2454,8 +2450,7 @@
                     :model/NativeQuerySnippet
                     :model/Notification
                     :model/NotificationCard
-                    :model/Pulse
-                    :model/PulseCard
+                    :model/NotificationDashboardCard
                     :model/Revision
                     :model/Table
                     :model/Timeline
@@ -4060,7 +4055,6 @@
            permissions
            plugins
            premium-features
-           pulse
            queries
            query-permissions
            query-processor
@@ -4084,7 +4078,6 @@
                     :model/Database
                     :model/Field
                     :model/Notification
-                    :model/Pulse
                     :model/QueryExecution
                     :model/Table
                     :model/User
