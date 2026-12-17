@@ -2,7 +2,7 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { Api } from "metabase/api";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 
@@ -48,6 +48,15 @@ describe("executeAction", () => {
       kind: "row/update" as const,
       table: { id: 3 },
     };
+    const ACTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ACTION_ENTITY_ID}.yaml`;
+    const mockActionFile = (settings = "") => {
+      fetchMock.get(ACTION_FILE, {
+        body: `implicit: [{kind: row/update, table_id: [Warehouse, public, teams]}]\n${settings}`,
+      });
+      fetchMock.post("path:/api/dataset/instance", {
+        query: { database: 2, stages: [{ "source-table": 7 }] },
+      });
+    };
 
     it.each([
       { name: "a definition", actionId: definition },
@@ -85,11 +94,7 @@ describe("executeAction", () => {
     it("runs the action of a definition's file in the repository, without saving it, in the dev preview", async () => {
       EMBEDDING_SDK_CONFIG.isDataApp = true;
       EMBEDDING_SDK_CONFIG.isDataAppDev = true;
-      fetchMock.get(
-        `path:${DATA_APP_DEV_RESOURCE_PATH}`,
-        { kind: "row/update", table_id: 7 },
-        { query: { model: "action", entity_id: ACTION_ENTITY_ID } },
-      );
+      mockActionFile();
       fetchMock.post("path:/api/action/execute", {
         status: 200,
         body: { "rows-updated": [1] },
@@ -125,14 +130,8 @@ describe("executeAction", () => {
           status: { id: "status", defaultValue: "active" },
         },
       };
-      fetchMock.get(
-        `path:${DATA_APP_DEV_RESOURCE_PATH}`,
-        {
-          kind: "row/update",
-          table_id: 7,
-          visualization_settings: visualizationSettings,
-        },
-        { query: { model: "action", entity_id: ACTION_ENTITY_ID } },
+      mockActionFile(
+        `visualization_settings: ${JSON.stringify(visualizationSettings)}`,
       );
       fetchMock.post("path:/api/action/execute", {
         status: 200,
@@ -161,8 +160,8 @@ describe("executeAction", () => {
     it("throws the dev server's error when the repository has no file for the entity ID", async () => {
       EMBEDDING_SDK_CONFIG.isDataApp = true;
       EMBEDDING_SDK_CONFIG.isDataAppDev = true;
-      fetchMock.get(`path:${DATA_APP_DEV_RESOURCE_PATH}`, {
-        status: 500,
+      fetchMock.get(ACTION_FILE, {
+        status: 404,
         body: "No YAML file has the entity_id.",
       });
 

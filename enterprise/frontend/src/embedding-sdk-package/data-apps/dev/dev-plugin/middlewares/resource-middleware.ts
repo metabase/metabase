@@ -1,60 +1,49 @@
 import type { Connect } from "vite";
 
-import {
-  DATA_APP_DEV_RESOURCE_ENTITY_ID_PARAM,
-  DATA_APP_DEV_RESOURCE_MODEL_PARAM,
-  DATA_APP_DEV_RESOURCE_PATH,
-} from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 
-import { mayRelay } from "../../config/dev-instance-relay";
-import {
-  type ToInstanceQuery,
-  readRepositoryResource,
-} from "../repository-resource";
+import { readRepositoryResource } from "../repository-resource";
 
-export interface ResourceMiddlewareOptions {
-  collectionsPath: string;
-  getAppCollection: () => string | undefined;
-  toInstanceQuery: ToInstanceQuery;
-}
+const RESOURCE_URL = new RegExp(
+  `^${DATA_APP_DEV_RESOURCES_PATH}/([\\w-]+)\\.yaml(?:\\?|$)`,
+);
 
-/**
- * Serves a question's query, with the instance's ids, or an implicit action's kind, table id and form settings, read
- * from the repository's YAML files. It calls the instance with the API key, so it answers only the requests `mayRelay`
- * takes.
- */
+/** Serves the YAML files of the app's collection, each by its entity ID. */
 export const getResourceMiddleware =
-  ({
-    collectionsPath,
-    getAppCollection,
-    toInstanceQuery,
-  }: ResourceMiddlewareOptions): Connect.NextHandleFunction =>
-  async (req, res, next) => {
-    const [pathname, query] = (req.url ?? "").split("?");
+  (resourcesPath: string): Connect.NextHandleFunction =>
+  (req, res, next) => {
+    const entityId = req.url?.match(RESOURCE_URL)?.[1];
 
-    if (pathname !== DATA_APP_DEV_RESOURCE_PATH || !mayRelay(req)) {
+    if (entityId === undefined) {
       next();
 
       return;
     }
 
-    const params = new URLSearchParams(query);
+    const respond = (status: number, contentType: string, body: string) => {
+      res.statusCode = status;
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "no-store");
+      res.end(body);
+    };
 
     try {
-      const resource = await readRepositoryResource({
-        collectionsPath,
-        appCollection: getAppCollection(),
-        model: params.get(DATA_APP_DEV_RESOURCE_MODEL_PARAM),
-        entityId: params.get(DATA_APP_DEV_RESOURCE_ENTITY_ID_PARAM),
-        toInstanceQuery,
-      });
+      const contents = readRepositoryResource(resourcesPath, entityId);
 
-      res.setHeader("Content-Type", "application/json");
-      res.setHeader("Cache-Control", "no-store");
-      res.end(JSON.stringify(resource));
+      if (contents === undefined) {
+        respond(
+          404,
+          "text/plain",
+          `No YAML file in ${resourcesPath} has the entity_id ${entityId}.`,
+        );
+      } else {
+        respond(200, "application/yaml", contents);
+      }
     } catch (error) {
-      res.statusCode = 500;
-      res.setHeader("Content-Type", "text/plain");
-      res.end(error instanceof Error ? error.message : String(error));
+      respond(
+        500,
+        "text/plain",
+        error instanceof Error ? error.message : String(error),
+      );
     }
   };
