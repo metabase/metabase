@@ -22,7 +22,7 @@ import {
 import { Api } from "metabase/api";
 import { Route } from "metabase/router";
 import { checkNotNull } from "metabase/utils/types";
-import type { RowValues } from "metabase-types/api";
+import type { RowValues, Table } from "metabase-types/api";
 import {
   createMockColumn,
   createMockDatabase,
@@ -221,17 +221,19 @@ function setup({
   isTableEditingEnabled = true,
   isTableWritable = true,
   initialRoute = EDIT_PATH,
+  tableOpts,
 }: {
   isAdmin?: boolean;
   isTableEditingEnabled?: boolean;
   isTableWritable?: boolean;
   initialRoute?: string;
+  tableOpts?: Partial<Table>;
 } = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 1000 });
   // Edit mode builds its filter and sort URLs from `window.location`.
   window.history.pushState({}, "", EDIT_PATH);
 
-  const table = { ...TABLE, is_writable: isTableWritable };
+  const table = { ...TABLE, is_writable: isTableWritable, ...tableOpts };
   const database = createMockDatabase({
     id: DB_ID,
     name: "Writable DB",
@@ -691,6 +693,51 @@ describe("EditTableDataContainer", () => {
           screen.queryByTestId("filters-visibility-control"),
         ).not.toBeInTheDocument(),
       );
+    });
+  });
+
+  describe("on a Table with a required filter", () => {
+    const RULE = {
+      required_filter_field_id: 105,
+      required_filter_default: {
+        type: "relative-date",
+        value: -30,
+        unit: "day",
+      },
+      required_filter_set_at: "2026-12-11T10:00:00Z",
+    } satisfies Partial<Table>;
+
+    it("adds the default filter, which can't be removed", async () => {
+      await setupGrid({ tableOpts: RULE });
+
+      const query = JSON.parse(
+        String(fetchMock.callHistory.lastCall("dataset")?.options.body),
+      );
+      expect(query.stages[0].filters).toEqual([
+        [
+          "time-interval",
+          expect.anything(),
+          ["field", expect.anything(), 105],
+          -30,
+          "day",
+        ],
+      ]);
+      const filtersPanel = screen.getByTestId("qb-filters-panel");
+      expect(
+        within(filtersPanel).getByText("Updated At is in the previous 30 days"),
+      ).toBeInTheDocument();
+      expect(
+        within(filtersPanel).queryByRole("button", { name: "Remove" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows that the table needs a filter and sends no query when the rule has no default value", async () => {
+      setup({ tableOpts: { ...RULE, required_filter_default: null } });
+
+      expect(
+        await screen.findByText("This table needs a filter"),
+      ).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls("dataset")).toHaveLength(0);
     });
   });
 

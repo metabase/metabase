@@ -9,6 +9,7 @@ import {
 } from "metabase/common/components/BulkActionBar";
 import { GenericError } from "metabase/common/components/ErrorPages";
 import { getUserIsAdmin } from "metabase/current-user";
+import { RequiredFilterEmptyState } from "metabase/querying/required-filter";
 import { useSelector } from "metabase/redux";
 import { useLocation, useParams } from "metabase/router";
 import { Box, Flex, Stack, Text } from "metabase/ui";
@@ -60,6 +61,7 @@ export const EditTableDataContainer = () => {
     isFetching,
     tableQuestion,
     tableQuery,
+    requiredFilter,
     getColumnSortDirection,
     handleTableQuestionChange,
     handleChangeColumnSort,
@@ -190,11 +192,18 @@ export const EditTableDataContainer = () => {
         databaseId={databaseId}
         tableId={tableId}
         question={tableQuestion}
+        requiredFilter={requiredFilter}
         onQuestionChange={handleTableQuestionChange}
         onCreate={openCreateRowModal}
       />
       <Box pos="relative" className={S.gridWrapper}>
         <EditTableDataOverlay {...loadingOverlayProps} />
+        {tableQuestion && requiredFilter?.violation && (
+          <RequiredFilterEmptyState
+            query={tableQuestion.query()}
+            violation={requiredFilter.violation}
+          />
+        )}
         {datasetData && (
           <EditTableDataGrid
             handleRowUpdate={handleRowUpdate}

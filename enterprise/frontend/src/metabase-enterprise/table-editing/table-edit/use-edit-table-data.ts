@@ -19,8 +19,12 @@ export type TableDataGetColumnSortDirection = (
 ) => Lib.OrderByDirection | undefined;
 
 export function useEditTableData({ tableId, databaseId, location }: Props) {
-  const { tableQuestion, tableQuery, handleTableQuestionChange } =
-    useAdHocTableQuery({ tableId, databaseId, location });
+  const {
+    tableQuestion,
+    tableQuery,
+    requiredFilter,
+    handleTableQuestionChange,
+  } = useAdHocTableQuery({ tableId, databaseId, location });
 
   const getColumnSortDirection = useCallback(
     (columnOrField: DatasetColumn) => {
@@ -94,6 +98,7 @@ export function useEditTableData({ tableId, databaseId, location }: Props) {
     isFetching,
     tableQuestion,
     tableQuery,
+    requiredFilter,
     getColumnSortDirection,
     handleTableQuestionChange,
     handleChangeColumnSort,

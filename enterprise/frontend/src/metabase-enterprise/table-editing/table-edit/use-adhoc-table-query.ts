@@ -5,6 +5,10 @@ import {
   useMetadataProvider,
   useQuestionFromOptsBuilder,
 } from "metabase/metadata-store";
+import {
+  getRequiredFilterState,
+  withRequiredFilterDefault,
+} from "metabase/querying/required-filter";
 import { useDispatch } from "metabase/redux";
 import { fetchTableMetadata } from "metabase/redux/tables";
 import type { Location } from "metabase/router";
@@ -48,12 +52,16 @@ export const useAdHocTableQuery = ({
     if (queryParam != null) {
       const query = Lib.fromJsQuery(metadataProvider, queryParam);
       if (Lib.primarySourceTableId(query) === tableId) {
-        return buildQuestion({ dataset_query: Lib.toJsQuery(query) });
+        // A query from the URL that already filters on the required field gets no default.
+        const { query: tableQuery } = withRequiredFilterDefault(query);
+        return buildQuestion({ dataset_query: Lib.toJsQuery(tableQuery) });
       }
     }
 
     if (table != null) {
-      const query = Lib.queryFromTableOrCardMetadata(metadataProvider, table);
+      const { query } = withRequiredFilterDefault(
+        Lib.queryFromTableOrCardMetadata(metadataProvider, table),
+      );
       return buildQuestion({ dataset_query: Lib.toJsQuery(query) });
     }
   }, [tableId, table, queryParam, buildQuestion, metadataProvider]);
@@ -76,15 +84,23 @@ export const useAdHocTableQuery = ({
     [navigate],
   );
 
+  const requiredFilter = useMemo(
+    () =>
+      tableQuestion ? getRequiredFilterState(tableQuestion, null) : undefined,
+    [tableQuestion],
+  );
+
   const tableQuery = useMemo(() => {
-    if (tableQuestion) {
+    // A query with no required filter is not sent: its Table's rule has no default value.
+    if (tableQuestion && !requiredFilter?.violation) {
       return Lib.toJsQuery(tableQuestion.query());
     }
-  }, [tableQuestion]);
+  }, [tableQuestion, requiredFilter]);
 
   return {
     tableQuestion,
     tableQuery,
+    requiredFilter,
     handleTableQuestionChange,
   };
 };
