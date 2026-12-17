@@ -11,14 +11,11 @@
    [metabase.collections.models.collection :as collection]
    [metabase.embedding.util :as embed.util]
    [metabase.models.interface :as mi]
-   [metabase.notification.core :as notification]
    [metabase.parameters.schema :as parameters.schema]
    [metabase.permissions.core :as perms]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.models.pulse :as models.pulse]
-   [metabase.pulse.models.pulse-channel :as pulse-channel]
    [metabase.pulse.schema :as pulse.schema]
-   [metabase.pulse.send :as pulse.send]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
@@ -350,43 +347,6 @@
   []
   (perms/check-has-application-permission :subscription false)
   (form-input/form-input))
-
-(api.macros/defendpoint :post "/test" :- [:map {:closed true} [:ok [:= true]]]
-  "Test send an unsaved pulse."
-  [_route-params
-   _query-params
-   {:keys [cards channels] :as body} :- [:map {:closed true}
-                                         ;; Callers can echo a saved subscription. Treat the send as a draft.
-                                         [:id                  {:optional true} [:maybe ms/PositiveInt]]
-                                         [:name                ms/NonBlankString]
-                                         [:cards               [:+ models.pulse/CoercibleToCardRef]]
-                                         [:channels            [:+ TestPulseChannel]]
-                                         [:skip_if_empty       {:default false} [:maybe :boolean]]
-                                         [:disable_links       {:default false} [:maybe :boolean]]
-                                         [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
-                                         [:collection_position {:optional true} [:maybe ms/PositiveInt]]
-                                         [:dashboard_id        ms/PositiveInt]
-                                         [:parameters          {:optional true} [:maybe [:sequential ::parameters.schema/parameter-with-value]]]]
-   request]
-  (perms/check-has-application-permission :subscription false)
-  (api/read-check (pulse.db/dashboard (:dashboard_id body)))
-  ;; Check permissions on cards that exist. Placeholders and iframes don't matter.
-  (check-card-read-permissions
-   (remove (fn [{:keys [id display]}]
-             (and (nil? id)
-                  (or (= "placeholder" display)
-                      (= "iframe" display)))) cards))
-  ;; make sure any email addresses that are specified are allowed before sending the test Pulse.
-  (doseq [channel channels]
-    (pulse-channel/validate-email-domains channel))
-  (let [pulse (-> body
-                  (dissoc :id)
-                  (assoc :creator_id api/*current-user-id*)
-                  (assoc :disable_links
-                         (embed.util/is-modular-embedding-or-modular-embedding-sdk-request? request)))]
-    (notification/with-default-options {:notification/sync? true}
-      (pulse.send/send-pulse! pulse)))
-  {:ok true})
 
 (api.macros/defendpoint :delete "/:id/subscription" :- ::api/generic-204-no-content
   "For users to unsubscribe themselves from a pulse subscription."
