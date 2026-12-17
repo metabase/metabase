@@ -258,9 +258,6 @@
                     :model/NotificationHandler
                     :model/NotificationSubscription
                     :model/PermissionsGroup
-                    :model/Pulse
-                    :model/PulseCard
-                    :model/PulseChannel
                     :model/QueryCache
                     :model/QueryExecution
                     :model/Segment
