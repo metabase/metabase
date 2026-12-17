@@ -295,6 +295,7 @@ export type YAxisScale = NumericScale;
 
 export type MapType = "region" | "pin" | "heat" | "grid";
 export type PinMapStyle = "tiles" | "markers" | "grid" | "heat";
+export type ImageSize = "small" | "medium" | "large";
 
 export type ColumnSettings = TimeOnlyOptions & {
   _column_title_full?: string;
@@ -317,6 +318,8 @@ export type ColumnSettings = TimeOnlyOptions & {
   duration_precision?: DurationUnit;
   duration_style?: DurationStyle;
   duration_unit?: DurationUnit;
+  image_size?: ImageSize;
+  imageHeightPx?: number;
   isExclude?: boolean;
   jsx?: boolean;
   link_text?: string;
