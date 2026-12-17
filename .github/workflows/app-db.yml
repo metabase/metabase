@@ -292,7 +292,6 @@ jobs:
             --innodb-flush-log-at-trx-commit=0 \
             --sync-binlog=0 \
             --performance-schema=OFF \
-            --innodb-file-per-table=OFF \
             --innodb-stats-persistent=OFF \
             --innodb-adaptive-hash-index=OFF \
             --innodb-change-buffering=none \
@@ -318,7 +317,11 @@ jobs:
           test-args: ${{ matrix.job.test-args }}
       - name: Stop ${{ matrix.version.name }}
         if: always()
-        run: docker rm -f mysql-ci || true
+        run: |
+          if [ "${{ job.status }}" = "failure" ]; then
+            docker logs --tail 50 mysql-ci || true
+          fi
+          docker rm -f mysql-ci || true
 
   be-tests-postgres:
     needs: [app-db-matrix, runners]
