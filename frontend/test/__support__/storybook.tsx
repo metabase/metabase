@@ -253,3 +253,32 @@ export function ForceDocumentCardRenderDecorator(Story: ComponentType) {
     </PrintContext.Provider>
   );
 }
+
+/**
+ * Freezes "now" (`new Date()` with no arguments and `Date.now()`) while the story is mounted, so stories
+ * that render relative to the current date produce stable snapshots.
+ */
+export function createMockDateDecorator(isoDate: string) {
+  const mockedNow = new Date(isoDate).getTime();
+  const OriginalDate = Date;
+  const MockedDate: DateConstructor = new Proxy(OriginalDate, {
+    construct: (target, args: unknown[]) =>
+      Reflect.construct(target, args.length ? args : [mockedNow]),
+    get: (target, property, receiver) =>
+      property === "now"
+        ? () => mockedNow
+        : Reflect.get(target, property, receiver),
+  });
+
+  return function MockDateDecorator(Story: ComponentType) {
+    window.Date = MockedDate;
+
+    useEffect(() => {
+      return () => {
+        window.Date = OriginalDate;
+      };
+    }, []);
+
+    return <Story />;
+  };
+}
