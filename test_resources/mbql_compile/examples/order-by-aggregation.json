@@ -1,0 +1,17 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["count", {"lib/uuid": "00000000-0000-4000-8000-000000000001"}]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Text"}, "status"]
+      ],
+      "order-by": [
+        ["desc", {}, ["aggregation", {}, "00000000-0000-4000-8000-000000000001"]]
+      ],
+      "limit": 5
+    }
+  ]
+}

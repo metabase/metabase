@@ -48,6 +48,11 @@
     (catch #?(:clj Throwable :cljs :default) e
       (assoc (ex-data e) :message (ex-message e)))))
 
+(defn- error-paths
+  "The path of each of the `:errors` of the exception that `thunk` throws."
+  [thunk]
+  (mapv :path (:errors (error thunk))))
+
 (defn- tables
   "The shim tables of `query`, as `[id schema name]`."
   [query]
@@ -207,16 +212,174 @@
             (error #(->query {:stages [{:source-table orders
                                         :filters      [[:> {} [:field {} "total"] 100]]
                                         :limit        "ten"}]})))))
-  (testing "a clause with no options map"
-    (is (=? {:errors [{:path [:stages 0 :aggregation 0 1], :message "end of input"}]}
+  (testing "a clause with no options map: Malli's \"end of input\" is said so that it goes with the path"
+    (is (=? {:errors [{:path [:stages 0 :aggregation 0 1], :message "missing: the list ends before this element"}]}
             (error #(->query {:stages [{:source-table orders
                                         :aggregation  [[:count]]}]})))))
+  (testing (str "an element that is not valid at its place in a list: Malli's \"input remaining\" is said so that it"
+                " goes with the path, and it does not say that the list should end there. A second stage is allowed.")
+    (is (= [{:path    [:stages 1]
+             :message "Only the initial stage of a query can have a :source-table or :source-card"}
+            {:path    [:stages 1]
+             :message "not expected at this place: it is not valid here, or the list has too many elements"}]
+           (:errors (error #(->query {:stages [{:source-table orders}
+                                               {:source-table products}]}))))))
+  (testing "a Lib schema that names what it expects, as in \"Valid :sum clause\": the message says that the value is not one"
+    (is (= [{:path [:stages 0 :aggregation 0], :message "not a valid :sum clause"}]
+           (:errors (error #(->query {:stages [{:source-table orders
+                                                :aggregation  [[:sum {}
+                                                                (field :type/Float "total")
+                                                                (field :type/Float "tax")]]}]}))))))
+  (testing "a mistake that Lib's schema reports once for each of its branches is listed once"
+    (is (= [{:path [:stages 0 :fields 0], :message "invalid tuple size 4, expected 3"}]
+           (:errors (error #(->query {:stages [{:source-table orders
+                                                :fields       [[:field {:base-type :type/Integer} "id" "extra"]]}]}))))))
   (testing "every message is a string, also the ones that Lib's schemas translate when they are shown"
     (let [{:keys [errors]} (error #(->query {:stages [{:source-table orders
                                                        :aggregation  [[:summ {} (field :type/Float "total")]]}]}))]
       (is (=? [{:path [:stages 0 :aggregation 0], :message "not a known MBQL clause"}
                {:path [:stages 0 :aggregation 0], :message string?}]
               errors)))))
+
+(deftest ^:parallel stage-with-no-source-test
+  (testing "a first stage with no :source-table is an MBQL stage with no source, not a stage of no type"
+    (doseq [stage [{} {:aggregation [[:count {}]]}]]
+      (testing (pr-str stage)
+        (is (= [{:path    [:stages 0]
+                 :message "Initial MBQL stage must have either :source-table or :source-card (but not both)"}]
+               (:errors (error #(->query {:stages [stage]}))))))))
+  (testing "the same in the stage of a join"
+    (is (=? {:errors [{:path [:stages 0 :joins 0 :stages 0], :message #"Initial MBQL stage must have.*"}]}
+            (error #(->query {:stages [{:source-table orders
+                                        :joins        [(assoc products-join :stages [{}])]}]})))))
+  (testing "a native stage keeps the type that Lib works out for it"
+    (is (=? {:stages [{:lib/type :mbql.stage/native, :native "SELECT 1"}]}
+            (->query {:stages [{:native "SELECT 1"}]})))))
+
+(deftest ^:parallel mistake-in-variable-length-clause-test
+  (testing (str "Lib leaves a clause with a variable number of arguments as it was written when it has a mistake."
+                " The error is about the mistake, and not about a :lib/uuid that normalization did not add.")
+    (doseq [[what filter-clause errors]
+            [["an argument too few"
+              [:= {} (field :type/Float "total")]
+              [{:path [:stages 0 :filters 0 3], :message "missing: the list ends before this element"}]]
+             ["an argument too few, in a query from JSON: the clause inside it is not a mistake"
+              ["=" {} ["field" {"base-type" "type/Float"} "total"]]
+              [{:path [:stages 0 :filters 0 3], :message "missing: the list ends before this element"}]]
+             ["an option with a value of the wrong type"
+              ["contains" {"case-sensitive" "no"} ["field" {"base-type" "type/Text"} "note"] "x"]
+              [{:path [:stages 0 :filters 0 1 :case-sensitive], :message "should be a boolean"}]]
+             ["a mistake in a clause inside it"
+              ["and" {}
+               [">" {} ["field" {"base-type" "type/Float"} "total"] 1]
+               ["=" {} ["fild" {"base-type" "type/Float"} "total"] 2]]
+              [{:path [:stages 0 :filters 0 3 2], :message "not a known MBQL clause"}]]
+             ["a :lib/uuid that is not a string"
+              ["=" {"lib/uuid" 5} ["field" {"base-type" "type/Float"} "total"] 1]
+              [{:path [:stages 0 :filters 0 1 :lib/uuid], :message "should be a string"}]]]]
+      (testing what
+        (is (= errors
+               (:errors (error #(->query {:stages [{:source-table orders
+                                                    :filters      [filter-clause]}]})))))))))
+
+(deftest ^:parallel added-nils-test
+  (testing "normalization puts nil where an argument is missing or is not MBQL, and a nil is valid: still an error"
+    (doseq [[what stage path]
+            [["a clause with a fixed number of arguments, and one too few"
+              {:aggregation [[:sum {}]]}
+              [:stages 0 :aggregation 0 2]]
+             ["the same in a query from JSON"
+              {"filters" [["between" {} ["field" {"base-type" "type/Float"} "total"] 1]]}
+              [:stages 0 :filters 0 4]]
+             ["an argument that is a list and not a clause"
+              {:filters [[:> {} (field :type/Float "total") [1 2]]]}
+              [:stages 0 :filters 0 3]]]]
+      (testing what
+        (is (=? {:type    ::lib.named-references/invalid-query
+                 :message #"Invalid MBQL 5 query: .*Lib read it as null"
+                 :errors  [{:path    path
+                            :message "this is missing, or it is not a value that MBQL has: Lib read it as null"}]}
+                (error #(->query {:stages [(assoc stage :source-table orders)]})))))))
+  (testing "a nil that the query was written with is not an error"
+    (is (=? {:stages [{:filters [[:= {} [:field {} "status"] nil]]}]}
+            (->query {:stages [{:source-table orders
+                                :filters      [[:= {} (field :type/Text "status") nil]]}]}))))
+  (testing "with a nil that was written and one that was not, the error lists only the one that was not"
+    (is (= [[:stages 0 :aggregation 0 2]]
+           (error-paths #(->query {:stages [{:source-table orders
+                                             :filters      [[:= {} (field :type/Text "status") nil]]
+                                             :aggregation  [[:sum {}]]}]}))))))
+
+(deftest ^:parallel added-nil-beside-removed-nil-test
+  (testing "sanity check: Lib reads a nil options map as an empty one, so normalization removes that nil"
+    (is (=? {:stages [{:aggregation [[:count {}]]}]}
+            (->query {:stages [{"source-table" ["public" "orders"]
+                                "aggregation"  [["count" nil]]}]}))))
+  (testing "an added nil is an error, also when normalization removes a nil that the query was written with"
+    (doseq [[what stage]
+            [["a nil options map"
+              {"aggregation" [["sum" {}] ["count" nil]]}]
+             ["a nil in an order-by entry that is written twice: Lib removes the second entry"
+              {"aggregation" [["sum" {}]]
+               "breakout"    [["field" {"base-type" "type/Text"} "status"]]
+               "order-by"    [["asc" {} ["coalesce" {} ["field" {"base-type" "type/Text"} "status"] nil]]
+                              ["asc" {} ["coalesce" {} ["field" {"base-type" "type/Text"} "status"] nil]]]}]]]
+      (testing what
+        (is (= [[:stages 0 :aggregation 0 2]]
+               (error-paths #(->query {:stages [(assoc stage "source-table" ["public" "orders"])]}))))))))
+
+(deftest ^:parallel moved-nil-test
+  (testing "a nil that was written is not an error when normalization moves it"
+    (testing "a clause with no options map gets one, which moves its arguments up by one"
+      (is (=? {:stages [{:filters [[:= {} [:field {} "status"] nil]]}]}
+              (->query {:stages [{:source-table orders
+                                  :filters      [["=" ["field" {"base-type" "type/Text"} "status"] nil]]}]})))
+      (testing "also inside another clause with no options map"
+        (is (=? {:stages [{:filters [[:and {}
+                                      [:= {} [:field {} "status"] nil]
+                                      [:> {} [:field {} "total"] 1]]]}]}
+                (->query {:stages [{:source-table orders
+                                    :filters      [["and"
+                                                    ["=" ["field" {"base-type" "type/Text"} "status"] nil]
+                                                    [">" ["field" {"base-type" "type/Float"} "total"] 1]]]}]})))))
+    (testing "an order-by entry that is written twice is removed, which moves the entries after it"
+      (let [status ["field" {"base-type" "type/Text"} "status"]]
+        (is (=? {:stages [{:order-by [[:asc {} [:field {} "status"]]
+                                      [:asc {} [:coalesce {} [:field {} "status"] nil]]]}]}
+                (->query {:stages [{:source-table orders
+                                    :order-by     [["asc" {} status]
+                                                   ["asc" {} status]
+                                                   ["asc" {} ["coalesce" {} status nil]]]}]})))))
+    (testing "the map of template tags becomes a list"
+      (is (=? {:stages [{:template-tags [{:name "x", :default ["a" nil]}]}]}
+              (->query {:stages [{"native"        "SELECT {{x}}"
+                                  "template-tags" {"x" {"name"         "x"
+                                                        "display-name" "X"
+                                                        "type"         "text"
+                                                        "default"      ["a" nil]}}}]})))))
+  (testing "an added nil has the path that it would have in the query as it was written"
+    (doseq [[what filter-clause path]
+            [["a clause with no options map, and an argument too few"
+              ["between" ["field" {"base-type" "type/Float"} "total"] 1]
+              [:stages 0 :filters 0 3]]
+             ["options that are written as a list: the error is about them, and not about the argument after them"
+              ["=" [] ["field" {"base-type" "type/Float"} "total"] 1]
+              [:stages 0 :filters 0 1]]]]
+      (testing what
+        (is (= [path]
+               (error-paths #(->query {:stages [{:source-table orders
+                                                 :filters      [filter-clause]}]}))))))))
+
+(deftest ^:parallel native-params-are-not-clauses-test
+  (let [native-stage {"native" "SELECT ?, ?", "params" ["date" "2024-01-01"]}
+        total        ["field" {"base-type" "type/Integer"} "total"]]
+    (testing "sanity check: native params whose first element is the name of a clause are left as they are"
+      (is (=? {:stages [{:lib/type :mbql.stage/native, :params ["date" "2024-01-01"]}
+                        {:lib/type :mbql.stage/mbql}]}
+              (->query {:stages [native-stage {"filters" [["=" {} total 1]]}]}))))
+    (testing "with a mistake in another stage, the error is about the mistake, and not about the params"
+      (is (= [[:stages 1 :filters 0 3]]
+             (error-paths #(->query {:stages [native-stage {"filters" [["=" {} total]]}]})))))))
 
 (deftest ^:parallel conflicting-types-test
   (testing "two refs to one column cannot disagree about its type"
@@ -306,7 +469,30 @@
                                                   :name         "snippet: recent"
                                                   :display-name "Snippet: Recent"
                                                   :snippet-name "recent"
-                                                  :snippet-id   1}}}]]]
+                                                  :snippet-id   1}}}]
+             ["a card in a template tag" :card #".*Template tag \"#3\" needs the definition of a card.*"
+              {:lib/type      :mbql.stage/native
+               :native        "SELECT * FROM {{#3}}"
+               :template-tags {"#3" {:type         :card
+                                     :name         "#3"
+                                     :display-name "#3"
+                                     :card-id      3}}}]
+             ["a field filter template tag, whose column Lib drops when it is a name ref" :column
+              #".*Template tag \"status\" filters on a column.*"
+              {:lib/type      :mbql.stage/native
+               :native        "SELECT * FROM orders WHERE {{status}}"
+               :template-tags {"status" {:type         :dimension
+                                         :name         "status"
+                                         :display-name "Status"
+                                         :widget-type  :category
+                                         :dimension    (field :type/Text "status")}}}]
+             ["a temporal unit template tag" :column #".*Template tag \"unit\" filters on a column.*"
+              {:lib/type      :mbql.stage/native
+               :native        "SELECT {{unit}} FROM orders"
+               :template-tags {"unit" {:type         :temporal-unit
+                                       :name         "unit"
+                                       :display-name "Unit"
+                                       :dimension    (field :type/DateTime "created_at")}}}]]]
       (testing what
         (is (=? {:type    ::lib.named-references/missing-metadata
                  :needs   needs
@@ -429,6 +615,97 @@
     (testing "listing the column is not enough"
       (is (=? {:type ::lib.named-references/missing-metadata, :needs :column-min-max}
               (error #(->query named-query {:fields orders-fields})))))))
+
+(deftest ^:parallel metadata-binning-join-column-test
+  (testing "binning a column of a join needs the fingerprint of that column, not of a column of that name in another table"
+    (let [named-query    {:stages [{:source-table orders
+                                    :joins        [products-join]
+                                    :aggregation  [[:count {}]]
+                                    :breakout     [(field :type/Float "total" {:join-alias "p"
+                                                                               :binning    {:strategy :num-bins, :num-bins 10}})]}]}
+          total          {:name        "total"
+                          :base-type   :type/Float
+                          :fingerprint {:type {:type/Number {:min 0, :max 200}}}}
+          orders-total   (assoc total :table "orders")
+          products-total (assoc total :table "products")]
+      (testing "sanity check: with the fingerprint on the column of the joined table, the pre-pass takes the query"
+        (is (some? (->query named-query {:fields [{:table "products", :name "id", :base-type :type/Integer}
+                                                  products-total]}))))
+      (is (=? {:type ::lib.named-references/missing-metadata, :needs :column-min-max}
+              (error #(->query named-query {:fields (conj (pop orders-fields) orders-total)})))))))
+
+(deftest ^:parallel binning-later-stage-test
+  (testing "a binned ref that reads from a stage is left to the query processor, which knows what that stage returns"
+    (is (some? (->query {:stages [{:source-table orders
+                                   :fields       [(field :type/Float "total")]}
+                                  {:aggregation [[:count {}]]
+                                   :breakout    [(field :type/Float "total" {:binning {:strategy :num-bins, :num-bins 10}})]}]}
+                        {:fields [{:table       "orders"
+                                   :name        "total"
+                                   :base-type   :type/Float
+                                   :fingerprint {:type {:type/Number {:min 0, :max 200}}}}]})))))
+
+(deftest ^:parallel join-alias-test
+  (let [named-query (fn [join-alias]
+                      {:stages [{:source-table orders
+                                 :fields       [(field :type/Integer "id")]
+                                 :joins        [(assoc-in products-join [:conditions 0 3]
+                                                          (field :type/Integer "id" {:join-alias join-alias}))]}]})]
+    (testing "sanity check: the condition of a join names its own join"
+      (is (some? (->query (named-query "p")))))
+    (testing "a join condition that names a join that does not exist is an error: Lib would read a column of the source"
+      (is (=? {:type       ::lib.named-references/invalid-query
+               :join-alias "pp"
+               :message    #".*Join \"p\" refers to a column of join \"pp\".*"}
+              (error #(->query (named-query "pp"))))))
+    (testing "a join condition can name another join of its stage"
+      (is (some? (->query (update-in (named-query "p") [:stages 0 :joins] conj
+                                     {:alias      "r"
+                                      :stages     [{:source-table ["public" "reviews"]}]
+                                      :conditions [[:= {}
+                                                    (field :type/Integer "id" {:join-alias "p"})
+                                                    (field :type/Integer "product_id" {:join-alias "r"})]]})))))))
+
+(defn- orders-join
+  "A join `o` from `products` to `orders`, whose one stage is `join-stage` on `orders`, and which returns `fields`."
+  [join-stage fields]
+  {:alias      "o"
+   :stages     [(assoc join-stage :source-table orders)]
+   :conditions [[:= {}
+                 (field :type/Integer "id")
+                 (field :type/Integer "product_id" {:join-alias "o"})]]
+   :fields     fields})
+
+(deftest ^:parallel join-stage-output-columns-test
+  (testing "a ref to a column that the one stage of a join makes itself is not a ref to a column of the join's table"
+    (doseq [[what join] [["an aggregation"
+                          (orders-join {:aggregation [[:count {}]]
+                                        :breakout    [(field :type/Integer "product_id")]}
+                                       [(field :type/Integer "count" {:join-alias "o"})])]
+                         ["an expression"
+                          (orders-join {:expressions [[:* {:lib/expression-name "double"} (field :type/Float "total") 2]]
+                                        :fields      [(field :type/Integer "product_id") [:expression {} "double"]]}
+                                       [(field :type/Float "double" {:join-alias "o"})])]]]
+      (testing what
+        (let [query (->query {:stages [{:source-table products
+                                        :joins        [join]
+                                        :fields       [(field :type/Integer "id")]}]}
+                             {:fields orders-fields})]
+          (testing "the metadata lists the columns of the join's table, and the column is not one of them"
+            (is (= [["id" :type/Integer]
+                    ["product_id" :type/Integer]
+                    ["total" :type/Float]]
+                   (columns query 2))))))))
+  (testing "an aggregation of a join stage with the name of a column of the join's table has its own type"
+    (let [query (->query {:stages [{:source-table products
+                                    :joins        [(orders-join {:aggregation [[:sum {:name "total"} (field :type/Float "total")]]
+                                                                 :breakout    [(field :type/Integer "product_id")]}
+                                                                [(field :type/Decimal "total" {:join-alias "o"})])]
+                                    :fields       [(field :type/Integer "id")]}]})]
+      (is (= #{["product_id" :type/Integer]
+               ["total" :type/Float]
+               ["__columns_not_known__" :type/*]}
+             (set (columns query 2)))))))
 
 (defn- with-implicit-fields
   "Give the first stage of `query` the `:fields` that the query processor would: every column of its table that the

@@ -1,0 +1,22 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "expressions": [
+        ["-", {"lib/expression-name": "net"},
+         ["field", {"base-type": "type/Float"}, "total"],
+         ["field", {"base-type": "type/Float"}, "discount"]]
+      ],
+      "aggregation": [
+        ["avg", {"name": "avg_net"}, ["expression", {"base-type": "type/Float"}, "net"]],
+        ["/", {"name": "discount_share"},
+         ["sum", {}, ["field", {"base-type": "type/Float"}, "discount"]],
+         ["sum", {}, ["field", {"base-type": "type/Float"}, "total"]]],
+        ["count-where", {"name": "big_orders"}, [">", {}, ["field", {"base-type": "type/Float"}, "total"], 100]]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Integer"}, "user_id"]
+      ]
+    }
+  ]
+}

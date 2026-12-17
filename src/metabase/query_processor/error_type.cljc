@@ -4,8 +4,9 @@
 
     (throw (ex-info (tru \"Don''t know how to parse {0} {1}\" (class x) x)
                     {:type qp.error-type/invalid-parameter}))"
+  #?(:cljs (:require-macros [metabase.query-processor.error-type :refer [deferror]]))
   (:require
-   [metabase.util :as u]
+   #?(:clj [metabase.util :as u])
    [metabase.util.performance :as perf]))
 
 (def ^:private hierarchy
@@ -23,15 +24,23 @@
   [error-type]
   (isa? hierarchy error-type :show-in-embeds?))
 
-(defmacro ^:private deferror
-  {:style/indent 1}
-  [error-name docstring & {:keys [parent show-in-embeds?]}]
-  {:pre [(some? parent)]}
-  `(do
-     (def ~error-name ~docstring ~(keyword error-name))
-     (alter-var-root #'hierarchy derive ~(keyword error-name) ~(keyword parent))
-     ~(when show-in-embeds?
-        `(alter-var-root #'hierarchy derive ~(keyword error-name) :show-in-embeds?))))
+#?(:clj
+   (defmacro ^:private deferror
+     {:style/indent 1}
+     [error-name docstring & {:keys [parent show-in-embeds?]}]
+     {:pre [(some? parent)]}
+     (if (:ns &env)
+       ;; ClojureScript has no `alter-var-root`
+       `(do
+          (def ~error-name ~docstring ~(keyword error-name))
+          (set! hierarchy (derive hierarchy ~(keyword error-name) ~(keyword parent)))
+          ~(when show-in-embeds?
+             `(set! hierarchy (derive hierarchy ~(keyword error-name) :show-in-embeds?))))
+       `(do
+          (def ~error-name ~docstring ~(keyword error-name))
+          (alter-var-root #'hierarchy derive ~(keyword error-name) ~(keyword parent))
+          ~(when show-in-embeds?
+             `(alter-var-root #'hierarchy derive ~(keyword error-name) :show-in-embeds?))))))
 
 ;;;; ### Client Errors
 
@@ -71,7 +80,8 @@
   original exception, so the type is usually not on the outermost one."
   [e]
   (boolean (perf/some #(= (:type (ex-data %)) missing-required-parameter)
-                      (u/full-exception-chain e))))
+                      #?(:clj  (u/full-exception-chain e)
+                         :cljs (take-while some? (iterate ex-cause e))))))
 
 (deferror multiple-conflicting-parameter-values
   "The query is parameterized, and multiple filters provided conflicting values."

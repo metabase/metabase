@@ -35,22 +35,27 @@
   ([named-query metadata]
    (qp.named-references/compile :postgres named-query metadata)))
 
+(defn- sql-lines
+  "`native-query`, which is Postgres SQL, as a vector of lines."
+  [native-query]
+  (str/split-lines (driver/prettify-native-form :postgres native-query)))
+
 (defn- sql
   "Compile `named-query` to Postgres SQL, as a vector of lines. `metadata` is optional barebones metadata."
   [named-query & [metadata]]
   (let [{native-query :query} (compile-to-postgres named-query metadata)]
     (testing "the placeholder column of a shim table never reaches the SQL"
       (is (not (str/includes? native-query "__columns_not_known__"))))
-    (str/split-lines (driver/prettify-native-form :postgres native-query))))
+    (sql-lines native-query)))
 
 (defn- error
-  "The `ex-data` of the exception that compiling `named-query` throws, or nil when it compiles."
+  "The `ex-data` of the exception that compiling `named-query` throws, with its message, or nil when it compiles."
   [named-query & [metadata]]
   (try
     (compile-to-postgres named-query metadata)
     nil
     (catch Throwable e
-      (ex-data e))))
+      (assoc (ex-data e) :message (ex-message e)))))
 
 (deftest ^:parallel json-test
   (testing "the example in QRES-43: a query as the CLI reads it from JSON, with a join, a sum, two breakouts and a filter"
@@ -318,11 +323,12 @@
 
 (deftest ^:parallel needs-column-list-test
   (testing "a query that needs a list of columns, where selecting * would not give what it asks for, is rejected"
-    (testing "a join with :fields :all in a stage that lists its own :fields"
+    (testing "a join with :fields :all in a stage that lists its own :fields: the error asks for the :fields of the join"
       (is (=? {:type       :metabase.lib.named-references/missing-metadata
                :needs      :column-list
                :table      ["public" "products"]
-               :join-alias "p"}
+               :join-alias "p"
+               :message    #".* with :fields on the join in place of :fields :all, or list the columns of the table in the metadata\."}
               (error {:stages [{:source-table orders
                                 :fields       [(field :type/Integer "id")]
                                 :joins        [(assoc products-join :fields :all)]}]}))))
@@ -365,11 +371,13 @@
                  (sql {:stages [first-stage
                                 {:joins [(assoc products-join :fields [(field :type/Text "title" {:join-alias "p"})])]}]}))))
         (testing "a join with :fields :all needs the columns of the joined table even then"
-          (is (=? {:type       :metabase.lib.named-references/missing-metadata
-                   :needs      :column-list
-                   :join-alias "p"}
-                  (error {:stages [first-stage
-                                   {:joins [(assoc products-join :fields :all)]}]}))))))))
+          (testing "the error asks for the :fields of the join too: with those of the stage alone, the query needs the list again"
+            (is (=? {:type       :metabase.lib.named-references/missing-metadata
+                     :needs      :column-list
+                     :join-alias "p"
+                     :message    #".* with :fields on the stage and, in place of :fields :all, on join \"p\", or list .*"}
+                    (error {:stages [first-stage
+                                     {:joins [(assoc products-join :fields :all)]}]})))))))))
 
 (deftest ^:parallel missing-metadata-test
   (testing "what needs other metadata fails before the query processor runs, with an error that says what is missing"
@@ -526,3 +534,278 @@
             (error {:stages [{:source-table orders
                               :aggregation  [[:sum {} (field :type/Float "totl")]]}]}
                    metadata)))))
+
+(def ^:private orders-metadata
+  "Barebones metadata that lists the columns of `orders`, and not those of `products`."
+  (update metadata :fields (partial filterv #(= (:table %) "orders"))))
+
+(deftest ^:parallel select-all-with-joins-is-last-stage-test
+  (testing "a stage that selects * and has joins has to be the last stage: * returns the columns of a join under their own names"
+    (let [first-stage  {:source-table orders
+                        :joins        [(assoc products-join :fields :all)]}
+          column-list  {:type       :metabase.lib.named-references/missing-metadata
+                        :needs      :column-list
+                        :join-alias "p"
+                        :message    #".*a stage with joins has no :fields, so it selects every column, and another stage reads from it.*"}
+          long-alias   (apply str (repeat 45 "p"))]
+      (doseq [[what later-stage] {"a later stage that reads a column of the join, by the name that Lib gives it"
+                                  {:aggregation [[:count {}]]
+                                   :breakout    [(field :type/Text "p__category")]}
+
+                                  "a later stage that reads a name that the table and the join both have"
+                                  {:fields [(field :type/Integer "id")]}
+
+                                  "a later stage with no :fields"
+                                  {:filters [[:> {} (field :type/Float "total") 100]]}}]
+        (testing what
+          (is (=? column-list
+                  (error {:stages [first-stage later-stage]})))
+          (testing "also when the metadata lists the columns of the table, and not those of the joined table"
+            (is (=? column-list
+                    (error {:stages [first-stage later-stage]} orders-metadata))))))
+      (testing "a join alias so long that the names of its columns are shortened in the next stage"
+        (is (=? (assoc column-list :join-alias long-alias)
+                (error {:stages [{:source-table orders
+                                  :joins        [(-> products-join
+                                                     (assoc :alias long-alias, :fields :all)
+                                                     (assoc-in [:conditions 0 3] (field :type/Integer "id" {:join-alias long-alias})))]}
+                                 {:filters [[:> {} (field :type/Float "total") 100]]}]}
+                       orders-metadata))))
+      (let [reviews-join (fn [reviews-stage]
+                           {:alias      "r"
+                            :stages     [(merge {:source-table ["public" "reviews"]
+                                                 :joins        [(assoc products-join
+                                                                       :alias      "q"
+                                                                       :fields     [(field :type/Text "title" {:join-alias "q"})]
+                                                                       :conditions [[:= {}
+                                                                                     (field :type/Integer "product_id")
+                                                                                     (field :type/Integer "id" {:join-alias "q"})]])]}
+                                                reviews-stage)]
+                            :conditions [[:= {}
+                                          (field :type/Integer "id")
+                                          (field :type/Integer "order_id" {:join-alias "r"})]]})
+            query        (fn [reviews-stage]
+                           {:stages [{:source-table orders
+                                      :aggregation  [[:count {}]]
+                                      :breakout     [(field :type/Text "q__title" {:join-alias "r"})]
+                                      :joins        [(reviews-join reviews-stage)]}]})]
+        (testing "the stage of a join, which the stage that has the join reads"
+          (is (=? (assoc column-list :join-alias "q")
+                  (error (query nil)))))
+        (testing "with :fields, the stage of the join returns the column under the name that the ref has"
+          (is (= ["SELECT"
+                  "  \"r\".\"q__title\" AS \"r__q__title\","
+                  "  COUNT(*) AS \"count\""
+                  "FROM"
+                  "  \"public\".\"orders\""
+                  "  LEFT JOIN ("
+                  "    SELECT"
+                  "      \"public\".\"reviews\".\"order_id\" AS \"order_id\","
+                  "      \"q\".\"title\" AS \"q__title\""
+                  "    FROM"
+                  "      \"public\".\"reviews\""
+                  "      LEFT JOIN ("
+                  "        SELECT"
+                  "          *"
+                  "        FROM"
+                  "          \"public\".\"products\""
+                  "      ) AS \"q\" ON \"public\".\"reviews\".\"product_id\" = \"q\".\"id\""
+                  "  ) AS \"r\" ON \"public\".\"orders\".\"id\" = \"r\".\"order_id\""
+                  "GROUP BY"
+                  "  \"r\".\"q__title\""
+                  "ORDER BY"
+                  "  \"r\".\"q__title\" ASC"]
+                 (sql (query {:fields [(field :type/Integer "order_id")
+                                       (field :type/Text "title" {:join-alias "q"})]})))))))))
+
+(deftest ^:parallel select-all-later-stage-with-joins-test
+  (testing "a later stage that selects every column of the previous stage, and has a join that adds none, can be read by name"
+    (is (= ["WITH \"__mb_stage_0\" AS ("
+            "  SELECT"
+            "    *"
+            "  FROM"
+            "    \"public\".\"orders\""
+            "),"
+            "\"__mb_stage_1\" AS ("
+            "  SELECT"
+            "    \"__mb_source\".*"
+            "  FROM"
+            "    \"__mb_stage_0\" AS \"__mb_source\""
+            "    LEFT JOIN ("
+            "      SELECT"
+            "        *"
+            "      FROM"
+            "        \"public\".\"products\""
+            "    ) AS \"p\" ON \"__mb_source\".\"product_id\" = \"p\".\"id\""
+            "  WHERE"
+            "    \"p\".\"category\" = ?"
+            ")"
+            "SELECT"
+            "  \"__mb_source\".\"status\" AS \"status\","
+            "  COUNT(*) AS \"count\""
+            "FROM"
+            "  \"__mb_stage_1\" AS \"__mb_source\""
+            "GROUP BY"
+            "  \"__mb_source\".\"status\""
+            "ORDER BY"
+            "  \"__mb_source\".\"status\" ASC"]
+           (sql {:stages [{:source-table orders}
+                          {:joins   [products-join]
+                           :filters [[:= {} (field :type/Text "category" {:join-alias "p"}) "Widget"]]}
+                          {:aggregation [[:count {}]]
+                           :breakout    [(field :type/Text "status")]}]})))))
+
+(deftest ^:parallel later-stage-with-joins-test
+  (testing "in a later stage, a ref with no :join-alias names a column of the previous stage"
+    (let [query        (fn [first-stage column-name]
+                         {:stages [(assoc first-stage :source-table orders)
+                                   {:joins       [(assoc products-join :fields [(field :type/Text "category" {:join-alias "p"})])]
+                                    :filters     [[:= {} (field :type/Integer column-name) 1]]
+                                    :aggregation [[:count {}]]}]})
+          later-stages (fn [column-name]
+                         ["\"__mb_stage_1\" AS ("
+                          "  SELECT"
+                          "    COUNT(*) AS \"count\""
+                          "  FROM"
+                          "    \"__mb_stage_0\" AS \"__mb_source\""
+                          "    LEFT JOIN ("
+                          "      SELECT"
+                          "        *"
+                          "      FROM"
+                          "        \"public\".\"products\""
+                          "    ) AS \"p\" ON \"__mb_source\".\"product_id\" = \"p\".\"id\""
+                          "  WHERE"
+                          (str "    \"__mb_source\".\"" column-name "\" = 1")
+                          ")"
+                          "SELECT"
+                          "  \"__mb_source\".\"count\" AS \"count\""
+                          "FROM"
+                          "  \"__mb_stage_1\" AS \"__mb_source\""])
+          select-all   ["WITH \"__mb_stage_0\" AS ("
+                        "  SELECT"
+                        "    *"
+                        "  FROM"
+                        "    \"public\".\"orders\""
+                        "),"]]
+      (testing "the previous stage selects *: a name that no join of the stage has is read from the previous stage"
+        (is (= (into select-all (later-stages "user_id"))
+               (sql (query nil "user_id")))))
+      (testing "a name that a join of the stage has too is an error: Lib would read the column of the join"
+        (is (=? {:type       :metabase.lib.named-references/missing-metadata
+                 :needs      :column-list
+                 :column     "id"
+                 :join-alias "p"
+                 :message    #"Column \"id\" has no :join-alias, so it names a column of the previous stage\..*"}
+                (error (query nil "id"))))
+        (testing "also with a stage in between that selects everything"
+          (is (=? {:type :metabase.lib.named-references/missing-metadata, :column "id", :join-alias "p"}
+                  (error (update (query nil "id") :stages (fn [[first-stage later-stage]]
+                                                            [first-stage {:limit 10} later-stage]))))))
+        (testing "also in the condition of the join"
+          (is (=? {:type :metabase.lib.named-references/missing-metadata, :column "id", :join-alias "r"}
+                  (error {:stages [{:source-table orders}
+                                   {:aggregation [[:count {}]]
+                                    :joins       [{:alias      "r"
+                                                   :stages     [{:source-table ["public" "reviews"]}]
+                                                   :fields     [(field :type/Integer "id" {:join-alias "r"})]
+                                                   :conditions [[:= {}
+                                                                 (field :type/Integer "id")
+                                                                 (field :type/Integer "order_id" {:join-alias "r"})]]}]}]})))))
+      (testing "with the columns of the previous stage, from its :fields or from the metadata, the name is read from that stage"
+        (is (= (into ["WITH \"__mb_stage_0\" AS ("
+                      "  SELECT"
+                      "    \"public\".\"orders\".\"id\" AS \"id\","
+                      "    \"public\".\"orders\".\"product_id\" AS \"product_id\""
+                      "  FROM"
+                      "    \"public\".\"orders\""
+                      "),"]
+                     (later-stages "id"))
+               (sql (query {:fields [(field :type/Integer "id") (field :type/Integer "product_id")]} "id"))))
+        (is (= (into ["WITH \"__mb_stage_0\" AS ("
+                      "  SELECT"
+                      "    \"public\".\"orders\".\"id\" AS \"id\","
+                      "    \"public\".\"orders\".\"product_id\" AS \"product_id\","
+                      "    \"public\".\"orders\".\"total\" AS \"total\""
+                      "  FROM"
+                      "    \"public\".\"orders\""
+                      "),"]
+                     (later-stages "id"))
+               (sql (query nil "id") orders-metadata)))))))
+
+(deftest ^:parallel column-name-with-placeholder-name-test
+  (testing "a column whose name has the name of the placeholder column in it is a column like any other"
+    (is (= ["SELECT"
+            "  \"public\".\"orders\".\"a__columns_not_known__b\" AS \"a__columns_not_known__b\""
+            "FROM"
+            "  \"public\".\"orders\""
+            "LIMIT"
+            "  1048575"]
+           (sql-lines (:query (compile-to-postgres {:stages [{:source-table orders
+                                                              :fields       [(field :type/Text "a__columns_not_known__b")]}]})))))))
+
+(deftest ^:parallel metadata-binning-later-stage-test
+  (testing "binning in a later stage compiles when the metadata has the minimum and the maximum of the column"
+    (let [query {:stages [{:source-table orders
+                           :fields       [(field :type/Float "total")]}
+                          {:aggregation [[:count {}]]
+                           :breakout    [(field :type/Float "total" {:binning {:strategy :num-bins, :num-bins 10}})]}]}]
+      (is (= ["WITH \"__mb_stage_0\" AS ("
+              "  SELECT"
+              "    \"public\".\"orders\".\"total\" AS \"total\""
+              "  FROM"
+              "    \"public\".\"orders\""
+              ")"
+              "SELECT"
+              "  FLOOR(\"__mb_source\".\"total\" / 20.0) * 20.0 AS \"total\","
+              "  COUNT(*) AS \"count\""
+              "FROM"
+              "  \"__mb_stage_0\" AS \"__mb_source\""
+              "GROUP BY"
+              "  FLOOR(\"__mb_source\".\"total\" / 20.0) * 20.0"
+              "ORDER BY"
+              "  FLOOR(\"__mb_source\".\"total\" / 20.0) * 20.0 ASC"]
+             (sql query metadata)))
+      (testing "and without them it is the same error as in a first stage"
+        (is (=? {:type :metabase.lib.named-references/missing-metadata, :needs :column-min-max}
+                (error query)))))))
+
+(deftest ^:parallel metadata-join-stage-aggregation-test
+  (testing "a ref to an aggregation of the stage of a join is not checked against the columns of the join's table"
+    (is (= ["SELECT"
+            "  \"public\".\"products\".\"id\" AS \"id\","
+            "  \"o\".\"count\" AS \"o__count\""
+            "FROM"
+            "  \"public\".\"products\""
+            "  LEFT JOIN ("
+            "    SELECT"
+            "      \"public\".\"orders\".\"product_id\" AS \"product_id\","
+            "      COUNT(*) AS \"count\""
+            "    FROM"
+            "      \"public\".\"orders\""
+            "    GROUP BY"
+            "      \"public\".\"orders\".\"product_id\""
+            "    ORDER BY"
+            "      \"public\".\"orders\".\"product_id\" ASC"
+            "  ) AS \"o\" ON \"public\".\"products\".\"id\" = \"o\".\"product_id\""
+            "LIMIT"
+            "  1048575"]
+           (sql {:stages [{:source-table products
+                           :fields       [(field :type/Integer "id")]
+                           :joins        [{:alias      "o"
+                                           :stages     [{:source-table orders
+                                                         :aggregation  [[:count {}]]
+                                                         :breakout     [(field :type/Integer "product_id")]}]
+                                           :fields     [(field :type/Integer "count" {:join-alias "o"})]
+                                           :conditions [[:= {}
+                                                         (field :type/Integer "id")
+                                                         (field :type/Integer "product_id" {:join-alias "o"})]]}]}]}
+                metadata)))))
+
+(deftest ^:parallel join-alias-test
+  (testing "a join condition that names a join that does not exist does not compile to a condition on the source table"
+    (is (=? {:type       :metabase.lib.named-references/invalid-query
+             :join-alias "pp"}
+            (error {:stages [{:source-table orders
+                              :fields       [(field :type/Integer "id")]
+                              :joins        [(assoc-in products-join [:conditions 0 3]
+                                                       (field :type/Integer "id" {:join-alias "pp"}))]}]})))))

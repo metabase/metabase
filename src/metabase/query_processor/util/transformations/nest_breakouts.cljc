@@ -3,7 +3,7 @@
   rather than in QP -- we should move it there. (This also applies to [[metabase.query-processor.util.nest-query]])."
   (:refer-clojure :exclude [get-in mapv select-keys some not-empty])
   (:require
-   [flatland.ordered.set :as ordered-set]
+   #?(:clj [flatland.ordered.set :as ordered-set])
    [medley.core :as m]
    [metabase.lib.core :as lib]
    [metabase.lib.equality :as lib.equality]
@@ -30,7 +30,8 @@
   ;; use an ordered set so we preserve the order we saw things when we walked the query so the fields we return are
   ;; determinate. Otherwise tests using this are liable to be flaky because results can change because test metadata has
   ;; randomly generated IDs
-  (into (ordered-set/ordered-set)
+  ;; ClojureScript has no ordered set. A vector serves there: the elements are distinct already.
+  (into #?(:clj (ordered-set/ordered-set) :cljs [])
         (m/distinct-by (fn [[tag opts id-or-name]]
                          [tag
                           (select-keys opts [:join-alias :temporal-unit :bucketing])
