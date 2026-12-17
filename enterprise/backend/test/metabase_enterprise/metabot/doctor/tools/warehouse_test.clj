@@ -436,7 +436,8 @@
 (deftest database-status-connection-string-hosts-test
   (let [conn-uri "mongodb://reader:hunter2-password@a.example.com,b.example.com/analytics"
         details  {:use-conn-uri true :conn-uri conn-uri :dbname "analytics"}]
-    (mt/with-temp [:model/Database {db-id :id}       {:engine :h2 :details details}
+    ;; The engine of the row is not H2, so the test shows that the tool asks the driver of the row for the hosts.
+    (mt/with-temp [:model/Database {db-id :id}       {:engine :postgres :details details}
                    :model/Database {other-db-id :id} {:engine :h2 :details (assoc details :use-conn-uri false)}]
       (testing "with a connection string, the hosts that the driver reads from it, and no credentials"
         (let [calls (atom [])]
@@ -444,7 +445,7 @@
                                                   (swap! calls conj [engine (:conn-uri details)])
                                                   ["a.example.com" "b.example.com"])]
             (let [out (run-tool doctor.warehouse/database-status-tool db-id)]
-              (is (= [[:h2 conn-uri]] @calls))
+              (is (= [[:postgres conn-uri]] @calls))
               (is (str/includes? out "- use-conn-uri: true"))
               (is (str/includes? out "Hosts of the connection string: a.example.com, b.example.com"))
               (doseq [secret ["reader" "hunter2-password" "mongodb://"]]

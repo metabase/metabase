@@ -57,7 +57,7 @@
 (deftest instance-status-app-db-version-read-fails-test
   (testing "when the read of the version of the application database fails, the other lines stay"
     (mt/with-premium-features #{}
-      (with-redefs [bug-reporting/application-database-details (fn [] (throw (ex-info "no connection" {})))]
+      (mt/with-dynamic-fn-redefs [bug-reporting/application-database-details (fn [] (throw (ex-info "no connection" {})))]
         (let [out (instance-status)]
           (is (str/includes? out (str "Metabase version: " config/mb-version-string)))
           (is (re-find #"(?m)^Hosting: self-hosted$" out))
