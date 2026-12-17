@@ -2,7 +2,8 @@
   "A Table's required filter and default segment: finding a query whose first stage has no filter on the required field,
   and adding the defaults to a new query."
   (:require
-   #?@(:clj  ([java-time.api :as t])
+   #?@(:clj  ([java-time.api :as t]
+              [metabase.util.date-2 :as u.date])
        :cljs ([metabase.util.time :as u.time]))
    [metabase.lib.fe-util :as lib.fe-util]
    [metabase.lib.filter :as lib.filter]
@@ -58,8 +59,8 @@
         {:table table, :field field}))))
 
 (mu/defn required-filter-clause? :- :boolean
-  "Whether `filter-clause` in stage `stage-number` of `query` is the required filter: `query` has no violation, and
-  removing the clause gives one."
+  "Whether `filter-clause`, a filter of stage `stage-number` of `query`, is the required filter: `query` has no
+  violation, and removing the clause gives one."
   [query         :- ::lib.schema/query
    stage-number  :- :int
    filter-clause :- ::lib.schema.expression/boolean]
@@ -75,17 +76,10 @@
    (defn- ->instant
      "`timestamp`, an ISO-8601 string or a `java.time` value, as an `Instant`. A value with no offset is read as UTC."
      ^java.time.Instant [timestamp]
-     (cond
-       (string? timestamp)
-       (recur (if (re-find #"(Z|[+-]\d\d:?\d\d)$" timestamp)
-                (java.time.OffsetDateTime/parse timestamp)
-                (java.time.LocalDateTime/parse timestamp)))
-
-       (instance? java.time.LocalDateTime timestamp)
-       (.toInstant ^java.time.LocalDateTime timestamp java.time.ZoneOffset/UTC)
-
-       :else
-       (t/instant timestamp))))
+     (let [timestamp (cond-> timestamp (string? timestamp) (u.date/parse "UTC"))]
+       (if (instance? java.time.LocalDateTime timestamp)
+         (.toInstant ^java.time.LocalDateTime timestamp java.time.ZoneOffset/UTC)
+         (t/instant timestamp)))))
 
 (defn- before?
   "Whether `a` is before `b`, two ISO-8601 timestamps, or on the JVM also `java.time` values. A timestamp with no offset
@@ -95,9 +89,9 @@
      :cljs (.isBefore ^js (u.time/coerce-to-timestamp a) (u.time/coerce-to-timestamp b))))
 
 (defn pre-existing-for-table?
-  "Whether a saved question created at `created-at`, whose stored query's first stage reads from the Table with id
-  `stored-source-table-id`, is pre-existing for `table`, the Lib metadata of a Table: the Table has a
-  `:required-filter-set-at`, the question was created before it, and the stored query reads from the Table."
+  "Whether a saved question is pre-existing for `table`, the Lib metadata of a Table: its stored query's first stage
+  reads from `table` (`stored-source-table-id`), and it was created at `created-at`, before the Table's
+  `:required-filter-set-at`."
   [{set-at :required-filter-set-at, table-id :id} created-at stored-source-table-id]
   (boolean
    (and set-at

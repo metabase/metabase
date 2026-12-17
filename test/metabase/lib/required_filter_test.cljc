@@ -256,21 +256,11 @@
       (is (false? (lib/pre-existing-for-table? table "2026-12-01T00:30:00Z" (meta/id :orders)))))
     (testing "timestamps with different offsets compare as instants"
       (is (true? (lib/pre-existing-for-table? table "2026-12-01T00:30:00+01:00" (meta/id :orders)))))
-    (testing "a timestamp with no offset is read as UTC"
-      (is (true? (lib/pre-existing-for-table? table "2026-11-30T23:30:00" (meta/id :orders))))
-      (is (false? (lib/pre-existing-for-table? table "2026-12-01T00:30:00" (meta/id :orders))))
-      (is (true? (lib/pre-existing-for-table? (assoc table :required-filter-set-at "2026-12-01T00:00:00")
-                                              "2026-11-30T23:30:00Z"
-                                              (meta/id :orders)))))
-    #?(:clj
-       (testing "java.time values, a LocalDateTime read as UTC"
-         (is (true? (lib/pre-existing-for-table? (assoc table :required-filter-set-at
-                                                        (java.time.OffsetDateTime/parse "2026-12-01T00:00:00Z"))
-                                                 (java.time.LocalDateTime/parse "2026-11-30T23:30:00")
-                                                 (meta/id :orders))))
-         (is (false? (lib/pre-existing-for-table? table
-                                                  (java.time.LocalDateTime/parse "2026-12-01T00:30:00")
-                                                  (meta/id :orders))))))
+    ;; the JVM cases are in metabase.lib-be.required-filter-test, under a JVM zone other than UTC
+    #?(:cljs
+       (testing "a timestamp with no offset is read as UTC"
+         (is (true? (lib/pre-existing-for-table? table "2026-11-30T23:30:00" (meta/id :orders))))
+         (is (false? (lib/pre-existing-for-table? table "2026-12-01T00:30:00" (meta/id :orders))))))
     (testing "the stored query reads from another Table, or from no Table"
       (is (false? (lib/pre-existing-for-table? table "2026-11-30T23:30:00Z" (meta/id :products))))
       (is (false? (lib/pre-existing-for-table? table "2026-11-30T23:30:00Z" nil))))
