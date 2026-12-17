@@ -122,8 +122,7 @@
 (deftest doctor-skills-test
   (binding [scope/*current-user-scope* api-scope/unrestricted]
     (testing "the doctor's catalog has the database and notification troubleshooting skills"
-      (is (= #{"read-resource" "troubleshoot-db-connection" "troubleshoot-sync-scan"
-               "troubleshoot-email" "troubleshoot-slack" "troubleshoot-webhook"}
+      (is (= (conj doctor-skill-ids "read-resource")
              (catalog-ids :doctor))))
     (testing "other profiles do not get them"
       (is (not-any? doctor-skill-ids (catalog-ids :internal))))

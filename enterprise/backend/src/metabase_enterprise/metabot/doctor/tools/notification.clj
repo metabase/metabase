@@ -340,7 +340,7 @@
   "The dashboard subscriptions and the alerts on questions, or those that match `query`, as text for the model."
   [query]
   (let [query           (u/trimmed-string query)
-        webhooks        (into {} (map (juxt :id identity)) (webhook-channels))
+        webhooks        (u/index-by :id (webhook-channels))
         subscriptions   (cond->> (concat (pulse/retrieve-pulses {:archived? false :dashboard-name? true})
                                          (pulse/retrieve-pulses {:archived? true :dashboard-name? true}))
                           query (filter #(matches? query [(:id %) (:dashboard_id %)]

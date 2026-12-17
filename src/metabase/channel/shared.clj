@@ -5,7 +5,6 @@
    [clojure.string :as str]
    [malli.error :as me]
    [medley.core :as m]
-   [metabase.driver :as driver]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -73,14 +72,6 @@
           ;; Re-throw other exceptions
           (throw e))))))
 
-(defn- schedule-timezone
-  "The time zone that a schedule runs in: the report timezone, else the time zone of the JVM. The send triggers of
-  notifications and pulses use the same rule."
-  []
-  (or (driver/report-timezone)
-      (qp.timezone/system-timezone-id)
-      "UTC"))
-
 (defn- format-time
   "Format hour and minute into a 12-hour time string with AM/PM."
   [hour minute]
@@ -101,7 +92,7 @@
                                                        (.setZeroBasedDayOfWeek false)))
           s (str (u/lower-case-en (subs s 0 1))
                  (subs s 1))]
-      (format "Run %s %s" s (schedule-timezone)))
+      (format "Run %s %s" s (qp.timezone/schedule-timezone-id)))
     (catch Exception e
       (log/errorf "Failed to parse cron expression %s: %s" cron-string (ex-message e))
       nil)))
@@ -110,7 +101,7 @@
   "Convert a cron string to a human-readable description."
   [cron-string]
   (let [[seconds minutes hours day-of-month month day-of-week year] (str/split cron-string #"\s+")
-        timezone (schedule-timezone)]
+        timezone (qp.timezone/schedule-timezone-id)]
     (cond
       ;; Hourly pattern
       (and

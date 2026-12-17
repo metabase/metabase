@@ -9,7 +9,6 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
    [clojurewerkz.quartzite.triggers :as triggers]
-   [metabase.driver :as driver]
    [metabase.pulse.db :as pulse.db]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.query-processor.timezone :as qp.timezone]
@@ -41,12 +40,6 @@
      :schedule-map (-> schedule-str
                        (str/replace "_" " ")
                        u.cron/cron-string->schedule-map)}))
-
-(defn- send-trigger-timezone
-  []
-  (or (driver/report-timezone)
-      (qp.timezone/system-timezone-id)
-      "UTC"))
 
 (mu/defn- send-pulse-trigger
   "Build a Quartz trigger to send a pulse to a list of channel-ids."
@@ -81,7 +74,7 @@
   "Update the timezone of all SendPulse triggers if the report timezone changes."
   []
   (let [triggers     (-> send-pulse-job-key task/job-info :triggers)
-        new-timezone (send-trigger-timezone)]
+        new-timezone (qp.timezone/schedule-timezone-id)]
     (doseq [trigger triggers
             :when (not= new-timezone (:timezone trigger))] ; skip if timezone is the same
       (let [trigger-key            (:key trigger)
@@ -134,7 +127,7 @@
       (do
         (log/infof "Updating Send Pulse trigger %s for pulse %d with new pc-ids: %s, was: %s " trigger-key pulse-id new-pc-ids existing-pc-ids)
         (task/delete-trigger! trigger-key)
-        (task/add-trigger! (send-pulse-trigger pulse-id schedule-map new-pc-ids (send-trigger-timezone)))))))
+        (task/add-trigger! (send-pulse-trigger pulse-id schedule-map new-pc-ids (qp.timezone/schedule-timezone-id)))))))
 
 (defn- active-dashsub-pcs
   []

@@ -2,10 +2,11 @@
   (:require
    [clojure.test :refer :all]
    [metabase.channel.shared :as channel.shared]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.test :as mt]))
 
 (deftest cron-to-friendly-description-test
-  (mt/with-dynamic-fn-redefs [channel.shared/schedule-timezone (constantly "UTC")]
+  (mt/with-dynamic-fn-redefs [qp.timezone/schedule-timezone-id (constantly "UTC")]
     (testing "converts cron expressions to human-readable descriptions"
       (are [cron expected] (= expected (channel.shared/friendly-cron-description cron))
         ;; Hourly patterns
@@ -33,7 +34,7 @@
         "0 0 12 ? * 2,4,6" "Run at 12:00 pm, only on Monday, Wednesday and Friday UTC"
         "0 0 12 L * ?"     "Run at 12:00 pm, on the last day of the month UTC"
         "0 0 12 ? * 2#1"   "Run at 12:00 pm, on the first Monday of the month UTC")))
-  (mt/with-dynamic-fn-redefs [channel.shared/schedule-timezone (constantly "Asia/Ho_Chi_Minh")]
+  (mt/with-dynamic-fn-redefs [qp.timezone/schedule-timezone-id (constantly "Asia/Ho_Chi_Minh")]
     (testing "with timezone Asia/Ho_Chi_Minh"
       (is (= "Run hourly Asia/Ho_Chi_Minh" (channel.shared/friendly-cron-description "0 0 * * * ?"))))))
 

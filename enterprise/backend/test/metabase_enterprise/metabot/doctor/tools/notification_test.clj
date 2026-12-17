@@ -220,8 +220,7 @@
 (deftest alerts-and-subscriptions-subscription-test
   (mt/with-temp [:model/Channel               {hook-id :id}     {:name    "Puffin hook"
                                                                  :type    :channel/http
-                                                                 :details {:url "https://hooks.example.com"
-                                                                           :auth-method "none"}}
+                                                                 :details hook-details}
                  :model/Dashboard             {dash-id :id}     {:name "Puffin dashboard"}
                  :model/Pulse                 {pulse-id :id}    {:name          "Puffin report"
                                                                  :dashboard_id  dash-id

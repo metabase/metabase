@@ -126,19 +126,18 @@
   "The rows that match the tool `args`, as text for the model."
   [args]
   (let [limit                (min max-limit (or (:limit args) default-limit))
-        {:keys [total rows]} (task-history/matching-rows (filters args) limit)
-        redactor             (doctor.common/redactor (secret-values))]
-    (str/join
-     "\n"
-     (concat
-      (if (zero? total)
-        [(str "No rows match. The task names in the task history: " (str/join ", " (task-history/unique-tasks)) ".")]
-        [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")])
-      (map #(row-json redactor %) rows)
-      (when (pos? total)
-        [(str "In task_details, each configured SMTP user and password, Slack app token, and webhook URL, user "
-              "info and auth info value shows as [redacted]. A part of such a value, for example the token in the "
-              "path of a webhook URL, is not replaced. The stack traces are left out.")])))))
+        {:keys [total rows]} (task-history/matching-rows (filters args) limit)]
+    (if (zero? total)
+      (str "No rows match. The task names in the task history: " (str/join ", " (task-history/unique-tasks)) ".")
+      (let [redactor (doctor.common/redactor (secret-values))]
+        (str/join
+         "\n"
+         (concat
+          [(str total " rows match. The newest " (count rows) " follow, newest first, one JSON object per line:")]
+          (map #(row-json redactor %) rows)
+          [(str "In task_details, each configured SMTP user and password, Slack app token, and webhook URL, user "
+                "info and auth info value shows as [redacted]. A part of such a value, for example the token in the "
+                "path of a webhook URL, is not replaced. The stack traces are left out.")]))))))
 
 (defn- output
   "The tool result for `args`: the rows, or the error of an argument that cannot be read."
