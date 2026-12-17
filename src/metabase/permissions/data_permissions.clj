@@ -577,6 +577,13 @@
   `(binding [*sandboxes-for-user* (delay (enforced-sandboxes-for-user ~user-id))]
      ~@body))
 
+(defenterprise sandbox-keeps-field?
+  "Whether the current user's column sandbox on the Table of `field`, a Lib column, keeps it. True when no column
+  sandbox applies. Always true on OSS."
+  metabase-enterprise.sandbox.api.column-filter
+  [_field]
+  true)
+
 ;;; ---------------------------------------- Fetching a user's permissions --------------------------------------------
 
 (defn- admin-permission-graph

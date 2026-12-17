@@ -23,6 +23,7 @@
   card — which is what we want, given the alternative is leaking every column."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
@@ -134,3 +135,11 @@
   :feature :sandboxes
   [fields-by-table]
   (batch-filter-fields-by-table fields-by-table))
+
+(defenterprise sandbox-keeps-field?
+  "Whether the current user's column sandbox on the Table of `field`, a Lib column, keeps it, by the filter of
+  [[filter-sandboxed-fields]]. Superusers read no sandbox."
+  :feature :sandboxes
+  [{:keys [table-id] :as field}]
+  (or api/*is-superuser?*
+      (boolean (seq (filter-fields-for-table table-id [(select-keys field [:id :name])])))))

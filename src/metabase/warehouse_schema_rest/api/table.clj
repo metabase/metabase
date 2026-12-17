@@ -186,7 +186,8 @@
              needs-value :needs-value} (lib/apply-new-query-defaults (lib/query mp (lib.metadata/table mp table-id)))
             _        (when needs-value
                        (analytics/inc! :metabase-required-filter/rejections {:source "table-data"})
-                       (throw (lib/required-filter-violation-error needs-value)))
+                       (throw (lib/required-filter-violation-error needs-value
+                                                                   (perms/sandbox-keeps-field? (:field needs-value)))))
             query    (-> query
                          (update-in [:middleware :js-int-to-string?] (fnil identity true))
                          qp/userland-query-with-default-constraints

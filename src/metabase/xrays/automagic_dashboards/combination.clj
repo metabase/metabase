@@ -26,6 +26,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.queries.core :as queries]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -92,7 +93,7 @@
                                      :deferred        {:query query})]
     (when needs-value
       (analytics/inc! :metabase-required-filter/rejections {:source "x-ray"})
-      (throw (lib/required-filter-violation-error needs-value)))
+      (throw (lib/required-filter-violation-error needs-value (perms/sandbox-keeps-field? (:field needs-value)))))
     query))
 
 (mu/defn- add-dataset-query :- [:map

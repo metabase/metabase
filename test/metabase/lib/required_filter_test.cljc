@@ -154,15 +154,21 @@
           (is (not (contains? result :needs-value))))))))
 
 (deftest ^:parallel required-filter-violation-error-test
-  (let [mp (provider)
-        e  (lib/required-filter-violation-error (lib/required-filter-violation (orders-query mp)))]
-    (is (=? {:status-code 400
-             :table-id    (meta/id :orders)
-             :field-id    (meta/id :orders :created-at)
-             :type        keyword?}
-            (ex-data e)))
-    (is (str/includes? (ex-message e) "Orders"))
-    (is (str/includes? (ex-message e) "Created At"))))
+  (let [violation (lib/required-filter-violation (orders-query (provider)))]
+    (testing "a visible field is named"
+      (let [e (lib/required-filter-violation-error violation true)]
+        (is (=? {:status-code 400
+                 :table-id    (meta/id :orders)
+                 :field-id    (meta/id :orders :created-at)
+                 :type        keyword?}
+                (ex-data e)))
+        (is (str/includes? (ex-message e) "Orders"))
+        (is (str/includes? (ex-message e) "Created At"))))
+    (testing "a field the user cannot see is left out"
+      (let [e (lib/required-filter-violation-error violation false)]
+        (is (= "Queries on Orders need a filter on a column you cannot access." (ex-message e)))
+        (is (=? {:status-code 400, :table-id (meta/id :orders)} (ex-data e)))
+        (is (not (contains? (ex-data e) :field-id)))))))
 
 (deftest ^:parallel apply-new-query-defaults-test
   (let [created-at-ref [:field {} (meta/id :orders :created-at)]]

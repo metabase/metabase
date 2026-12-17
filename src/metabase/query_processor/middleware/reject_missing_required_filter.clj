@@ -43,8 +43,9 @@
   "Around middleware. Throw a 400 if an ad-hoc query starts from a Table whose required filter is in effect and has no
   first-stage filter on the required field. Superusers are checked too. Runs before preprocessing expands segments, so
   only the filters the user wrote count. A user who can't build queries on the Table gets the error of the permissions
-  check instead, because this error names the Table and the field. A query run as an edit of a pre-existing question
-  the user can read, named by [[qp.i/*edited-question-id*]], is not rejected."
+  check instead, because this error names the Table. It names the field only when the user's column sandbox keeps it.
+  A query run as an edit of a pre-existing question the user can read, named by [[qp.i/*edited-question-id*]], is not
+  rejected."
   [qp]
   (fn [query rff]
     (when-not (skip-check?)
@@ -52,8 +53,8 @@
         (when-let [violation (lib/required-filter-violation query)]
           (when (and (can-build-queries? (:database query) (-> violation :table :id))
                      (not (edited-pre-existing-question? query violation)))
-            ;; a curated message reaches the user, sandboxed users included, so they can add the filter
-            (let [e (lib/required-filter-violation-error violation)]
+            ;; a curated message reaches the user, sandboxed users included
+            (let [e (lib/required-filter-violation-error violation (perms/sandbox-keeps-field? (:field violation)))]
               (analytics/inc! :metabase-required-filter/rejections {:source "query-run"})
               (throw (ex-info (ex-message e) (assoc (ex-data e) :is-curated true))))))))
     (qp query rff)))

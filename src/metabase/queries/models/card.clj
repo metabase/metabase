@@ -2032,7 +2032,7 @@
                                  violation))
                              (map vector (required-filter-violations (mapv first queries)) (map second queries)))]
     (analytics/inc! :metabase-required-filter/rejections {:source "question-save"})
-    (throw (lib/required-filter-violation-error violation))))
+    (throw (lib/required-filter-violation-error violation (perms/sandbox-keeps-field? (:field violation))))))
 
 (defn- insert-cards!
   "Inserts `rows`, the checked new Cards of one batch, and what depends on them, and returns the new Cards."

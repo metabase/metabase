@@ -1,6 +1,6 @@
 (ns metabase-enterprise.metabot.required-filter-sandbox-test
-  "The rule for new queries in the Table details that agents read, for a user whose column sandbox hides or keeps the
-  required field."
+  "The rule for new queries in the Table details that agents read, and the queries that agents build, for a user whose
+  column sandbox hides or keeps the required field."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -8,14 +8,23 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.mcp.v2.queries :as v2.queries]
+   [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.mcp.v2.tools.browse :as tools.browse]
+   ;; Register the MCP tool these tests call.
+   [metabase.mcp.v2.tools.visualize]
+   [metabase.metabot.test-util :as metabot.tu]
+   [metabase.metabot.tools.construct :as construct]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
+
+(comment metabase.mcp.v2.tools.visualize/keep-me)
 
 (use-fixtures :once (fixtures/initialize :db :web-server :test-users))
 
@@ -69,3 +78,35 @@
                              :structured-output :new_query_rule))))
           (testing "MCP get_fields name a required field that the sandbox keeps"
             (is (=? rule (get-fields-rule)))))))))
+
+(defn- agent-orders-query
+  "A query on `orders` with no filter, as an agent writes it, in the Database named `db-name`."
+  [db-name]
+  {:lib/type "mbql/query"
+   :stages   [{:lib/type     "mbql.stage/mbql"
+               :source-table [db-name "PUBLIC" "ORDERS"]
+               :limit        5}]})
+
+(deftest ^:synchronized sandboxed-required-field-gets-no-default-filter-test
+  (met/with-gtaps! {:gtaps {:orders {:query (orders-without-created-at)}}}
+    (set-orders-rule! {:required_filter_field_id (mt/id :orders :created_at)
+                       :required_filter_default  {:type "relative-date" :value -30 :unit "day"}})
+    ;; the sandbox runs on a copy of the Database, which has the name of the original
+    (t2/update! :model/Database :id (mt/id) {:name "Sandboxed copy"})
+    (testing "construct_notebook_query adds no filter, and the query the model reads back does not name created_at"
+      (let [{:keys [query query-json]} (:structured-output
+                                        (mt/with-current-user (mt/user->id :rasta)
+                                          (metabot.tu/call-tool construct/construct-notebook-query-tool
+                                                                {:query (agent-orders-query "Sandboxed copy")})))]
+        (is (empty? (lib/filters query)))
+        (is (not (str/includes? (pr-str query-json) "CREATED_AT")))))
+    (testing "visualize_query stores a query with no filter"
+      (let [session-id (str (random-uuid))
+            stored     (mt/with-current-user (mt/user->id :rasta)
+                         (let [outcome (registry/call-tool v2.tu/all-scopes session-id "visualize_query"
+                                                           {:query (agent-orders-query "Sandboxed copy")} {:supports-mcp-ui? true})]
+                           (:query (v2.queries/resolve-query-handle! session-id (mt/user->id :rasta)
+                                                                     (-> outcome :result :structuredContent
+                                                                         :query_handle)))))]
+        (is (some? stored))
+        (is (empty? (lib/filters (lib/query (lib-be/application-database-metadata-provider (mt/id)) stored))))))))

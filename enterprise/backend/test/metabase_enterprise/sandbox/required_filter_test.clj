@@ -6,17 +6,39 @@
    [metabase-enterprise.test :as met]
    [metabase.test :as mt]))
 
-(deftest sandboxed-user-required-filter-test
+(def ^:private masked-message "Queries on Orders need a filter on a column you cannot access.")
+
+(defn- card-body [query]
+  {:name                   (mt/random-name)
+   :type                   "question"
+   :display                "table"
+   :visualization_settings {}
+   :dataset_query          query})
+
+(deftest ^:synchronized sandboxed-user-required-filter-test
   (testing "a user in a sandbox on orders whose question leaves created_at out"
     (met/with-gtaps! {:gtaps {:orders {:query (mt/mbql-query orders {:fields [$id $user_id $product_id $total]})}}}
-      (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
+      (doseq [default [nil {:type "relative-date" :value -30 :unit "day"}]]
+        (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :created_at)
+                                                               :required_filter_default  default
+                                                               :required_filter_set_at   (t/offset-date-time)}
+          (testing (str "with the default " (pr-str default))
+            (testing "gets a 400 that does not name created_at for a new query on orders with no filter on it"
+              (is (=? {:status "failed"
+                       :error  masked-message}
+                      (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))
+            (testing "gets the same message when saving a new question on orders with no filter on created_at"
+              (mt/with-model-cleanup [:model/Card]
+                (is (= masked-message
+                       (mt/user-http-request :rasta :post 400 "card" (card-body (mt/mbql-query orders)))))))
+            (testing "can still run a saved question on orders"
+              (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query orders {:limit 1})}]
+                (is (=? {:status    "completed"
+                         :row_count 1}
+                        (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card))))))))))
+      (mt/with-temp-vals-in-db :model/Table (mt/id :orders) {:required_filter_field_id (mt/id :orders :total)
                                                              :required_filter_set_at   (t/offset-date-time)}
-        (testing "gets the 400 for a new query on orders with no filter on created_at"
+        (testing "gets the 400 that names a required field that the sandbox keeps"
           (is (=? {:status "failed"
-                   :error  "Queries on Orders need a filter on Created At."}
-                  (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))
-        (testing "can still run a saved question on orders"
-          (mt/with-temp [:model/Card card {:dataset_query (mt/mbql-query orders {:limit 1})}]
-            (is (=? {:status    "completed"
-                     :row_count 1}
-                    (mt/user-http-request :rasta :post 202 (format "card/%d/query" (:id card)))))))))))
+                   :error  "Queries on Orders need a filter on Total."}
+                  (mt/user-http-request :rasta :post 400 "dataset" (mt/mbql-query orders {:limit 1})))))))))

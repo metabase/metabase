@@ -34,6 +34,7 @@
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.tools.util :as tools.u]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.core :as qp]
    [metabase.serialization.core :as serialization]
    [metabase.serialization.protocol.mp :as serialization.protocol.mp]
@@ -1270,6 +1271,14 @@
                     :usable-sources usable-sources
                     :status-code    400))))
 
+(defn- apply-visible-required-filter-default
+  "Adds the default of the starting Table's required filter to `query` with [[lib/apply-required-filter-default]],
+  unless the current user's column sandbox hides the required field, which the filter would show to them."
+  [query]
+  (if (some-> (lib/required-filter-violation query) :field perms/sandbox-keeps-field? not)
+    query
+    (:query (lib/apply-required-filter-default query))))
+
 (defn- execute-representations-query*
   "Execute a notebook query in the canonical portable MBQL 5 representations format.
 
@@ -1305,8 +1314,9 @@
        failing is a retryable `:agent-error?` - success on a query the editor rejects is
        BOT-1442.
     6.6. With `:required-filter-default?`, add the default of the starting Table's required filter when the query
-       has no filter on the required field ([[lib/apply-required-filter-default]]). With no default value that fits,
-       add nothing: running the query returns the error that names the Table and the field.
+       has no filter on the required field ([[apply-visible-required-filter-default]]). With no default value that
+       fits, or a required field that the user's column sandbox hides, add nothing: running the query returns the
+       error of the required filter.
     7. Export that final numeric MBQL 5 back to the portable form for the LLM-facing
        `:query-json` / `query-content` output.
 
@@ -1369,7 +1379,7 @@
             _metrics-ok   (when-let [bad (incompatible-metrics mp pmbql-query)]
                             (throw (metric-source-error mp {:error :incompatible-metric} incompatible-metric-explanation bad)))
             pmbql-query   (cond-> pmbql-query
-                            required-filter-default? (-> lib/apply-required-filter-default :query))
+                            required-filter-default? apply-visible-required-filter-default)
             exported-repr (repr.resolve/export-query mp pmbql-query permission-aware-content-store)
             _validated'   (try
                             (repr/validate-query exported-repr)

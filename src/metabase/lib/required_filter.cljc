@@ -55,15 +55,18 @@
         {:table table, :field field}))))
 
 (mu/defn required-filter-violation-error
-  "Returns an exception with status code 400 that names the Table and the field of `violation`."
-  [{:keys [table field]} :- ::violation]
-  (ex-info (i18n/tru "Queries on {0} need a filter on {1}."
-                     (or (:display-name table) (:name table))
-                     (or (:display-name field) (:name field)))
-           {:status-code 400
-            :type        ::missing-required-filter
-            :table-id    (:id table)
-            :field-id    (:id field)}))
+  "Returns an exception with status code 400 that names the Table and the field of `violation`. With `field-visible?`
+  false, for a user who cannot see the field, the message and the ex-data leave the field out."
+  [{:keys [table field]} :- ::violation
+   field-visible?        :- :boolean]
+  (let [table-name (or (:display-name table) (:name table))]
+    (ex-info (if field-visible?
+               (i18n/tru "Queries on {0} need a filter on {1}." table-name (or (:display-name field) (:name field)))
+               (i18n/tru "Queries on {0} need a filter on a column you cannot access." table-name))
+             (cond-> {:status-code 400
+                      :type        ::missing-required-filter
+                      :table-id    (:id table)}
+               field-visible? (assoc :field-id (:id field))))))
 
 (defn- default-filter-clause
   "The filter clause for the Table's default value on `field`, or nil when there is no default value that fits."

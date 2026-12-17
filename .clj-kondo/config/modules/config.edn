@@ -3951,6 +3951,7 @@
            lib.schema
            lib.types
            models
+           permissions
            queries
            query-permissions
            query-processor
