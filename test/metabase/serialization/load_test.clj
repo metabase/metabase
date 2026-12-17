@@ -287,6 +287,28 @@
             (is (= [] (load-all [(-> exported (assoc :entity_id (eid \k)) (assoc :creator_id "crowberto@metabase.com"))]))))
           (is (= (mt/user->id :crowberto) (creator-of \k))))))))
 
+(deftest reimport-keeps-creator-test
+  (testing "importing an entity again keeps the creator of its row"
+    (mt/with-temp [:model/Collection {coll-id :id} {:name "serdes creator kept"}
+                   :model/Card       card          {:collection_id coll-id :name "card"}
+                   :model/Segment    segment       {}]
+      (mt/with-model-cleanup [:model/Card :model/Segment]
+        (doseq [[model row c] [[:model/Card card \n] [:model/Segment segment \s]]]
+          (testing model
+            (let [[exported] (export-all model [row])
+                  file       (-> exported (assoc :entity_id (eid c)) (dissoc :creator_id))
+                  creator-of #(t2/select-one-fn :creator_id model :entity_id (eid c))]
+              (mt/with-current-user (mt/user->id :rasta)
+                (is (= [] (load-all [file]))))
+              (is (= (mt/user->id :rasta) (creator-of)))
+              (testing "when another user imports a file that names no creator"
+                (mt/with-current-user (mt/user->id :lucky)
+                  (is (= [] (load-all [file]))))
+                (is (= (mt/user->id :rasta) (creator-of))))
+              (testing "when the file names another creator"
+                (is (= [] (load-all [(assoc file :creator_id "crowberto@metabase.com")])))
+                (is (= (mt/user->id :rasta) (creator-of)))))))))))
+
 (deftest creator-id-default-only-in-files-test
   (testing "a creator outside a file, a user id, takes no default"
     (mt/with-current-user (mt/user->id :rasta)
