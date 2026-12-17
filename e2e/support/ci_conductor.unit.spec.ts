@@ -512,6 +512,7 @@ describe("reportFailedTestsToConductor", () => {
     const { reportFailedTestsToConductor } = await loadConductor({
       CI_CONDUCTOR_BASE_URL: url,
       REPO_ID: undefined,
+      GITHUB_REPOSITORY_ID: undefined,
       GITHUB_RUN_ID: "not-a-number",
     });
 
