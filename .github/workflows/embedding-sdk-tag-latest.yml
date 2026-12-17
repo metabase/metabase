@@ -43,6 +43,7 @@ jobs:
         run: |
           # npm scans a new version before it is available: about 5 minutes, sometimes more.
           # Check every 15 seconds, for 5 minutes at most.
+          # If it still fails, a re-run might be needed.
           for _ in $(seq 20); do
             npm view "@metabase/embedding-sdk-react@$VERSION" version && exit 0
             sleep 15
