@@ -165,10 +165,9 @@
 
 (defn- validated-engine
   "Coerce a configured engine name to a known engine keyword.
-  Blank values return nil, and unknown values return nil with a one-time warning,
-  so a typo in MB_SEARCH_ENGINE cannot break search."
+  Unknown values return nil with a one-time warning, so a typo in MB_SEARCH_ENGINE cannot break search."
   [value]
-  (when-not (str/blank? (some-> value u/qualified-name))
+  (when value
     (let [engine (canonical-engine value)]
       (if (known-engine? engine)
         engine
@@ -221,11 +220,10 @@
   "Resolve the default and check for a mismatch from one setting read. Unknown settings always mismatch."
   []
   (let [raw        (settings/configured-search-engine)
-        set?       (not (str/blank? (some-> raw u/qualified-name)))
         configured (validated-engine raw)
         default    (default-engine configured)]
     {:default   default
-     :mismatch? (and set? (not= configured default))}))
+     :mismatch? (and (some? raw) (not= configured default))}))
 
 (defn log-resolution!
   "Log the engine that serves search."
