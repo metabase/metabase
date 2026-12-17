@@ -29,8 +29,13 @@
 (def ^:private max-limit 100)
 
 (def ^:private notification-tasks
-  "The task names that the send of an alert or a dashboard subscription writes."
+  "The task names that the send of an alert or a dashboard subscription writes. The send of a system email, such as an
+  invitation, writes them too, but with no run: [[notification-run-types]] leaves it out."
   ["notification-send" "channel-send"])
+
+(def ^:private notification-run-types
+  "The run types of the sends of alerts and dashboard subscriptions."
+  #{"alert" "subscription"})
 
 (def ^:private row-keys
   "The keys of a row that the output shows, in this order."
@@ -48,11 +53,12 @@
                         {::bad-arg true}))))))
 
 (defn- filters
-  "The filters of [[task-history/matching-rows]] from the tool `args`."
+  "The filters of [[task-history/matching-rows]] from the tool `args`. With no `run_type`, only the rows of runs of
+  the `:default-run-types` match, when the tool adds them to `args`."
   [{run-id :run_id, run-type :run_type, entity-type :entity_type, entity-id :entity_id,
-    notification-id :notification_id, :keys [task status hours since until]}]
+    notification-id :notification_id, :keys [task status hours since until default-run-types]}]
   ;; alert ids come from the notification table and subscription ids from the pulse table, so one id can name both
-  (when (and notification-id (not (#{"alert" "subscription"} run-type)))
+  (when (and notification-id (not (notification-run-types run-type)))
     (throw (ex-info (str "Give run_type alert or subscription with notification_id: an alert and a subscription can "
                          "have the same id.")
                     {::bad-arg true})))
@@ -65,7 +71,7 @@
      :since           (if (and since hours) (t/max since hours) (or since hours))
      :until           (parse-time "until" until)
      :run-id          run-id
-     :run-type        (some-> run-type keyword)
+     :run-types       (some->> (if run-type [run-type] default-run-types) (into #{} (map keyword)))
      :entity-type     (some-> entity-type keyword)
      :entity-id       entity-id
      :notification-id notification-id}))
@@ -166,7 +172,9 @@
    [:notification_id {:optional true}
     [:maybe [:int {:min 1, :description (str "Only the rows of runs of the alert or subscription with this id. Give "
                                              "run_type alert or subscription too. The run of a test send of a "
-                                             "subscription has no id: find it by entity_type and entity_id.")}]]]
+                                             "subscription has no id, and the run of a scheduled send from an older "
+                                             "Metabase version can have none: find these by entity_type and "
+                                             "entity_id.")}]]]
    [:limit {:optional true}
     [:maybe [:int {:min 1, :max max-limit, :description (str "The most rows to give, newest first. Default "
                                                              default-limit ".")}]]]])
@@ -199,7 +207,8 @@
   tools/Tool
   (declaration [_]
     {:name        "notification_task_history"
-     :description (str "Read the task history rows of the sends of alerts and dashboard subscriptions. "
+     :description (str "Read the task history rows of the sends of alerts and dashboard subscriptions. The "
+                       "sends of system emails, such as invitations, are only in task_history. "
                        rows-description
                        " Each send has one notification-send row; when messages failed, its "
                        "task_details.ex-data.failed-handlers lists them. Each message that Metabase tried to deliver "
@@ -213,7 +222,7 @@
      :scope       doctor.common/agent-doctor-read
      :args        (into [:map {:closed true}] filter-args)})
   (handle [_ args _ctx]
-    (output (assoc args :task notification-tasks))))
+    (output (assoc args :task notification-tasks :default-run-types notification-run-types))))
 
 (def notification-task-history-tool
   "The `notification_task_history` tool."

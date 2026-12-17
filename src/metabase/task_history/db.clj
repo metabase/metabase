@@ -158,14 +158,14 @@
 (defn- matching-where
   "The WHERE clause of the TaskHistory rows that match `filters`, nil when no filter is given. The columns are
   qualified, so the clause stays unambiguous in a join; a run filter needs the join with TaskRun."
-  [{:keys [tasks status since until run-id run-type entity-type entity-id notification-id]}]
+  [{:keys [tasks status since until run-id run-types entity-type entity-id notification-id]}]
   (let [clauses (cond-> []
                   (seq tasks)     (conj [:in (task-history-column :task) tasks])
                   status          (conj [:= (task-history-column :status) (name status)])
                   since           (conj [:>= (task-history-column :started_at) since])
                   until           (conj [:< (task-history-column :started_at) until])
                   run-id          (conj [:= (task-history-column :run_id) run-id])
-                  run-type        (conj [:= (task-run-column :run_type) (name run-type)])
+                  (seq run-types) (conj [:in (task-run-column :run_type) (map name run-types)])
                   entity-type     (conj [:= (task-run-column :entity_type) (name entity-type)])
                   entity-id       (conj [:= (task-run-column :entity_id) entity-id])
                   notification-id (conj [:= (task-run-column :notification_id) notification-id]))]

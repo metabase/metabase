@@ -213,6 +213,50 @@
                                       (-> rs first :task_details :ex-data :failed-handlers first :message))))
                             by-run)))))))))))
 
+(deftest notification-task-history-only-alerts-and-subscriptions-test
+  (testing "the rows of system emails and of other tasks do not show, as only an alert or a subscription has such a run"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+        (let [since  (str (t/offset-date-time))
+              ids    (fn [tool args] (set (map :id (rows (run-tool tool (assoc args :since since :limit 100))))))
+              all    #(ids doctor.task-history/task-history-tool {:task ["notification-send" "channel-send"]})
+              sends  #(ids doctor.task-history/notification-task-history-tool %)
+              added! (fn [send!] (let [before (all)] (send!) (set/difference (all) before)))
+              record #(record-send! "notification-send" {:notification_id 42})
+              alert  (added! #(task-history/with-task-run {:run_type :alert :entity_type :card :entity_id 7
+                                                           :notification_id 42}
+                                (record)))
+              sub    (added! #(task-history/with-task-run {:run_type :subscription :entity_type :dashboard :entity_id 7
+                                                           :notification_id 42}
+                                (record)))
+              sync   (added! #(task-history/with-task-run {:run_type :sync :entity_type :database :entity_id (mt/id)}
+                                (record)))
+              system (notification.tu/with-temp-notification
+                       [n {:notification {:payload_type :notification/system-event}
+                           :handlers     [@notification.tu/default-email-handler]}]
+                       (with-redefs [channel/render-notification (constantly [{:message "stub"}])
+                                     channel/send!               (constantly nil)]
+                         (added! #(notification/send-notification!
+                                   (assoc n :payload {:event_info {} :event_topic :event/slack-token-invalid})
+                                   :notification/sync? true))))]
+          (testing "a system email writes the same two tasks, and task_history shows them"
+            (is (= [1 1 1 2] (map count [alert sub sync system]))))
+          (is (= (set/union alert sub) (sends {})))
+          (testing "a run_type narrows it further"
+            (is (= alert (sends {:run_type "alert"})))
+            (is (= sub (sends {:run_type "subscription"})))))))))
+
+(deftest notification-task-history-run-without-notification-id-test
+  (testing "a subscription run with no notification id, as older versions wrote it, is found by its dashboard"
+    (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Toucan board"}]
+        (task-history/with-task-run {:run_type :subscription :entity_type :dashboard :entity_id dashboard-id}
+          (record-send! "notification-send" {:notification_id 42}))
+        (let [sends #(rows (run-tool doctor.task-history/notification-task-history-tool %))]
+          (is (= [] (sends {:run_type "subscription" :notification_id 42 :entity_type "dashboard" :entity_id dashboard-id})))
+          (is (=? [{:task "notification-send" :entity_name "Toucan board" :task_details {:notification_id 42}}]
+                  (sends {:run_type "subscription" :entity_type "dashboard" :entity_id dashboard-id}))))))))
+
 (defn- send-with-channel-off!
   "Send a real alert once to `handler` with no setup of its channel, and return the rows of the alert that
   `notification_task_history` gives. The texts of the doctor tools say what such a send records, so this checks them.
