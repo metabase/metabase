@@ -6,6 +6,8 @@ import type {
   RunTransformTestResponse,
 } from "metabase-types/api";
 
+import type { MockResponse } from "./types";
+
 type ResponseOpts = {
   delay?: number;
 };
@@ -29,7 +31,7 @@ function getTestsPath(testType: DataTestType) {
 
 export function setupListDataTestsEndpoint(
   testType: DataTestType,
-  tests: readonly MockDataTest[],
+  tests: MockResponse<readonly MockDataTest[]>,
   { delay }: ResponseOpts = {},
 ) {
   fetchMock.get(getTestsPath(testType), tests, { delay });
@@ -38,8 +40,13 @@ export function setupListDataTestsEndpoint(
 export function setupListDataTestsEndpointError(
   testType: DataTestType,
   message: string,
+  options: GetResponseOpts = {},
 ) {
-  fetchMock.get(getTestsPath(testType), { status: 500, body: message });
+  fetchMock.get(
+    getTestsPath(testType),
+    { status: 500, body: message },
+    options,
+  );
 }
 
 export function setupGetDataTestEndpoint(

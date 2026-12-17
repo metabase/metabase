@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { msgid, ngettext, t } from "ttag";
 
+import { getErrorStatus } from "metabase/api/client";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -41,9 +42,27 @@ import {
 } from "./utils";
 
 export function DataAppTestsPage() {
-  const { app, isLoading, error } = useRouteDataApp();
-  if (isLoading || error != null || !app) {
-    return <LoadingAndErrorWrapper loading={isLoading} error={error} />;
+  const { app, isLoading, error, refetch } = useRouteDataApp();
+  if (isLoading) {
+    return <LoadingAndErrorWrapper loading />;
+  }
+  if (error != null || !app) {
+    const status = getErrorStatus(error);
+    const denied = status === 401 || status === 403;
+    return (
+      <PageContainer>
+        <Group role="alert">
+          {denied
+            ? t`You don’t have permission to view this app’s tests.`
+            : status === 404
+              ? t`This app couldn’t be found.`
+              : t`Couldn’t load tests`}
+          {!denied && status !== 404 && (
+            <Button onClick={refetch}>{t`Retry`}</Button>
+          )}
+        </Group>
+      </PageContainer>
+    );
   }
   return <AppTests key={app.id} app={app} />;
 }
@@ -57,21 +76,28 @@ function AppTests({ app }: { app: DataApp }) {
     itemsError,
     graphError,
     catalogError,
+    retry,
   } = useDependencyTests(app);
   const runner = useRunTests(refreshCatalog);
   const hasError = itemsError || graphError || catalogError;
   return (
     <PageContainer gap="lg">
       <DataAppHeader app={app} />
-      {isLoading && <LoadingAndErrorWrapper loading />}
-      {itemsError && (
-        <Text role="alert">{t`Couldn’t load the app’s collection.`}</Text>
+      {isLoading && (
+        <LoadingAndErrorWrapper
+          loading
+          getLoadingMessages={() => [t`Loading tests…`]}
+        />
       )}
-      {graphError && (
-        <Text role="alert">{t`Couldn’t load upstream dependencies. Only items from the app’s collection are shown.`}</Text>
-      )}
-      {catalogError && (
-        <Text role="alert">{t`Some tests are unavailable.`}</Text>
+      {hasError && (
+        <Group role="alert">
+          {itemsError && <Text>{t`Couldn’t load the app’s collection.`}</Text>}
+          {graphError && (
+            <Text>{t`Couldn’t load upstream dependencies. Only items from the app’s collection are shown.`}</Text>
+          )}
+          {catalogError && <Text>{t`Some tests are unavailable.`}</Text>}
+          <Button onClick={retry} disabled={isFetching}>{t`Retry`}</Button>
+        </Group>
       )}
       {!PLUGIN_DEPENDENCIES.isEnabled && (
         <Text c="text-secondary">{t`Showing items from the app’s collection only.`}</Text>

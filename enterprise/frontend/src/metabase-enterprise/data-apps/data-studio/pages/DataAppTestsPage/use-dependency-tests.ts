@@ -27,8 +27,9 @@ export function useDependencyTests(app: DataApp) {
       ? { type: "data-app", id: app.id }
       : skipToken,
   );
-  const collectionItems = items.isError ? undefined : items.currentData?.data;
-  const graphData = graph.isError ? undefined : graph.currentData;
+  const collectionItems =
+    items.error != null ? undefined : items.currentData?.data;
+  const graphData = graph.error != null ? undefined : graph.currentData;
   const dependencies = useMemo(
     () => getDependencies(app, collectionItems ?? [], graphData),
     [app, collectionItems, graphData],
@@ -54,11 +55,11 @@ export function useDependencyTests(app: DataApp) {
   };
   const queries = [items, graph, ...Object.values(catalogs)];
   const rows = getDependencyTests(dependencies, {
-    card: cards.isError ? undefined : cards.currentData,
-    action: actions.isError ? undefined : actions.currentData,
-    transform: transforms.isError ? undefined : transforms.currentData,
-    segment: segments.isError ? undefined : segments.currentData,
-    measure: measures.isError ? undefined : measures.currentData,
+    card: cards.error != null ? undefined : cards.currentData,
+    action: actions.error != null ? undefined : actions.currentData,
+    transform: transforms.error != null ? undefined : transforms.currentData,
+    segment: segments.error != null ? undefined : segments.currentData,
+    measure: measures.error != null ? undefined : measures.currentData,
   });
   const runningTypes = new Set(
     rows.flatMap((row) =>
@@ -78,11 +79,19 @@ export function useDependencyTests(app: DataApp) {
 
   return {
     rows,
-    isLoading: queries.some((query) => query.isFetching && !query.currentData),
+    // RTK Query keeps the previous error during a retry. Keep the partial
+    // tree mounted so a retry doesn't reset the selected scope or filters.
+    isLoading: queries.some(
+      (query) => query.isFetching && !query.currentData && query.error == null,
+    ),
     isFetching: queries.some((query) => query.isFetching),
-    itemsError: items.isError,
-    graphError: graph.isError,
-    catalogError: Object.values(catalogs).some((query) => query.isError),
+    itemsError: items.error != null,
+    graphError: graph.error != null,
+    catalogError: Object.values(catalogs).some((query) => query.error != null),
     refreshCatalog: (type: DataTestType) => catalogs[type].refetch(),
+    retry: () =>
+      queries
+        .filter((query) => query.isError)
+        .forEach((query) => query.refetch()),
   };
 }
