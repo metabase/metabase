@@ -12,9 +12,11 @@ import * as Urls from "metabase/urls";
 import type { Transform, TransformId } from "metabase-types/api";
 import {
   createMockDatabase,
+  createMockPythonTransformSource,
   createMockTransform,
   createMockTransformOwner,
   createMockTransformRun,
+  createMockTransformTarget,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -59,8 +61,9 @@ function setup({
       path={Urls.transform(transform.id)}
       element={
         <TransformSettingsSection
-          transform={transform}
-          readOnly={remoteSyncReadOnly}
+          transform={
+            remoteSyncReadOnly ? { ...transform, can_write: false } : transform
+          }
           remoteSyncReadOnly={remoteSyncReadOnly}
         />
       }
@@ -82,6 +85,20 @@ function getLastOwnerUpdateBody(transformId: TransformId) {
 }
 
 describe("TransformSettingsSection", () => {
+  it("should show the target schema of a transform whose table does not exist yet (metabase#68378)", async () => {
+    setup({
+      transform: createMockTransform({
+        source: createMockPythonTransformSource({ sourceDatabase: 1 }),
+        target: createMockTransformTarget({ schema: "empty_schema" }),
+        table: null,
+      }),
+    });
+
+    expect(await screen.findByTestId("schema-link")).toHaveTextContent(
+      "empty_schema",
+    );
+  });
+
   it("should disable the change target button when the transform is running", () => {
     setup({
       transform: createMockTransform({
@@ -164,7 +181,7 @@ describe("OwnerSection", () => {
     setupUpdateTransformEndpoint(transform.id, transform);
     setup({ transform });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(
       await screen.findByRole("option", { name: /Another User/ }),
     );
@@ -184,7 +201,7 @@ describe("OwnerSection", () => {
     setup({ transform });
 
     await userEvent.type(
-      screen.getByRole("textbox", { name: "Owner" }),
+      screen.getByRole("combobox", { name: "Owner" }),
       "external@example.com",
     );
     await userEvent.click(await screen.findByText("external@example.com"));
@@ -206,7 +223,7 @@ describe("OwnerSection", () => {
     setupUpdateTransformEndpoint(transform.id, transform);
     setup({ transform });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(
       await screen.findByRole("option", { name: /No owner/ }),
     );
@@ -225,7 +242,7 @@ describe("OwnerSection", () => {
     setupUpdateTransformEndpoint(transform.id, { status: 500 });
     setup({ transform });
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Owner" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Owner" }));
     await userEvent.click(
       await screen.findByRole("option", { name: /Another User/ }),
     );

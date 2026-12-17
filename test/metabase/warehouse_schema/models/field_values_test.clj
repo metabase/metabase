@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouse-schema.models.field-values-test
+(ns metabase.warehouse-schema.models.field-values-test
   "Tests for specific behavior related to FieldValues and functions in
   the [[metabase.warehouse-schema.models.field-values]] namespace."
   (:require
@@ -6,9 +6,12 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql.query-processor :as sql.qp]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.query-processor :as qp]
@@ -652,30 +655,60 @@
     (is (t2/exists? :model/FieldValues :id (:id sandbox-fv)))))
 
 (defn- field-values-write-call-counts!
-  "The number of app-DB calls creating and then updating full FieldValues for `n` Fields of a new Table of a new
-  Database takes, so that nothing of the driver's test dataset is involved."
+  "The number of statements creating, then updating full FieldValues, then recording a scan of them, for `n` Fields
+  of a new Table of a new Database takes, so that nothing of the driver's test dataset is involved."
   [n]
   (mt/with-temp [:model/Database {db-id :id} {}
                  :model/Table    {table-id :id} {:db_id db-id}]
-    (let [field-ids (vec (for [i (range n)]
-                           (t2/insert-returning-pk! :model/Field {:table_id      table-id
-                                                                  :name          (str "F" i)
-                                                                  :base_type     :type/Text
-                                                                  :database_type "TEXT"})))
-          ids       (mapv :id (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"]) field-ids)))]
-      [(t2/with-call-count [call-count]
-         (field-values/create-field-values! (mapv #(hash-map :field_id % :type :sandbox :hash_key "h" :values ["a"])
-                                                  field-ids))
-         (call-count))
-       (t2/with-call-count [call-count]
-         (field-values/update-field-values! (for [id ids] {:id id :values ["b"]}))
-         (call-count))])))
+    (let [field-ids  (vec (for [i (range n)]
+                            (t2/insert-returning-pk! :model/Field {:table_id      table-id
+                                                                   :name          (str "F" i)
+                                                                   :base_type     :type/Text
+                                                                   :database_type "TEXT"})))
+          ids        (mapv :id (field-values/create-field-values! (mapv #(hash-map :field_id % :values ["a"])
+                                                                        field-ids)))
+          scanned-at (field-values/scan-time)]
+      [(events.tu/statement-count!
+        #(field-values/create-field-values! (mapv (fn [id] {:field_id id :type :sandbox :hash_key "h" :values ["a"]})
+                                                  field-ids)))
+       (events.tu/statement-count! #(field-values/update-field-values! (for [id ids] {:id id :values ["b"]})))
+       (events.tu/statement-count! #(field-values/record-scans! field-ids scanned-at))])))
 
 (deftest bulk-field-values-writes-call-count-test
-  (testing "creating and updating FieldValues takes the same number of statements for 2 and 6 rows"
+  (testing "creating, updating and recording scans of FieldValues takes the same number of statements for 2 and 6 rows"
     (field-values-write-call-counts! 1)
     (is (= (field-values-write-call-counts! 2)
            (field-values-write-call-counts! 6)))))
+
+(deftest record-scans!-test
+  (testing "record-scans! stamps the time on the full FieldValues of the Fields, and nothing else"
+    (mt/with-temp [:model/Database    {db-id :id}    {}
+                   :model/Table       {table-id :id} {:db_id db-id}
+                   :model/Field       {f1 :id}       {:table_id table-id}
+                   :model/Field       {f2 :id}       {:table_id table-id}
+                   :model/FieldValues {full-1 :id}   {:field_id f1 :type :full :values ["a"]}
+                   :model/FieldValues {sandbox-1 :id} {:field_id f1 :type :sandbox :hash_key "h" :values ["a"]}
+                   :model/FieldValues {full-2 :id}   {:field_id f2 :type :full :values ["a"]}]
+      (let [scanned-at (t/offset-date-time 2026 1 2 3 4 5 0 (t/zone-offset 0))
+            stamp      #(t2/select-one-fn :last_scanned_at :model/FieldValues :id %)
+            updated-at (t/offset-date-time 2020 1 2 3 4 5 0 (t/zone-offset 0))]
+        (t2/update! (t2/table-name :model/FieldValues) {:id full-1} {:updated_at updated-at})
+        (field-values/record-scans! [f1] scanned-at)
+        (is (= (t/instant scanned-at) (t/instant (stamp full-1))))
+        (is (nil? (stamp sandbox-1)))
+        (is (nil? (stamp full-2)))
+        (testing "it does not change `updated_at`"
+          (is (= (t/instant updated-at)
+                 (t/instant (t2/select-one-fn :updated_at :model/FieldValues :id full-1)))))))))
+
+(deftest scan-time-inside-a-transaction-test
+  ;; H2's clock stays at the start of a transaction, and it has no clock that moves on
+  (when (#{:postgres :mysql} (mdb/db-type))
+    (testing "a scan inside another transaction, such as a card save, reads the time at which it runs"
+      (t2/with-transaction [_conn]
+        (let [first-time  (field-values/scan-time)
+              second-time (field-values/scan-time)]
+          (is (t/before? first-time second-time)))))))
 
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
@@ -920,7 +953,7 @@
                   f2-id {:values [42] :raw-count 1}}
                  (distinct-batch/run-distinct-batch :h2 table fields))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-integration-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-integration-test
   (testing "run-distinct-batch returns correct distinct values for each field"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
@@ -940,7 +973,7 @@
               (is (seq values))
               (is (every? string? values)))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-matches-per-field-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-matches-per-field-test
   (testing "run-distinct-batch returns the same value set per column as the per-field DISTINCT path"
     ;; Cover Text (state), Boolean-shaped low-cardinality (source), and Float (rating). Only fields whose
     ;; distinct count is below the per-column LIMIT — for columns that hit the cap, both paths return a
@@ -965,7 +998,7 @@
                     (format "UNION distinct values differ from per-field DISTINCT for %s on %s"
                             (:name field) (name driver/*driver*)))))))))))
 
-(deftest ^:mb/driver-tests run-distinct-batch-cross-driver-test
+(deftest ^:parallel ^:mb/driver-tests run-distinct-batch-cross-driver-test
   (testing "run-distinct-batch produces correct results on every supported SQL driver"
     (mt/test-drivers (sql-test-drivers)
       (mt/dataset test-data
@@ -986,3 +1019,38 @@
               (is (< raw-count field-values/*distinct-limit*)
                   "source has few enough distinct values to not hit the LIMIT")
               (is (every? string? values)))))))))
+
+(deftest display-values-are-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Display values can only be changed in the default worktree"
+                              (mt/with-temp [:model/FieldValues _ {:field_id              (mt/id :venues :price)
+                                                                   :type                  :full
+                                                                   :values                [1 2]
+                                                                   :human_readable_values ["one" "two"]}])))))))
+
+(deftest reading-a-list-from-the-warehouse-records-the-scan-test
+  (mt/dataset test-data
+    (let [field-id      (mt/id :categories :name)
+          field         #(t2/select-one :model/Field :id field-id)
+          scanned-at    #(t2/select-one-fn :last_scanned_at :model/FieldValues :field_id field-id :type :full)
+          spoil-values! #(t2/update! (t2/table-name :model/FieldValues) {:field_id field-id :type "full"}
+                                     {:values "[\"XX\"]" :last_scanned_at nil})]
+      (try
+        (field-values/get-or-create-full-field-values! (field))
+        (testing "a sync scan of the Field records when it read the list"
+          (spoil-values!)
+          (sync/rescan-field-values-for-table! (t2/select-one :model/Table :id (mt/id :categories)))
+          (is (some? (scanned-at))))
+        (testing "a rescan of the Field records when it read the list"
+          (spoil-values!)
+          (field-values/create-or-update-full-field-values! (field))
+          (is (not= ["XX"] (t2/select-one-fn :values :model/FieldValues :field_id field-id :type :full)))
+          (is (some? (scanned-at))))
+        (testing "the first use of a filter, which reads the list, records when it read it"
+          (t2/delete! :model/FieldValues :field_id field-id :type :full)
+          (field-values/get-or-create-full-field-values! (field))
+          (is (some? (scanned-at))))
+        (finally
+          (field-values/get-or-create-full-field-values! (field)))))))

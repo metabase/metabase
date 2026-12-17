@@ -68,6 +68,7 @@
     {:role :assistant, :content [{:type \"tool_use\" ...}]}
     {:role :tool,      :tool_call_id \"...\", :content \"...\"}
     {:role :tool,      :tool_call_id \"...\", :content \"...\", :is_error true}
+    {:role :tool,      :tool_call_id \"...\", :content \"...\", :is_error true, :error {:class ... :code ...}}
 
   Returns a sequence of AISDK parts (may be >1 for messages with tool calls)."
   [{:keys [content tool_calls] :as msg}]
@@ -128,10 +129,11 @@
         :id     (:tool_call_id msg)
         :result (cond-> {:output (tool-result-content content)}
                   ;; The Claude and Gemini adapters mark a result with `:error` as failed. The OpenAI
-                  ;; Responses and Chat Completions adapters send only its text. History keeps only that
-                  ;; the call failed, not the class and code of the failure. In a later turn the model can
-                  ;; try again, so the failure is recoverable.
-                  (:is_error msg) (assoc :error {:class :recoverable :code ::replayed-failure}))}]
+                  ;; Responses and Chat Completions adapters send only its text. A message with no
+                  ;; `:error` comes from a row with no valid class and code of the failure, such as an
+                  ;; older row. In a later turn the model can try again, so that failure is recoverable.
+                  (:is_error msg) (assoc :error (or (:error msg)
+                                                    {:class :recoverable :code ::replayed-failure})))}]
 
       ;; system — pass through as-is (not really an AISDK part, but adapters
       ;; handle it separately via the :system option anyway)
@@ -192,9 +194,9 @@
   When `full?` is false, the block holds only the date lines (see [[user-context/time-context]]) and what the user is
   viewing. When the user views no item, or no viewed item can be described, it says so.
 
-  Only the web chat stores and replays the block. It sends a full block on each turn where
+  The web chat stores and replays the block. It sends a full block on each turn where
   `metabase.metabot.persistence/replays-full-context?` is false, for example on the first turn of a conversation.
-  Slack Metabot sends a full block on every turn."
+  Slack Metabot stores the block, does not replay it, and sends a full block on every turn."
   ([context memory]
    (render-context-block context memory true))
   ([context memory full?]
@@ -220,6 +222,26 @@
     (cond-> all-messages
       block (update (dec (count all-messages)) update :content #(str block %)))))
 
+(defn dialect-preload
+  "The parts that preload the SQL dialect skill of the engine the user views in `context`, or [] when the turn sends
+  none.
+
+  `tools` is the active tool registry (name -> tool). The skill is preloaded only when it contains a SQL-writing
+  tool: the dialect body is SQL-writing guidance, and a profile without those tools (e.g. `:embedding_next` with the
+  native editor open in a full-app embed) has no tool that could act on it.
+
+  `preloaded-skill-ids` holds the ids, as strings, of the dialect skills that the replayed history has already
+  preloaded. A skill in it is not preloaded again: the history holds it, and a second copy would change the prefix
+  that later turns replay. nil counts as an empty set."
+  [context tools preloaded-skill-ids]
+  (let [parts     (if (prompts/sql-generation-tools? tools)
+                    (skills/dialect-preload-parts (user-context/extract-sql-dialect context))
+                    [])
+        skill-ids (get-in (first parts) [:arguments :ids])]
+    (if (some (set preloaded-skill-ids) skill-ids)
+      []
+      parts)))
+
 (defn build-message-history
   "Build the conversation history as a flat sequence of AISDK parts.
 
@@ -231,11 +253,10 @@
   - `{:type :tool-input, :id ..., :function ..., :arguments ...}` for tool calls
   - `{:type :tool-output, :id ..., :result ...}` for tool results
 
-  `tools` is the active tool registry (name -> tool). The SQL dialect skill is preloaded only when it
-  contains a SQL-writing tool: the dialect body is SQL-writing guidance, and a profile without those
-  tools (e.g. `:embedding_next` with the native editor open in a full-app embed) has no tool that could
-  act on it, and its prompt makes no SQL promise the preload would have to back. The 2-arity has no
-  tools and never preloads.
+  After the input messages come the parts of the SQL dialect preload: the ones memory keeps (see
+  [[memory/set-dialect-preload]]), or, when memory has kept no preload for this turn (see
+  [[memory/dialect-preload-rendered?]]), [[dialect-preload]] of `context` and `tools`. An empty kept preload is
+  used as is. The 2-arity has no tools, so it preloads only what memory keeps.
 
   Each LLM adapter converts this to its own wire format."
   ([context memory]
@@ -248,10 +269,11 @@
          ;; Preload the active SQL dialect (if any) as a synthetic load_skill
          ;; tool-call/result pair. It is placed after the input messages (so the
          ;; first message is still the user's) and before this turn's steps, which
-         ;; keeps it below the system cache breakpoint.
-         preload-parts  (if (prompts/sql-generation-tools? tools)
-                          (skills/dialect-preload-parts (user-context/extract-sql-dialect context))
-                          [])
+         ;; keeps it below the system cache breakpoint. The web chat stores it before
+         ;; the turn's first step, so later turns replay it at this position.
+         preload-parts  (if (memory/dialect-preload-rendered? memory)
+                          (memory/dialect-preload memory)
+                          (dialect-preload context tools nil))
          result         (vec (concat input-parts preload-parts step-parts))]
      (log/info "Building message history"
                {:input-message-count (count input-messages)
@@ -263,6 +285,21 @@
 ;;; ──────────────────────────────────────────────────────────────────
 ;;; System message
 ;;; ──────────────────────────────────────────────────────────────────
+
+(defn system-prompt-inputs
+  "The inputs of the system prompt for `context`, `profile` and `tools`, see [[prompts/system-prompt-inputs]]. The
+  agent builds them once per turn: [[system-message]] renders the prompt from them, and the prompt fingerprint
+  renders its own variants from the same values."
+  [context profile tools]
+  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
+                          (ctx-fn context))]
+    (prompts/system-prompt-inputs profile profile-context tools (:capabilities context))))
+
+(defn system-message
+  "The system message `{:role \"system\" :content \"...\"}` for the `inputs` that [[system-prompt-inputs]] returns."
+  [inputs]
+  {:role    "system"
+   :content (prompts/render-system-prompt-inputs inputs)})
 
 (defn build-system-message
   "Build system message with templated prompt.
@@ -276,13 +313,4 @@
 
   Returns message map with {:role \"system\" :content \"...\"}."
   [context profile tools]
-  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
-                          (ctx-fn context))
-        content         (prompts/build-system-message-content
-                         profile
-                         (merge {:sql_dialect (user-context/extract-sql-dialect context)}
-                                profile-context)
-                         tools
-                         (:capabilities context))]
-    {:role    "system"
-     :content content}))
+  (system-message (system-prompt-inputs context profile tools)))

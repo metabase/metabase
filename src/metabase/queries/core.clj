@@ -3,6 +3,7 @@
    [metabase.queries.cached-result]
    [metabase.queries.card]
    [metabase.queries.card-write-checks]
+   [metabase.queries.curation]
    [metabase.queries.db]
    [metabase.queries.metadata]
    [metabase.queries.models.card]
@@ -17,6 +18,7 @@
 (comment metabase.queries.cached-result/keep-me
          metabase.queries.card/keep-me
          metabase.queries.card-write-checks/keep-me
+         metabase.queries.curation/keep-me
          metabase.queries.metadata/keep-me
          metabase.queries.models.card/keep-me
          metabase.queries.models.card.metadata/keep-me
@@ -31,9 +33,21 @@
   card-param-constraints
   card-param-values
   card-param-remapped-value]
+ [metabase.queries.curation
+  card-curation-signals
+  collection-housed-curation-signals
+  curation-features
+  feature-gates]
  [metabase.queries.db
+  card-ids-for-databases-reducible
+  card-newest-runs
+  card-newest-success-started-at
   card-query-info
-  cards-queries-info]
+  card-summary
+  cards-queries-info
+  collection-curation-info-by-id
+  not-referenced-run
+  verified-item-ids]
  [metabase.queries.models.card
   can-delete?
   card-read-check-columns
@@ -41,6 +55,9 @@
   check-new-dashboard-questions-timeline-permissions
   check-newly-exposed-dashcards-timeline-permissions!
   check-shared-dashboard-timeline-permissions-for-card-ids!
+  check-new-card-goal-references
+  check-new-dashboard-questions-goal-permissions
+  card-reads-parameters?
   card-exposed-timeline-ids
   dashcard-hides-card-events?
   with-copy-source-card]
@@ -57,11 +74,9 @@
   batch-fetch-dashboard-metadata
   batch-fetch-query-metadata]
  [metabase.queries.models.card
-  current-card-schema-version
   model?
   native-audit-db-query?
   sole-dashboard-id
-  starting-card-schema-version
   timeline-events-supported-display?
   visible-metric-cards-where-clause]
  [metabase.queries.models.card.metadata

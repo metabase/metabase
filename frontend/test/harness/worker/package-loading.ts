@@ -20,7 +20,7 @@ import { clockIsReal } from "./timers.ts";
  * new window.
  */
 export const WINDOW_BOUND_PACKAGES =
-  /\/node_modules\/(@testing-library|jest-canvas-mock)\//;
+  /\/node_modules\/(@testing-library|jest-canvas-mock|leaflet-draw)\//;
 
 // The UI packages stay loaded, and project code can still write onto a
 // package's own objects while it loads, as the popover dropdown registration

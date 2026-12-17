@@ -565,7 +565,8 @@
 
 (def ^:private model->deleted-descendants
   ;; Note that these refer to the table names, not the search-model names.
-  {"core_user"          #{"action" "collection" "document" "exploration" "measure" "model_index_value" "report_card" "report_dashboard" "segment" "transform"}
+  {"collection"         #{"action" "document" "exploration" "model_index_value" "report_card" "report_dashboard" "transform"}
+   "core_user"          #{"action" "collection" "document" "exploration" "measure" "model_index_value" "report_card" "report_dashboard" "segment" "transform"}
    "model_index"        #{"model_index_value"}
    "metabase_database"  #{"action" "measure" "metabase_table" "model_index_value" "report_card" "segment" "transform"}
    "metabase_table"     #{"action" "measure" "model_index_value" "report_card" "segment"}
@@ -771,7 +772,7 @@
                                                :is_creation false
                                                :is_reversion false
                                                :most_recent true
-                                               :timestamp :%now}]}))]
+                                               :timestamp [:now]}]}))]
         (insert-rev!)
         (insert-rev!)
         (testing "two revision rows with most_recent=true exist for the card"
@@ -879,6 +880,20 @@
               (testing "\nthe enclosing transaction remains usable"
                 (is (true? (t2/exists? :model/User)))))))))))
 
+(deftest delete-index-rows-test
+  (search.tu/with-temp-index-table
+    (let [table (search.index/active-table)]
+      (search.tu/index-labelled-documents! [[1 {:name "Orders"}]
+                                            [2 {:name "Revenue"}]
+                                            [4 {:name "Customers"}]
+                                            [1 {:model "dashboard", :name "Overview"}]] identity)
+      (testing "A separate lookup could miss a concurrent insert that hasn't committed yet"
+        (t2/with-call-count [call-count]
+          (is (= 2 (specialization/delete-rows! table "card" [1 "2" "3"])))
+          (is (= 1 (call-count)))))
+      (is (= 0 (specialization/delete-rows! table "card" [1])))
+      (is (= #{["dashboard" "1"] ["card" "4"]} (t2/select-fn-set (juxt :model :model_id) table))))))
+
 (deftest nullable-timestamps-stay-null-test
   (testing "A document without timestamps stores NULL, whether or not its batch has documents with them"
     (search.tu/with-temp-index-table
@@ -946,43 +961,41 @@
                        (search.db/drop-search-index-table-if-exists! table-name)
                        (t2/with-connection [conn (mdb/app-db)]
                          (search-index-metadata/delete-search-index-metadata-for-index! conn (name table-name))))]
-        (mc/binding (search.index/indexes-handle) {:active nil, :pending nil}
-                    (fn []
-                      (let [interrupted (search.index/maybe-create-pending!)]
-                        (try
-                          ;; As if the process creating it had not yet created its full-text indexes.
-                          (t2/query [(format "DROP INDEX %1$s_text_idx ON %1$s" (name interrupted))])
-                          (search.engine/reset-tracking! :search.engine/appdb)
-                          (is (= interrupted (search.index/maybe-create-pending!))
-                              "a young table may still be in creation on another node")
-                          (search.engine/reset-tracking! :search.engine/appdb)
-                          (let [recreated (mt/with-dynamic-fn-redefs [search.db/mysql-table-older-than? (constantly true)]
-                                            (search.index/maybe-create-pending!))]
-                            (try
-                              (is (= {:recreated?           true
-                                      :interrupted-exists?  false
-                                      :recreated-abandoned? false}
-                                     {:recreated?           (not= interrupted recreated)
-                                      :interrupted-exists?  (search.index/exists? interrupted)
-                                      :recreated-abandoned? (specialization/table-abandoned? recreated)}))
-                              (finally
-                                (discard! recreated))))
-                          (finally
-                            (discard! interrupted))))))))))
+        (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+          (let [interrupted (search.index/maybe-create-pending!)]
+            (try
+              ;; As if the process creating it had not yet created its full-text indexes.
+              (t2/query [(format "DROP INDEX %1$s_text_idx ON %1$s" (name interrupted))])
+              (search.engine/reset-tracking! :search.engine/appdb)
+              (is (= interrupted (search.index/maybe-create-pending!))
+                  "a young table may still be in creation on another node")
+              (search.engine/reset-tracking! :search.engine/appdb)
+              (let [recreated (mt/with-dynamic-fn-redefs [search.db/mysql-table-older-than? (constantly true)]
+                                (search.index/maybe-create-pending!))]
+                (try
+                  (is (= {:recreated?           true
+                          :interrupted-exists?  false
+                          :recreated-abandoned? false}
+                         {:recreated?           (not= interrupted recreated)
+                          :interrupted-exists?  (search.index/exists? interrupted)
+                          :recreated-abandoned? (specialization/table-abandoned? recreated)}))
+                  (finally
+                    (discard! recreated))))
+              (finally
+                (discard! interrupted)))))))))
 
 (deftest ^:synchronized incomplete-pending-index-is-not-activated-test
   (when (= :mysql (mdb/db-type))
     (testing "A pending index without some of its indexes is not activated"
-      (mc/binding (search.index/indexes-handle) {:active nil, :pending nil}
-                  (fn []
-                    (let [pending (search.index/maybe-create-pending!)]
-                      (try
-                        (t2/query [(format "DROP INDEX %1$s_text_idx ON %1$s" (name pending))])
-                        (search.engine/reset-tracking! :search.engine/appdb)
-                        (is (= {:activated? false, :pending pending}
-                               {:activated? (search.index/activate-table!)
-                                :pending    (#'search.index/pending-table)}))
-                        (finally
-                          (search.db/drop-search-index-table-if-exists! pending)
-                          (t2/with-connection [conn (mdb/app-db)]
-                            (search-index-metadata/delete-search-index-metadata-for-index! conn (name pending)))))))))))
+      (mc/with-bindings {(search.index/indexes-handle) {:active nil, :pending nil}}
+        (let [pending (search.index/maybe-create-pending!)]
+          (try
+            (t2/query [(format "DROP INDEX %1$s_text_idx ON %1$s" (name pending))])
+            (search.engine/reset-tracking! :search.engine/appdb)
+            (is (= {:activated? false, :pending pending}
+                   {:activated? (search.index/activate-table!)
+                    :pending    (#'search.index/pending-table)}))
+            (finally
+              (search.db/drop-search-index-table-if-exists! pending)
+              (t2/with-connection [conn (mdb/app-db)]
+                (search-index-metadata/delete-search-index-metadata-for-index! conn (name pending))))))))))

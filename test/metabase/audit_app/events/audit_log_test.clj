@@ -17,6 +17,7 @@
    [metabase.glossary.models.glossary :as glossary]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metrics.test-util :as metrics.tu]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
    [metabase.queries.models.card :as card]
@@ -91,6 +92,23 @@
                              :new (cond-> {:name "My Cool Card"}
                                     (= card-type :model) (assoc :model? true))}}
                  (mt/latest-audit-log-entry "card-update" (:id card))))))))))
+
+(deftest card-update-of-curated-dimensions-event-test
+  (testing "an edit of the curated dimension list of a metric names the column and stores none of the list"
+    (mt/with-test-user :rasta
+      (mt/with-temp [:model/Card {metric-id :id, :as metric} {:type          :metric
+                                                              :dataset_query (metrics.tu/count-metric-query :venues)}]
+        (metrics.tu/store-default-dimensions! metric-id)
+        (card/update-cards! [{:id                 metric-id
+                              :curated_dimensions (vec (rest (metrics.tu/curated-dimensions metric-id)))}])
+        (is (= {:name        (:name metric)
+                :description nil
+                :database_id (mt/id)
+                :table_id    (mt/id :venues)
+                :archived    false
+                :model?      false
+                :redacted    ["curated_dimensions"]}
+               (:details (mt/latest-audit-log-entry "card-update" metric-id))))))))
 
 (deftest card-delete-event-test
   (testing :card-delete
@@ -284,10 +302,26 @@
                 :user_id     (mt/user->id :rasta)
                 :model       "Segment"
                 :model_id    (:id segment)
-                :details     {:previous         {:name (:name segment)}
+                :details     {:name             "Renamed segment"
+                              :description      (:description segment)
+                              :database_id      (mt/id)
+                              :table_id         (:table_id segment)
+                              :previous         {:name (:name segment)}
                               :new              {:name "Renamed segment"}
                               :revision-message "update this mofo"}}
                (mt/latest-audit-log-entry "segment-update" (:id segment))))))))
+
+(deftest segment-update-of-redacted-column-event-test
+  (testing "update that changes only redacted column names segment and column, storing no empty diff"
+    (mt/with-test-user :rasta
+      (mt/with-temp [:model/Segment segment {:name "Redacted segment"}]
+        (segment/update-segments! [{:id (:id segment) :caveats "New caveats"}] nil)
+        (is (= {:name        "Redacted segment"
+                :description (:description segment)
+                :database_id (mt/id)
+                :table_id    (:table_id segment)
+                :redacted    ["caveats"]}
+               (:details (mt/latest-audit-log-entry "segment-update" (:id segment)))))))))
 
 (deftest segment-delete-event-test
   (testing :segment-delete
@@ -410,8 +444,13 @@
           (models.channel/update-channels! [{:id (:id channel) :name "New Name"}])
           (is (= {:model_id (:id channel)
                   :user_id  (mt/user->id :rasta)
-                  :details  {:previous {:name "Test channel"}
-                             :new      {:name "New Name"}}
+                  :details  {:id          (:id channel)
+                             :name        "New Name"
+                             :description "Test channel description"
+                             :type        notification.tu/test-channel-type
+                             :active      true
+                             :previous    {:name "Test channel"}
+                             :new         {:name "New Name"}}
                   :topic    :channel-update
                   :model    "Channel"}
                  (mt/latest-audit-log-entry :channel-update (:id channel)))))))))
@@ -458,11 +497,19 @@
            (document/update-documents! [{:id (:id document) :name "Updated Document"}])
            (is (= {:model_id (:id document)
                    :user_id (mt/user->id :rasta)
-                   :details {:previous {:name "Test Document"}
-                             :new      {:name "Updated Document"}}
+                   :details {:name          "Updated Document"
+                             :collection_id nil
+                             :previous      {:name "Test Document"}
+                             :new           {:name "Updated Document"}}
                    :topic :document-update
                    :model "Document"}
                   (mt/latest-audit-log-entry :document-update (:id document)))))
+         (testing "document-update of content names document"
+           (document/update-documents! [{:id (:id document) :document {:type "doc" :content [{:type "paragraph"}]}}])
+           (is (= {:name          "Updated Document"
+                   :collection_id nil
+                   :redacted      ["document"]}
+                  (:details (mt/latest-audit-log-entry :document-update (:id document))))))
          (testing :event/document-delete
            (document/delete-documents! [(:id document)])
            (is (= {:model_id (:id document)
@@ -496,7 +543,9 @@
              (comment/update-comments! [{:id (:id comment) :content {:type "doc", :content [{:type "paragraph"}]}}])
              (is (=? {:model_id (:id comment)
                       :user_id (mt/user->id :rasta)
-                      :details {}
+                      :details {:target_id   doc-id
+                                :target_type "document"
+                                :redacted    ["content"]}
                       :topic :comment-update
                       :model "Comment"}
                      (mt/latest-audit-log-entry :comment-update (:id comment)))))
@@ -504,8 +553,11 @@
              (comment/soft-delete-comments! [(:id comment)])
              (is (= {:model_id (:id comment)
                      :user_id (mt/user->id :rasta)
-                     :details {:previous {}
-                               :new      {}}
+                     :details {:target_id         doc-id
+                               :target_type       "document"
+                               :child_target_id   nil
+                               :parent_comment_id nil
+                               :redacted          ["deleted_at"]}
                      :topic :comment-delete
                      :model "Comment"}
                     (mt/latest-audit-log-entry :comment-delete (:id comment)))))))))))
@@ -536,8 +588,10 @@
            (is (partial=
                 {:model_id (:id transform)
                  :user_id (mt/user->id :rasta)
-                 :details {:previous {:name "Test Transform"}
-                           :new      {:name "Updated Transform"}}
+                 :details {:name        "Updated Transform"
+                           :description "Test description"
+                           :previous    {:name "Test Transform"}
+                           :new         {:name "Updated Transform"}}
                  :topic :update-transform
                  :model "Transform"}
                 (mt/latest-audit-log-entry :update-transform (:id transform)))))
@@ -568,8 +622,9 @@
           (glossary/update-glossaries! [{:id id :term "Updated Term"}])
           (is (= {:model_id id
                   :user_id (mt/user->id :rasta)
-                  :details {:previous {:term "Test Term"}
-                            :new {:term "Updated Term"}}
+                  :details {:term     "Updated Term"
+                            :previous {:term "Test Term"}
+                            :new      {:term "Updated Term"}}
                   :topic :glossary-update
                   :model "Glossary"}
                  (mt/latest-audit-log-entry :glossary-update id))))
@@ -707,7 +762,7 @@
                    :model/Card {b :id} {:name "B"}
                    :model/Card {c :id} {:name "C"}]
       (let [inserts (atom 0)
-            before  (or (:id (t2/query-one {:select [[:%max.id :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
+            before  (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
         (mt/with-dynamic-fn-redefs [audit-app.db/insert-audit-logs! (let [f (mt/original-fn #'audit-app.db/insert-audit-logs!)]
                                                                       (fn [rows] (swap! inserts inc) (f rows)))]
           (mt/with-current-user (mt/user->id :rasta)
@@ -838,7 +893,7 @@
                  :model/PermissionsGroup {group-id :id} {}]
     (let [{key-id :id} (mt/user-http-request :crowberto :post 200 "api-key" {:group_id group-id :name "Bookkept key"})]
       (mt/with-current-user (mt/user->id :rasta)
-        (let [before (or (:id (t2/query-one {:select [[:%max.id :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
+        (let [before (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/AuditLog)]})) 0)]
           (t2/update! :model/User :id user-id {:last_login (java.time.OffsetDateTime/now)})
           (t2/update! :model/Pulse :id pulse-id {:collection_position 1})
           (t2/update! :model/Card :id (t2/select-one-pk :model/Card) {:view_count 3})

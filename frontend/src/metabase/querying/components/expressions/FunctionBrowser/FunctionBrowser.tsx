@@ -19,7 +19,7 @@ import * as Lib from "metabase-lib";
 import { HighlightExpressionSource } from "../HighlightExpression";
 
 import S from "./FunctionBrowser.module.css";
-import { getFilteredClauses, getSearchPlaceholder } from "./utils";
+import { getFilteredClauses, getSearchPlaceholder, getSummary } from "./utils";
 
 const components = {
   code(props: { children: ReactNode }) {
@@ -144,7 +144,9 @@ function FunctionBrowserItem({
       </dt>
       <dd className={S.description}>
         <Text size="sm" c="text-secondary">
-          <Markdown components={components}>{clause.description}</Markdown>
+          <Markdown components={components}>
+            {getSummary(clause.description)}
+          </Markdown>
         </Text>
       </dd>
     </Box>

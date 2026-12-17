@@ -316,6 +316,20 @@
         (testing "every Field without a coercion has its base type as effective type"
           (is (= #{:type/Text} (t2/select-fn-set :effective_type :model/Field :id [:in six]))))))))
 
+(deftest update-fields-changing-a-nested-field-twice-test
+  (testing "a Field that its JSON Field's unfolding wakes and that the same call also changes is changed twice"
+    (mt/with-temp [:model/Database {db-id :id}     {}
+                   :model/Table    {table-id :id}  {:db_id db-id}
+                   :model/Field    {json-id :id}   {:table_id table-id :name "payload" :base_type :type/JSON
+                                                    :json_unfolding false}
+                   :model/Field    {nested-id :id} {:table_id table-id :name "kind" :base_type :type/Text
+                                                    :effective_type :type/Text :nfc_path ["payload" "kind"]
+                                                    :active false}]
+      (field/update-fields! [{:id json-id :json_unfolding true}
+                             {:id nested-id :base_type :type/Integer :active true}])
+      (is (=? {:active true :base_type :type/Integer :effective_type :type/Integer}
+              (t2/select-one :model/Field :id nested-id))))))
+
 (deftest data-sensitivity-transform-round-trip-test
   (testing "data_sensitivity is stored as the enum string and read back as a keyword"
     (mt/with-temp [:model/Field {field-id :id} {:data_sensitivity :PII}]
@@ -469,11 +483,11 @@
   (testing "settings another writer inserts between the read and the insert are updated, not duplicated"
     (mt/with-temp [:model/Field {field-id :id :as field} {}]
       (t2/insert! :model/FieldUserSettings {:field_id field-id :description "Other Writer"})
-      (let [reads (atom 0)
-            read  (mt/original-fn #'warehouse-schema.db/field-user-settings)]
+      (let [reads    (atom 0)
+            original (mt/original-fn #'warehouse-schema.db/field-user-settings)]
         (mt/with-dynamic-fn-redefs [warehouse-schema.db/field-user-settings (fn [id]
                                                                               (when (> (swap! reads inc) 1)
-                                                                                (read id)))]
+                                                                                (original id)))]
           (field-user-settings/upsert-field-user-settings! field {:display_name "User Name"})))
       (is (=? [{:description "Other Writer" :display_name "User Name"}]
               (t2/select :model/FieldUserSettings :field_id field-id)))

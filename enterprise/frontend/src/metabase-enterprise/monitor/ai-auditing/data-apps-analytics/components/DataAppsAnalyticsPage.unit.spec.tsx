@@ -5,6 +5,7 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupGroupsEndpoint,
   setupListDataAppsEndpoint,
+  setupTenantEntpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -19,9 +20,10 @@ import {
 import { deserializeCardFromUrl } from "metabase/common/utils/card";
 import { PAGE_SIZE } from "metabase/monitor/constants";
 import { Route } from "metabase/router";
+import { rem } from "metabase/ui";
 import * as Urls from "metabase/urls";
-import { AUDIT_DB_ID } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/constants";
-import type { Database, Dataset, Field } from "metabase-types/api";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
+import type { Database, Dataset, Field, Tenant } from "metabase-types/api";
 import {
   createMockColumn,
   createMockDataApp,
@@ -31,6 +33,7 @@ import {
   createMockField,
   createMockGroup,
   createMockTable,
+  createMockTenant,
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -49,7 +52,13 @@ const FIELD_IDS = {
   embedding_client_identifier: fieldId(3),
   user_id: fieldId(4),
   action_id: fieldId(5),
+  tenant_id: fieldId(6),
 };
+
+const GROUP_MEMBERS_TABLE_ID = 3002;
+const GROUP_MEMBERS_GROUP_ID_FIELD_ID = GROUP_MEMBERS_TABLE_ID * 100 + 1;
+
+const ALL_TENANT_USERS_GROUP_ID = 4;
 
 const BASE_TYPE = {
   text: "type/Text",
@@ -72,6 +81,7 @@ const QUERY_LOG_FIELDS: FieldSpec[] = [
   ["text", "embedding_client_identifier", "type/Category"],
   ["integer", "user_id", "type/FK"],
   ["integer", "action_id", null],
+  ["integer", "tenant_id", "type/FK"],
   ["float", "running_time_seconds", null],
   ["integer", "result_rows", "type/Quantity"],
   ["text", "error", null],
@@ -82,6 +92,11 @@ const QUERY_LOG_FIELDS: FieldSpec[] = [
   ["text", "database_qualified_id", "type/FK"],
   ["text", "action_qualified_id", "type/FK"],
   ["text", "query", "type/SerializedJSON"],
+];
+
+const GROUP_MEMBERS_FIELDS: FieldSpec[] = [
+  ["integer", "user_id", "type/FK"],
+  ["integer", "group_id", "type/FK"],
 ];
 
 const buildTable = (id: number, name: string, fields: FieldSpec[]) =>
@@ -109,7 +124,14 @@ const buildAuditDatabase = (fields: FieldSpec[]): Database =>
   createMockDatabase({
     id: AUDIT_DB_ID,
     name: "Audit DB",
-    tables: [buildTable(QUERY_LOG_TABLE_ID, "v_query_log", fields)],
+    tables: [
+      buildTable(QUERY_LOG_TABLE_ID, "v_query_log", fields),
+      buildTable(
+        GROUP_MEMBERS_TABLE_ID,
+        "v_group_members",
+        GROUP_MEMBERS_FIELDS,
+      ),
+    ],
   });
 
 const USER_AGENT =
@@ -137,6 +159,9 @@ const logDataset: Dataset = createMockDataset({
         createMockColumn({ name: "card_qualified_id", remapped_to: "name" }),
         createMockColumn({ name: "name", remapped_from: "card_qualified_id" }),
         createMockColumn({ name: "query" }),
+        // The tenant's name is a second `name` column, which the query processor renames.
+        createMockColumn({ name: "tenant_id", remapped_to: "name_2" }),
+        createMockColumn({ name: "name_2", remapped_from: "tenant_id" }),
       ]),
     rows: [
       [
@@ -151,6 +176,8 @@ const logDataset: Dataset = createMockDataset({
         "card_306",
         "Product reviews",
         QUERY,
+        null,
+        null,
       ],
       [
         "2026-10-01T09:00:00Z",
@@ -164,6 +191,8 @@ const logDataset: Dataset = createMockDataset({
         null,
         null,
         null,
+        1,
+        "Acme",
       ],
       [
         "2026-10-01T08:00:00Z",
@@ -177,6 +206,8 @@ const logDataset: Dataset = createMockDataset({
         "card_307",
         "Archived orders",
         QUERY,
+        null,
+        null,
       ],
     ],
   }),
@@ -188,11 +219,12 @@ const logDataset: Dataset = createMockDataset({
 const LOG_COLUMN_INDEX = {
   embedding_client_identifier: 1,
   action_id: 2,
+  tenant_id: 11,
 };
 
 /**
- * The log's records that the stage's app and entity type filters match, at most `total` of them,
- * so the rows agree with the count.
+ * The log's records that the stage's app, tenant and entity type filters match, at most `total`
+ * of them, so the rows agree with the count.
  */
 const createLogDataset = (
   stage: DatasetStage | undefined,
@@ -200,6 +232,9 @@ const createLogDataset = (
 ): Dataset => {
   const apps = stage
     ? getEqualsFilterValues(stage, FIELD_IDS.embedding_client_identifier)
+    : undefined;
+  const tenants = stage
+    ? getEqualsFilterValues(stage, FIELD_IDS.tenant_id)
     : undefined;
   const entityOperator = stage
     ? getFilterOperator(stage, FIELD_IDS.action_id)
@@ -209,6 +244,11 @@ const createLogDataset = (
       (row) =>
         apps === undefined ||
         apps.includes(row[LOG_COLUMN_INDEX.embedding_client_identifier]),
+    )
+    .filter(
+      (row) =>
+        tenants === undefined ||
+        tenants.includes(row[LOG_COLUMN_INDEX.tenant_id]),
     )
     .filter((row) => {
       const actionId = row[LOG_COLUMN_INDEX.action_id];
@@ -284,6 +324,9 @@ type SetupOpts = {
   failingRequest?: "metadata" | "count" | "rows";
   initialRoute?: string;
   hasPii?: boolean;
+  tenantsEnabled?: boolean;
+  /** The active tenants. Defaults to one while tenants are on. */
+  tenants?: Tenant[];
 };
 
 function setup({
@@ -292,6 +335,8 @@ function setup({
   failingRequest,
   initialRoute = Urls.monitorAiAuditingDataApps(),
   hasPii = false,
+  tenantsEnabled = false,
+  tenants = tenantsEnabled ? [createMockTenant({ id: 1, name: "Acme" })] : [],
 }: SetupOpts = {}) {
   // TreeTable measures its rows via the DOM; jsdom needs a stubbed rect to render them.
   mockGetBoundingClientRect({ width: 100, height: 100 });
@@ -329,7 +374,23 @@ function setup({
   setupUsersEndpoints([
     createMockUser({ id: 1, first_name: "Ada", last_name: "Lovelace" }),
   ]);
-  setupGroupsEndpoint([createMockGroup({ id: 1, name: "All Users" })]);
+  setupGroupsEndpoint([
+    createMockGroup({
+      id: 1,
+      name: "All Users",
+      magic_group_type: "all-internal-users",
+    }),
+    ...(tenantsEnabled
+      ? [
+          createMockGroup({
+            id: ALL_TENANT_USERS_GROUP_ID,
+            name: "All tenant users",
+            magic_group_type: "all-external-users",
+          }),
+        ]
+      : []),
+  ]);
+  setupTenantEntpoints(tenants);
   setupListDataAppsEndpoint([
     createMockDataApp({
       id: 1,
@@ -357,7 +418,9 @@ function setup({
           "token-features": createMockTokenFeatures({
             audit_app: true,
             "data-apps": true,
+            tenants: tenantsEnabled,
           }),
+          "use-tenants": tenantsEnabled,
           "analytics-pii-retention-enabled": hasPii,
         }),
       }),
@@ -407,6 +470,23 @@ function getEqualsFilterValues(stage: DatasetStage, fieldId: number) {
   return clause?.slice(3);
 }
 
+/** The source tables of a stage's joins, each joined as `{ stages: [{ "source-table": id }] }`. */
+function getJoinedTableIds(stage: DatasetStage): unknown[] {
+  const joins = stage.joins;
+  if (!Array.isArray(joins)) {
+    return [];
+  }
+  const items: unknown[] = joins;
+  return items.map((join) => {
+    if (!isObject(join) || !Array.isArray(join.stages)) {
+      return undefined;
+    }
+    const joinStages: unknown[] = join.stages;
+    const [joinStage] = joinStages;
+    return isObject(joinStage) ? joinStage["source-table"] : undefined;
+  });
+}
+
 function getFilterOperator(stage: DatasetStage, fieldId: number) {
   return getClauses(stage, "filters").find(
     ([, , fieldRef]) => getFieldRefId(fieldRef) === fieldId,
@@ -416,32 +496,174 @@ function getFilterOperator(stage: DatasetStage, fieldId: number) {
 const getRowsStages = () =>
   getDatasetStages().filter((stage) => stage.page !== undefined);
 
+/** The width a select's input renders at: the nearest ancestor that sets one. */
+function getRenderedWidth(input: HTMLElement): string | undefined {
+  let element: HTMLElement | null = input;
+  while (element !== null && element.style.width === "") {
+    // eslint-disable-next-line testing-library/no-node-access -- Mantine sets the width on the select's root, which no Testing Library query reaches
+    element = element.parentElement;
+  }
+  return element?.style.width;
+}
+
 const getHeaders = (table: HTMLElement) =>
   within(table)
     .getAllByRole("columnheader")
     .map((header) => header.textContent);
 
 describe("DataAppsAnalyticsPage", () => {
-  it("shows the data app, entity type, user, and date filters, but no group filter or tabs", async () => {
+  it("shows the group, data app, entity type, user, and date filters, but no tabs", async () => {
     setup();
 
     await screen.findByRole("heading", { name: "Data app analytics" });
+    expect(
+      await screen.findByTestId("monitor-filters-group-select"),
+    ).toHaveValue("All groups");
     expect(screen.getByTestId("data-app-filter-select")).toHaveValue(
       "All data apps",
     );
     expect(screen.getByTestId("entity-type-filter-select")).toHaveValue(
       "All entity types",
     );
-    expect(screen.getByTestId("conversation-filters-user-select")).toHaveValue(
+    expect(screen.getByTestId("monitor-filters-user-select")).toHaveValue(
       "All users",
     );
     expect(
-      screen.getByTestId("conversation-filters-date-select"),
+      screen.getByTestId("monitor-filters-date-select"),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("conversation-filters-group-select"),
-    ).not.toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+
+  it("orders the filters by data app, entity type, tenant, group, user, then date", async () => {
+    setup({ tenantsEnabled: true });
+
+    await screen.findByTestId("monitor-filters-tenant-select");
+    expect(
+      screen
+        .getAllByTestId(
+          /^(data-app-filter|entity-type-filter|monitor-filters-\w+)-select$/,
+        )
+        .map((element) => element.getAttribute("data-testid")),
+    ).toEqual([
+      "data-app-filter-select",
+      "entity-type-filter-select",
+      "monitor-filters-tenant-select",
+      "monitor-filters-group-select",
+      "monitor-filters-user-select",
+      "monitor-filters-date-select",
+    ]);
+  });
+
+  it("narrows its six filters below the other Monitor pages' width", async () => {
+    setup({ tenantsEnabled: true });
+
+    await screen.findByTestId("monitor-filters-tenant-select");
+    const widths = screen
+      .getAllByTestId(
+        /^(data-app-filter|entity-type-filter|monitor-filters-\w+)-select$/,
+      )
+      .map(getRenderedWidth);
+    expect(widths).toEqual(Array(6).fill(rem(160)));
+  });
+
+  it("has neither a tenant filter nor a Tenant column while no tenant is active", async () => {
+    setup({ tenantsEnabled: true, tenants: [] });
+
+    const table = await screen.findByRole("treegrid", {
+      name: "Data app activity",
+    });
+    await within(table).findAllByTestId("data-app-log-row");
+    expect(
+      screen.queryByTestId("monitor-filters-tenant-select"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(table).queryByRole("columnheader", { name: "Tenant" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("has no tenant filter while tenants are off", async () => {
+    setup({ tenantsEnabled: false });
+
+    await screen.findByTestId("monitor-filters-group-select");
+    expect(
+      screen.queryByTestId("monitor-filters-tenant-select"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("scopes the log to the selected tenant", async () => {
+    const { router } = setup({ tenantsEnabled: true });
+
+    const table = await screen.findByRole("treegrid", {
+      name: "Data app activity",
+    });
+    expect(await within(table).findByText("Ada Lovelace")).toBeInTheDocument();
+    await userEvent.click(
+      await screen.findByTestId("monitor-filters-tenant-select"),
+    );
+    await userEvent.click(await screen.findByRole("option", { name: "Acme" }));
+
+    await waitFor(() => {
+      const scopedStages = getDatasetStages().filter(
+        (stage) =>
+          getEqualsFilterValues(stage, FIELD_IDS.tenant_id) !== undefined,
+      );
+      // Both the count and the rows are scoped, so the total and the pages agree.
+      expect(
+        scopedStages.map((stage) => [
+          stage.page !== undefined,
+          getEqualsFilterValues(stage, FIELD_IDS.tenant_id),
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [false, [1]],
+          [true, [1]],
+        ]),
+      );
+    });
+    await waitFor(() => {
+      expect(router?.location.search).toContain("tenant=1");
+    });
+    await waitFor(() => {
+      expect(within(table).queryByText("Ada Lovelace")).not.toBeInTheDocument();
+    });
+    expect(within(table).getByText("Grace Hopper")).toBeInTheDocument();
+  });
+
+  it("scopes the log to the members of the selected group", async () => {
+    const { router } = setup({ tenantsEnabled: true });
+
+    await screen.findByRole("treegrid", { name: "Data app activity" });
+    await userEvent.click(
+      await screen.findByTestId("monitor-filters-group-select"),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "All tenant users" }),
+    );
+
+    await waitFor(() => {
+      const scopedStages = getDatasetStages().filter(
+        (stage) =>
+          getEqualsFilterValues(stage, GROUP_MEMBERS_GROUP_ID_FIELD_ID) !==
+          undefined,
+      );
+      expect(
+        scopedStages.map((stage) => [
+          stage.page !== undefined,
+          getJoinedTableIds(stage),
+          getEqualsFilterValues(stage, GROUP_MEMBERS_GROUP_ID_FIELD_ID),
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [false, [GROUP_MEMBERS_TABLE_ID], [ALL_TENANT_USERS_GROUP_ID]],
+          [true, [GROUP_MEMBERS_TABLE_ID], [ALL_TENANT_USERS_GROUP_ID]],
+        ]),
+      );
+    });
+    await waitFor(() => {
+      expect(router?.location.search).toContain(
+        `group=${ALL_TENANT_USERS_GROUP_ID}`,
+      );
+    });
   });
 
   it("offers to query the query log's data app records in the notebook", async () => {
@@ -459,15 +681,6 @@ describe("DataAppsAnalyticsPage", () => {
     expect(
       getEqualsFilterValues(stage ?? {}, FIELD_IDS.embedding_client),
     ).toEqual(["data-app"]);
-  });
-
-  it("doesn't load the group and tenant options it has no filter for", async () => {
-    setup();
-
-    await screen.findByRole("treegrid", { name: "Data app activity" });
-    expect(fetchMock.callHistory.called("path:/api/permissions/group")).toBe(
-      false,
-    );
   });
 
   it("groups the columns by meaning: when, which app, who ran what, how it went, then the details", async () => {
@@ -516,6 +729,32 @@ describe("DataAppsAnalyticsPage", () => {
     // An app that's no longer installed has no name, only its identifier.
     expect(within(actionRow).getByText("unknown-app")).toBeInTheDocument();
     expect(within(actionRow).queryByText("Reviews")).not.toBeInTheDocument();
+  });
+
+  it("shows each record's tenant by name, next to the user, while tenants are on", async () => {
+    setup({ tenantsEnabled: true });
+
+    const table = await screen.findByRole("treegrid", {
+      name: "Data app activity",
+    });
+    const headers = getHeaders(table);
+    expect(headers.indexOf("Tenant")).toBe(headers.indexOf("User") + 1);
+    const [internalUserRow, tenantUserRow] =
+      await within(table).findAllByTestId("data-app-log-row");
+    expect(within(tenantUserRow).getByText("Acme")).toBeInTheDocument();
+    expect(within(internalUserRow).queryByText("Acme")).not.toBeInTheDocument();
+  });
+
+  it("has no Tenant column while tenants are off", async () => {
+    setup({ tenantsEnabled: false });
+
+    const table = await screen.findByRole("treegrid", {
+      name: "Data app activity",
+    });
+    await within(table).findAllByTestId("data-app-log-row");
+    expect(
+      within(table).queryByRole("columnheader", { name: "Tenant" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the referenced content by name, and the query itself", async () => {
@@ -747,9 +986,7 @@ describe("DataAppsAnalyticsPage", () => {
     await userEvent.click(
       await screen.findByRole("option", { name: "Reviews" }),
     );
-    await userEvent.click(
-      screen.getByTestId("conversation-filters-user-select"),
-    );
+    await userEvent.click(screen.getByTestId("monitor-filters-user-select"));
     await userEvent.click(
       await screen.findByRole("option", { name: "Ada Lovelace" }),
     );

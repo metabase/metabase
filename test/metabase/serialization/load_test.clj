@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase.config.core :as config]
+   [metabase.lib.core :as lib]
+   [metabase.models.schema :as models.schema]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -77,8 +79,23 @@
           (is (= "changed again" (t2/select-one-fn :name :model/Card :id (:id card)))))
         (is (some? coll))))))
 
+(deftest import-malformed-references-test
+  (testing "an entity whose references can't be read is left out with its error, and the rest loads"
+    (mt/with-temp [:model/Card card {:name "card"}]
+      (let [[exported-card] (export-all :model/Card [card])]
+        (doseq [[k malformed] {:dataset_query          {:lib/type :mbql/query, :stages "x"}
+                               :parameters             "x"
+                               :parameter_mappings     1
+                               :visualization_settings "x"}]
+          (testing k
+            (t2/update! :model/Card :id (:id card) {:name "changed"})
+            (is (= 1 (count (load-all [(assoc exported-card :entity_id (eid \x) k malformed) exported-card]
+                                      :continue-on-error true))))
+            (is (= "card" (t2/select-one-fn :name :model/Card :id (:id card))))
+            (is (not (t2/exists? :model/Card :entity_id (eid \x))))))))))
+
 (defn- max-id [table]
-  (or (:id (t2/query-one {:select [[:%max.id :id]] :from [table]})) 0))
+  (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [table]})) 0))
 
 (deftest continue-on-error-records-only-what-loads-test
   (testing "a batch that fails after writing rows and reloads one entity at a time records only the rows that stay"
@@ -227,3 +244,72 @@
             (let [new-id (t2/select-one-pk :model/Dashboard :entity_id (eid \j))
                   tab-id (t2/select-one-pk :model/DashboardTab :dashboard_id new-id)]
               (is (=? {:targetId new-id :tabId tab-id} (link-of new-id))))))))))
+
+(deftest dashboard-import-resolves-detail-dashcard-test
+  (testing "importing a new Dashboard whose dashcard names another of its dashcards stores the id of that dashcard"
+    (mt/with-temp [:model/Collection    {coll-id :id}              {:name "serdes detail dashcard"}
+                   :model/Dashboard     {dash-id :id :as dash}     {:collection_id coll-id :name "dash"}
+                   :model/DashboardCard {detail-id :id}            {:dashboard_id dash-id :entity_id (eid \b) :row 1}
+                   :model/DashboardCard _                          {:dashboard_id dash-id
+                                                                    :entity_id    (eid \a)
+                                                                    :row          0
+                                                                    :visualization_settings
+                                                                    {:click_behavior {:type                   "action"
+                                                                                      :actionType             "update"
+                                                                                      :objectDetailDashCardId detail-id}}}]
+      (let [[exported]  (export-all :model/Dashboard [dash])
+            detail-of   #(t2/select-one-fn (comp :objectDetailDashCardId :click_behavior :visualization_settings)
+                                           :model/DashboardCard :entity_id (eid \a))]
+        (is (= (eid \b)
+               (get-in exported [:dashcards 0 :visualization_settings :click_behavior :objectDetailDashCardId])))
+        (t2/delete! :model/DashboardCard :dashboard_id dash-id)
+        (is (= [] (load-all [(dissoc exported :collection_id)])))
+        (is (= (t2/select-one-pk :model/DashboardCard :entity_id (eid \b))
+               (detail-of)))
+        (is (pos-int? (detail-of)))))))
+
+(deftest import-without-creator-test
+  (mt/with-temp [:model/Collection {coll-id :id} {:name "serdes creator"}
+                 :model/Card       card          {:collection_id coll-id :name "card"}]
+    (let [[exported] (export-all :model/Card [card])
+          without    (fn [c] (-> exported (assoc :entity_id (eid c)) (dissoc :creator_id)))
+          creator-of (fn [c] (t2/select-one-fn :creator_id :model/Card :entity_id (eid c)))]
+      (mt/with-model-cleanup [:model/Card]
+        (testing "an entity that names no creator is created by the user who imports it"
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (= [] (load-all [(without \r)]))))
+          (is (= (mt/user->id :rasta) (creator-of \r))))
+        (testing "and by the internal user when no user imports it"
+          (is (= [] (load-all [(without \i)])))
+          (is (= config/internal-mb-user-id (creator-of \i))))
+        (testing "while an entity that names its creator keeps it"
+          (mt/with-current-user (mt/user->id :rasta)
+            (is (= [] (load-all [(-> exported (assoc :entity_id (eid \k)) (assoc :creator_id "crowberto@metabase.com"))]))))
+          (is (= (mt/user->id :crowberto) (creator-of \k))))))))
+
+(deftest reimport-keeps-creator-test
+  (testing "importing an entity again keeps the creator of its row"
+    (mt/with-temp [:model/Collection {coll-id :id} {:name "serdes creator kept"}
+                   :model/Card       card          {:collection_id coll-id :name "card"}
+                   :model/Segment    segment       {}]
+      (mt/with-model-cleanup [:model/Card :model/Segment]
+        (doseq [[model row c] [[:model/Card card \n] [:model/Segment segment \s]]]
+          (testing model
+            (let [[exported] (export-all model [row])
+                  file       (-> exported (assoc :entity_id (eid c)) (dissoc :creator_id))
+                  creator-of #(t2/select-one-fn :creator_id model :entity_id (eid c))]
+              (mt/with-current-user (mt/user->id :rasta)
+                (is (= [] (load-all [file]))))
+              (is (= (mt/user->id :rasta) (creator-of)))
+              (testing "when another user imports a file that names no creator"
+                (mt/with-current-user (mt/user->id :lucky)
+                  (is (= [] (load-all [file]))))
+                (is (= (mt/user->id :rasta) (creator-of))))
+              (testing "when the file names another creator"
+                (is (= [] (load-all [(assoc file :creator_id "crowberto@metabase.com")])))
+                (is (= (mt/user->id :rasta) (creator-of)))))))))))
+
+(deftest creator-id-default-only-in-files-test
+  (testing "a creator outside a file, a user id, takes no default"
+    (mt/with-current-user (mt/user->id :rasta)
+      (is (nil? (:creator_id (lib/normalize [:map [:creator_id ::models.schema/creator-id]] {:creator_id nil})))))))

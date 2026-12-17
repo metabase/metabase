@@ -29,6 +29,7 @@
    [metabase.search.embeddings.provider :as embeddings.provider]
    [metabase.task.core :as task]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -317,7 +318,7 @@
           (is (= 1.0 (get-in metabot [:components :size :components :entity-count :measurement])))))))
   (testing "empty scope (or no :metabot-scope opt) still runs enumerate-catalogs with that scope so metabot's table-visibility filter still narrows the catalog"
     ;; Regression: we used to reuse the :universe score verbatim when scope was empty. That hid the
-    ;; fact that Metabot's table visibility (`:visibility_type nil`, non-routed DB) already narrows
+    ;; fact that Metabot's table visibility (not hidden, non-routed DB) already narrows
     ;; the catalog even before Card scoping kicks in.
     (doseq [scope [nil {} {:curated-only? false :collection-id nil}]]
       (let [captured-scope (atom ::not-called)]
@@ -337,7 +338,7 @@
             (is (= 2.0 (get-in universe [:components :size :components :entity-count :measurement])))))))))
 
 (deftest ^:synchronized metabot-catalog-excludes-hidden-tables-test
-  (testing ":metabot tables filter out hidden (`visibility_type` non-nil) and routed-DB tables so the
+  (testing ":metabot tables filter out hidden and routed-DB tables so the
            catalog matches what Metabot/search can actually surface"
     ;; Regression: `:metabot` used to count every active non-audit table, which overcounted on
     ;; instances with hidden tables or routed-database tables — Metabot never surfaces those.
@@ -346,11 +347,9 @@
        :model/Database {routed-db :id} {:name "Routed DB" :router_database_id router-db}
        :model/Database {plain-db :id}  {:name "Plain DB"}
        :model/Table    {visible :id}   {:db_id plain-db  :name "visible_table"
-                                        :active true :visibility_type nil}
+                                        :active true}
        :model/Table    {hidden :id}    {:db_id plain-db  :name "hidden_table"
-                                        :active true :visibility_type "hidden"}
-       :model/Table    {technical :id} {:db_id plain-db  :name "technical_table"
-                                        :active true :visibility_type "technical"}]
+                                        :active true :data_layer :hidden}]
       ;; A table can't exist on a routed (destination) db in production (destinations aren't synced),
       ;; so a normal `with-temp :model/Table` trips the destination-permission guard. Insert it
       ;; directly to fabricate the routed table this exclusion test needs.
@@ -358,17 +357,15 @@
                                                       {:db_id      routed-db
                                                        :name       "routed_table"
                                                        :active     true
-                                                       :created_at :%now
-                                                       :updated_at :%now})
+                                                       :created_at [:now]
+                                                       :updated_at [:now]})
             metabot-entities (:metabot (#'complexity/enumerate-catalogs nil))
             ids              (into #{} (comp (filter #(= :table (:kind %))) (map :id)) metabot-entities)]
         (testing "visible non-routed table is included"
           (is (contains? ids visible)))
-        (testing "hidden and technical tables are excluded"
+        (testing "hidden tables are excluded"
           (is (not (contains? ids hidden))
-              "tables with visibility_type=hidden are filtered out")
-          (is (not (contains? ids technical))
-              "tables with visibility_type=technical are filtered out"))
+              "tables with data_layer=hidden are filtered out"))
         (testing "tables on a routed database are excluded"
           (is (not (contains? ids routed))
               "tables whose db has router_database_id are filtered out"))))))
@@ -395,8 +392,8 @@
                                            :name "curated_scope_library_card"}
          :model/Card {plain-card :id}     {:database_id db-id :type :model :archived false
                                            :name "curated_scope_plain_card"}
-         :model/Table {authoritative :id} {:db_id db-id :active true :name "curated_scope_authoritative"
-                                           :data_authority :authoritative}
+         :model/Table {ingested :id}      {:db_id db-id :active true :name "curated_scope_ingested"
+                                           :data_authority :ingested}
          :model/Table {pub-final :id}     {:db_id db-id :active true :name "curated_scope_published_final"
                                            :data_layer :final}
          :model/TableUserSettings _ {:table_id pub-final :is_published true}
@@ -404,30 +401,65 @@
                                            :data_layer :internal}
          :model/TableUserSettings _ {:table_id pub-internal :is_published true}
          :model/Table {plain-table :id}   {:db_id db-id :active true :name "curated_scope_plain_table"}
-         :model/Table {hidden-auth :id}   {:db_id db-id :active true :name "curated_scope_hidden_authoritative"
-                                           :visibility_type "hidden" :data_authority :authoritative}]
+         :model/Table {hidden-pub :id}    {:db_id db-id :active true :name "curated_scope_hidden_published"
+                                           :data_layer :hidden}
+         :model/TableUserSettings _ {:table_id hidden-pub :is_published true}]
         (let [metabot (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil}))
               in?     (comp boolean (into #{} (map (juxt :kind :id)) metabot) vector)]
-          (is (= {:verified-card       true
-                  :official-card       true
-                  :library-card        true
-                  :plain-card          false
-                  :authoritative-table true
-                  :published-final     true
-                  :published-internal  false
-                  :plain-table         false
-                  :hidden-authoritative false}
-                 {:verified-card        (in? :model  verified-card)
-                  :official-card        (in? :model  official-card)
-                  :library-card         (in? :metric library-card)
-                  :plain-card           (in? :model  plain-card)
-                  :authoritative-table  (in? :table  authoritative)
-                  :published-final      (in? :table  pub-final)
-                  :published-internal   (in? :table  pub-internal)
-                  :plain-table          (in? :table  plain-table)
-                  :hidden-authoritative (in? :table  hidden-auth)})
-              "curated Cards (verified / official / library) and curated Tables (authoritative /
-               published-final) are in; uncurated entities and hidden tables stay out"))))))
+          (is (= {:verified-card      true
+                  :official-card      true
+                  :library-card       true
+                  :plain-card         false
+                  :ingested-table     false
+                  :published-final    true
+                  :published-internal false
+                  :plain-table        false
+                  :hidden-published   false}
+                 {:verified-card      (in? :model  verified-card)
+                  :official-card      (in? :model  official-card)
+                  :library-card       (in? :metric library-card)
+                  :plain-card         (in? :model  plain-card)
+                  :ingested-table     (in? :table  ingested)
+                  :published-final    (in? :table  pub-final)
+                  :published-internal (in? :table  pub-internal)
+                  :plain-table        (in? :table  plain-table)
+                  :hidden-published   (in? :table  hidden-pub)})
+              "curated Cards (verified / official / library) and published-final Tables are in; uncurated
+               entities, a table's data authority, and hidden tables don't count"))))))
+
+(deftest ^:synchronized metabot-catalog-follows-mark-official-test
+  (testing "{:curated-only? true} counts the official content in effect: synced content while git sync marks it as
+           official, and verified content and Official collections otherwise"
+    (mt/with-premium-features #{:content-verification :official-collections :remote-sync}
+      (mt/with-temp
+        [:model/Database   {db-id :id}         {:name "Mark Official DB"}
+         :model/Collection {official :id}      {:name "Mark Official Official" :authority_level "official"}
+         :model/Collection {synced :id}        {:name "Mark Official Synced" :is_remote_synced true}
+         :model/Card       {verified-card :id} {:database_id db-id :type :model :name "mark_official_verified_card"}
+         :model/ModerationReview _             {:moderated_item_id   verified-card
+                                                :moderated_item_type "card"
+                                                :moderator_id        (mt/user->id :crowberto)
+                                                :status              "verified"
+                                                :most_recent         true}
+         :model/Card       {official-card :id} {:database_id db-id :type :model :collection_id official
+                                                :name "mark_official_official_card"}
+         :model/Card       {synced-card :id}   {:database_id db-id :type :model :collection_id synced
+                                                :name "mark_official_synced_card"}
+         :model/Card       {plain-card :id}    {:database_id db-id :type :model :name "mark_official_plain_card"}]
+        (let [label   {verified-card :verified-card
+                       official-card :official-card
+                       synced-card   :synced-card
+                       plain-card    :plain-card}
+              curated #(into #{}
+                             (keep (fn [{:keys [kind id]}] (when (= :model kind) (label id))))
+                             (:metabot (#'complexity/enumerate-catalogs {:curated-only? true :collection-id nil})))]
+          (testing "while git sync marks synced content as official, only the synced card is curated"
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git" git-sync-mark-official true]
+              (is (= #{:synced-card} (curated)))))
+          (testing "while git sync doesn't mark synced content as official, the verified card and the card in an
+                   Official collection are curated"
+            (mt/with-temporary-setting-values [git-sync-url "https://example.com/repo.git" git-sync-mark-official false]
+              (is (= #{:verified-card :official-card} (curated))))))))))
 
 (deftest ^:synchronized metabot-collection-scope-ids-test
   (testing "nil collection-id returns nil (no Metabot collection scope configured)"
@@ -1402,7 +1434,7 @@
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               ;; Serialize a sibling/cron claim for the same fingerprint, timestamped just now so
               ;; it's well inside the TTL.
-              active-claim (pr-str {:fingerprint current-fp :claimed-at (#'task.complexity-score/now-ms)})
+              active-claim (pr-str {:fingerprint current-fp :claimed-at (u/now-epoch-ms)})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1420,8 +1452,7 @@
         (let [current-fp    (#'task.complexity-score/current-fingerprint)
               ;; 1 hour ago — older than the 30-minute TTL, so this claim is treated as orphaned.
               expired-claim (pr-str {:fingerprint current-fp
-                                     :claimed-at (- (#'task.complexity-score/now-ms)
-                                                    (* 60 60 1000))})
+                                     :claimed-at (u/wallclock-ms-in (- (* 60 60 1000)))})
               scoring-ran?  (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1438,7 +1469,7 @@
         ;; sibling's fresh claim (different :owner). This simulates: our run hung past the 30-min
         ;; TTL → sibling saw an expired claim → sibling wrote its own → our run finally returns.
         (let [sibling-claim (pr-str {:fingerprint (#'task.complexity-score/current-fingerprint)
-                                     :claimed-at  (System/currentTimeMillis)
+                                     :claimed-at  (u/now-epoch-ms)
                                      :owner       "sibling-node-owner-token"})]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true
                                              data-complexity-scoring-last-fingerprint "stale"
@@ -1525,7 +1556,7 @@
       (testing "skips when a boot-time run already holds an active claim for the current fingerprint"
         (let [current-fp   (#'task.complexity-score/current-fingerprint)
               boot-claim   (pr-str {:fingerprint current-fp
-                                    :claimed-at  (#'task.complexity-score/now-ms)
+                                    :claimed-at  (u/now-epoch-ms)
                                     :owner       "boot-path-owner-token"})
               scoring-ran? (atom false)]
           (mt/with-temporary-setting-values [data-complexity-scoring-enabled          true

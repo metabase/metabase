@@ -3,9 +3,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.agent-api.api]
    [metabase.api-scope.core :as api-scope]
-   [metabase.api.macros :as api.macros]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
    [metabase.metabot.agent.prompts :as prompts]
@@ -43,10 +41,7 @@
                          "construct-notebook-query-core.md"     (slurp (io/resource "metabot/skills/construct-notebook-query-core.md"))
                          "construct-notebook-query-advanced.md" (slurp (io/resource "metabot/skills/construct-notebook-query-advanced.md"))
                          "mbql-shape.selmer"                    (slurp (io/resource "metabot/prompts/shared/prompt_snippets/mbql-shape.selmer"))
-                         "construct_notebook_query tool"        (:description @#'construct/construct-notebook-query-json-schema)
-                         "Agent API construct_query tool"       (-> (api.macros/find-route 'metabase.agent-api.api :post "/v2/construct-query")
-                                                                    (get-in [:form :metadata :tool :description]))
-                         "Agent API reference.md"               (slurp (io/resource "metabase/agent_api/reference.md"))}]
+                         "construct_notebook_query tool"        (:description @#'construct/construct-notebook-query-json-schema)}]
     (testing source
       (is (= #{"null"}
              (set (map second (re-seq #"\"Sample Database\",\s*([^,\s]+)" text))))))))
@@ -132,8 +127,7 @@
 (deftest ^:parallel build-system-message-content-test
   (testing "builds complete system message"
     (let [profile {:prompt-template "embedding-next.selmer"}
-          context {:current_time "2024-01-15 14:30:00"
-                   :sql-dialect "postgresql"}
+          context {:current_time "2024-01-15 14:30:00"}
           tools {}
           content (prompts/build-system-message-content profile context tools [])]
       (is (some? content))
@@ -142,18 +136,6 @@
       (is (re-find #"Metabot" content))
       (is (not (str/includes? content "2024-01-15 14:30:00"))
           "current time is not in system message (moved to message injection)"))))
-
-(deftest ^:parallel build-system-message-content-test-2
-  (testing "includes dialect instructions when dialect specified"
-    (let [profile {:prompt-template "embedding-next.selmer"}
-          context {:current_time "2024-01-15 14:30:00"
-                   :sql-dialect "postgresql"}
-          tools {}
-          content (prompts/build-system-message-content profile context tools [])]
-      (is (some? content))
-      ;; Note: The embedding template might not reference dialect instructions,
-      ;; but they should be available in the template context
-      (is (string? content)))))
 
 (deftest ^:parallel build-system-message-content-test-3
   (testing "falls back to default message if template not found"
@@ -290,8 +272,7 @@
 (deftest ^:parallel build-system-message-content-test-9
   (testing "renders sql querying template with literal model syntax"
     (let [profile {:prompt-template "sql-querying-only.selmer"}
-          context {:current_time "2024-01-15 14:30:00"
-                   :sql-dialect "postgresql"}
+          context {:current_time "2024-01-15 14:30:00"}
           tools {}
           content (prompts/build-system-message-content profile context tools [])]
       (is (some? content))

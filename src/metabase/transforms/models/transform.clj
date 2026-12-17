@@ -131,7 +131,10 @@
 
 (t2/define-before-update :model/Transform
   [transform]
-  (let [changes    (t2/changes transform)
+  (let [transform  (cond-> transform
+                     (nil? (:source_database_id (t2/changes transform) :unchanged))
+                     (assoc :source_database_id (source-database-id transform)))
+        changes    (t2/changes transform)
         definition (when (definition-changed? transform) (merge transform (derived-columns transform)))]
     (when (and (or (contains? changes :source_type)
                    (and (contains? changes :source_database_id) (source-database-id transform)))
@@ -234,16 +237,17 @@
                  (native-transform-write-allowed? instance (:source_database_id instance) db-perms))))))
 
 (defn- transform-deletable?
-  "Whether the current user can write `instance` as a whole, which nobody can when a read-only instance syncs it."
+  "Whether the current user can write `instance` as a whole, which nobody can when it is synced
+  where synced content is read-only."
   ([instance]
    (transform-deletable? instance nil nil))
   ([instance models-cache db-perms]
-   (and (not (remote-sync/read-only?))
+   (and (not (remote-sync/current-worktree-read-only?))
         (transform-writable? instance models-cache db-perms))))
 
 (defn- unsynced-change-writable?
-  "Whether the current user can apply `changes` that touch no synced column of `instance`, which a read-only instance
-  still accepts."
+  "Whether the current user can apply `changes` that touch no synced column of `instance`, which is still accepted where
+  synced content is read-only."
   [instance changes]
   (and (not (remote-sync/synced-changes? :model/Transform instance changes))
        (transform-writable? instance)))
@@ -257,9 +261,9 @@
 (defmethod mi/can-create? :model/Transform
   [_model instance]
   ;; Inline can-write? logic since instance is a plain map without model metadata.
-  ;; can-write? requires: not a read-only remote sync instance, can-read? and user-has-transforms-permission-for-database?
+  ;; can-write? requires: synced content not read-only here, can-read? and user-has-transforms-permission-for-database?
   ;; can-read? requires: is-superuser? OR (entitled-data-analyst? AND source-tables-readable?)
-  (and (not (remote-sync/read-only?))
+  (and (not (remote-sync/current-worktree-read-only?))
        (transforms.u/check-feature-enabled (transforms.u/->definition instance))
        (or api/*is-superuser?*
            (let [source-db-id (or (:source_database_id instance) (transforms-base.i/source-db-id instance))]
@@ -267,6 +271,18 @@
                   (transforms.u/source-tables-readable? (transforms.u/->definition instance))
                   (transform-database-permissions? instance nil)
                   (native-transform-write-allowed? instance source-db-id nil))))))
+
+(defn current-user-can-create-transforms?
+  "Whether the current user is a superuser, or an entitled data analyst with the transforms permission on a Database
+  other than the audit one. Ignores whether transforms are enabled or licensed, whether synced content is read-only,
+  and the permissions that a particular transform's source and target need."
+  []
+  (boolean
+   (or api/*is-superuser?*
+       (and (api/entitled-data-analyst?)
+            (perms/user-has-highest-permission-anywhere? (perms/user-info api/*current-user-id*)
+                                                         :perms/transforms
+                                                         :exclude-db-ids [audit/audit-db-id])))))
 
 ;;; --------------------------------------------------- Hydration ----------------------------------------------------
 
@@ -287,16 +303,22 @@
   "The predicate each permission key of a transform is answered with."
   {:can_read    (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
    :can_write   transform-deletable?
-   :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))})
+   :can_query   (fn [transform models-cache _db-perms] (transform-readable? transform models-cache))
+   :can_run     (fn [transform models-cache _db-perms]
+                  (and (not (mdb/non-default-worktree?))
+                       (transform-readable? transform models-cache)))})
+
+(mr/def ::permission-key
+  (into [:enum] (keys permission-preds)))
 
 (mu/defn assoc-permissions :- [:sequential [:maybe :map]]
-  "Attach each of the permissions `ks` (`:can_read`, `:can_write`, `:can_query`) to each of `transforms`, all
-  answered from the source models of `models-cache`, as [[transforms.u/prefetch-source-models]] loads them, and the
-  permissions on their Databases, read once."
+  "Attach each of the permissions `ks` (`:can_read`, `:can_write`, `:can_query`, `:can_run`) to each of `transforms`.
+  The answers come from the source models in `models-cache`, as [[transforms.u/prefetch-source-models]] loads them,
+  and from the permissions on the transforms' Databases, which are read once for the whole list."
   [transforms   :- [:sequential [:maybe ::instance]]
    models-cache :- ::transforms.u/source-models
-   ks           :- [:sequential [:enum :can_read :can_write :can_query]]]
-  (let [db-perms (if (or api/*is-superuser?* (every? #{:can_read :can_query} ks))
+   ks           :- [:sequential ::permission-key]]
+  (let [db-perms (if (or api/*is-superuser?* (not-any? #{:can_write} ks))
                    {:transforms {} :create-queries {}}
                    (prefetch-database-permissions (into [] (remove nil?) transforms)))]
     (reduce (fn [acc k]
@@ -308,7 +330,7 @@
 (mu/defn- hydrate-permissions :- [:sequential [:maybe :map]]
   "`transforms` with the permissions `ks` attached, the source models loaded once."
   [transforms :- [:sequential [:maybe ::instance]]
-   ks         :- [:sequential [:enum :can_read :can_write :can_query]]]
+   ks         :- [:sequential ::permission-key]]
   (assoc-permissions transforms (transforms.u/prefetch-source-models (into [] (remove nil?) transforms)) ks))
 
 (methodical/defmethod t2/batched-hydrate [:model/Transform :can_read]
@@ -325,6 +347,12 @@
   "Whether the current user can query each of `transforms`, which is whether they can read it."
   [_model _k transforms]
   (hydrate-permissions transforms [:can_query]))
+
+(methodical/defmethod t2/batched-hydrate [:model/Transform :can_run]
+  "Whether the current user may run each of `transforms`: they can query it, and the request is in the default remote
+  sync worktree, the only one where transforms run."
+  [_model _k transforms]
+  (hydrate-permissions transforms [:can_run]))
 
 (methodical/defmethod t2/batched-hydrate [:model/TransformRun :transform]
   "Add transform to a TransformRun. For orphaned runs (where transform was deleted),
@@ -740,6 +768,13 @@
   [id->dependencies-json :- [:map-of ::lib.schema.id/transform :string]]
   (transforms.db/set-table-dependencies! id->dependencies-json))
 
+(mu/defn forget-checkpoints! :- :int
+  "Make the next run of every incremental Transform whose target is in one of the Databases with `database-ids` read its
+  whole source and write its target anew. For when the targets are gone, so that a run from the checkpoint would write
+  only the rows after it. Publishes no event: the checkpoint is a state of the runs, not a part of the definition."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (transforms.db/forget-checkpoints-of-target-databases! database-ids))
+
 (defmethod database/delete-for-databases! :model/Transform
   [_model databases]
   (delete-transforms! (transforms.db/transform-ids-for-source-databases (mapv :id databases))))
@@ -770,7 +805,7 @@
                          :source             transforms.serialization/source-transform
                          :target             transforms.serialization/target-transform}
    :insert!             create-transforms!
-   :update!             #(update-transforms! % {:writer :import})
+   :update!             #(do (update-transforms! % {:writer :import}) %)
    :delete!             delete-transforms!
    :children            {:tags    :model/TransformTransformTag
                          :indexes :model/TableIndex}

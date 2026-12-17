@@ -1,11 +1,10 @@
-(ns metabase-enterprise.remote-sync.db
+(ns ^{:instrument/args true} metabase-enterprise.remote-sync.db
   "Application database queries for the remote sync module, each a direct Toucan 2 call, so that no other namespace of
   the module runs a query itself."
   (:require
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
@@ -13,36 +12,36 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(defenterprise non-default-worktree-exists?
-  "Whether any worktree other than the default one exists."
-  :feature :remote-sync
-  []
-  (t2/exists? :model/RemoteSyncWorktree :is_default false))
-
-(defenterprise user-worktree-id
-  "The id of the worktree other than the default one the user with `user-id` checked out, or nil."
-  :feature :remote-sync
-  [user-id]
+(mu/defn checkout-worktree-id :- [:maybe ms/PositiveInt]
+  "The id of the worktree the user with `user-id` checked out, or nil."
+  [user-id :- ms/PositiveInt]
   (t2/select-one-fn :worktree_id :model/RemoteSyncWorktreeUser :user_id user-id))
 
-(defenterprise worktree-by-id
+(mu/defn worktree-by-id :- [:maybe ::remote-sync.schema/worktree]
   "The worktree with `worktree-id`, or nil."
-  :feature :remote-sync
-  [worktree-id]
+  [worktree-id :- ms/PositiveInt]
   (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
 
 (mu/defn synced-rows
   "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
   [model :- :keyword]
   (let [pk (first (t2/primary-keys model))]
-    (t2/select (into [model] (serialization/columns model))
-               pk [:in (remote-sync/synced-ids-clause model nil)]
-               {:order-by [[pk :asc]]})))
+    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
+               {:from     [[(t2/table-name model) :entity]]
+                :where    (remote-sync/synced-filter-clause model :entity nil)
+                :order-by [[(u/qualified-key :entity pk) :asc]]})))
+
+(mu/defn synced-rows-exist? :- :boolean
+  "Whether remote sync syncs any row of `model`."
+  [model :- :keyword]
+  (t2/exists? model {:from  [[(t2/table-name model) :entity]]
+                     :where (remote-sync/synced-filter-clause model :entity nil)}))
 
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."
   [model :- :keyword]
-  (t2/count model (first (t2/primary-keys model)) [:in (remote-sync/synced-ids-clause model nil)]))
+  (t2/count model {:from  [[(t2/table-name model) :entity]]
+                   :where (remote-sync/synced-filter-clause model :entity nil)}))
 
 (mu/defn built-in-entity-ids :- [:set :string]
   "Those of the `entity-ids` of rows of `model` that every instance has."
@@ -76,7 +75,7 @@
 (mu/defn synced-card-counts-by-type :- [:map-of :keyword :int]
   "The number of Cards remote sync syncs, by `:type`."
   []
-  (t2/select-fn->fn :type :count [:model/Card :type [:%count.* :count]]
+  (t2/select-fn->fn :type :count [:model/Card :type [[:count :*] :count]]
                     :id [:in (remote-sync/synced-ids-clause :model/Card nil)]
                     {:group-by [:type]}))
 
@@ -147,18 +146,18 @@
   "Apply `changes` to the RemoteSyncTask with `task-id` and mark it ended now."
   [task-id :- ms/PositiveInt
    changes :- ::remote-sync.schema/remote-sync-task.update]
-  (t2/update! :model/RemoteSyncTask :id task-id (assoc changes :ended_at :%now)))
+  (t2/update! :model/RemoteSyncTask :id task-id (assoc changes :ended_at [:now])))
 
 (mu/defn report-task-progress!
   "Record `progress` for the RemoteSyncTask with `task-id`, stamping the progress report time."
   [task-id  :- ms/PositiveInt
    progress :- number?]
-  (t2/update! :model/RemoteSyncTask :id task-id {:progress progress, :last_progress_report_at :%now}))
+  (t2/update! :model/RemoteSyncTask :id task-id {:progress progress, :last_progress_report_at [:now]}))
 
 (mu/defn touch-task!
   "Stamps the heartbeat of the RemoteSyncTask with `task-id` unless it ended, returning the number of rows updated."
   [task-id :- ms/PositiveInt]
-  (t2/update! :model/RemoteSyncTask {:id task-id, :ended_at nil} {:last_heartbeat_at :%now}))
+  (t2/update! :model/RemoteSyncTask {:id task-id, :ended_at nil} {:last_heartbeat_at [:now]}))
 
 (mu/defn supersede-stale-tasks! :- [:sequential ms/PositiveInt]
   "Cancels and ends with the error `message` the running RemoteSyncTasks last alive before `cutoff`, returning their
@@ -173,7 +172,7 @@
     (when (seq ids)
       (t2/query {:update (t2/table-name :model/RemoteSyncTask)
                  :set    {:cancelled     true
-                          :ended_at      :%now
+                          :ended_at      [:now]
                           :error_message message}
                  :where  [:and stale [:in :id ids]]}))
     ids))
@@ -200,14 +199,14 @@
                 :order-by [[(col :id) :asc]]})))
 
 (mu/defn worktrees :- [:sequential ::remote-sync.schema/worktree]
-  "Every worktree but the default one, the main app, by branch."
+  "Every worktree, the default one first, then by branch."
+  []
+  (t2/select :model/RemoteSyncWorktree {:order-by [[:is_default :desc] [:branch :asc] [:id :asc]]}))
+
+(mu/defn non-default-worktrees :- [:sequential ::remote-sync.schema/worktree]
+  "Every worktree but the default one, by branch."
   []
   (t2/select :model/RemoteSyncWorktree :is_default false {:order-by [[:branch :asc] [:id :asc]]}))
-
-(mu/defn worktree :- [:maybe ::remote-sync.schema/worktree]
-  "The worktree with `worktree-id`, or nil."
-  [worktree-id :- ms/PositiveInt]
-  (t2/select-one :model/RemoteSyncWorktree :id worktree-id))
 
 (mu/defn worktree-branch :- [:maybe :string]
   "The branch of the worktree with `worktree-id`, or nil."
@@ -219,21 +218,23 @@
   [worktree :- ::remote-sync.schema/worktree.update]
   (t2/insert-returning-instance! :model/RemoteSyncWorktree worktree))
 
-(mu/defn update-worktree!
-  "Set the columns `changes` of the worktree with `worktree-id`."
-  [worktree-id :- ms/PositiveInt
-   changes     :- ::remote-sync.schema/worktree.update]
-  (t2/update! :model/RemoteSyncWorktree :id worktree-id changes))
-
-(mu/defn delete-worktree!
-  "Delete the worktree with `worktree-id`, the database deleting its content and the checkouts of it."
-  [worktree-id :- ms/PositiveInt]
-  (t2/delete! :model/RemoteSyncWorktree :id worktree-id))
+(mu/defn delete-worktrees! :- :nil
+  "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  [worktree-ids :- [:sequential ms/PositiveInt]]
+  (when (seq worktree-ids)
+    (t2/delete! :model/RemoteSyncWorktree :id [:in worktree-ids]))
+  nil)
 
 (mu/defn delete-checkout!
   "Delete the checkout of the user with `user-id`, who then works in the main app."
   [user-id :- ms/PositiveInt]
   (t2/delete! :model/RemoteSyncWorktreeUser :user_id user-id))
+
+(mu/defn delete-checkouts! :- :nil
+  "Delete the checkouts of the users with `user-ids`, who then work in the default worktree."
+  [user-ids :- [:sequential ms/PositiveInt]]
+  (t2/delete! :model/RemoteSyncWorktreeUser :user_id [:in user-ids])
+  nil)
 
 (mu/defn insert-checkout!
   "Record that the user with `user-id` checked out the worktree with `worktree-id`."

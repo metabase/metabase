@@ -23,6 +23,7 @@
    [metabase.app-db.query-cancelation]
    [metabase.app-db.setup :as mdb.setup]
    [metabase.app-db.spec :as mdb.spec]
+   [metabase.app-db.transient-error]
    [metabase.app-db.worktree :as mdb.worktree]
    [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
@@ -32,7 +33,8 @@
 
 (comment metabase.app-db.format/keep-me
          metabase.app-db.query/keep-me
-         metabase.app-db.query-cancelation/keep-me)
+         metabase.app-db.query-cancelation/keep-me
+         metabase.app-db.transient-error/keep-me)
 
 (p/import-vars
  [mdb.connection
@@ -53,15 +55,23 @@
   transaction-state
   with-unshared-connection]
  [mdb.connection-pool-setup
+  application-db-max-pool-size
   recent-activity?]
  [mdb.data-source
   broken-out-details->DataSource]
  [mdb.env
   db-file]
  [mdb.worktree
+  all-worktrees-scope
+  check-default-worktree
   default-worktree-id
+  default-worktree-scope
   do-with-worktree-scope
+  with-all-worktrees-scope
+  with-default-worktree-scope
   with-worktree-scope
+  worktree-id
+  non-default-worktree?
   worktree-scope]
  [mdb.jdbc-protocols
   clob->str]
@@ -93,12 +103,15 @@
   with-conflict-retry]
  [mdb.db
   create-batched!
+  current-timestamp
   current-timestamp-string
   delete-batched!
   delete-oldest-rows!
   increment-counts!
   insert-returning-instances!
+  quartz-table
   query
+  reducible-quartz-trigger-job-data
   select-batched
   select-batched-by-keys
   select-batched-map
@@ -106,6 +119,7 @@
   select-batched-set
   select-or-insert!
   select-partitions
+  set-quartz-trigger-error-state!
   streaming-reducible
   streaming-reducible-query
   sum-batched
@@ -114,8 +128,18 @@
   update-or-insert!]
  [metabase.app-db.query-cancelation
   query-canceled-exception?]
+ [metabase.app-db.transient-error
+  transient-error?]
  [liquibase
   changelog-by-id])
+
+(defn app-db-reachable?
+  "Whether the app DB answers a query on a connection of its own, outside any transaction of this thread."
+  []
+  (try
+    (boolean (can-connect-to-data-source? (data-source)))
+    (catch Exception _
+      false)))
 
 ;; TODO -- consider whether we can just do this automatically when `getConnection` is called on
 ;; the application DB (or its data source)
@@ -128,6 +152,18 @@
   "Mark the bound Metabase DB as set up and ready."
   []
   (reset! (:status (mdb.connection/current-application-db)) ::setup-finished))
+
+(defn recompile-h2-views!
+  "Recompile every view of the H2 app DB on `conn`, which H2 leaves invalid when a script restore creates a view before
+  a table it reads (https://github.com/h2database/h2database/issues/3942)."
+  [^java.sql.Connection conn]
+  (with-open [stmt (.createStatement conn)]
+    (let [view-names (with-open [rs (.executeQuery stmt (str "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.VIEWS "
+                                                             "WHERE TABLE_SCHEMA = 'PUBLIC'"))]
+                       (loop [acc []]
+                         (if (.next rs) (recur (conj acc (.getString rs 1))) acc)))]
+      (doseq [view-name view-names]
+        (.execute stmt (format "ALTER VIEW \"%s\" RECOMPILE" view-name))))))
 
 (defn verify-application-db-connection!
   "Open a connection to the bound application DB and check its server version. Throws on failure.

@@ -11,9 +11,11 @@
    [metabase.events.test-util :as events.tu]
    [metabase.explorations.db :as explorations.db]
    [metabase.explorations.derived-perms :as derived-perms]
+   [metabase.explorations.init]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.search :as search]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-access-token :as data-access-token]
@@ -32,27 +34,27 @@
   "A count metric over `table-kw`, so different tables mean genuinely different required perms."
   [table-kw]
   (let [mp (mt/metadata-provider)]
-    ;; existing usage -- do not use going forward
-    #_{:clj-kondo/ignore [:deprecated-var]}
-    (lib/->legacy-MBQL (-> (lib/query mp (lib.metadata/table mp (mt/id table-kw)))
-                           (lib/aggregate (lib/count))))))
+    (-> (lib/query mp (lib.metadata/table mp (mt/id table-kw)))
+        (lib/aggregate (lib/count)))))
 
 (defn- thread-with-snapshots!
   "A thread whose queries are each finalized (`dataset_query` + `data_access_token` stamped, as the
   runner's `finalize-row!` does) and backed by one StoredResult built from `snapshot-specs`
   (`{:creator-id, :table, :token}`, or `:query` in place of `:table` for a shape `count-query`
-  can't express). Returns the thread id."
+  can't express, or to share one query between threads). Snapshots of one table share one query,
+  `:lib/uuid`s included. Returns the thread id."
   [snapshot-specs]
-  (let [creator (mt/user->id :lucky)
-        card    (t2/insert-returning-pk! :model/Card
-                                         {:name "m" :type :metric :creator_id creator
-                                          :database_id (mt/id) :dataset_query (count-query :venues)
-                                          :display "table" :visualization_settings {}})
-        expl    (t2/insert-returning-pk! :model/Exploration {:name "derived" :creator_id creator})
-        thread  (t2/insert-returning-pk! :model/ExplorationThread {:exploration_id expl :position 0})
-        block   (t2/insert-returning-pk! :model/ExplorationBlock {:exploration_thread_id thread})]
+  (let [creator      (mt/user->id :lucky)
+        table->query (memoize count-query)
+        card         (t2/insert-returning-pk! :model/Card
+                                              {:name "m" :type :metric :creator_id creator
+                                               :database_id (mt/id) :dataset_query (table->query :venues)
+                                               :display "table" :visualization_settings {}})
+        expl         (t2/insert-returning-pk! :model/Exploration {:name "derived" :creator_id creator})
+        thread       (t2/insert-returning-pk! :model/ExplorationThread {:exploration_id expl :position 0})
+        block        (t2/insert-returning-pk! :model/ExplorationBlock {:exploration_thread_id thread})]
     (doseq [[i {:keys [creator-id table token query]}] (map-indexed vector snapshot-specs)]
-      (let [dq   (or query (count-query table))
+      (let [dq   (or query (table->query table))
             page (t2/insert-returning-pk! :model/ExplorationPage
                                           {:exploration_block_id block :card_id card
                                            :dimension_id "d1" :query_type "default"})
@@ -312,6 +314,13 @@
         (is (false? (visible? thread :rasta)) "the sandboxed creators' charts block an unsandboxed viewer"))
       (is (= 1 @reads)))))
 
+;; A process-wide cache can refill from the app DB once a minute, so it adds one statement to one measurement at
+;; random. Two measurements in sequence cannot both get that statement.
+(defn- min-of-two
+  "The lower of two statement counts that `measure` returns."
+  [measure]
+  (min (measure) (measure)))
+
 (deftest verdict-cost-grows-only-with-distinct-chart-shapes-test
   (testing "grouping cannot be free: [[visibility-key]] resolves each chart's query, because the
             lens half of the verdict compares *resolved* tables and two charts can share raw
@@ -320,11 +329,12 @@
             would be ~13 queries a chart (~325 for 25)."
     (let [specs   (fn [n] (repeat n {:creator-id (mt/user->id :lucky) :table :venues :token {}}))
           measure (fn [n]
-                    (let [thread (thread-with-snapshots! (specs n))]
-                      (request/with-current-user (mt/user->id :rasta)
-                        (t2/with-call-count [call-count]
-                          (derived-perms/thread-ids-with-visible-derived-data [thread])
-                          (call-count)))))
+                    (min-of-two
+                     #(let [thread (thread-with-snapshots! (specs n))]
+                        (request/with-current-user (mt/user->id :rasta)
+                          (t2/with-call-count [call-count]
+                            (derived-perms/thread-ids-with-visible-derived-data [thread])
+                            (call-count))))))
           _       (measure 1)
           small   (measure 2)
           large   (measure 25)]
@@ -340,16 +350,18 @@
                         (derived-perms/thread-ids-with-visible-derived-data [thread])
                         (call-count))))
           measure (fn [table-keys]
-                    (verdict (thread-with-snapshots! (map #(hash-map :creator-id (mt/user->id :lucky) :table % :token {})
-                                                          table-keys))))]
+                    (min-of-two
+                     #(verdict (thread-with-snapshots! (map (fn [table] {:creator-id (mt/user->id :lucky) :table table :token {}})
+                                                            table-keys)))))]
       (measure (take 2 (drop 6 tables)))
       (let [preprocess! (fn [table-keys]
-                          (lib-be/with-metadata-provider-cache
-                            (let [queries (mapv count-query table-keys)]
-                              (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
-                              (t2/with-call-count [call-count]
+                          (min-of-two
+                           #(lib-be/with-metadata-provider-cache
+                              (let [queries (mapv count-query table-keys)]
                                 (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
-                                (call-count)))))]
+                                (t2/with-call-count [call-count]
+                                  (request/as-admin (doseq [query queries] (qp.preprocess/preprocess query)))
+                                  (call-count))))))]
         (testing "only preprocessing statements that read no metadata grow with the groups"
           (is (= (- (measure (take 6 (drop 2 tables))) (measure (take 2 tables)))
                  (- (preprocess! (take 6 (drop 2 tables))) (preprocess! (take 2 tables))))))))))
@@ -366,11 +378,11 @@
 (deftest stored-resolved-source-ids-key-the-verdict-only-for-their-own-query-test
   (let [thread   (thread-with-snapshots! [{:creator-id (mt/user->id :lucky) :table :venues :token {}}])
         q-id     (t2/select-one-pk :model/ExplorationQuery :exploration_thread_id thread)
-        stamp!   (fn [stamped-from]
+        stamp!   (fn [query table-kw]
                    (t2/update! :model/ExplorationQuery :id q-id
                                {:resolved_source_ids (query-perms/stamped-resolved-source-ids
-                                                      (count-query stamped-from)
-                                                      {:table-ids #{(mt/id stamped-from)}})}))
+                                                      query
+                                                      {:table-ids #{(mt/id table-kw)}})}))
         resolves (fn []
                    (let [calls (atom 0)
                          orig  (dynamic-redefs/original-fn #'query-perms/query->resolved-source-ids)
@@ -383,10 +395,10 @@
                          (derived-perms/thread-ids-with-visible-derived-data [thread])))
                      @calls))]
     (testing "a value stamped from the row's own query stands in for resolving it"
-      (stamp! :venues)
+      (stamp! (t2/select-one-fn :dataset_query :model/ExplorationQuery :id q-id) :venues)
       (is (zero? (resolves))))
     (testing "a value stamped from another query is ignored, and the row's query is resolved live"
-      (stamp! :checkins)
+      (stamp! (count-query :checkins) :checkins)
       (is (= 1 (resolves))))))
 
 ;;; --------------------------------- Summary-document content gate ---------------------------------
@@ -452,6 +464,25 @@
 (defn- exploration-of-thread [thread-id]
   (t2/select-one-fn :exploration_id :model/ExplorationThread :id thread-id))
 
+(deftest search-documents-respect-exploration-visibility-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [creator (mt/user->id :lucky)
+            thread  (thread-with-snapshots! [{:creator-id creator, :table :venues, :token nil}])]
+        (mt/with-temp [:model/Collection {cid :id}      {}
+                       :model/Document   {ordinary :id} {:collection_id cid}
+                       :model/Document   {summary :id}  {:collection_id  cid
+                                                         :exploration_id (exploration-of-thread thread)
+                                                         :creator_id     creator}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) cid)
+          (let [hits [{:id ordinary, :type "document"} {:id summary, :type "document"}]]
+            (mt/with-test-user :rasta
+              (is (= [{:id ordinary, :type "document", :can_write false}]
+                     (#'search/validate-and-enrich-documents false hits))))
+            (mt/with-test-user :crowberto
+              (is (= (mapv #(assoc % :can_write true) hits)
+                     (#'search/validate-and-enrich-documents false hits))))))))))
+
 (deftest content-gate-answers-many-documents-as-one-by-one-test
   (testing "the gate answered for a list of Summary documents gives each the verdict it gets alone"
     (mt/with-no-data-perms-for-all-users!
@@ -499,12 +530,13 @@
   "The number of statements of asking `:can_write` of `n` Summary documents whose Explorations have a thread each, as
   rasta, who writes their Collection."
   [n]
-  (let [lucky (mt/user->id :lucky)]
+  (let [lucky (mt/user->id :lucky)
+        query (count-query :venues)]
     (mt/with-temp [:model/Collection {coll-id :id} {}]
       (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
       (let [docs (doall
                   (for [_ (range n)
-                        :let [expl (exploration-of-thread (thread-with-snapshots! [{:creator-id lucky :table :venues :token {}}]))
+                        :let [expl (exploration-of-thread (thread-with-snapshots! [{:creator-id lucky :query query :token {}}]))
                               id   (t2/insert-returning-pk! :model/Document {:name         "Summary"
                                                                              :collection_id coll-id
                                                                              :creator_id   lucky
@@ -522,8 +554,8 @@
         (perms/set-table-permission! group (mt/id :venues) :perms/create-queries :query-builder)
         (mt/with-model-cleanup [:model/Document :model/Exploration :model/Card]
           (summary-documents-statement-count! 2)
-          (is (= (summary-documents-statement-count! 2)
-                 (summary-documents-statement-count! 6))))))))
+          (is (= (min-of-two #(summary-documents-statement-count! 2))
+                 (min-of-two #(summary-documents-statement-count! 6)))))))))
 
 ;;; --------------------------- Cards scoped to a gated Summary document ---------------------------
 
@@ -642,8 +674,8 @@
                   calls (atom 0)]
               (try
                 (reset! gate (fn [docs]
-                               (let [visible? (orig docs)]
-                                 (fn [doc] (swap! calls inc) (visible? doc)))))
+                               (let [doc-visible? (orig docs)]
+                                 (fn [doc] (swap! calls inc) (doc-visible? doc)))))
                 (documents/with-content-gate-cache
                   (is (every? mi/can-read? (t2/hydrate cards :can_read))))
                 (is (= 1 @calls) "one verdict should serve every card")

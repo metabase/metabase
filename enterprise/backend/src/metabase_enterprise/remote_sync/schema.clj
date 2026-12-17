@@ -1,6 +1,7 @@
 (ns metabase-enterprise.remote-sync.schema
   "Malli schemas for remote sync API request and response bodies."
   (:require
+   [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.transforms-python.schema :as transforms-python.schema]
    [metabase.actions.schema :as actions.schema]
@@ -13,6 +14,7 @@
    [metabase.measures.schema :as measures.schema]
    [metabase.native-query-snippets.schema :as native-query-snippets.schema]
    [metabase.queries.schema :as queries.schema]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.segments.schema :as segments.schema]
    [metabase.timeline.schema :as timeline.schema]
    [metabase.transforms.schema :as transforms.schema]
@@ -54,9 +56,11 @@
 (def ^:private item-data
   "The schema of the `:data` of an item of each model: a row of the model, with what remote sync hydrates of it."
   {"action"             ::actions.schema/action
+   "actiontest"         ::data-testing.schema/action-test
    "card"               ::queries.schema/card
    "cardtest"           ::data-testing.schema/card-test
    "collection"         ::collections.schema/collection
+   "customvizplugin"    ::custom-viz-plugin.schema/custom-viz-plugin
    "dashboard"          ::dashboards.schema/dashboard
    "dataapp"            ::data-apps.schema/data-app
    "dimension"          ::warehouse-schema.schema/dimension
@@ -64,11 +68,13 @@
    "fieldusersettings"  ::warehouse-schema.schema/field-user-settings
    "glossary"           ::glossary.schema/glossary
    "measure"            ::measures.schema/measure
+   "measuretest"        ::data-testing.schema/measure-test
    "nativequerysnippet" ::native-query-snippets.schema/native-query-snippet
    "pythonlibrary"      ::transforms-python.schema/python-library
    "segment"            ::segments.schema/segment
    "segmenttest"        ::data-testing.schema/segment-test
    "tableusersettings"  ::warehouse-schema.schema/table-user-settings
+   "testfixture"        ::data-testing.schema/test-fixture.synced-item
    "testsuite"          ::data-testing.schema/test-suite.synced-item
    "timeline"           ::timeline.schema/timeline
    "transform"          ::transforms.schema/transform
@@ -103,6 +109,11 @@
   [:map
    [:status [:= :success]]
    [:task_id [:maybe pos-int?]]])
+
+(mr/def ::has-synced-content-response
+  "Schema for GET /has-synced-content response."
+  [:map
+   [:has_synced_content :boolean]])
 
 (mr/def ::is-dirty-response
   "Schema for GET /is-dirty response."
@@ -220,15 +231,11 @@
 (mr/def ::worktree
   "A worktree, a checkout of a remote sync branch whose content lives in the same tables as the main app, with the user
   who created it and the users working in it when hydrated."
-  [:map {:closed true}
-   [:id         ms/PositiveInt]
-   [:branch     :string]
-   [:is_default :boolean]
-   [:creator_id [:maybe ms/PositiveInt]]
-   [:created_at ms/TemporalInstant]
-   [:updated_at ms/TemporalInstant]
-   [:creator    {:optional true} [:maybe ::worktree-user]]
-   [:users      {:optional true} [:sequential ::worktree-user]]])
+  [:merge
+   ::remote-sync.schema/worktree
+   [:map {:closed true}
+    [:creator {:optional true} [:maybe ::worktree-user]]
+    [:users   {:optional true} [:sequential ::worktree-user]]]])
 
 (mr/def ::worktree.update
   "The columns of a worktree a create or update sets."

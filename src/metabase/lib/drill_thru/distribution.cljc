@@ -1,8 +1,8 @@
 (ns metabase.lib.drill-thru.distribution
   "Raw data with a breakout based on the selected column.
 
-  For date columns, sets \"Month\" as a temporal unit. For numeric columns, uses the default binning strategy. Other
-  columns are not changed.
+  For date columns, sets \"Month\" as a temporal unit. For numeric columns with known bounds, uses the default binning
+  strategy. Other columns are not changed.
 
   Entry points:
 
@@ -20,7 +20,8 @@
   - Aggregate by \"count\" operator
 
   - Breakout by the selected column. If the column is a date column, add \"Month\" temporal unit. If the column is a
-    numeric column, apply the default binning strategy. Otherwise use the column as it is.
+    numeric column whose bounds come from its fingerprint or the stage filters, apply the default binning strategy.
+    Otherwise use the column as it is.
 
   Question transformation:
 
@@ -64,13 +65,14 @@
      :column    column}))
 
 (defn- add-temporal-bucketing-or-binning
-  [column]
+  [query stage-number column]
   (cond
     (lib.types.isa/temporal? column)
     (lib.temporal-bucket/with-temporal-bucket column :month)
 
     (and (lib.types.isa/numeric? column)
-         (not (lib.types.isa/foreign-key? column)))
+         (not (lib.types.isa/foreign-key? column))
+         (lib.binning/default-bin-bounds query stage-number column))
     (lib.binning/with-binning column (lib.binning/default-auto-bin))
 
     :else
@@ -81,7 +83,7 @@
    stage-number                     :- :int
    {:keys [column] :as _drill-thru} :- ::lib.schema.drill-thru/drill-thru.distribution]
   (when (lib.drill-thru.common/mbql-stage? query stage-number)
-    (let [breakout (add-temporal-bucketing-or-binning column)]
+    (let [breakout (add-temporal-bucketing-or-binning query stage-number column)]
       (-> query
           ;; Remove most of the target stage.
           (lib.util/update-query-stage stage-number dissoc :aggregation :breakout :limit :order-by)

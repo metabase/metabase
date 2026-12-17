@@ -129,6 +129,7 @@ export const createMockTokenFeatures = (
   hosting: false,
   "metabase-ai-managed": false,
   "metabot-v3": false,
+  "metabot-doctor": false,
   "multi-factor-auth": false,
   "offer-metabase-ai-managed": false,
   official_collections: false,
@@ -167,6 +168,7 @@ export const createMockTokenFeatures = (
   writable_connection: false,
   admin_security_center: false,
   ai_controls: false,
+  workspaces: false,
   ...opts,
 });
 
@@ -295,6 +297,7 @@ export const createMockSettings = (
   "instance-creation": dayjs().toISOString(),
   "show-static-embed-terms": true,
   "show-modular-embed-terms": true,
+  "git-sync-mark-official": true,
   "google-auth-auto-create-accounts-domain": null,
   "google-auth-client-id": null,
   "google-auth-configured": false,
@@ -334,7 +337,6 @@ export const createMockSettings = (
   "mcp-enabled?": true,
   "map-tile-server-url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
   "metabot-query-execution-enabled?": true,
-  "deprecated-agent-api-enabled?": false,
   "native-query-autocomplete-match-style": "substring",
   "openai-api-key": null,
   "openai-organization": null,

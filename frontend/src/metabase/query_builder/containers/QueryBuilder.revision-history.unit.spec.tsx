@@ -2,6 +2,9 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupCardStoreEndpoints,
+  setupGetCardEndpoint,
+  setupRevertRevisionErrorEndpoint,
   setupRevertableRevisionsEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
@@ -66,18 +69,15 @@ async function setupRevisionHistory({ canWrite, revertError }: SetupOpts) {
   let currentCard: Card = card;
 
   // Registered before `setup` so this route wins over its static card mock.
-  fetchMock.get(`path:/api/card/${card.id}`, () => currentCard);
+  setupGetCardEndpoint(card.id, () => currentCard);
   if (revertError) {
     // Registered first, so it answers the revert of this card instead of the
     // route `setupRevertableRevisionsEndpoints` adds.
-    fetchMock.post(
-      "path:/api/revision/revert",
-      {
-        status: revertError.status,
-        body: { message: revertError.message },
-      },
-      { body: { entity: "card", id: card.id }, matchPartialBody: true },
-    );
+    setupRevertRevisionErrorEndpoint({
+      ...revertError,
+      entity: "card",
+      id: card.id,
+    });
   }
   setupRevertableRevisionsEndpoints({
     entity: "card",
@@ -228,32 +228,26 @@ describe("QueryBuilder > last edit info", () => {
         timestamp: "2023-05-18T13:33:30.198622-07:00",
       },
     });
-    let currentCard: Card = card;
 
     // Registered before `setup` so these routes win over its static card mocks.
-    fetchMock.get(`path:/api/card/${card.id}`, () => currentCard);
-    fetchMock.put(`path:/api/card/${card.id}`, (call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      if (
-        typeof body !== "object" ||
-        body === null ||
-        !("name" in body) ||
-        typeof body.name !== "string"
-      ) {
-        return { status: 400, body: {} };
-      }
-      currentCard = {
-        ...currentCard,
-        name: body.name,
-        "last-edit-info": {
-          id: CURRENT_USER.id,
-          email: CURRENT_USER.email,
-          first_name: CURRENT_USER.first_name,
-          last_name: CURRENT_USER.last_name,
-          timestamp: new Date().toISOString(),
-        },
-      };
-      return currentCard;
+    setupCardStoreEndpoints({
+      cards: [card],
+      updateCard: (storedCard, body) => {
+        const name = body.name;
+        return typeof name === "string"
+          ? {
+              ...storedCard,
+              name,
+              "last-edit-info": {
+                id: CURRENT_USER.id,
+                email: CURRENT_USER.email,
+                first_name: CURRENT_USER.first_name,
+                last_name: CURRENT_USER.last_name,
+                timestamp: new Date().toISOString(),
+              },
+            }
+          : undefined;
+      },
     });
     setupListNotificationEndpoints({ card_id: card.id }, []);
 
@@ -284,5 +278,76 @@ describe("QueryBuilder > last edit info", () => {
     expect(putCalls).toHaveLength(1);
     const body: unknown = JSON.parse(String(putCalls[0].options.body));
     expect(body).toMatchObject({ name: "Orders!" });
+  });
+});
+
+describe("QueryBuilder > description", () => {
+  async function setupDescription() {
+    const card = createMockCard({
+      ...TEST_STRUCTURED_CARD,
+      name: "Orders",
+      description: null,
+      can_write: true,
+    });
+
+    // Registered before `setup` so these routes win over its static card mocks.
+    setupCardStoreEndpoints({
+      cards: [card],
+      updateCard: (storedCard, body) => {
+        const description = body.description;
+        return typeof description === "string"
+          ? { ...storedCard, description }
+          : undefined;
+      },
+    });
+    setupRevertableRevisionsEndpoints({
+      entity: "card",
+      id: card.id,
+      revisions: [CREATION_REVISION],
+      revertRevision: REVERT_REVISION,
+      onRevert: () => undefined,
+    });
+    setupUsersEndpoints([createMockUserListResult()]);
+    setupListNotificationEndpoints({ card_id: card.id }, []);
+
+    await setup({ card });
+
+    return { card };
+  }
+
+  it("saves a description typed into the info sidesheet (metabase#11719)", async () => {
+    const { card } = await setupDescription();
+
+    await userEvent.click(screen.getByTestId("qb-header-info-button"));
+    const sidesheet = await screen.findByTestId("sidesheet");
+    await userEvent.type(
+      within(sidesheet).getByPlaceholderText("Add description"),
+      "foo",
+    );
+    await userEvent.tab();
+
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(`path:/api/card/${card.id}`, {
+          method: "PUT",
+        }),
+      ).toHaveLength(1),
+    );
+    const [putCall] = fetchMock.callHistory.calls(`path:/api/card/${card.id}`, {
+      method: "PUT",
+    });
+    const body: unknown = JSON.parse(String(putCall.options.body));
+    expect(body).toMatchObject({ description: "foo" });
+
+    await userEvent.click(
+      within(sidesheet).getByRole("button", { name: "Close" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("sidesheet")).not.toBeInTheDocument(),
+    );
+    await userEvent.click(screen.getByTestId("qb-header-info-button"));
+    expect(
+      await within(await screen.findByTestId("sidesheet")).findByText("foo"),
+    ).toBeInTheDocument();
   });
 });

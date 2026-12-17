@@ -255,6 +255,19 @@
                            :source-table (meta/id :venues)}]}
                 query))))))
 
+(deftest ^:parallel expression-parts-percentile-type-test
+  (testing "the expression editor gets :percentile-type, so it can print the \"discrete\" argument"
+    (let [query    (lib/query meta/metadata-provider (meta/table-metadata :venues))
+          price    (meta/field-metadata :venues :price)
+          discrete #(lib/update-options % assoc :percentile-type :discrete)]
+      (doseq [[label clause] [["median" (lib/median price)]
+                              ["percentile" (lib/percentile price 0.9)]]]
+        (testing label
+          (is (= {"percentile-type" "discrete"}
+                 (js->clj (.-options (lib.js/expression-parts query -1 (discrete clause))))))
+          (is (= {}
+                 (js->clj (.-options (lib.js/expression-parts query -1 clause))))))))))
+
 (deftest ^:parallel filter-drill-details-test
   (testing ":value field on the filter drill"
     (testing "returns directly for most values"
@@ -824,6 +837,24 @@
       (is (nil? (lib.js/xray-cell-query query)))))
   (testing "returns nil without filter"
     (is (nil? (lib.js/xray-cell-query (lib/query meta/metadata-provider (meta/table-metadata :venues)))))))
+
+(deftest ^:parallel same-clause?-test
+  (let [query (-> (lib.tu/venues-query)
+                  (lib/aggregate (lib/count))
+                  (lib/aggregate (lib/count))
+                  (lib/aggregate (lib/sum (meta/field-metadata :venues :price))))
+        [first-count second-count sum] (lib/aggregations query)]
+    (testing "tells apart clauses that are otherwise equal"
+      (is (true? (lib.js/same-clause? first-count first-count)))
+      (is (false? (lib.js/same-clause? first-count second-count))))
+    (testing "finds a clause again after another clause is removed"
+      (let [[second-count' sum'] (lib/aggregations (lib/remove-clause query -1 first-count))]
+        (is (true? (lib.js/same-clause? second-count second-count')))
+        (is (true? (lib.js/same-clause? sum sum')))))
+    (testing "a replaced clause is a different clause"
+      (let [renamed (lib.js/with-expression-name sum "Total price")
+            [_ _ sum'] (lib/aggregations (lib/replace-clause query -1 sum renamed))]
+        (is (false? (lib.js/same-clause? sum sum')))))))
 
 (deftest ^:parallel parameter-field-info-test
   (let [mp (lib.tu/merged-mock-metadata-provider

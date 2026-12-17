@@ -117,14 +117,14 @@
   "Write each of `field-rows`, the `:id` of a Field and the columns to change, onto its Field, outside a remote sync
   worktree, which leaves the main app's Fields as they are."
   [field-rows]
-  (when-not (:worktree-id (mdb/worktree-scope))
+  (when-not (mdb/non-default-worktree?)
     (field/update-fields! field-rows)))
 
 (defn- write-custom-positions!
   "Set the `custom_position` of each Field in `field-id->position`, outside a remote sync worktree, which leaves the
   main app's Fields as they are."
   [field-id->position]
-  (when-not (:worktree-id (mdb/worktree-scope))
+  (when-not (mdb/non-default-worktree?)
     (field/set-custom-positions! field-id->position)))
 
 (defn- mirror-onto-fields!
@@ -381,23 +381,24 @@
    :skip  []})
 
 (defmethod serialization/spec :model/FieldUserSettings [_]
-  {:schema        ::warehouse-schema.schema/external-field-user-settings
-   :identity      [:field_id]
-   :copy          [:semantic_type :description :display_name :visibility_type
-                   :has_field_values :effective_type :coercion_strategy :caveats
-                   :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position
-                   :description_set :semantic_type_set :fk_target_field_id_set]
-   :skip          [:nfc_path]
-   :defaults      {:description_set        false
-                   :semantic_type_set      false
-                   :fk_target_field_id_set false}
-   :transform     {:fk_target_field_id serialization/field-transform
-                   :field_id           serialization/field-transform}
-   :storage-paths warehouse-schema.serialization/field-user-settings-storage-paths
-   :insert!       create-field-user-settings!
-   :update!       #(do (update-field-user-settings! %) %)
-   :delete!       delete-field-user-settings!
-   :rows-by-refs  serialization/field-user-settings-rows-by-refs})
+  {:schema              ::warehouse-schema.schema/external-field-user-settings
+   :identity            [:field_id]
+   :copy                [:semantic_type :description :display_name :visibility_type
+                         :has_field_values :effective_type :coercion_strategy :caveats
+                         :points_of_interest :json_unfolding :settings :data_sensitivity :custom_position
+                         :description_set :semantic_type_set :fk_target_field_id_set]
+   :skip                [:nfc_path]
+   :defaults            {:description_set        false
+                         :semantic_type_set      false
+                         :fk_target_field_id_set false}
+   :transform           {:fk_target_field_id serialization/field-transform
+                         :field_id           serialization/field-transform}
+   :storage-paths       warehouse-schema.serialization/field-user-settings-storage-paths
+   :import-dependencies warehouse-schema.serialization/field-user-settings-import-dependencies
+   :insert!             create-field-user-settings!
+   :update!             #(do (update-field-user-settings! %) %)
+   :delete!             delete-field-user-settings!
+   :rows-by-refs        serialization/field-user-settings-rows-by-refs})
 
 (defmethod remote-sync/spec :model/FieldUserSettings
   [_model]

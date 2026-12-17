@@ -38,8 +38,44 @@
       (index-documents! [{:model "card", :id 1, :name "Renamed orders"}])
       (is (= 2 (search.db/index-entry-count table)))
       (is (= "Renamed orders" (:name (search.db/index-row table "card" "1"))))
-      (search.db/delete-index-rows! table "card" ["1"])
+      (specialization/delete-rows! table "card" ["1"])
       (is (= 1 (search.db/index-entry-count table))))))
+
+(deftest delete-during-index-creation-test
+  (search.index/with-temp-index-table
+    (let [table (search.index/active-table)]
+      (index-documents! [{:model "card", :id 1, :name "Orders"}
+                         {:model "card", :id 2, :name "Revenue"}])
+      ;; Another node can discover the table between CREATE TABLE and CREATE UNIQUE INDEX.
+      (t2/query [(format "DROP INDEX %1$s_identity_idx ON %1$s" (name table))])
+      (mt/with-partition-size 1
+        (t2/with-call-count [call-count]
+          (is (= 2 (specialization/delete-rows! table "card" [1 2])))
+          (is (= 4 (call-count)) "Each batch tries the identity index and retries once without the hint"))))))
+
+(deftest delete-concurrent-insert-test
+  (search.index/with-temp-index-table
+    (let [table     (search.index/active-table)
+          inserted  (promise)
+          unrelated (promise)
+          commit    (promise)
+          writer    (future
+                      (t2/with-transaction [_]
+                        (index-documents! [{:model "card", :id 1, :name "Orders"}])
+                        (deliver inserted true)
+                        (deref commit 15000 ::timeout)))]
+      (try
+        (is (true? (deref inserted 5000 false)))
+        (let [deletion (future
+                         (deliver unrelated (specialization/delete-rows! table "card" [2]))
+                         (specialization/delete-rows! table "card" [1]))]
+          (is (= 0 (deref unrelated 5000 ::timeout)))
+          (is (= ::blocked (deref deletion 200 ::blocked)))
+          (deliver commit true)
+          (is (= 1 (deref deletion 5000 ::timeout))))
+        (finally
+          (deliver commit true)
+          (is (true? (deref writer 5000 false))))))))
 
 (deftest view-count-percentiles-test
   (search.index/with-temp-index-table
@@ -324,7 +360,7 @@
           rows    (t2/query {:select [:column_name :data_type]
                              :from   [:information_schema.columns]
                              :where  [:and
-                                      [:= :table_schema :%database]
+                                      [:= :table_schema [:database]]
                                       [:= :table_name (name (search.index/active-table))]
                                       [:in :column_name columns]]})]
       (is (= (zipmap columns (repeat "bit")) (into {} (map (juxt :column_name :data_type)) rows))))))

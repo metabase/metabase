@@ -2,6 +2,7 @@ import { skipToken } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import type { DataTestId, DataTestType } from "metabase-types/api";
 
+import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
 import { DataTestRunButton } from "../DataTestRunButton";
 
@@ -22,19 +23,25 @@ export function DataTestOverview<K extends DataTestType>({
     data: test,
     isLoading: isLoadingTest,
     error: testError,
-  } = definition.useGetTestQuery(testId);
+  } = useDataTestWithPolling(definition, testId);
   const {
     readOnly,
     isLoading: isLoadingReadOnly,
     error: readOnlyError,
-  } = definition.useReadOnly(
-    test != null ? definition.getSubjectId(test) : skipToken,
-  );
+  } = definition.useReadOnly({
+    subjectId: test !== undefined ? definition.getSubjectId(test) : skipToken,
+    tests: test !== undefined ? [test] : [],
+  });
 
-  if (test == null || isLoadingTest || isLoadingReadOnly) {
+  const { getTestRunsUrl } = definition.useTestUrls();
+
+  const isLoading = isLoadingTest || isLoadingReadOnly;
+  const isReady = test !== undefined && !isLoading && readOnlyError == null;
+
+  if (!isReady) {
     return (
       <LoadingAndErrorWrapper
-        loading={isLoadingTest || isLoadingReadOnly}
+        loading={isLoading}
         error={testError ?? readOnlyError}
       />
     );
@@ -46,8 +53,10 @@ export function DataTestOverview<K extends DataTestType>({
     <>
       <DataTestRunSection
         lastRun={test.last_run}
+        databaseRefusal={test.database_refusal}
         description={definition.getRunDescription()}
-        runsUrl={definition.getTestRunsUrl(test)}
+        runsUrl={getTestRunsUrl(test)}
+        testType={testType}
         runButton={
           <DataTestRunButton
             testType={testType}

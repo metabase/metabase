@@ -6,7 +6,9 @@ import type * as ReactModule from "react";
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupCardStoreEndpoints,
   setupModelActionsEndpoints,
   setupNativeQuerySnippetEndpoints,
   setupRevisionsEndpoints,
@@ -283,31 +285,30 @@ function setupModelServer({
   /** the model is created in the test, and gets the id of `card` */
   isNew?: boolean;
 }) {
-  let savedCard = card;
   setupNativeQuerySnippetEndpoints();
   if (isNew) {
     setupCardQueryMetadataEndpoint(
       card,
       createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
     );
-    fetchMock.post("path:/api/card", (call) => {
-      const created = parseBody(call);
-      savedCard = { ...card, ...(isObject(created) ? created : {}) };
-      return savedCard;
-    });
   }
-  fetchMock.get(`path:/api/card/${card.id}`, () => savedCard);
-  fetchMock.put(`path:/api/card/${card.id}`, (call) => {
-    const changes = parseBody(call);
-    savedCard = { ...savedCard, ...(isObject(changes) ? changes : {}) };
-    return savedCard;
-  });
-  const runSavedQuery = () =>
-    withModelMetadata(
+  const { getCard } = setupCardStoreEndpoints(
+    isNew
+      ? {
+          createdCardId: card.id,
+          buildCreatedCard: (body) => Object.assign({}, card, body),
+        }
+      : { cards: [card] },
+  );
+  // Before a new model is created, its runs use the query of `card`
+  const runSavedQuery = () => {
+    const savedCard = getCard(card.id) ?? card;
+    return withModelMetadata(
       runQuery(savedCard.dataset_query),
       savedCard.result_metadata,
     );
-  fetchMock.post(`path:/api/card/${card.id}/query`, runSavedQuery);
+  };
+  setupCardQueryEndpoints(card, runSavedQuery);
   setupAdhocQueryEndpoint((call) => {
     const query = parseBody(call);
     const stage = getFirstStage(query);
@@ -681,6 +682,27 @@ describe("QueryBuilder - model editor", () => {
       expect(router.location.hash).toBe("");
       expect(await screen.findByText("109.22")).toBeInTheDocument();
       expect(screen.getByText("37.65")).toBeInTheDocument();
+    });
+
+    it("shows the source table of a model query in the data step", async () => {
+      setupModelServer({ card: ORDERS_MODEL, runQuery: runOrdersQuery });
+      await setup({
+        card: ORDERS_MODEL,
+        initialRoute: `/model/${ORDERS_MODEL.id}/query`,
+      });
+
+      const dataStep = await screen.findByTestId("data-step-cell");
+      expect(dataStep).toHaveTextContent(/^Orders$/);
+      await userEvent.click(within(dataStep).getByText("Orders"));
+
+      const miniPicker = await screen.findByTestId("mini-picker");
+      expect(
+        await within(miniPicker).findByTestId("mini-picker-header"),
+      ).toHaveTextContent("Sample Database");
+      expect(await within(miniPicker).findByText("Orders")).toBeInTheDocument();
+      expect(
+        await within(miniPicker).findByText("Products"),
+      ).toBeInTheDocument();
     });
 
     it("locks the display of a model to a table", async () => {
