@@ -1,0 +1,28 @@
+action_id: action_00000000000000
+creator_id: user@example.com
+description: null
+entity_id: denormalized_00000018
+expectations:
+- columns:
+  - cast_type: text
+    name: column_0
+    unexpected: true
+  format: rows
+  name: text
+  rows: []
+  type: equals
+  unexpected: true
+inputs:
+- fixture_id: text
+  format: fixture
+  table:
+    name: text
+    schema: text
+    unexpected: true
+  unexpected: true
+name: Action test every key
+parameters:
+  text: null
+  unexpected: true
+serdes/meta:
+- model: ActionTest

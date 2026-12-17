@@ -2001,7 +2001,7 @@
       (let [msg (tru "You cannot move a Collection to a different namespace once it has been created.")]
         (throw (ex-info msg {:status-code 400, :errors {:namespace msg}}))))
     (cond-> row
-      (:name changes) (assoc :slug (slugify (:name changes))))))
+      (or (:name changes) (nil? (:slug changes :unchanged))) (assoc :slug (slugify (:name row))))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (defonce ^:dynamic ^{:doc "Whether to allow deleting Personal Collections. Normally we should *never* allow this, but

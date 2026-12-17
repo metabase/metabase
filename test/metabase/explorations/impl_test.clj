@@ -110,6 +110,26 @@
         (testing (str "queries for 2 metrics = " few ", for 12 metrics = " many)
           (is (= few many)))))))
 
+(deftest catalog-query-count-does-not-scale-with-metric-count-test
+  (testing "the catalog runs as many queries for many metrics that store no dimensions as for few"
+    ;; The default dimensions of each metric are computed for the catalog. The metrics are on one table, so reading
+    ;; its columns is the same work however many they are.
+    (doseq [user                   [:crowberto :rasta]
+            [catalog-name catalog] {"research-metric-index" explorations.impl/research-metric-index
+                                    "exploration-data"      explorations.impl/exploration-data}]
+      (testing (str catalog-name " as " (name user))
+        (mt/with-test-user user
+          (let [run-with (fn [n]
+                           (mt/with-model-cleanup [:model/Card]
+                             (let [ids (insert-n-metrics! n)]
+                               (t2/with-call-count [call-count]
+                                 (let [listed (filter #(ids (:id %)) (:metrics (catalog {:metric-ids (vec ids)})))]
+                                   (assert (= n (count listed))
+                                           (str "expected " n " of our metrics, got " (count listed)))
+                                   (call-count))))))]
+            (run-with 1)
+            (is (= (run-with 2) (run-with 6)))))))))
+
 ;;; ----------------------------------- research-candidates / research-groups -----------------------------------
 
 ;; Synthetic hydrated metrics for the Metabot research tools. `region-1` and `region-2` share a

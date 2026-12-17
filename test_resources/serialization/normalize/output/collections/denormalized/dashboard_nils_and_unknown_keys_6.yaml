@@ -1,0 +1,7 @@
+name: Dashboard archived
+entity_id: denormalized_00000005
+creator_id: user@example.com
+parameters: []
+serdes/meta:
+- model: Dashboard
+width: fixed

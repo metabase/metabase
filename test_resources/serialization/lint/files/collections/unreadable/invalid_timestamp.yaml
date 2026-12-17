@@ -1,0 +1,4 @@
+created_at: text
+name: text
+serdes/meta:
+- model: Card

@@ -175,7 +175,7 @@ _Data Studio > Data transformation_
 
 Deleting a transforms folder also deletes its subfolders and every transform in them. You can't undo this.
 
-To delete a folder, you need [permission to edit](#permissions-for-transforms) the folder, each of its subfolders, and each transform inside them. If you're using remote sync, you can't delete folders while your instance is in ["read-only" sync mode](../semantic-layer/remote-sync.md).
+To delete a folder, you need [permission to edit](#permissions-for-transforms) the folder, each of its subfolders, and each transform inside them. If your Metabase [publishes from Git](../semantic-layer/git-integration.md), you can't delete folders.
 
 To delete a transforms folder:
 

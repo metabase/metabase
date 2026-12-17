@@ -498,7 +498,9 @@
           (is (contains? (first (serialization/import-dependencies
                                  :model/Action
                                  [{:type  action-type
-                                   :query [{:dataset_query {:source-card card-eid}}]}]))
+                                   :query [{:dataset_query {:lib/type :mbql/query
+                                                            :stages   [{:lib/type    :mbql.stage/mbql
+                                                                        :source-card card-eid}]}}]}]))
                          [:model/Card card-eid])))))))
 
 (deftest writes-run-fixed-statements-test
