@@ -300,7 +300,6 @@ jobs:
             --loose-mysqlx=0
           for _ in $(seq 1 60); do
             if docker exec mysql-ci mysql -h 127.0.0.1 -u root -e "USE mb_test; SELECT 1;" >/dev/null 2>&1; then
-              docker exec mysql-ci mysql -h 127.0.0.1 -u root -e "ALTER INSTANCE DISABLE INNODB REDO_LOG;"
               exit 0
             fi
             sleep 1
