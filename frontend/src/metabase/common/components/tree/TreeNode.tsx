@@ -21,10 +21,11 @@ type TreeNodeCssVariables = CSSProperties & {
   "--tree-depth": number;
 };
 
-type TreeNodeRootProps = FlexProps & {
-  isSelected: boolean;
-  depth: number;
-};
+type TreeNodeRootProps = BoxProps &
+  ElementProps<"li"> & {
+    isSelected: boolean;
+    depth: number;
+  };
 
 const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
   function TreeNodeRoot(
@@ -34,7 +35,7 @@ const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
     const vars: TreeNodeCssVariables = { "--tree-depth": depth };
 
     return (
-      <Flex
+      <Box
         component="li"
         ref={ref}
         className={cx(
@@ -44,7 +45,6 @@ const TreeNodeRoot = React.forwardRef<HTMLLIElement, TreeNodeRootProps>(
           className,
         )}
         style={style ? [vars, style] : vars}
-        align="center"
         pr="sm"
         fw={700}
         {...props}
