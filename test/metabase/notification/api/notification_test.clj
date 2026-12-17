@@ -2005,6 +2005,35 @@
                 (is (=? {:channel/email [{:recipients ["crowberto@metabase.com"]}]} sent))
                 (is (= {:status "sent"} result))))))))))
 
+(deftest send-unsaved-archived-dashboard-notification-api-test
+  (testing "POST /api/notification/send skips an unsaved dashboard notification whose dashboard is archived"
+    (notification.tu/with-notification-testing-setup!
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [executions        (atom 0)
+               execute-dashboard (mt/original-fn #'notification.execute/execute-dashboard)
+               send!             (fn []
+                                   (let [result (volatile! nil)
+                                         sent   (notification.tu/with-captured-channel-send!
+                                                  (vreset! result (mt/user-http-request :crowberto :post 200 "notification/send"
+                                                                                        (dashboard-body dashboard-id dashcards))))]
+                                     {:result @result :sent sent}))]
+           (mt/with-dynamic-fn-redefs [notification.execute/execute-dashboard
+                                       (fn [& args] (swap! executions inc) (apply execute-dashboard args))]
+             (t2/update! :model/Dashboard :id dashboard-id {:archived true})
+             (let [{:keys [result sent]} (send!)]
+               (is (zero? @executions))
+               (is (empty? sent))
+               (is (= {:status "skipped" :skip_reason "Archived"} result)))
+             (testing "control: once restored, it runs and sends"
+               (t2/update! :model/Dashboard :id dashboard-id {:archived false})
+               (reset! executions 0)
+               (let [{:keys [result sent]} (send!)]
+                 (is (= 1 @executions))
+                 (is (=? {:channel/email [{:recipients ["crowberto@metabase.com"]}]} sent))
+                 (is (= {:status "sent"} result)))))))))))
+
 (deftest send-unsaved-dashboard-notification-external-unsubscribe-link-test
   (let [email "external@example.com"]
     (notification.tu/with-dashboard-notification
