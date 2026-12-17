@@ -17,6 +17,16 @@ on:
       backend-selection-digest:
         type: string
         default: ""
+      backend-shadow-base:
+        type: string
+        default: ""
+      backend-shadow-capture:
+        type: boolean
+        default: false
+    outputs:
+      snapshot-drift:
+        description: Whether app_db_snapshot matched and drift-enabled migration shards ran.
+        value: ${{ jobs.app-db-matrix.outputs.snapshot-drift == 'true' }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-app-db
@@ -58,6 +68,7 @@ jobs:
       postgres: ${{ steps.versions.outputs.postgres }}
       shards: ${{ steps.versions.outputs.shards }}
       mariadb-extra: ${{ steps.versions.outputs.mariadb-extra }}
+      snapshot-drift: ${{ steps.versions.outputs.snapshot-drift }}
     steps:
       - name: Select versions and shards to test
         id: versions
@@ -73,6 +84,7 @@ jobs:
             // The app DB snapshot drift comparison replays the whole changelog twice, so the migrations shard turns
             // it on only when something that decides the migrated DB changed (see metabase.app-db.snapshot-test).
             const snapshotDrift = matchedFilters.includes('app_db_snapshot');
+            core.setOutput('snapshot-drift', snapshotDrift ? 'true' : 'false');
 
             const versions = {
               mariadb: [
@@ -197,6 +209,7 @@ jobs:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
       MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
+      BACKEND_SHADOW_JOB_TIMEOUT_MIN: "40"
       DRIVERS: mysql
       MB_DB_TYPE: mysql
       MB_DB_HOST: localhost
@@ -225,6 +238,10 @@ jobs:
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+      - name: Record shadow job start time
+        if: ${{ !cancelled() && inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests && matrix.job.snapshot-drift != 'true' }}
+        continue-on-error: true
+        run: echo "BACKEND_SHADOW_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Prepare backend selection download
         id: prepare-selection
         if: ${{ github.run_attempt == '1' && !github.event.inputs.tests && inputs.backend-selection-base != '' && matrix.job.snapshot-drift != 'true' }}
@@ -249,6 +266,8 @@ jobs:
           BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
           BACKEND_SELECTION_BASE: ${{ inputs.backend-selection-base }}
           BACKEND_SELECTION_DIGEST: ${{ inputs.backend-selection-digest }}
+          BACKEND_SHADOW_DISCOVERY_OUT: ${{ inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests && matrix.job.snapshot-drift != 'true' && format('{0}/backend-shadow/discovered.txt', runner.temp) || '' }}
+          CI_CONDUCTOR_QUARANTINE_REPORT_PATH: ${{ inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests && matrix.job.snapshot-drift != 'true' && format('{0}/backend-shadow/quarantine.json', runner.temp) || '' }}
         with:
           build-static-viz: ${{ matrix.job.build-static-viz }}
           junit-name: ${{ matrix.version.junit-name }}
@@ -259,6 +278,21 @@ jobs:
         run: bash .github/scripts/backend-test-selection.sh check
         env:
           BACKEND_SELECTION_DIR: ${{ steps.prepare-selection.outputs.directory }}
+      - name: Collect and upload shadow shard evidence
+        if: ${{ !cancelled() && inputs.backend-shadow-capture && github.run_attempt == '1' && !github.event.inputs.tests && matrix.job.snapshot-drift != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/collect-backend-shadow
+        with:
+          shadow-base: ${{ inputs.backend-shadow-base }}
+          suite: app-db
+          version: ${{ matrix.version.junit-name }}
+          shard: ${{ matrix.job.name }}
+          job-name: ${{ matrix.version.name }} ${{ matrix.job.name }}
+          test-suite: ${{ matrix.version.junit-name }}
+          test-outcome: ${{ steps.test-driver.outputs.test-outcome }}
+          incomplete: ${{ steps.test-driver.outputs.incomplete }}
+          enforce-quarantine: "true"
 
   be-tests-mysql:
     needs: [app-db-matrix, runners]
@@ -285,6 +319,7 @@ jobs:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
       MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
+      BACKEND_SHADOW_JOB_TIMEOUT_MIN: "60"
       DRIVERS: mysql
       MB_DB_TYPE: mysql
       MB_DB_HOST: localhost
@@ -334,6 +369,7 @@ jobs:
       CI: 'true'
       # true only in the migrations shard, and only when an app_db_snapshot path changed
       MB_APP_DB_SNAPSHOT_DRIFT_TEST: ${{ matrix.job.snapshot-drift || 'false' }}
+      BACKEND_SHADOW_JOB_TIMEOUT_MIN: "40"
       DRIVERS: postgres
       MB_DB_TYPE: postgres
       MB_DB_PORT: 5432

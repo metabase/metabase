@@ -785,4 +785,152 @@ describe("backend test arguments and verdicts", () => {
       });
     },
   );
+
+  it("keeps active narrowing, arguments, retries, and verdicts isolated when shadow capture is enabled", () => {
+    const shadowCaptureExpr = required(
+      runTests.jobs["backend-tests"].with?.["backend-shadow-capture"],
+    );
+    const shadowJobIfExpr = required(runTests.jobs["backend-shadow-plan"].if);
+    function evalShadow(
+      expr: string,
+      overrides: {
+        matched?: string[];
+        labels?: string[];
+        attempt?: string;
+        tests?: string;
+        cancelled?: boolean;
+      } = {},
+    ) {
+      const {
+        matched = ["build_uberjar"],
+        labels = [],
+        attempt = "1",
+        tests = "",
+        cancelled = false,
+      } = overrides;
+      return evaluate<boolean>(
+        expr
+          .replaceAll("labels.*.name", "labels")
+          .replaceAll("outputs.diff-base", 'outputs["diff-base"]'),
+        {
+          cancelled: () => cancelled,
+          fromJSON: (value: string): unknown => JSON.parse(value),
+          contains: (values: string[], value: string) => values.includes(value),
+          github: {
+            event_name: "pull_request",
+            run_attempt: attempt,
+            event: {
+              inputs: { tests },
+              pull_request: {
+                base: { ref: "master", sha: "event-sha" },
+                labels,
+                stack: null,
+              },
+            },
+          },
+          needs: {
+            gate: {
+              outputs: {
+                verdict: verdict({ labels, base: "master", stack: null }),
+                "diff-base": "",
+                matched: JSON.stringify(matched),
+              },
+            },
+          },
+        },
+      );
+    }
+
+    expect(evalShadow(shadowCaptureExpr)).toBe(true);
+    expect(evalShadow(shadowJobIfExpr)).toBe(true);
+    expect(evalShadow(shadowJobIfExpr, { cancelled: true })).toBe(false);
+    expect(
+      evalShadow(shadowCaptureExpr, { matched: ["build_uberjar", "e2e_all"] }),
+    ).toBe(false);
+    expect(
+      evalShadow(shadowCaptureExpr, {
+        matched: ["build_uberjar", "build_embedding_sdk_package"],
+      }),
+    ).toBe(false);
+    expect(evalShadow(shadowCaptureExpr, { matched: [] })).toBe(false);
+    expect(
+      evalShadow(shadowCaptureExpr, { labels: ["ci:app-db-weighted"] }),
+    ).toBe(false);
+    expect(evalShadow(shadowCaptureExpr, { attempt: "2" })).toBe(false);
+    expect(
+      evalShadow(shadowCaptureExpr, { tests: "metabase.example/test" }),
+    ).toBe(false);
+
+    expect(
+      String(runTests.jobs["static-viz"].with?.["backend-selection-base"]),
+    ).toContain("false &&");
+    expect(
+      String(
+        appDb.jobs["be-tests-mariadb"].steps?.find(
+          (s) => s.id === "test-driver",
+        )?.with?.["test-args"],
+      ),
+    ).not.toContain("shadow");
+    expect(
+      String(
+        backend.jobs["be-tests"].steps?.find((s) => s.id === "run-java-tests")
+          ?.run,
+      ),
+    ).not.toContain("SHADOW");
+
+    // Loads the repo's own composite action YAML for step condition assertions.
+    const collectAction = load(
+      readFileSync(
+        join(__dirname, "../actions/collect-backend-shadow/action.yml"),
+        "utf8",
+      ),
+    ) as { runs: { steps: Step[] } };
+    const actionSteps = collectAction.runs.steps;
+    const collectIf = required(
+      actionSteps.find((s) => s.id === "collect-shadow")?.if,
+    );
+    const uploadIf = required(
+      actionSteps.find((s) => s.name === "Upload shadow shard evidence")?.if,
+    );
+    expect(
+      evaluate<boolean>(
+        collectIf.replaceAll(
+          "steps.shadow-headroom",
+          'steps["shadow-headroom"]',
+        ),
+        {
+          cancelled: () => false,
+          steps: { "shadow-headroom": { outputs: { proceed: "true" } } },
+        },
+      ),
+    ).toBe(true);
+    expect(
+      evaluate<boolean>(
+        uploadIf
+          .replaceAll("steps.shadow-headroom", 'steps["shadow-headroom"]')
+          .replaceAll("steps.collect-shadow", 'steps["collect-shadow"]'),
+        {
+          cancelled: () => false,
+          steps: {
+            "shadow-headroom": { outputs: { proceed: "true" } },
+            "collect-shadow": {
+              outputs: { bundle: "/tmp/shard-evidence.json.gz" },
+            },
+          },
+        },
+      ),
+    ).toBe(true);
+    expect(
+      evaluate<boolean>(
+        collectIf.replaceAll(
+          "steps.shadow-headroom",
+          'steps["shadow-headroom"]',
+        ),
+        {
+          cancelled: () => true,
+          steps: { "shadow-headroom": { outputs: { proceed: "true" } } },
+        },
+      ),
+    ).toBe(false);
+  });
 });

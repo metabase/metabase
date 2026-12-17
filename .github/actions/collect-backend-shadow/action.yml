@@ -1,0 +1,106 @@
+name: Collect backend shadow evidence
+description: >-
+  Check remaining job headroom, ensure Bun is available, collect per-shard shadow
+  discovery/JUnit/Hawk/quarantine evidence, and upload the compressed bundle.
+
+inputs:
+  shadow-base:
+    required: true
+    description: Exact base SHA for shadow reconciliation identity.
+  suite:
+    required: true
+    description: Suite family ("backend" or "app-db").
+  version:
+    required: true
+    description: Version discriminator (e.g. "java-25" or "be-tests-mysql-9-ee").
+  shard:
+    required: true
+    description: Shard name or test-group-name.
+  job-name:
+    required: true
+    description: Local workflow job name for reconciliation matching.
+  test-suite:
+    required: true
+    description: CI Conductor test suite label.
+  test-outcome:
+    required: true
+    description: Raw test step outcome (success, failure, cancelled, skipped).
+  incomplete:
+    required: false
+    default: "false"
+    description: Whether the test run exited before writing all Hawk summaries.
+  enforce-quarantine:
+    required: true
+    description: Whether quarantine enforcement is configured ("true" or "false").
+  job-timeout-minutes:
+    required: false
+    default: ""
+    description: Optional job timeout override in minutes (falls back to env BACKEND_SHADOW_JOB_TIMEOUT_MIN).
+  artifact-shard-key:
+    required: false
+    default: ""
+    description: Optional fixed shard suffix for the artifact name; defaults to slugified shard output.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Check shadow headroom
+      id: shadow-headroom
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      shell: bash
+      run: bash .github/scripts/backend-test-shadow.sh headroom
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BACKEND_SHADOW_JOB_TIMEOUT_MIN: ${{ inputs.job-timeout-minutes || env.BACKEND_SHADOW_JOB_TIMEOUT_MIN || '40' }}
+
+    - name: Detect Bun for shadow collection
+      id: detect-shadow-bun
+      if: ${{ !cancelled() && steps.shadow-headroom.outputs.proceed == 'true' }}
+      continue-on-error: true
+      shell: bash
+      run: |
+        if command -v bun >/dev/null 2>&1; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "present=false" >> "$GITHUB_OUTPUT"
+        fi
+        echo "started_ms=$(date +%s%3N 2>/dev/null || echo $(( $(date +%s) * 1000 )))" >> "$GITHUB_OUTPUT"
+
+    - name: Setup Bun for shadow collection
+      if: ${{ !cancelled() && steps.shadow-headroom.outputs.proceed == 'true' && steps.detect-shadow-bun.outputs.present != 'true' }}
+      continue-on-error: true
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version-file: package.json
+        token: ${{ github.token }}
+
+    - name: Collect shadow shard evidence
+      id: collect-shadow
+      if: ${{ !cancelled() && steps.shadow-headroom.outputs.proceed == 'true' }}
+      continue-on-error: true
+      shell: bash
+      run: bun .github/scripts/backend-test-shadow-collect.ts
+      env:
+        BACKEND_SHADOW_BASE: ${{ inputs.shadow-base }}
+        BACKEND_SHADOW_DISCOVERY_OUT: ${{ runner.temp }}/backend-shadow/discovered.txt
+        CI_CONDUCTOR_QUARANTINE_REPORT_PATH: ${{ runner.temp }}/backend-shadow/quarantine.json
+        BACKEND_SHADOW_SUITE: ${{ inputs.suite }}
+        BACKEND_SHADOW_VERSION: ${{ inputs.version }}
+        BACKEND_SHADOW_SHARD: ${{ inputs.shard }}
+        BACKEND_SHADOW_JOB_NAME: ${{ inputs.job-name }}
+        BACKEND_SHADOW_TEST_SUITE: ${{ inputs.test-suite }}
+        BACKEND_SHADOW_TEST_OUTCOME: ${{ inputs.test-outcome }}
+        BACKEND_SHADOW_INCOMPLETE: ${{ inputs.incomplete }}
+        BACKEND_SHADOW_ENFORCE_QUARANTINE: ${{ inputs.enforce-quarantine }}
+        BACKEND_SHADOW_BUN_SETUP_START_MS: ${{ steps.detect-shadow-bun.outputs.started_ms }}
+
+    - name: Upload shadow shard evidence
+      if: ${{ !cancelled() && steps.shadow-headroom.outputs.proceed == 'true' && steps.collect-shadow.outputs.bundle != '' }}
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: backend-shadow-shard-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ inputs.suite }}-${{ inputs.version }}-${{ inputs.artifact-shard-key || steps.collect-shadow.outputs.shard-slug }}
+        path: ${{ steps.collect-shadow.outputs.bundle }}
+        if-no-files-found: error
+        retention-days: 30

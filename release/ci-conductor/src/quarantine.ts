@@ -2,6 +2,9 @@
 // iff a suite-level rule covers the whole suite, or every failure is on
 // ci-conductor's per-test quarantine list.
 
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import type { NormalizedTest } from "./contract.ts";
 import { fetchWithRetry } from "./fetchWithRetry.ts";
 import { log } from "./util.ts";
@@ -54,6 +57,59 @@ export type GateResult = {
   enforced: boolean;
   reason: string;
 };
+
+export type QuarantineReportTest = {
+  file_path: string | null;
+  test_path: string | null;
+  test_name: string;
+};
+
+/** Full machine-readable verdict emitted for shadow reconciliation without refetching. */
+export type QuarantineReport = {
+  schema: 1;
+  status: "evaluated" | "incomplete-run";
+  suite: string;
+  configured_enforce: boolean;
+  dry_run: boolean;
+  should_fail: boolean;
+  enforced: boolean;
+  inconclusive: boolean;
+  reason: string;
+  suite_exempt_glob: string | null;
+  quarantined: QuarantineReportTest[];
+  unquarantined: QuarantineReportTest[];
+};
+
+function projectTest(test: FailedTest | QuarantineEntry): QuarantineReportTest {
+  return {
+    file_path: test.file_path ?? null,
+    test_path: test.test_path ?? null,
+    test_name: test.test_name,
+  };
+}
+
+function writeQuarantineReport(path: string, report: QuarantineReport): void {
+  let tmp = "";
+  try {
+    const dir = dirname(path);
+    mkdirSync(dir, { recursive: true });
+    tmp = join(
+      dir,
+      `.quarantine-report-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.tmp`,
+    );
+    writeFileSync(tmp, `${JSON.stringify(report)}\n`, "utf8");
+    renameSync(tmp, path);
+  } catch (error) {
+    if (tmp) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+    console.error("[ci-conductor] failed to write quarantine report", error);
+  }
+}
 
 /**
  * Identity key for a test: the spec/source file, the describe/namespace path,
@@ -264,6 +320,7 @@ export function testSearchUrl(
 
 /** Print the verdict (+ dry-run footer) and return the gate result. */
 function finish(opts: {
+  suite: string;
   shouldFail: boolean;
   reason: string;
   dryRun: boolean;
@@ -272,8 +329,22 @@ function finish(opts: {
   // red FAIL. It still fails closed (shouldFail stays true): with no list, nothing
   // excuses the run's failures.
   inconclusive?: boolean;
+  suiteExemptGlob?: string | null;
+  quarantined?: QuarantineEntry[];
+  unquarantined?: FailedTest[];
+  onReport?: (report: QuarantineReport) => void;
 }): GateResult {
-  const { shouldFail, reason, dryRun, inconclusive = false } = opts;
+  const {
+    suite,
+    shouldFail,
+    reason,
+    dryRun,
+    inconclusive = false,
+    suiteExemptGlob = null,
+    quarantined = [],
+    unquarantined = [],
+    onReport,
+  } = opts;
   if (inconclusive) {
     log(`⚠️  VERDICT: COULD NOT CHECK — ${reason}.`);
     log("🚦 no quarantine to apply — the run's failures stand on their own.");
@@ -286,7 +357,22 @@ function finish(opts: {
     log("🌥️  dry run: not enforced — exiting 0.");
   }
   log(RULE);
-  return { shouldFail, enforced: shouldFail && !dryRun, reason };
+  const enforced = shouldFail && !dryRun;
+  onReport?.({
+    schema: 1,
+    status: "evaluated",
+    suite,
+    configured_enforce: !dryRun,
+    dry_run: dryRun,
+    should_fail: shouldFail,
+    enforced,
+    inconclusive,
+    reason,
+    suite_exempt_glob: suiteExemptGlob,
+    quarantined: quarantined.map(projectTest),
+    unquarantined: unquarantined.map(projectTest),
+  });
+  return { shouldFail, enforced, reason };
 }
 
 /**
@@ -303,8 +389,9 @@ export async function checkQuarantineGate(opts: {
   baseUrl: string | undefined;
   secret: string | undefined;
   dryRun: boolean;
+  onReport?: (report: QuarantineReport) => void;
 }): Promise<GateResult> {
-  const { suite, failures, baseUrl, secret, dryRun } = opts;
+  const { suite, failures, baseUrl, secret, dryRun, onReport } = opts;
 
   log(RULE);
   log(`🛡️  CI Conductor quarantine gate · suite "${suite}"`);
@@ -318,9 +405,11 @@ export async function checkQuarantineGate(opts: {
   if (failures.length === 0) {
     log("⚠️  the test step failed, but no failing tests were reported.");
     return finish({
+      suite,
       shouldFail: true,
       reason: "the test step failed with no failing tests to check",
       dryRun,
+      onReport,
     });
   }
 
@@ -329,10 +418,13 @@ export async function checkQuarantineGate(opts: {
       "⚠️  CI_CONDUCTOR_BASE_URL not set — can't fetch the quarantine list (local run or missing secret).",
     );
     return finish({
+      suite,
       shouldFail: true,
       reason: "could not fetch the quarantine list",
       dryRun,
       inconclusive: true,
+      unquarantined: failures,
+      onReport,
     });
   }
 
@@ -340,10 +432,13 @@ export async function checkQuarantineGate(opts: {
   if (list === null) {
     // Couldn't read the list ⇒ can't confirm everything is quarantined.
     return finish({
+      suite,
       shouldFail: true,
       reason: "could not fetch the quarantine list",
       dryRun,
       inconclusive: true,
+      unquarantined: failures,
+      onReport,
     });
   }
 
@@ -355,9 +450,12 @@ export async function checkQuarantineGate(opts: {
       `🏷️  suite rule "${suiteGlob}" covers this suite — no failure here gates.`,
     );
     return finish({
+      suite,
       shouldFail: false,
       reason: `suite "${suite}" is quarantined by the rule "${suiteGlob}"`,
       dryRun,
+      suiteExemptGlob: suiteGlob,
+      onReport,
     });
   }
 
@@ -386,12 +484,16 @@ export async function checkQuarantineGate(opts: {
   }
 
   return finish({
+    suite,
     shouldFail: unquarantined.length > 0,
     reason:
       unquarantined.length > 0
         ? `${unquarantined.length} of ${failures.length} failure(s) are NOT quarantined`
         : `all ${failures.length} failure(s) are quarantined`,
     dryRun,
+    quarantined,
+    unquarantined,
+    onReport,
   });
 }
 
@@ -401,9 +503,21 @@ export async function checkQuarantineGate(opts: {
  * one place the gate touches process state, so the engine stays testable.
  */
 export async function applyQuarantineGate(
-  opts: Parameters<typeof checkQuarantineGate>[0],
+  opts: Parameters<typeof checkQuarantineGate>[0] & { reportPath?: string },
 ): Promise<void> {
-  const result = await checkQuarantineGate(opts);
+  const reportPath =
+    opts.reportPath ?? process.env.CI_CONDUCTOR_QUARANTINE_REPORT_PATH;
+  let captured: QuarantineReport | undefined;
+  const result = await checkQuarantineGate({
+    ...opts,
+    onReport: (report) => {
+      captured = report;
+      opts.onReport?.(report);
+    },
+  });
+  if (reportPath && captured) {
+    writeQuarantineReport(reportPath, captured);
+  }
   if (result.enforced) {
     process.exitCode = 1;
   }

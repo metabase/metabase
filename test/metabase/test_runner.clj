@@ -30,7 +30,11 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [methodical.core :as methodical]
-   [pjstadig.humane-test-output :as humane-test-output]))
+   [pjstadig.humane-test-output :as humane-test-output])
+  (:import
+   (java.nio.charset StandardCharsets)
+   (java.nio.file AtomicMoveNotSupportedException CopyOption Files OpenOption StandardCopyOption)
+   (java.nio.file.attribute FileAttribute)))
 
 (set! *warn-on-reflection* true)
 
@@ -295,12 +299,92 @@
   (initialize-all-fixtures)
   (hawk/find-and-run-tests-repl (parse-options options)))
 
+(defrecord ^:private ShadowDiscoveryCapture [roots partition out-path])
+
+(defn- write-shadow-discovery! [out-path configuration vars]
+  (try
+    (let [started-ns (System/nanoTime)
+          ids        (mapv (fn [v]
+                             (let [m (meta v)]
+                               (str (ns-name (:ns m)) "/" (:name m))))
+                           vars)
+          target     (.toPath (io/file out-path))
+          parent     (.getParent target)
+          _          (when parent
+                       (Files/createDirectories parent (make-array FileAttribute 0)))
+          tmp        (Files/createTempFile (or parent (.toPath (io/file ".")))
+                                           "shadow-discovery-"
+                                           ".tmp"
+                                           (make-array FileAttribute 0))
+          header     (json/encode {:schema           1
+                                   :configuration    configuration
+                                   :discovered_count (count ids)
+                                   :unique_count     (count (set ids))})
+          content    (str header "\n" (str/join "\n" ids) (when (seq ids) "\n"))]
+      (try
+        (Files/writeString tmp content StandardCharsets/UTF_8 (make-array OpenOption 0))
+        (try
+          (Files/move tmp target (into-array CopyOption
+                                             [StandardCopyOption/REPLACE_EXISTING
+                                              StandardCopyOption/ATOMIC_MOVE]))
+          (catch AtomicMoveNotSupportedException _
+            (Files/move tmp target (into-array CopyOption
+                                               [StandardCopyOption/REPLACE_EXISTING]))))
+        (log/infof "Backend shadow discovery wrote %d ids in %dms"
+                   (count ids)
+                   (let [write-ms (quot (- (System/nanoTime) started-ns) 1000000)
+                         timing   (.toPath (io/file (str out-path ".timing.json")))]
+                     (try
+                       (Files/writeString timing
+                                          (json/encode {:discovery_write_ms write-ms})
+                                          StandardCharsets/UTF_8
+                                          (make-array OpenOption 0))
+                       (catch Throwable _ nil))
+                     write-ms))
+        (catch Throwable t
+          (Files/deleteIfExists tmp)
+          (throw t))))
+    (catch Throwable e
+      (log/warn e "Backend shadow discovery capture failed; continuing without discovery manifest"))))
+
+(defmethod hawk/find-tests ShadowDiscoveryCapture
+  [{:keys [roots partition out-path]} options]
+  (let [original-opts (merge options partition {:only roots})
+        original      (vec (hawk.partition/partition-tests (hawk/find-tests roots original-opts) original-opts))]
+    (write-shadow-discovery!
+     out-path
+     (select-keys original-opts [:only :only-tags :exclude-tags :partition/total :partition/index])
+     original)
+    original))
+
+(defn- shadow-discovery-out []
+  (System/getenv "BACKEND_SHADOW_DISCOVERY_OUT"))
+
+(defn- attach-shadow-discovery [raw-options parsed-options out-path]
+  (if (and (string? out-path)
+           (not (str/blank? out-path))
+           (not (instance? BackendTestSelection (:only parsed-options)))
+           (not-any? raw-options [:module :modules :skip-tests-file]))
+    (let [partition (select-keys parsed-options [:partition/total :partition/index])]
+      (-> parsed-options
+          (dissoc :partition/total :partition/index)
+          (assoc :only (->ShadowDiscoveryCapture (:only parsed-options) partition out-path))))
+    parsed-options))
+
 (defn find-and-run-tests-cli
   "Entrypoint for `clojure -X:test`."
   [options]
   (initialize-all-fixtures)
-  (let [options (parse-options options)]
+  (let [parsed  (parse-options options)
+        options (attach-shadow-discovery options parsed (shadow-discovery-out))]
     (when (instance? BackendTestSelection (:only options))
       (when-let [decision (get-in options [:only :request :decision])]
         (io/delete-file decision true)))
+    (when (instance? ShadowDiscoveryCapture (:only options))
+      (try
+        (let [out-path (get-in options [:only :out-path])]
+          (io/delete-file out-path true)
+          (io/delete-file (str out-path ".timing.json") true))
+        (catch Throwable e
+          (log/warn e "Failed to delete stale backend shadow discovery file"))))
     (hawk/find-and-run-tests-cli options)))
