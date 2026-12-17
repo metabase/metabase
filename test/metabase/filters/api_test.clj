@@ -143,7 +143,26 @@
                  :type      "number"
                  :operators ["=" "!=" ">" ">=" "<" "<=" "between"]}]
                (filters.tu/prompt-columns sent))
-            "a title has more than 100 values, a date column waits for date operators, and an unknown ref is dropped")))))
+            "a title sends no values, a date column waits for date operators, and an unknown ref is dropped")))))
+
+(deftest ask-ai-values-of-fixed-sets-only-test
+  (metabot.tu/with-fake-llm! [sent rejected]
+    (testing "a column of names sends no values, even with 100 or fewer"
+      (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "a request" :venues ["Name"]))
+      (is (=? [{:name "Name", :known_values (symbol "nil #_\"key is not present.\"")}]
+              (filters.tu/prompt-columns sent))))
+    (testing "a source sends its values, a state sends none"
+      (reset! sent [])
+      (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "a request" :people ["Source" "State"]))
+      (is (=? [{:name "Source", :known_values ["Affiliate" "Facebook" "Google" "Organic" "Twitter"]}
+               {:name "State", :known_values (symbol "nil #_\"key is not present.\"")}]
+              (filters.tu/prompt-columns sent))))
+    (testing "a field with a data sensitivity label sends no values"
+      (mt/with-temp-vals-in-db :model/Field (mt/id :products :category) {:data_sensitivity "PII"}
+        (reset! sent [])
+        (mt/user-http-request :rasta :post 422 "filter-bar/ask-ai" (request-body "a request" :products ["Category"]))
+        (is (=? [{:name "Category", :known_values (symbol "nil #_\"key is not present.\"")}]
+                (filters.tu/prompt-columns sent)))))))
 
 (deftest ask-ai-only-sent-operators-test
   (metabot.tu/with-fake-llm! [sent rejected]

@@ -33,6 +33,21 @@
   "Limit the number of known values of a column in the prompt. A column with more values sends none."
   100)
 
+(def ^:private listed-semantic-types
+  "The semantic types of the text columns whose stored values may go to the model: columns with a fixed set of
+  values."
+  ;; Exact types, not `isa?` `:type/Category`: Name, Title, City and Company derive from it too, and their values can
+  ;; name people or customers. State and Country are left out: the data sensitivity scan labels them PII on a table
+  ;; of people.
+  #{:type/Category :type/Enum :type/Source})
+
+(defn- may-list-values?
+  [{:keys [kind column]}]
+  (and (= :string kind)
+       (contains? listed-semantic-types (:semantic-type column))
+       ;; nil means never scanned; any label but `:PUBLIC` marks the field as sensitive
+       (contains? #{nil :PUBLIC} (:data-sensitivity column))))
+
 ;; [[kind-operators]] and [[value-kind]] copy the filter Bar's operator rules: `getOperators` and `getValueKind` in
 ;; `frontend/src/metabase/querying/filters/components/QueryFilterBar/operators.ts`, and `getBooleanOperatorGroups` in
 ;; `booleans.ts` next to it. The Bar draws a clause as a pill only when its operator and its number of values fit those
@@ -147,7 +162,8 @@
 (mu/defn prompt-columns :- [:sequential ::prompt-column]
   "The columns of stage `stage-number` of `query` that the model may see, from `sent-columns`, the `:columns` of the
   request. Each is a map with the Lib `:column`, its prompt `:key` (`c0`, `c1`, ...), `:kind`, `:name`, `:table`,
-  `:operators` and, for a text column with few known values, `:values` and `:values-complete?`.
+  `:operators` and, for a text column of [[listed-semantic-types]] that no data sensitivity label marks and that has
+  1 to [[max-listed-values]] stored values, `:values` and `:values-complete?`.
 
   Leaves out a sent column that the stage does not have, a column of an implicitly joined table that the current user
   may not query, a field that a column sandbox hides, a date or time column, and a column with no operator that the
@@ -163,7 +179,7 @@
                        (comp (keep #(prompt-column query stage-number %))
                              (map-indexed (fn [i column] (assoc column :key (str "c" i)))))
                        matched)
-        values   (listed-values (into #{} (comp (filter #(= :string (:kind %))) (keep (comp :id :column))) columns))]
+        values   (listed-values (into #{} (comp (filter may-list-values?) (keep (comp :id :column))) columns))]
     (mapv (fn [column]
             (if-let [{:keys [complete?] :as listed} (get values (:id (:column column)))]
               (assoc column :values (:values listed), :values-complete? complete?)
