@@ -333,7 +333,7 @@ Everything an item in the Library needs must be synced too. For example, Metabas
 
 ## What Metabase syncs
 
-Git integration uses the same serialization format as the [Metabase CLI serialization feature](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
+Git integration uses the same format as [serialization](../../installation-and-operation/serialization.md), storing your content as YAML files in your Git repository.
 
 **What syncs:**
 
@@ -396,6 +396,8 @@ If the branch changed since your last sync, Metabase asks how to handle the bran
 - **Merge the branch changes and push.** If there are merge conflicts, Metabase lists the content that changed in both your Metabase and the repository.
 - **Overwrite the branch with your content.** Metabase replaces the branch's content with yours, and lists the branch changes that the push discards.
 
+To push from the command line, use the Metabase CLI's [`mb git-sync export`](../../cli/git-sync.md#mb-git-sync-export) command.
+
 ## Pulling changes from Git
 
 You can pull changes in either mode.
@@ -405,6 +407,8 @@ If your Metabase is set to **Read-write**, click the branch name at the top of t
 If you're in a worktree, Metabase pulls from the worktree's branch. Otherwise, Metabase pulls from the main branch.
 
 If your Metabase is set to **Read-only**, go to **Admin** > **Settings** > **Git integration**, expand **Advanced**, and click **Pull changes now**.
+
+To pull from the command line, use the Metabase CLI's [`mb git-sync import`](../../cli/git-sync.md#mb-git-sync-import) command.
 
 If changes don't appear after pulling:
 
