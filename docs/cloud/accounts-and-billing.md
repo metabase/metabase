@@ -21,6 +21,8 @@ To switch your plan:
 4. Select the plan you want.
 5. Click **Change plan**.
 
+> You don't need to upgrade to Pro to [change your Metabase's DNS alias](./custom-domain.md#change-the-name-of-your-metabase-your-dns-alias), the name in its `metabaseapp.com` address. Starter plans can change it too.
+
 ## Add managers
 
 To invite users to manage your Metabase Store account:

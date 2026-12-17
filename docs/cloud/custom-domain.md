@@ -13,7 +13,9 @@ redirect_from:
 
 # Changing your domain name
 
-By default, Metabase will automatically provision a domain name for your Metabase that ends in metabaseapp.com (e.g., yourcompany.metabaseapp.com).
+By default, Metabase automatically provisions a domain name for your Metabase that ends in `metabaseapp.com`. This name is randomly generated, but you can change it to something like `yourcompany.metabaseapp.com` with a [DNS alias](#change-the-name-of-your-metabase-your-dns-alias).
+
+A DNS alias isn't the same as a custom domain. A DNS alias changes the name before `.metabaseapp.com`. A custom domain serves your Metabase from a domain that you own, like `stats.yourcompany.com`.
 
 [Pro and Enterprise](https://www.metabase.com/pricing) plans allow you to add a custom domain. Setting a custom domain will update your instance's [Site URL](../configuring-metabase/settings.md#site-url). The Site URL is used for things like creating links in emails, auth redirects, and in some embedding scenarios.
 
@@ -51,7 +53,7 @@ You may need to wait for the CNAME to update (this delay is specific to how DNS 
 - Your domain has SSL certificates set up to serve your instance over HTTPS to the new domain.
 - Your [metabase.com/cloud/login](https://www.metabase.com/cloud/login) works as expected.
 
-You'll still be able to access your original, automatically provisioned domain (e.g., `yourcompany.metabaseapp.com`), so existing embedded links should continue to work.
+You'll still be able to access your original, automatically provisioned `metabaseapp.com` domain, so existing embedded links should continue to work.
 
 ## Why you'd want to use a custom domain
 
@@ -60,13 +62,16 @@ You'll still be able to access your original, automatically provisioned domain (
 
 ## Change the name of your Metabase (your DNS alias)
 
+Your DNS alias is the name before `.metabaseapp.com` in your Metabase's address. You can change it on the Starter plan too: you don't need to upgrade to Pro.
+
 To change your DNS alias:
 
 1. Log in to your Metabase [Store account](https://store.metabase.com).
 2. Navigate to **Instances**.
-3. Find the **DNS Alias** section.
-4. Enter your new alias.
-5. Click **Update**.
+3. In the instance you want to rename, click **Settings**.
+4. Find the **DNS Alias** section.
+5. Enter your new alias.
+6. Click **Update**.
 
 ## Custom SMTP server
 
