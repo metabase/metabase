@@ -2,8 +2,9 @@
   "Whether a query that an agent or client hands over holds native SQL, read from the payload as it arrived.
 
   MCP and Metabot both take queries they cannot trust to be MBQL: base64 handles, continuation tokens, stored state,
-  and query maps the model wrote. Both refuse or gate SQL in them, so both need one answer to whether a payload holds
-  any. This namespace gives it without normalizing the payload first, so it stays total and fails closed."
+  and query maps the model wrote.
+  Both refuse SQL in them or check it separately, so both need one answer to whether a payload holds any.
+  This namespace gives it without normalizing the payload first, so it stays total and fails closed."
   (:require
    [clojure.string :as str]
    [metabase.util :as u]
@@ -58,6 +59,11 @@
     (json/decode s true)
     (catch Exception _ nil)))
 
+(defn- marker-anywhere?
+  "True when a native-SQL marker appears in any map within `node`."
+  [node]
+  (boolean (some native-marker? (tree-seq coll? seq node))))
+
 (defn native-query?
   "True when `query-map`, a decoded query from outside, holds native SQL anywhere along its query-nesting structure.
   That covers a legacy native query, a legacy nested `:source-query` with `:native`, and an MBQL 5 native stage,
@@ -73,39 +79,35 @@
   (letfn [(scan-map [node]
             (if-not (map? node)
               ;; A non-map where a stage or query map belongs (e.g. `{:stages [1]}`) is junk.
-              (deep-scan node)
+              (marker-anywhere? node)
               (or (native-marker? node)
                   (boolean (some (fn [[t v]]
                                    (cond
-                                     (seq-edges t) (scan-seq-edge v)
-                                     (map-edges t) (scan-map-edge v)
+                                     (seq-edges t) (scan-edge v sequential? #(some scan-map %))
+                                     (map-edges t) (scan-edge v map? scan-map)
                                      :else         false))
                                  (tokenized-entries node))))))
-          ;; `:stages` and `:joins` hold a sequence of maps. A JSON string is decoded for symmetry with
-          ;; [[scan-map-edge]], so that no edge has a shape the scan cannot see.
-          (scan-seq-edge [node]
-            (cond
-              (nil? node)        false
-              (sequential? node) (boolean (some scan-map node))
-              (string? node)     (let [decoded (try-decode-json node)]
-                                   (if (sequential? decoded)
-                                     (boolean (some scan-map decoded))
-                                     (deep-scan decoded)))
-              :else              (deep-scan node)))
-          ;; `:query` and `:source-query` hold a nested map. A JSON string is decoded first:
-          ;; `POST /api/dataset/:export-format` accepts `query` that way and decodes it in Malli, after the route
-          ;; middleware that calls this has already read the raw string.
-          (scan-map-edge [node]
-            (cond
-              (nil? node)    false
-              (map? node)    (scan-map node)
-              (string? node) (let [decoded (try-decode-json node)]
-                               (if (map? decoded)
-                                 (scan-map decoded)
-                                 (deep-scan decoded)))
-              :else          (deep-scan node)))
-          ;; The fail-closed fallback for a malformed subtree, decoded when it was a JSON string: a marker anywhere
-          ;; within it counts. A string that is not JSON holds no marker, since `tree-seq` does not enter text.
-          (deep-scan [node]
-            (boolean (some native-marker? (tree-seq coll? seq node))))]
+          ;; `:stages` and `:joins` hold a sequence of maps, `:query` and `:source-query` a map. A JSON string is
+          ;; decoded first: `POST /api/dataset/:export-format` accepts `query` that way and decodes it in Malli, after
+          ;; the route middleware that calls this has already read the raw string. Sequence edges are decoded too, so
+          ;; that no edge has a shape the scan cannot see.
+          ;;
+          ;; Anything of the wrong shape, decoded or not, falls back to [[marker-anywhere?]]. A string that is not
+          ;; JSON holds no marker, since `tree-seq` does not enter text.
+          (scan-edge [node expected? scan]
+            (let [node (cond-> node (string? node) try-decode-json)]
+              (cond
+                (nil? node)      false
+                (expected? node) (boolean (scan node))
+                :else            (marker-anywhere? node))))]
     (scan-map query-map)))
+
+(defn native-anywhere?
+  "True when `query-map` holds native SQL along its query-nesting structure, as [[native-query?]] reads it, or a
+  native-SQL marker in any map within it.
+  Wider than [[native-query?]]: it also counts an expression or template tag named `native`."
+  [query-map]
+  ;; For a check that only decides whether to withhold a query, where a false positive hides a query and a false
+  ;; negative shows SQL.
+  (or (native-query? query-map)
+      (marker-anywhere? query-map)))

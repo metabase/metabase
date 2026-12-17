@@ -11,21 +11,12 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- holds-native-marker?
-  "Whether `query` holds native SQL along its nesting edges, JSON-encoded ones included, or a native-SQL marker
-  anywhere else in it."
-  [query]
-  ;; Deliberately wider than [[native-sql/native-query?]]: this only decides whether to withhold a query whose
-  ;; permissions could not be checked, so a false positive costs a hidden query and a false negative leaks SQL.
-  (boolean (or (native-sql/native-query? query)
-               (some native-sql/native-marker? (tree-seq coll? seq query)))))
-
 (defn export->text
   "Render what [[shared.content-store/query-for-export]] returned, through `store`.
   Nil when the permission check could not be made and the query is native: a structured query still
   prints then, resolving nothing, but native SQL spells its table and column names out in the text."
   [{:keys [query mp unchecked?]} store]
-  (when-not (and unchecked? (holds-native-marker? query))
+  (when-not (and unchecked? (native-sql/native-anywhere? query))
     (llm-shape/export-gated-query-for-llm query mp store)))
 
 (defn- source-query-text
