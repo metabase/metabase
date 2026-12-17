@@ -194,7 +194,7 @@
   "The top-level directories of an export, with `python-libraries` for the exports from before `python_libraries`."
   #{"actions" "channels" "collections" "custom_viz_plugins" "data_apps" "data_test_fixtures" "databases" "embedding_themes" "glossary" "metabots" "python_libraries" "python-libraries" "osi_ai_context" "snippets" "test_suites" "transforms"})
 
-(def ^:private shared-top-level-paths
+(def shared-top-level-paths
   "The [[legal-top-level-paths]] whose directories also hold files serialization does not own, such as a data app's
   source code, to the name of the entity files in them."
   {"data_apps" "data_app.yaml"})
