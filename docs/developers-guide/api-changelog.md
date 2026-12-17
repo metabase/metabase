@@ -24,19 +24,19 @@ summary: Breaking changes to the Metabase API, listed by release.
   not accept the new keys.
 
 - Endpoints that save a question, model or metric return `400 Bad Request` when the new or changed query starts from a
-  table with a required field and has no first-stage filter on that field. The error message names the table and the
-  field. This applies to `POST /api/card`, `PUT /api/card/:id`, the agent API, Metabot, the MCP tools, and dashboards
-  and documents that create questions. `POST /api/card` with `source_card_id` is checked too. A question created before
-  the table's `required_filter_set_at`, whose stored query starts from that table, is not checked. Copies are not
-  checked: `POST /api/card/:id/copy`, the MCP duplicate tool, dashboard and document copies, and a saved question that
-  a document embeds.
+  table with a required field and has no first-stage filter on that field. The error message names the table, and the
+  field unless the user's column sandbox hides it. This applies to `POST /api/card`, `PUT /api/card/:id`, the agent API,
+  Metabot, the MCP tools, and dashboards and documents that create questions. `POST /api/card` with `source_card_id` is
+  checked too. A question created before the table's `required_filter_set_at`, whose stored query starts from that
+  table, is not checked. Copies are not checked: `POST /api/card/:id/copy`, the MCP duplicate tool, dashboard and
+  document copies, and a saved question that a document embeds.
 
-- Endpoints that run a query return `400 Bad Request` when an ad-hoc query starts from a table with a required field
-  and has no first-stage filter on that field. The error message names the table and the field. This applies to
-  `POST /api/dataset`, `POST /api/dataset/pivot`, `POST /api/dataset/:export-format`, the agent API, and the Metabot
-  and MCP query tools. These three dataset endpoints take an optional `question-id` query parameter, the id of the
-  question being edited. The query is not checked when the user can read that question, and the question was created
-  before the table's `required_filter_set_at` with a stored query that starts from that table.
+- Endpoints that run a query return `400 Bad Request` when an ad-hoc query starts from a table with a required field and
+  has no first-stage filter on that field. The error message names the table, and the field unless the user's column
+  sandbox hides it. This applies to `POST /api/dataset`, `POST /api/dataset/pivot`, `POST /api/dataset/:export-format`,
+  the agent API, and the Metabot and MCP query tools. These three dataset endpoints take an optional `question-id` query
+  parameter, the id of the question being edited. The query is not checked when the user can read that question, and the
+  question was created before the table's `required_filter_set_at` with a stored query that starts from that table.
 
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
