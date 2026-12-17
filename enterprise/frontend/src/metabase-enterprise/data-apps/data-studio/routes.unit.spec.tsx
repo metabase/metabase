@@ -8,7 +8,9 @@ import {
   setupCardQueryEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
+  setupCollectionItemsEndpointWithError,
   setupDataAppEndpoint,
+  setupDataAppEndpointWithError,
   setupDataAppGroupsEndpoint,
   setupDataAppRepoStatusEndpoint,
   setupDatabaseListEndpoint,
@@ -41,6 +43,7 @@ import type {
   CardTest,
   DataApp,
   RunCardTestResponse,
+  TransformTest,
 } from "metabase-types/api";
 import {
   createMockActionTest,
@@ -549,6 +552,258 @@ describe("data app routes in Data Studio", () => {
       expect(screen.getByRole("button", { name: "Filter" })).toBeVisible();
       expect(summary.getByRole("status")).toHaveTextContent("1 test failed");
       expect(summary.getByText("50%")).toBeVisible();
+    });
+
+    it.each([
+      [403, "You don’t have permission to view this app’s tests."],
+      [404, "This app couldn’t be found."],
+    ] as const)(
+      "stops before loading dependencies on app error %i",
+      async (status, message) => {
+        setupDataAppEndpointWithError("missing", { status });
+        setup({ initialRoute: Urls.dataStudioDataAppTests("missing") });
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(message);
+        expect(
+          screen.queryByRole("button", { name: "Retry" }),
+        ).not.toBeInTheDocument();
+        expect(
+          fetchMock.callHistory.calls(/\/items|dependencies\/graph|-test\b/),
+        ).toHaveLength(0);
+      },
+    );
+
+    it("waits for the catalog before distinguishing tests that have never run from untested dependencies", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: { nodes: [], edges: [] },
+        },
+      ]);
+      const catalog = defer<CardTest[]>();
+      setupListDataTestsEndpoint("card", () => catalog.promise);
+      setup({ initialRoute });
+      try {
+        expect(await screen.findByText("Loading tests…")).toBeVisible();
+        expect(
+          screen.queryByText("No dependencies found"),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText("Untested")).not.toBeInTheDocument();
+        expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
+      } finally {
+        catalog.resolve([
+          createMockCardTest({ name: "Totals", last_run: null }),
+        ]);
+      }
+
+      const summary = within(
+        await screen.findByRole("group", { name: "Latest test results" }),
+      );
+      expect(summary.getByRole("status")).toHaveTextContent("No results yet");
+      const tree = within(screen.getByRole("region", { name: "Test results" }));
+      expect(tree.getByRole("link", { name: "Totals" })).toBeVisible();
+      expect(tree.queryByText("Untested")).not.toBeInTheDocument();
+      expect(
+        tree.queryByRole("link", { name: "No result" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps the selected scope and readable tests visible while retrying only the failed catalog", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: {
+            nodes: [createMockTransformDependencyNode({ id: 1 })],
+            edges: [],
+          },
+        },
+      ]);
+      setupListDataTestsEndpoint("card", [
+        createMockCardTest({
+          name: "Totals",
+          last_run: createMockDataTestRun({
+            test_type: "card",
+            status: "passed",
+          }),
+        }),
+      ]);
+      const catalog = defer<TransformTest[]>();
+      setupListDataTestsEndpointError("transform", "Internal error", {
+        repeat: 1,
+      });
+      setupListDataTestsEndpoint("transform", () => catalog.promise);
+      setup({ initialRoute });
+      const direct = await screen.findByRole("tab", { name: "Direct" });
+      await userEvent.click(direct);
+      try {
+        await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() =>
+          expect(
+            fetchMock.callHistory.calls("path:/api/ee/transform-test"),
+          ).toHaveLength(2),
+        );
+        expect(screen.getByRole("link", { name: "Totals" })).toBeVisible();
+        await waitFor(() =>
+          expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled(),
+        );
+        expect(screen.queryByText("100%")).not.toBeInTheDocument();
+      } finally {
+        catalog.resolve([
+          createMockTransformTest({
+            name: "Unique projects",
+            last_run: createMockDataTestRun({
+              id: 104,
+              test_type: "transform",
+              status: "passed",
+            }),
+          }),
+        ]);
+      }
+
+      expect(await screen.findByText("100%")).toBeVisible();
+      expect(screen.getByRole("tab", { name: "Direct" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(screen.queryByText("Unique projects")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("tab", { name: "Upstream" }));
+      expect(
+        screen.getByRole("link", { name: "Unique projects" }),
+      ).toHaveAttribute("href", Urls.transformTest(1, 1));
+      expect(screen.getByRole("link", { name: "Passed" })).toHaveAttribute(
+        "href",
+        Urls.dataTestRun(Urls.transformTest(1, 1), 104),
+      );
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/card-test"),
+      ).toHaveLength(1);
+      expect(fetchMock.callHistory.calls("dependency-graph")).toHaveLength(1);
+    });
+
+    it("shows the readable upstream scope when the app collection is unavailable", async () => {
+      const app = createMockDataApp({
+        slug: "new-app",
+        resource_collection_id: 43,
+      });
+      setupDataAppEndpoint(app);
+      setupCollectionItemsEndpointWithError({ collectionId: 43 });
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: app.id },
+          graph: {
+            nodes: [createMockTransformDependencyNode({ id: 1 })],
+            edges: [],
+          },
+        },
+      ]);
+      setupListDataTestsEndpoint("transform", [
+        createMockTransformTest({ name: "Unique projects" }),
+      ]);
+      setup({ initialRoute: Urls.dataStudioDataAppTests(app.slug) });
+
+      expect(
+        await screen.findByRole("link", { name: "Unique projects" }),
+      ).toBeVisible();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Couldn’t load the app’s collection.",
+      );
+      expect(
+        screen.queryByText("No dependencies found"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+    });
+
+    it("distinguishes untested from unavailable when a catalog fails and still shows readable results", async () => {
+      setupCollectionItemsEndpoint({
+        collection: { id: TEAMS_APP.resource_collection_id },
+        collectionItems: [
+          createMockCollectionItem({ model: "card", id: 1, name: "Projects" }),
+          createMockCollectionItem({
+            model: "dataset",
+            id: 2,
+            name: "Sales model",
+          }),
+          createMockCollectionItem({
+            model: "action",
+            id: 1,
+            name: "Save project",
+          }),
+        ],
+      });
+      setupListDataTestsEndpoint("card", [failedTest]);
+      setupListDataTestsEndpointError("action", "Private failure");
+      setup({ initialRoute });
+      const tree = within(
+        await screen.findByRole("region", { name: "Test results" }),
+      );
+      expect(tree.getByText("Sales model")).toBeVisible();
+      expect(tree.getByText("Untested")).toBeVisible();
+      expect(tree.getByText("Save project")).toBeVisible();
+      expect(tree.getByText("Unavailable")).toBeVisible();
+      expect(tree.getByText("Has an owner")).toBeVisible();
+      expect(screen.queryByText("Private failure")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    });
+
+    it("does not report zero tests or an untested dependency while the catalog is unavailable", async () => {
+      setupListDataTestsEndpointError("card", "Internal error");
+      setup({ initialRoute });
+      expect(
+        await screen.findByText("Some tests are unavailable."),
+      ).toBeVisible();
+      expect(screen.queryByText("0 tests")).not.toBeInTheDocument();
+      expect(screen.queryByText("Untested")).not.toBeInTheDocument();
+      expect(screen.queryByText("Passed")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /Run / }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText("Projects")).toBeVisible();
+    });
+
+    it("clears the previous app’s test links when switching to an app without dependencies", async () => {
+      setupListDataTestsEndpoint("card", [failedTest]);
+      const next = createMockDataApp({
+        id: 3,
+        slug: "new-app",
+        name: "Next app",
+        resource_collection_id: 43,
+      });
+      setupDataAppEndpoint(next);
+      setupCollectionItemsEndpoint({
+        collection: { id: 43 },
+        collectionItems: [],
+      });
+      const { router } = setup({ initialRoute });
+      expect(await screen.findByRole("link", { name: "Failed" })).toBeVisible();
+      act(() => router?.navigate(Urls.dataStudioDataAppTests(next.slug)));
+      expect(await screen.findByText("No dependencies found")).toBeVisible();
+      expect(screen.queryByText("Has an owner")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Failed" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("retries loading the app and keeps direct tests visible if the graph fails", async () => {
+      const app = createMockDataApp({
+        slug: "new-app",
+        resource_collection_id: TEAMS_APP.resource_collection_id,
+      });
+      setupDataAppEndpointWithError(app.slug, { repeat: 1 });
+      setupDataAppEndpoint(app);
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([]);
+      setupListDataTestsEndpoint("card", [failedTest]);
+      setup({ initialRoute: Urls.dataStudioDataAppTests(app.slug) });
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Retry" }),
+      );
+      expect(await screen.findByText("Has an owner")).toBeVisible();
+      expect(
+        screen.getByText(/Couldn’t load upstream dependencies/),
+      ).toBeVisible();
     });
 
     it("withholds the pass rate when the dependency graph is unavailable", async () => {

@@ -8,7 +8,7 @@ import type {
   GroupId,
 } from "metabase-types/api";
 
-import type { MockResponse } from "./types";
+import type { MockRequestOpts, MockResponse } from "./types";
 
 export function setupListDataAppsEndpoint(
   apps: MockResponse<DataApp[]>,
@@ -23,6 +23,13 @@ export function setupListDataAppsEndpointWithError() {
 
 export function setupDataAppEndpoint(app: DataApp) {
   fetchMock.get(`path:/api/ee/apps/${app.slug}`, app);
+}
+
+export function setupDataAppEndpointWithError(
+  slug: string,
+  { status = 500, ...options }: MockRequestOpts & { status?: number } = {},
+) {
+  fetchMock.get(`path:/api/ee/apps/${slug}`, { status }, options);
 }
 
 export function setupDataAppRepoStatusEndpoint(status: DataAppRepoStatus) {
