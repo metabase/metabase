@@ -5,12 +5,8 @@ import { parseYamlFile } from "../config/read-manifest";
 
 const RESOURCE_FILE_EXTENSION = ".yaml";
 
-/** The folder of an app's collection, "Data App: <slug>", as serialization names it. */
-export const getResourcesFolderName = (appSlug: string) =>
-  `data_app__${appSlug.replace(/-/g, "_")}`;
-
-export const isResourceFile = (resourcesPath: string, file: string) =>
-  file.startsWith(resourcesPath + path.sep) &&
+export const isResourceFile = (collectionsPath: string, file: string) =>
+  file.startsWith(collectionsPath + path.sep) &&
   path.extname(file) === RESOURCE_FILE_EXTENSION;
 
 const hasEntityId = (entity: unknown, entityId: string) =>
@@ -19,19 +15,19 @@ const hasEntityId = (entity: unknown, entityId: string) =>
   "entity_id" in entity &&
   entity.entity_id === entityId;
 
-/** The content of the YAML file under `resourcesPath` that has `entityId`. */
+/** The content of the YAML file under `collectionsPath` that has `entityId`. */
 export const readRepositoryResource = (
-  resourcesPath: string,
+  collectionsPath: string,
   entityId: string,
 ): unknown => {
-  if (!fs.existsSync(resourcesPath)) {
+  if (!fs.existsSync(collectionsPath)) {
     return undefined;
   }
 
   const files = fs
-    .readdirSync(resourcesPath, { recursive: true, encoding: "utf8" })
-    .map((file) => path.join(resourcesPath, file))
-    .filter((file) => isResourceFile(resourcesPath, file));
+    .readdirSync(collectionsPath, { recursive: true, encoding: "utf8" })
+    .map((file) => path.join(collectionsPath, file))
+    .filter((file) => isResourceFile(collectionsPath, file));
 
   for (const file of files) {
     const contents = fs.readFileSync(file, "utf8");

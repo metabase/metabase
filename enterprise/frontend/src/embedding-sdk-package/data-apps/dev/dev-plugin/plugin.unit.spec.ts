@@ -360,19 +360,17 @@ describe("dataAppSandboxDevPlugin", () => {
       expect(server.watcher.add).not.toHaveBeenCalled();
     });
 
-    it("watches the collections of the repository and reloads the preview when a YAML file of the app changes", async () => {
+    it("watches the collections of the repository and reloads the preview when a YAML file in them changes", async () => {
       mockedFs.existsSync.mockReturnValue(true);
 
       const { server } = await setup();
 
-      expect(server.watcher.add).toHaveBeenCalledWith(
-        "/repo/collections/data_apps",
-      );
+      expect(server.watcher.add).toHaveBeenCalledWith("/repo/collections");
 
       await server.watcher.emit(
         "all",
         "change",
-        "/repo/collections/data_apps/data_app__test_app/team_list.yaml",
+        "/repo/collections/main/team_list.yaml",
       );
 
       expect(mockedBuild).toHaveBeenCalledTimes(1);
@@ -380,20 +378,6 @@ describe("dataAppSandboxDevPlugin", () => {
         type: "custom",
         event: DATA_APP_REBUILT_EVENT,
       });
-    });
-
-    it("does not reload the preview when a YAML file of another app changes", async () => {
-      mockedFs.existsSync.mockReturnValue(true);
-
-      const { server } = await setup();
-
-      await server.watcher.emit(
-        "all",
-        "change",
-        "/repo/collections/data_apps/data_app__other_app/team_list.yaml",
-      );
-
-      expect(server.ws.send).not.toHaveBeenCalled();
     });
 
     it("ignores changes outside the app's src/", async () => {

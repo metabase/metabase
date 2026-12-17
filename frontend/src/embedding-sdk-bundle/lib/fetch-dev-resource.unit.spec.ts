@@ -2,13 +2,13 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { Api } from "metabase/api";
 
 import { fetchDevAction, fetchDevQuery } from "./fetch-dev-resource";
 
 const ENTITY_ID = "teamListQuestion00001";
-const RESOURCE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ENTITY_ID}`;
+const RESOURCE = `path:${DATA_APP_DEV_RESOURCE_PATH}/${ENTITY_ID}`;
 const INSTANCE_QUERY = { database: 2, stages: [{ "source-table": 15 }] };
 
 const REFERENCED_QUERY = {

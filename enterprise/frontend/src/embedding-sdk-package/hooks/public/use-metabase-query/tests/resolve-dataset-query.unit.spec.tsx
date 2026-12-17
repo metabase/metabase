@@ -14,7 +14,7 @@ import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import { resolveDatasetQuery as resolveDatasetQueryInBundle } from "embedding-sdk-bundle/lib/create-metabase-query";
-import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { cardApi } from "metabase/api";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 import * as Lib from "metabase-lib";
@@ -1020,7 +1020,7 @@ describe("resolveDatasetQuery in a data app", () => {
   const paidOrders = {
     filters: [filter(ordersDefinition.columns.STATUS, "=", "paid")],
   };
-  const QUESTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${PUBLISHED_QUESTION_ENTITY_ID}`;
+  const QUESTION_FILE = `path:${DATA_APP_DEV_RESOURCE_PATH}/${PUBLISHED_QUESTION_ENTITY_ID}`;
   const mockRepositoryQuestion = () =>
     fetchMock.get(QUESTION_FILE, {
       body: { dataset_query: { database: "Warehouse" } },

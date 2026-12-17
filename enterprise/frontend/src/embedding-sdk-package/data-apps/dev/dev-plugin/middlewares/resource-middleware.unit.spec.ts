@@ -10,15 +10,15 @@ jest.mock("../repository-resource", () => ({
 
 const mockedReadRepositoryResource = jest.mocked(readRepositoryResource);
 
-const RESOURCES_PATH = "/repo/collections/data_apps/data_app__teams";
+const COLLECTIONS_PATH = "/repo/collections";
 const ENTITY_ID = "teamListQuestion00001";
 const QUESTION = { name: "Team list", entity_id: ENTITY_ID };
 
-const setup = (url = `/__data-app/resources/${ENTITY_ID}`) => {
+const setup = (url = `/__data-app/resource/${ENTITY_ID}`) => {
   const res = { statusCode: 0, setHeader: jest.fn(), end: jest.fn() };
   const next = jest.fn();
 
-  getResourceMiddleware(RESOURCES_PATH)(
+  getResourceMiddleware(COLLECTIONS_PATH)(
     // The middleware reads only the URL of the request.
     { url } as Connect.IncomingMessage,
     // The middleware only sets the status and headers and ends the response.
@@ -38,7 +38,7 @@ describe("getResourceMiddleware", () => {
     const { res, next } = setup();
 
     expect(mockedReadRepositoryResource).toHaveBeenCalledWith(
-      RESOURCES_PATH,
+      COLLECTIONS_PATH,
       ENTITY_ID,
     );
     expect(res.statusCode).toBe(200);
@@ -55,7 +55,7 @@ describe("getResourceMiddleware", () => {
 
     expect(res.statusCode).toBe(404);
     expect(res.end).toHaveBeenCalledWith(
-      `No YAML file in ${RESOURCES_PATH} has the entity_id ${ENTITY_ID}.`,
+      `No YAML file in ${COLLECTIONS_PATH} has the entity_id ${ENTITY_ID}.`,
     );
   });
 
@@ -72,8 +72,8 @@ describe("getResourceMiddleware", () => {
 
   it.each([
     "/src/index.tsx",
-    "/__data-app/resources/",
-    "/__data-app/resources/..%2Fdata_app__orders%2Fteam_list.yaml",
+    "/__data-app/resource/",
+    "/__data-app/resource/..%2Fdata_app__orders%2Fteam_list.yaml",
   ])("leaves %s for the next middleware", (url) => {
     const { res, next } = setup(url);
 

@@ -1,5 +1,5 @@
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { datasetApi } from "metabase/api";
 import { runRtkEndpoint } from "metabase/api/utils/run-rtk-endpoint";
 import type {
@@ -54,7 +54,7 @@ const isImplicitActionFile = (file: unknown): file is ImplicitActionFile =>
     isObject(file.visualization_settings));
 
 async function fetchDevFile(entityId: string): Promise<unknown> {
-  const response = await fetch(`${DATA_APP_DEV_RESOURCES_PATH}/${entityId}`);
+  const response = await fetch(`${DATA_APP_DEV_RESOURCE_PATH}/${entityId}`);
 
   if (!response.ok) {
     throw new Error(await response.text());

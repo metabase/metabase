@@ -2,7 +2,7 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { DATA_APP_DEV_RESOURCES_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
+import { DATA_APP_DEV_RESOURCE_PATH } from "embedding-sdk-shared/constants/data-app-dev-resource";
 import { Api } from "metabase/api";
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 
@@ -48,7 +48,7 @@ describe("executeAction", () => {
       kind: "row/update" as const,
       table: { id: 3 },
     };
-    const ACTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${ACTION_ENTITY_ID}`;
+    const ACTION_FILE = `path:${DATA_APP_DEV_RESOURCE_PATH}/${ACTION_ENTITY_ID}`;
     const mockActionFile = (settings = {}) => {
       fetchMock.get(ACTION_FILE, {
         body: {
