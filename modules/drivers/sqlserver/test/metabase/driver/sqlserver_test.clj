@@ -23,6 +23,7 @@
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.query-processor-test-util :as sql.qp-test-util]
+   [metabase.driver.sql.util :as sql.u]
    [metabase.driver.sqlserver :as sqlserver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
@@ -2477,3 +2478,55 @@
             (is (= 100 (count result)))))
         (testing "the driver declines, so that sync reads the first rows, when there is no row count estimate"
           (is (= {:method :first-rows :sqls []} (sample {:rows 100 :row-count nil}))))))))
+
+(defn- do-with-temp-schema!
+  "Calls `(f conn-spec)` with the schema `schema` in the test database, then drops the schema and its tables."
+  [schema f]
+  (let [conn-spec (driver/connection-spec :sqlserver (lib.metadata/database (mt/metadata-provider)))
+        quoted    (partial sql.u/quote-name :sqlserver :table)]
+    (jdbc/execute! conn-spec [(str "CREATE SCHEMA " (quoted schema))])
+    (try
+      (f conn-spec)
+      (finally
+        (doseq [{table :name} (jdbc/query conn-spec ["SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(?)" schema])]
+          (jdbc/execute! conn-spec [(str "DROP TABLE " (quoted schema table))]))
+        (jdbc/execute! conn-spec [(str "DROP SCHEMA " (quoted schema))])))))
+
+(deftest ^:synchronized rename-table-in-non-default-schema-test
+  (mt/test-driver :sqlserver
+    (doseq [[label schema from to] [["plain names" "rename_s" "old_t" "new_t"]
+                                    ["names that need quoting" "rename-[s]'" "old-[t]'" "new-[t]'"]]
+            :let [schema  (str schema (subs (str (random-uuid)) 0 8))
+                  exists? #(driver/table-exists? :sqlserver (lib.metadata/database (mt/metadata-provider))
+                                                 {:schema schema, :name %})]]
+      (testing (str label ": a table outside the connection's default schema is renamed, and stays in its schema")
+        (do-with-temp-schema!
+         schema
+         (fn [_conn-spec]
+           (driver/create-table! :sqlserver (mt/id) (keyword schema from) {"id" "INT"} {})
+           (is (nil? (try
+                       (driver/rename-table! :sqlserver (mt/id) (keyword schema from) (keyword schema to))
+                       nil
+                       (catch java.sql.SQLException e
+                         (ex-message e)))))
+           (is (= {from false, to true}
+                  {from (exists? from), to (exists? to)}))))))))
+
+(deftest ^:synchronized rerun-table-transform-in-non-default-schema-test
+  (mt/test-driver :sqlserver
+    (testing "each run of a table transform replaces its target, also outside the connection's default schema"
+      (let [schema (str "rerun_s" (subs (str (random-uuid)) 0 8))]
+        (do-with-temp-schema!
+         schema
+         (fn [conn-spec]
+           (doseq [run [1 2 3]]
+             (driver/run-transform! :sqlserver
+                                    {:database       (lib.metadata/database (mt/metadata-provider))
+                                     :transform-type :table
+                                     :conn-spec      conn-spec
+                                     :query          {:query (format "SELECT %d AS run" run)}
+                                     :output-schema  schema
+                                     :output-table   (keyword schema "target")}
+                                    {})
+             (is (= [{:run run}]
+                    (jdbc/query conn-spec [(format "SELECT run FROM %s.target" schema)]))))))))))
