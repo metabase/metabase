@@ -25,6 +25,7 @@
    [metabase.metabot.tools.save-entity :as save-entity]
    [metabase.metabot.tools.shared :as shared]
    [metabase.metabot.tools.write-dashboard :as write-dashboard]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
@@ -446,9 +447,10 @@
                                                              :slug "gone"
                                                              :type "category"}]})
      (mt/with-fake-inbox
-       (mt/with-temp [:model/Pulse _ {:dashboard_id dash-id
-                                      :creator_id   (mt/user->id :rasta)
-                                      :parameters   [{:id "gone", :name "Gone", :value ["a"]}]}]
+       (notification.tu/with-dashboard-notification
+         [_ {:dashboard-id           dash-id
+             :notification-dashboard {:parameters [{:id "gone", :name "Gone", :value ["a"]}]}
+             :notification           {:creator_id (mt/user->id :rasta)}}]
          (mt/with-current-user (mt/user->id :rasta)
            (let [result (call {:dashboard_id dash-id
                                :ops          [{:op "remove_parameter", :parameter_id "gone"}]})]
