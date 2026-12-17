@@ -9,7 +9,9 @@ export const createCaret = (className: string) =>
       new Plugin({
         props: {
           decorations: ({ doc, selection }) => {
-            if (!(selection instanceof TextSelection)) {
+            const hasCaret =
+              selection instanceof TextSelection || selection.empty;
+            if (!hasCaret) {
               return DecorationSet.empty;
             }
             const createElement = () => {
