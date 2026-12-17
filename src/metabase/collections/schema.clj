@@ -200,14 +200,14 @@
     :optional [:description :archived :location :personal_owner_id :slug :namespace :authority_level :entity_id
                :created_at :type :is_sample :archive_operation_id :archived_directly :is_remote_synced]}))
 
-(def ^:private ^:const slug-max-length
+(def ^:private ^:const collection-slug-max-length
   "Maximum number of characters allowed in a Collection `slug`."
   510)
 
 (defn slug
   "The slug a collection named `collection-name` is stored with."
   [collection-name]
-  (u/slugify collection-name {:max-length slug-max-length}))
+  (u/slugify collection-name {:max-length collection-slug-max-length}))
 
 (defn- add-slug
   "The serialized `collection` with the slug of its name when it has none, as an import gives it."
