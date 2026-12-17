@@ -3499,3 +3499,35 @@
                                               :updated_at          [:now]})
               (migrate!)
               (is (nil? (get (remote-sync-and-git-sync-setting-rows) "git-sync-mark-official"))))))))))
+
+(deftest make-git-sync-read-write-over-unsynced-content-test
+  (doseq [[sync-type protected] [["read-only" {"git-sync-branch-read-only" "true"}]
+                                 ["read-write" {}]]]
+    (testing (str "dx32ga : unsynced Library content on an instance that is " sync-type)
+      (impl/test-migrations ["dx32ga" "tes70v"] [migrate!]
+        (let [before      {"remote-sync-url"         git-sync-url
+                           "remote-sync-type"        sync-type
+                           "remote-sync-auto-import" "true"}
+              settings    #(t2/select-fn->fn :key :value :setting {:where [:like :key "%-sync-%"]})
+              collection! #(t2/insert-returning-pk! :collection {:name       "Library"
+                                                                 :slug       "library"
+                                                                 :type       "library"
+                                                                 :entity_id  %1
+                                                                 :location   %2
+                                                                 :created_at [:now]})
+              library-id  (collection! "librarylibrarylibrary" "/")
+              ids         [library-id (collection! (u/generate-nano-id) (format "/%d/" library-id))]
+              synced      #(t2/select-fn-set :is_remote_synced :collection :id [:in ids])]
+          (t2/insert! :setting (for [[k v] before] {:key k, :value v, :value_with_aad v}))
+          (migrate!)
+          (is (= (merge {"git-sync-url"                  git-sync-url
+                         "git-sync-type"                 "read-write"
+                         "git-sync-library"              "false"
+                         "git-sync-original-type"        sync-type
+                         "git-sync-original-auto-import" "true"}
+                        protected)
+                 (settings)))
+          (is (= #{true} (synced)))
+          (migrate! :down 64)
+          (is (= before (settings)))
+          (is (= #{false} (synced))))))))

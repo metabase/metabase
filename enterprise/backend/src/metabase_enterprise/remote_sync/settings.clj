@@ -84,6 +84,34 @@
   :export? false
   :can-read-from-env? true)
 
+(defsetting git-sync-original-type
+  "The sync type from before the upgrade to v66 made this instance read-write, which a rollback of that upgrade
+  restores. Changing `git-sync-type` clears it."
+  :deprecated-name :remote-sync-original-type
+  :type :keyword
+  :visibility :internal
+  :export? false
+  :encryption :no
+  :default nil
+  :can-read-from-env? false
+  :include-in-list? false
+  :audit :never
+  :doc false)
+
+(defsetting git-sync-original-auto-import
+  "Whether auto-import was on before the upgrade to v66 made this instance read-write, which a rollback of that upgrade
+  restores. Changing `git-sync-type` or `git-sync-auto-import` clears it."
+  :deprecated-name :remote-sync-original-auto-import
+  :type :boolean
+  :visibility :internal
+  :export? false
+  :encryption :no
+  :default nil
+  :can-read-from-env? false
+  :include-in-list? false
+  :audit :never
+  :doc false)
+
 (defsetting git-sync-type
   (deferred-tru "Whether this instance pushes synced content to the repository (read-write) or only pulls it (read-only). An instance in the `folder` mode only pulls, whatever this setting says.")
   :feature :remote-sync
@@ -106,6 +134,9 @@
                             (throw (ex-info (tru "The git integration type must be read-only or read-write.")
                                             {:value new-value
                                              :options (seq valid-types)})))]
+              (when (not= value (setting/get-value-of-type :keyword :git-sync-type))
+                (git-sync-original-type! nil)
+                (git-sync-original-auto-import! nil))
               (setting/set-value-of-type! :keyword :git-sync-type value)))
   :can-read-from-env? true)
 
@@ -138,7 +169,12 @@
   :visibility :authenticated
   :export? false
   :encryption :no
-  :default false)
+  :default false
+  :setter (fn [new-value]
+            (let [value (cond-> new-value (string? new-value) setting/string->boolean)]
+              (when (not= (boolean value) (setting/get-value-of-type :boolean :git-sync-auto-import))
+                (git-sync-original-auto-import! nil))
+              (setting/set-value-of-type! :boolean :git-sync-auto-import value))))
 
 (defsetting git-sync-auto-import-rate
   (deferred-tru "How often, in minutes, a read-only instance that pulls automatically checks the repository for changes.")

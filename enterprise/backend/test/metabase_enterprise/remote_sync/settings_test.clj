@@ -61,3 +61,16 @@
       (mt/with-premium-features #{}
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"feature :remote-sync is not available"
                               (setting/set! :git-sync-mark-official true)))))))
+
+(deftest changing-git-sync-settings-clears-original-settings-test
+  (mt/with-premium-features #{:remote-sync}
+    (doseq [[setting-key value originals] [[:git-sync-type :read-write [:read-only true]]
+                                           [:git-sync-type :read-only [nil nil]]
+                                           [:git-sync-auto-import true [:read-only nil]]]]
+      (testing (str "setting " setting-key " to " value)
+        (mt/with-temporary-raw-setting-values [git-sync-type                 "read-write"
+                                               git-sync-auto-import          nil
+                                               git-sync-original-type        "read-only"
+                                               git-sync-original-auto-import "true"]
+          (setting/set! setting-key value)
+          (is (= originals (map setting/get [:git-sync-original-type :git-sync-original-auto-import]))))))))

@@ -2357,15 +2357,18 @@
 
 (def ^:private remote-sync-setting-renames
   "The keys of the git integration settings before they were renamed, each mapped to its key after."
-  {"remote-sync-branch"              "git-sync-branch"
-   "remote-sync-token"               "git-sync-token"
-   "remote-sync-url"                 "git-sync-url"
-   "remote-sync-type"                "git-sync-type"
-   "remote-sync-branch-read-only"    "git-sync-branch-read-only"
-   "remote-sync-auto-import"         "git-sync-auto-import"
-   "remote-sync-auto-import-rate"    "git-sync-auto-import-rate"
-   "remote-sync-task-time-limit-ms"  "git-sync-task-time-limit-ms"
-   "remote-sync-git-timeout-seconds" "git-sync-timeout-seconds"})
+  {"remote-sync-branch"               "git-sync-branch"
+   "remote-sync-token"                "git-sync-token"
+   "remote-sync-url"                  "git-sync-url"
+   "remote-sync-type"                 "git-sync-type"
+   "remote-sync-branch-read-only"     "git-sync-branch-read-only"
+   "remote-sync-auto-import"          "git-sync-auto-import"
+   "remote-sync-auto-import-rate"     "git-sync-auto-import-rate"
+   "remote-sync-task-time-limit-ms"   "git-sync-task-time-limit-ms"
+   "remote-sync-git-timeout-seconds"  "git-sync-timeout-seconds"
+   "remote-sync-library"              "git-sync-library"
+   "remote-sync-original-type"        "git-sync-original-type"
+   "remote-sync-original-auto-import" "git-sync-original-auto-import"})
 
 (defn- value-with-aad-for-key
   "`value-with-aad`, a `setting.value_with_aad` stored under the key `from-key`, in the form to store under the key
@@ -2441,34 +2444,49 @@
   "The `entity_id` of the Library collection and of the collections Metabase creates in it."
   ["librarylibrarylibrary" "librarylibrarydatadat" "librarylibrarymetrics" "librarylibrarydashbrd"])
 
-(defn- v65-git-sync-setting-row
-  "The stored `value` and `value_with_aad` of `setting-key`."
+(def ^:private v65-git-sync-setting-old-keys
+  "The keys of the git integration settings, each mapped to its key before the rename."
+  (set/map-invert remote-sync-setting-renames))
+
+(defn- v65-git-sync-setting-stored-key
+  "The key to read and write the setting `setting-key` under: `setting-key` itself when it has a row, else its key
+  before the rename."
   [setting-key]
-  (t2/query-one {:select [:value :value_with_aad]
-                 :from   [:setting]
-                 :where  [:= :key setting-key]}))
+  (if (t2/exists? :setting :key setting-key)
+    setting-key
+    (get v65-git-sync-setting-old-keys setting-key setting-key)))
 
 (defn- v65-git-sync-setting-value
-  "The legacy `value` column of the setting row for `setting-key`, which is ciphertext when the instance encrypted
-  its settings."
+  "The decrypted value of the setting `setting-key` in the application database, or nil."
   [setting-key]
-  (:value (v65-git-sync-setting-row setting-key)))
+  (some-> (t2/select-one-fn :value :setting :key (v65-git-sync-setting-stored-key setting-key))
+          encryption/maybe-decrypt-accepting-plaintext
+          not-empty))
+
+(defn- v65-save-git-sync-setting!
+  "Store `value` as the setting `setting-key`, or delete the setting when `value` is nil."
+  [setting-key value]
+  (let [stored-key (v65-git-sync-setting-stored-key setting-key)]
+    (t2/query {:delete-from :setting :where [:= :key stored-key]})
+    (when value
+      (t2/query {:insert-into :setting
+                 :values      [{:key            stored-key
+                                :value          value
+                                :value_with_aad (encryption/maybe-encrypt
+                                                 value
+                                                 {:aad (mdb.setting/setting-aad stored-key)})}]}))))
 
 (defn- v65-git-sync-setting-env
-  "The environment value of `setting-key`."
+  "The environment value of the setting `setting-key`, under its key or its key before the rename."
   [setting-key]
-  (not-empty (env/env (keyword (str "mb-" setting-key)))))
+  (some #(not-empty (env/env (keyword (str "mb-" %))))
+        [setting-key (get v65-git-sync-setting-old-keys setting-key setting-key)]))
 
-(defn- v65-git-sync-url-set?
-  "Whether a repository URL is set, in the application database or in an environment variable."
-  []
-  (boolean
-   (some (fn [url-key]
-           (let [{:keys [value value_with_aad]} (v65-git-sync-setting-row url-key)]
-             (or (v65-git-sync-setting-env url-key)
-                 (not (str/blank? value))
-                 (not (str/blank? value_with_aad)))))
-         ["remote-sync-url" "git-sync-url"])))
+(defn- v65-git-sync-setting
+  "The value of the setting `setting-key`, from the environment or else from the application database."
+  [setting-key]
+  (or (v65-git-sync-setting-env setting-key)
+      (v65-git-sync-setting-value setting-key)))
 
 (defn- v65-column-exists?
   "Whether `table`.`column` exists in the connection's catalog and schema."
@@ -2495,12 +2513,9 @@
   (t2/exists? :collection :entity_id "librarylibrarylibrary" :is_remote_synced true))
 
 (defn- v65-transforms-synced?
-  "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case;
-  an encrypted value counts as off."
+  "Whether the v65 setting `remote-sync-transforms`, which made v65 sync transforms, is `true`, ignoring letter case."
   []
-  (= "true" (some-> (or (v65-git-sync-setting-env "remote-sync-transforms")
-                        (v65-git-sync-setting-value "remote-sync-transforms"))
-                    u/lower-case-en)))
+  (= "true" (some-> (v65-git-sync-setting "remote-sync-transforms") u/lower-case-en)))
 
 (defn- v65-library-content?
   "Whether the application database holds content that v65 synced only with the Library."
@@ -2541,21 +2556,56 @@
   (or (and (not (v65-library-synced?)) (v65-library-content?))
       (and (not (v65-transforms-synced?)) (v65-transforms-content?))))
 
-(define-migration MakeGitSyncReadWriteOverUnsyncedContent
-  (when (and (v65-git-sync-url-set?)
-             (content-v65-did-not-sync?))
-    (let [type-key (if (t2/exists? :setting :key [:in ["git-sync-url" "git-sync-type"]])
-                     "git-sync-type"
-                     "remote-sync-type")
-          row      {:value          "read-write"
-                    :value_with_aad (cond-> "read-write"
-                                      (encryption/default-encryption-enabled?)
-                                      (encryption/encrypt {:aad (mdb.setting/setting-aad type-key)}))}]
-      (if (t2/exists? :setting :key type-key)
-        (t2/query {:update :setting :set row :where [:= :key type-key]})
-        (t2/query {:insert-into :setting :values [(assoc row :key type-key)]}))
-      (t2/query {:delete-from :setting
-                 :where       [:in :key ["remote-sync-auto-import" "git-sync-auto-import"]]}))))
+(defn- v65-make-git-sync-read-write!
+  "Make git integration read-write and reset its auto-import setting, keeping the original value of each. The synced
+  branch of an instance that was read-only becomes read-only, so synced content stays read-only in the main app."
+  []
+  (let [read-only? (not= "read-write" (v65-git-sync-setting "git-sync-type"))]
+    (v65-save-git-sync-setting! "git-sync-original-type"
+                                (or (v65-git-sync-setting-value "git-sync-type") "read-only"))
+    (v65-save-git-sync-setting! "git-sync-original-auto-import"
+                                (or (v65-git-sync-setting-value "git-sync-auto-import") "false"))
+    (v65-save-git-sync-setting! "git-sync-type" "read-write")
+    (v65-save-git-sync-setting! "git-sync-auto-import" nil)
+    (when read-only?
+      (v65-save-git-sync-setting! "git-sync-branch-read-only" "true"))))
+
+(defn- v65-restore-git-sync-settings!
+  "Undo [[v65-make-git-sync-read-write!]], restoring only the settings whose original value is still kept."
+  []
+  (when-let [original-type (v65-git-sync-setting-value "git-sync-original-type")]
+    (v65-save-git-sync-setting! "git-sync-type" original-type)
+    (v65-save-git-sync-setting! "git-sync-original-type" nil)
+    (v65-save-git-sync-setting! "git-sync-branch-read-only" nil))
+  (when-let [original-auto-import (v65-git-sync-setting-value "git-sync-original-auto-import")]
+    (v65-save-git-sync-setting! "git-sync-auto-import" original-auto-import)
+    (v65-save-git-sync-setting! "git-sync-original-auto-import" nil)))
+
+(defn- v65-unsync-library!
+  "Mark the Library collection and every collection in it as not remote-synced."
+  []
+  (let [library-ids (map :id (t2/query {:select [:id]
+                                        :from   [:collection]
+                                        :where  [:= :entity_id "librarylibrarylibrary"]}))]
+    (t2/query {:update :collection
+               :set    {:is_remote_synced false}
+               :where  (into [:or
+                              [:in :type library-collection-types]
+                              [:= :entity_id "librarylibrarylibrary"]]
+                             (map (fn [id] [:like :location (str "/" id "/%")]))
+                             library-ids)})))
+
+(define-reversible-migration MakeGitSyncReadWriteOverUnsyncedContent
+  (do
+    (v65-save-git-sync-setting! "git-sync-library" (str (v65-library-synced?)))
+    (when (and (v65-git-sync-setting "git-sync-url")
+               (content-v65-did-not-sync?))
+      (v65-make-git-sync-read-write!)))
+  (do
+    (when (= "false" (v65-git-sync-setting-value "git-sync-library"))
+      (v65-unsync-library!))
+    (v65-save-git-sync-setting! "git-sync-library" nil)
+    (v65-restore-git-sync-settings!)))
 
 (define-migration ConvertMetricDimensionsToCuratedDimensions
   (curated-dimensions/migrate-up!))
