@@ -75,7 +75,7 @@
    :display                                   [:schema {:default :table} ::lib.schema.common/keyword]
    :dataset_query                             ::card.dataset-query
    :visualization_settings                    [:schema {:default {}} ::card.visualization-settings]
-   :creator_id                                ::lib.schema.id/user
+   :creator_id                                ::models.schema/creator-id
    :database_id                               ::lib.schema.id/database
    :table_id                                  ::lib.schema.id/table
    :query_type                                [:or :keyword :string]
@@ -465,7 +465,7 @@
   "The schema of each property of a StoredResult."
   {:id                  ms/PositiveInt
    :result_data         [:or bytes? :string]
-   :creator_id          ::lib.schema.id/user
+   :creator_id          ::models.schema/creator-id
    :database_id         ::lib.schema.id/database
    :dataset_query       ::stored-result.dataset-query
    :data_access_token   ::stored-result.data-access-token

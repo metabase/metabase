@@ -152,7 +152,7 @@
    :public_uuid            ms/UUIDString
    :public_uuid_prefix     :string
    :made_public_by_id      ::lib.schema.id/user
-   :creator_id             ::lib.schema.id/user
+   :creator_id             ::models.schema/creator-id
    :entity_id              ms/NanoIdString
    :action_id              ::lib.schema.id/action
    :dataset_query          ::query-action.dataset-query

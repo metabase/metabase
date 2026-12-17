@@ -221,14 +221,17 @@
                          (f model (mapv peek entities)))))
           (group-by second entities))))
 
-(def ^:private fixed-keys
-  "The optional keys that an import needs, or whose value it cannot change later."
-  {:model/Channel         #{:active}
-   :model/Collection      #{:namespace :type :parent_id}
-   :model/CustomVizPlugin #{:display_name}
-   :model/DataApp         #{:collection :version}
-   :model/Database        #{:engine}
-   :model/Dimension       #{:human_readable_field_id}})
+(defn- fixed-keys
+  "The optional keys of an entity of `model` that an import needs, or whose value it cannot change later: the creator,
+  which an import never changes, and those of a few models."
+  [model]
+  (into #{:creator_id} (get {:model/Channel         #{:active}
+                             :model/Collection      #{:namespace :type :parent_id}
+                             :model/CustomVizPlugin #{:display_name}
+                             :model/DataApp         #{:collection :version}
+                             :model/Database        #{:engine}
+                             :model/Dimension       #{:human_readable_field_id}}
+                            model)))
 
 (defn minimal-files
   "`files` with only the keys that the schemas of their entities require."
