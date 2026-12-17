@@ -606,11 +606,6 @@
              (merge {:visualization_settings {}} action)
              (assoc action :database_id (get-in action [:dataset_query :database])))))))
 
-(mu/defn adhoc-action :- ::actions.schema/action.create
-  "The ad-hoc `action`, built by [[adhoc-actions]]."
-  [action :- ::actions.schema/action.adhoc]
-  (first (adhoc-actions [action])))
-
 (mu/defn select-actions :- [:maybe [:sequential ::actions.schema/action]]
   "Find actions with given options and generate implicit parameters for execution. Also adds the `:database_id` of the
    table for implicit actions."
