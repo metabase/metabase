@@ -583,10 +583,11 @@
                 (or (contains? card :dataset_query)
                     (contains? card :result_metadata)))))
 
-;; The schemas make a read in dev or in a test throw on a stored row that the Card schema rejects.
+;; The output schema makes a read in dev or in a test throw on a stored row that the Card schema rejects once
+;; normalized. The input is not checked: a row an earlier release stored is what normalization repairs.
 (mu/defn- normalize-card :- ::queries.schema/card
   "`card`, a Card row for which [[normalized-select?]] is true, normalized."
-  [card :- ::queries.schema/card]
+  [card :- :map]
   (lib/normalize ::queries.schema/card card))
 
 (defn- changing-values
@@ -651,7 +652,9 @@
       (m/assoc-some :source_card_id (-> card :dataset_query source-card-id))
       public-sharing/remove-public-uuid-if-public-sharing-is-disabled
       add-query-description-to-metric-card
-      (cond-> (normalized-select? card) normalize-card)
+      ;; Realized first: an error thrown here keeps its argument in `ex-data`, and the transient row toucan2 passes in
+      ;; throws on printing once the select ends, so printing the error, as a trace span does, would hide it.
+      (cond-> (normalized-select? card) (-> t2.realize/realize normalize-card))
       monitor-blank-dataset-query))
 
 (defn timeline-events-supported-display?
