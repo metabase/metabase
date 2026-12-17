@@ -100,7 +100,7 @@ interface DevInstanceRelayOptions {
  * localhost. A browser that sends `Sec-Fetch-Site` says itself whether the request is same-origin, even behind a
  * tunnel that rewrites `Host`; `Origin` decides for one that doesn't.
  */
-export const mayRelay = ({ headers }: RelayedRequestSource): boolean => {
+const mayRelay = ({ headers }: RelayedRequestSource): boolean => {
   const fetchSite = headers["sec-fetch-site"];
 
   if (fetchSite !== undefined) {
