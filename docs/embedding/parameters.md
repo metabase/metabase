@@ -28,6 +28,8 @@ With **guest** authentication, every parameter starts out **Disabled**, and for 
 - **Editable**: the widget shows, people can change the value, and your page can set a [starting value](#set-starting-values).
 - **Locked**: no widget. Your server sets the value in the signed token. Check out [Restrict data on guest embeds](#restrict-data-on-guest-embeds).
 
+If your server puts a value for an **Editable** parameter in the token, the widget disappears for that token, and Metabase rejects a value for it from your page, as it does for a locked parameter. On a dashboard, the value also narrows the options in the other editable widgets. On a question, it doesn't. If the token leaves the parameter out, people can set it in the widget as usual.
+
 You can't disable a filter that [always requires a value](../dashboards/filters.md#make-a-filter-or-parameter-required).
 
 ## Restrict data on guest embeds
