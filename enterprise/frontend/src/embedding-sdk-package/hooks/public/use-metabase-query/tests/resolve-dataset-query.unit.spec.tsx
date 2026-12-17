@@ -1020,10 +1020,10 @@ describe("resolveDatasetQuery in a data app", () => {
   const paidOrders = {
     filters: [filter(ordersDefinition.columns.STATUS, "=", "paid")],
   };
-  const QUESTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${PUBLISHED_QUESTION_ENTITY_ID}.yaml`;
+  const QUESTION_FILE = `path:${DATA_APP_DEV_RESOURCES_PATH}/${PUBLISHED_QUESTION_ENTITY_ID}`;
   const mockRepositoryQuestion = () =>
     fetchMock.get(QUESTION_FILE, {
-      body: "dataset_query: {database: Warehouse}",
+      body: { dataset_query: { database: "Warehouse" } },
     });
 
   beforeEach(() => {

@@ -54,19 +54,13 @@ const isImplicitActionFile = (file: unknown): file is ImplicitActionFile =>
     isObject(file.visualization_settings));
 
 async function fetchDevFile(entityId: string): Promise<unknown> {
-  const response = await fetch(
-    `${DATA_APP_DEV_RESOURCES_PATH}/${entityId}.yaml`,
-  );
-  const body = await response.text();
+  const response = await fetch(`${DATA_APP_DEV_RESOURCES_PATH}/${entityId}`);
 
   if (!response.ok) {
-    throw new Error(body);
+    throw new Error(await response.text());
   }
 
-  // Only the dev preview reads YAML, so published apps don't load the parser.
-  const { load: parseYaml } = await import("js-yaml");
-
-  return parseYaml(body);
+  return response.json();
 }
 
 async function toInstanceQuery(
