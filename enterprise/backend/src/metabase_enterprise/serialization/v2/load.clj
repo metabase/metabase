@@ -27,7 +27,9 @@
                       (= setting-name :workspaces-enabled)
                       (log/warnf "Skipping Setting %s: an import does not set it" key)
 
-                      (setting/retired? setting-name)
+                      ;; The key as written too: normalizing drops the leading `-` of the retired `-site-url`, which
+                      ;; would otherwise load into the live `site-url`.
+                      (or (setting/retired? key) (setting/retired? setting-name))
                       (log/warnf "Skipping Setting %s: this version of Metabase removed it" key)
 
                       :else
