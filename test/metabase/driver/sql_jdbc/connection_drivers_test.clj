@@ -17,14 +17,12 @@
    [metabase.core.core :as mbc]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
-   [metabase.driver.connection.workspaces :as driver.w]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.connection-test :as connection-test]
    [metabase.driver.sql-jdbc.connection.ssh-tunnel :as ssh]
    [metabase.driver.sql-jdbc.connection.ssh-tunnel-test :as ssh-test]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.util :as driver.u]
-   [metabase.global-system.system :as system]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -33,13 +31,11 @@
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
    [metabase.test.fixtures :as fixtures]
-   [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
    [next.jdbc :as next.jdbc]
    [toucan2.core :as t2])
   (:import
-   (com.google.common.cache Cache)
    (com.mchange.v2.c3p0 DataSources)))
 
 (set! *warn-on-reflection* true)
@@ -622,268 +618,49 @@
         ;; check the query again; the tunnel should have been reestablished
         (check-row)))))
 
-(defn- count-swapped-pools-for-db
-  "Count the number of swapped connection pools for a given database ID.
-  Since pools are keyed by [db-id, details-hash], we need to iterate through
-  all cache entries and count those matching the db-id."
-  [db-id]
-  (let [cache ^Cache (#'sql-jdbc.conn/swapped-connection-pools)]
-    (count (filter (fn [[cached-db-id _details-hash]]
-                     (= cached-db-id db-id))
-                   (keys (.asMap cache))))))
-
-(defn- swap-cache-key
-  "Helper to compute the cache key for a swapped pool, matching the implementation in connection.clj.
-  Takes a db map (with :id, :engine, :details) and returns [db-id, jdbc-spec-hash]."
-  [db]
-  [(:id db) (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db))])
-
-(deftest with-swapped-connection-details-test
-  (testing "Swap connection details temporarily"
-    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db    (mt/db)
-            db-id (u/the-id db)]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (let [original-spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-          (testing "Swap map is merged into details when creating connection"
-            (driver.w/with-swapped-connection-details db-id {:test-swap true}
-              (testing "spec is swapped"
-                (is (not= original-spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))))
-              (testing "Pool was created with swap in swapped pools cache"
-                (is (= 1 (count-swapped-pools-for-db db-id)))))))
-        (testing "Connection works normally outside swap scope"
-          (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-          (let [spec (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-            (is (some? spec))))))))
-
-(deftest different-swap-details-get-separate-pools-test
-  (testing "Different swap details for the same database get separate pools, identical details share pools"
-    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db    (mt/db)
-            db-id (u/the-id db)]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (let [pool-a-1 (atom nil)
-              pool-b   (atom nil)
-              pool-a-2 (atom nil)]
-          (testing "User A swaps with their credentials"
-            (driver.w/with-swapped-connection-details db-id {:user "user-a" :password "pass-a" :log-level 100}
-              (reset! pool-a-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
-              (is (= 1 (count-swapped-pools-for-db db-id)) "First swap creates one pool")))
-          (testing "User B swaps with different credentials"
-            (driver.w/with-swapped-connection-details db-id {:user "user-b" :password "pass-b" :log-level 99}
-              (reset! pool-b (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
-              (is (= 2 (count-swapped-pools-for-db db-id)) "Different swap details create a second pool")
-              (is (not (identical? @pool-a-1 @pool-b)) "Different swap details return different pool instances")))
-          (testing "User A returns - should reuse their original pool (still in cache due to TTL)"
-            (driver.w/with-swapped-connection-details db-id {:user "user-a" :password "pass-a" :log-level 100}
-              (reset! pool-a-2 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
-              (is (= 2 (count-swapped-pools-for-db db-id)) "Identical swap details reuse existing pool")
-              (is (identical? @pool-a-1 @pool-a-2) "Identical swap details return the same pool instance"))))))))
-
-(deftest with-swapped-connection-details-nested-test
-  (testing "Nested swaps for the same database throw an exception"
-    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db    (mt/db)
-            db-id (u/the-id db)]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (driver.w/with-swapped-connection-details db-id {:outer-swap true}
-          (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))
-          (testing "Attempting nested swap for same database throws"
-            (is (thrown-with-msg?
-                 clojure.lang.ExceptionInfo
-                 #"Nested connection detail swaps are not supported"
-                 (driver.w/with-swapped-connection-details db-id {:inner-swap true}
-                   (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))))))))))
-  (testing "Different databases can have concurrent swaps"
-    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db-1    (mt/db)
-            db-1-id (u/the-id db-1)]
-        ;; We can only test this with one db in most test setups, but the code path works
-        (driver.w/with-swapped-connection-details db-1-id {:swap-1 true}
-          ;; This would work for a different db-id
-          (is (some? (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db-1)))))))))
-
-(deftest invalidate-pool-clears-both-canonical-and-swapped-test
-  (testing "invalidate-pool-for-db! clears canonical pools (default and write) and swapped pools"
+(deftest invalidate-pool-clears-every-connection-type-test
+  (testing "invalidate-pool-for-db! clears the default and write pools"
     (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
       (let [db                (mt/db)
             db-id             (u/the-id db)
             default-cache-key [db-id :default]
             write-cache-key   [db-id :write-data]]
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        ;; Create default canonical pool
+        ;; Create default pool
         (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))
         (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) default-cache-key)
-            "default canonical pool exists")
+            "default pool exists")
         ;; Insert a fake write pool entry to verify it gets cleared.
         ;; Needs :datasource so destroy-pool! can handle it.
         (let [fake-ds (DataSources/pooledDataSource
                        (DataSources/unpooledDataSource "jdbc:h2:mem:fake_write_pool"))]
           (#'sql-jdbc.conn/swap-pools-state! assoc-in [:pools write-cache-key] {:datasource fake-ds}))
         (is (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key)
-            "write canonical pool exists")
-        ;; Create swapped pool (for default connection type)
-        (driver.w/with-swapped-connection-details db-id {:test-swap true}
-          (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
-        (is (= 1 (count-swapped-pools-for-db db-id))
-            "swapped pool exists")
+            "write pool exists")
         ;; Now invalidate - should clear all pools
         (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (testing "Default canonical pool is cleared"
+        (testing "Default pool is cleared"
           (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) default-cache-key))))
-        (testing "Write canonical pool is cleared"
-          (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))
-        (testing "Swapped pool is cleared"
-          (is (= 0 (count-swapped-pools-for-db db-id))))))))
+        (testing "Write pool is cleared"
+          (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) write-cache-key))))))))
 
-(deftest swapped-pool-recreated-when-expired-test
-  (testing "Swapped pools are recreated when password expires"
+(deftest pool-recreated-when-password-expires-test
+  (testing "a cached pool is recreated once its password has expired"
     (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db           (mt/db)
-            db-id        (u/the-id db)
-            swap-details {:test-swap true}
-            create-count (atom 0)]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
-                                                                   (swap! create-count inc)
-                                                                   (original db)))]
-          (driver.w/with-swapped-connection-details db-id swap-details
-            ;; First call creates a pool
-            (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-              (is (= 1 @create-count))
-              (is (some? pool-1))
-              ;; Simulate password expiration by modifying the cached pool
-              ;; Cache key is [db-id, jdbc-spec-hash-of-swapped-db]
-              (let [cache             ^Cache (#'sql-jdbc.conn/swapped-connection-pools)
-                    swapped-db        (update db :details merge swap-details)
-                    cache-key         (swap-cache-key swapped-db)
-                    ;; Use a fixed past timestamp (year 2020) to simulate expired password
-                    expired-timestamp 1577836800000]
-                (.put cache cache-key (assoc pool-1 :password-expiry-timestamp expired-timestamp)))
-              ;; Next call should detect invalid pool and recreate
-              (let [pool-2 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-                (is (= 2 @create-count) "Pool should have been recreated due to expired password")
-                (is (some? pool-2))
-                (is (not (identical? pool-1 pool-2)) "Should be a different pool instance")))))))))
-
-(deftest swapped-pool-recreated-when-tunnel-closed-test
-  (testing "Swapped pools are recreated when SSH tunnel is closed"
-    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db           (mt/db)
-            db-id        (u/the-id db)
-            swap-details {:test-swap true}
-            create-count (atom 0)]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
-                                                                   (swap! create-count inc)
-                                                                   (original db)))]
-          (driver.w/with-swapped-connection-details db-id swap-details
-            ;; First call creates a pool
-            (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-              (is (= 1 @create-count))
-              (is (some? pool-1))
-              ;; Simulate closed tunnel by modifying the cached pool
-              ;; We add a tunnel-session that reports as closed
-              ;; Cache key is [db-id, jdbc-spec-hash-of-swapped-db]
-              (let [cache      ^Cache (#'sql-jdbc.conn/swapped-connection-pools)
-                    swapped-db (update db :details merge swap-details)
-                    cache-key  (swap-cache-key swapped-db)]
-                (.put cache cache-key (assoc pool-1 :tunnel-session :mock-closed-session)))
-              ;; Mock ssh-tunnel-open? to return false for our mock session
-              (mt/with-dynamic-fn-redefs [ssh/ssh-tunnel-open? (fn [pool-spec]
-                                                                 (not= :mock-closed-session (:tunnel-session pool-spec)))]
-                ;; Next call should detect invalid pool and recreate
-                (let [pool-2 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-                  (is (= 2 @create-count) "Pool should have been recreated due to closed tunnel")
-                  (is (some? pool-2))
-                  (is (not (identical? pool-1 pool-2)) "Should be a different pool instance"))))))))))
-
-(deftest swapped-pool-reused-when-valid-test
-  (testing "Valid swapped pools are reused without recreation"
-    (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
-      (let [db           (mt/db)
-            db-id        (u/the-id db)
-            create-count (atom 0)]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (mt/with-dynamic-fn-redefs [sql-jdbc.conn/create-pool! (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-                                                                 (fn [db]
-                                                                   (swap! create-count inc)
-                                                                   (original db)))]
-          (driver.w/with-swapped-connection-details db-id {:test-swap true}
-            ;; First call creates a pool
-            (let [pool-1 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-              (is (= 1 @create-count))
-              (is (some? pool-1))
-              ;; Second call should reuse the same pool
-              (let [pool-2 (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db))]
-                (is (= 1 @create-count) "Pool should be reused, not recreated")
-                (is (identical? pool-1 pool-2) "Should be the same pool instance")))))))))
+      (let [db     (driver.u/ensure-lib-database (mt/db))
+            pool-1 (sql-jdbc.conn/db->pooled-connection-spec db)]
+        (is (identical? pool-1 (sql-jdbc.conn/db->pooled-connection-spec db))
+            "a valid pool is reused")
+        (#'sql-jdbc.conn/swap-pools-state! assoc-in [:pools [(:id db) :default] :password-expiry-timestamp]
+                                           (u/wallclock-ms-in -1000))
+        (is (not (identical? (:datasource pool-1)
+                             (:datasource (sql-jdbc.conn/db->pooled-connection-spec db)))))))))
 
 (deftest ^:parallel default-ssh-tunnel-target-port-test
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc :+fns [connection-test/has-default-port?]})
     (is (integer? (#'sql-jdbc.conn/default-ssh-tunnel-target-port driver/*driver*))))
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc :-fns [connection-test/has-default-port?]})
     (is (nil? (#'sql-jdbc.conn/default-ssh-tunnel-target-port driver/*driver*)))))
-
-(defn- recording-destroy-pool!
-  "A [[sql-jdbc.conn/destroy-pool!]] that records each pool spec in the atom `destroyed`, then destroys it."
-  [destroyed]
-  (let [original (dynamic-redefs/original-fn #'sql-jdbc.conn/destroy-pool!)]
-    (fn [id spec]
-      (swap! destroyed conj spec)
-      (original id spec))))
-
-(deftest ^:synchronized stopping-the-pools-destroys-swapped-pools-test
-  (mt/test-driver :h2
-    (testing "a stop closes the swapped pools along with the canonical ones"
-      (let [db        (mt/db)
-            destroyed (atom [])
-            pools     @#'sql-jdbc.conn/pools-component]
-        (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id db))
-        (let [pool-spec (driver.w/with-swapped-connection-details (u/the-id db) {:test-swap true}
-                          (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
-              cache     ^Cache (#'sql-jdbc.conn/swapped-connection-pools)]
-          (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (recording-destroy-pool! destroyed)]
-            (system/stop! pools))
-          (is (= {:destroyed?  true
-                  :cache-size  0
-                  :pools-state nil}
-                 {:destroyed?  (boolean (some #(identical? pool-spec %) @destroyed))
-                  :cache-size  (.size cache)
-                  :pools-state @pools})))))))
-
-(deftest ^:synchronized swapped-pool-made-as-the-pools-stop-is-remade-test
-  (mt/test-driver :h2
-    (testing "a swapped pool made in a cache that a stop took out of the state is closed, and one made in the live cache"
-      (let [db        (mt/db)
-            db-id     (u/the-id db)
-            destroyed (atom [])
-            created   (atom [])
-            create    (dynamic-redefs/original-fn #'sql-jdbc.conn/create-pool!)]
-        (sql-jdbc.conn/invalidate-pool-for-db! db-id)
-        (mt/with-dynamic-fn-redefs [sql-jdbc.conn/destroy-pool! (recording-destroy-pool! destroyed)
-                                    sql-jdbc.conn/create-pool!  (fn [database]
-                                                                  ;; the first pool is made as a stop runs
-                                                                  (when (empty? @created)
-                                                                    (system/stop! @#'sql-jdbc.conn/pools-component))
-                                                                  (u/prog1 (create database)
-                                                                    (swap! created conj <>)))]
-          (let [pool-spec (driver.w/with-swapped-connection-details db-id {:test-swap true}
-                            (sql-jdbc.conn/db->pooled-connection-spec (driver.u/ensure-lib-database db)))
-                [first-pool second-pool] @created]
-            (try
-              (is (= {:pools-made           2
-                      :returned-second?     true
-                      :first-destroyed?     true
-                      :second-in-live-cache 1}
-                     {:pools-made           (count @created)
-                      :returned-second?     (identical? second-pool pool-spec)
-                      :first-destroyed?     (boolean (some #(identical? first-pool %) @destroyed))
-                      :second-in-live-cache (count-swapped-pools-for-db db-id)}))
-              (finally
-                (sql-jdbc.conn/invalidate-pool-for-db! db-id)))))))))
 
 (deftest pool-spec-leaves-out-the-database-test
   (mt/test-driver :h2

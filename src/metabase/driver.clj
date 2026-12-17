@@ -535,7 +535,9 @@
 (defmethod escape-entity-name-for-metadata :default [_driver table-name] table-name)
 
 (defmulti qualified-name-components
-  "Which **AST identifier positions** does this driver populate when referencing a table?
+  "DEPRECATED: nothing calls this.
+
+  Which **AST identifier positions** does this driver populate when referencing a table?
   Returns an ordered subset of `#{:db :schema}`. The `:table` position is always implicit.
 
   These positions correspond to SQLGlot's `Table.catalog` (`:db`) and `Table.db`
@@ -546,24 +548,18 @@
 
   Concrete mapping:
   - 1-level (`SELECT * FROM t`):           `[]`            — Mongo
-  - 1-level over a catalog (`SELECT * FROM t`, but workspace remap and other
-    consumers need a catalog name to route across DBs): `[:db]` — MySQL.
-    The compiled SQL is still bare; this slot tells consumers MySQL has a
-    meaningful database identifier (= JDBC `TABLE_CAT`) above the table.
   - 2-level (`SELECT * FROM s.t`):         `[:schema]`     — Postgres, Redshift, ClickHouse, H2, Oracle
   - 3-level (`SELECT * FROM c.s.t`):       `[:db :schema]` — Snowflake, SQL Server, BigQuery
     (Snowflake `db.schema.table`; SQL Server `db.schema.table`; BigQuery
     `project.dataset.table`).
 
-  Used by workspace table remapping to decide:
-  - which columns to populate when storing a `:model/TableRemapping` row
-  - which AST positions to match against during query rewriting
-
   Defaults to `[:schema]` (Postgres-style)."
-  {:added "0.62.0" :arglists '([driver])}
+  {:added "0.62.0" :deprecated "0.67.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
+;; the deprecated method keeps its default until it is removed
+#_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod qualified-name-components ::driver [_driver] [:schema])
 
 (mr/def ::describe-fks.options
@@ -2430,8 +2426,6 @@
      ignore `:db` (connection-bound).
    - 3-slot (Snowflake, SQL Server, BigQuery): read `:db` + `:schema`. `:db`
      falls back to the connection's bound db when absent.
-   - schema-less (MySQL): read `:db`; the `qualified-name-components` is `[]`
-     and the database name lives in the `:db` slot.
 
    Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
    bind [[metabase.driver.connection/with-admin-connection]] before invoking."

@@ -1,0 +1,132 @@
+## A remapping names the same catalog on both sides, the one its Database connects to, so the two catalog columns say
+## nothing. Each unique constraint loses its catalog column.
+##
+## The order keeps one unique constraint that starts with `database_id` at every step, because MySQL serves
+## fk_table_remapping_database_id from its index.
+
+databaseChangeLog:
+  - changeSet:
+      id: yybk6d
+      author: nvoxland
+      comment: Keep the newest of the table_remapping rows that differ only in catalog and have the same source
+      changes:
+        - sql:
+            sql: >-
+              DELETE FROM table_remapping
+              WHERE id NOT IN (
+                SELECT keep_id
+                FROM (
+                  SELECT MAX(id) AS keep_id
+                  FROM table_remapping
+                  GROUP BY database_id, from_schema, from_table_name
+                ) kept
+              )
+      ## the deleted rows are not recoverable
+      rollback: []
+
+  - changeSet:
+      id: setivq
+      author: nvoxland
+      comment: Keep the newest of the table_remapping rows that differ only in catalog and have the same target
+      changes:
+        - sql:
+            sql: >-
+              DELETE FROM table_remapping
+              WHERE id NOT IN (
+                SELECT keep_id
+                FROM (
+                  SELECT MAX(id) AS keep_id
+                  FROM table_remapping
+                  GROUP BY database_id, to_schema, to_table_name
+                ) kept
+              )
+      ## the deleted rows are not recoverable
+      rollback: []
+
+  - changeSet:
+      id: cutm82
+      author: nvoxland
+      comment: Drop the unique constraint on table_remapping (database_id, to_db, to_schema, to_table_name)
+      changes:
+        - dropUniqueConstraint:
+            tableName: table_remapping
+            constraintName: idx_unique_table_remapping_target
+      rollback:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            constraintName: idx_unique_table_remapping_target
+            columnNames: database_id, to_db, to_schema, to_table_name
+
+  - changeSet:
+      id: ix2vc0
+      author: nvoxland
+      comment: Drop table_remapping.to_db
+      changes:
+        - dropColumn:
+            tableName: table_remapping
+            columnName: to_db
+      rollback:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: to_db
+                  type: varchar(254)
+                  remarks: Target database/project (top-level identifier). Empty string when driver does not emit this level.
+                  defaultValue: ""
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: fibmew
+      author: nvoxland
+      comment: Unique constraint on table_remapping (database_id, to_schema, to_table_name)
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            constraintName: idx_unique_table_remapping_target
+            columnNames: database_id, to_schema, to_table_name
+
+  - changeSet:
+      id: r3eqlf
+      author: nvoxland
+      comment: Drop the unique constraint on table_remapping (database_id, from_db, from_schema, from_table_name)
+      changes:
+        - dropUniqueConstraint:
+            tableName: table_remapping
+            constraintName: idx_unique_table_remapping_source
+      rollback:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            constraintName: idx_unique_table_remapping_source
+            columnNames: database_id, from_db, from_schema, from_table_name
+
+  - changeSet:
+      id: g5pxhf
+      author: nvoxland
+      comment: Drop table_remapping.from_db
+      changes:
+        - dropColumn:
+            tableName: table_remapping
+            columnName: from_db
+      rollback:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: from_db
+                  type: varchar(254)
+                  remarks: Source database/project (top-level identifier). Empty string when driver does not emit this level.
+                  defaultValue: ""
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: hqgt41
+      author: nvoxland
+      comment: Unique constraint on table_remapping (database_id, from_schema, from_table_name)
+      changes:
+        - addUniqueConstraint:
+            tableName: table_remapping
+            constraintName: idx_unique_table_remapping_source
+            columnNames: database_id, from_schema, from_table_name

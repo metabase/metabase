@@ -24,10 +24,8 @@
 ;;; ---------------------------------- Spec ----------------------------------
 ;;;
 ;;; Wire format: every workspace-database carries `:input_schemas` (vec of plain
-;;; schema-name strings) and `:output_namespace` (driver-opaque string —
-;;; schema name on Postgres-shaped drivers, database name on MySQL). The
-;;; warehouse catalog (SQL Server/BigQuery) is derived from the
-;;; canonical `Database.details` at boot, not duplicated on each row.
+;;; schema-name strings) and `:output` (its `:schema` is the schema that
+;;; transforms write to).
 
 (s/def ::non-blank-string
   (s/and string? (complement str/blank?)))
@@ -35,16 +33,11 @@
 (s/def ::input_schemas
   (s/coll-of ::non-blank-string))
 
-(s/def ::wkspc-output/db
-  (s/nilable string?))
-
 (s/def ::wkspc-output/schema
-  (s/nilable string?))
+  string?)
 
 (s/def ::output
-  (s/and (s/keys :opt-un [::wkspc-output/db
-                          ::wkspc-output/schema])
-         (fn [m] (or (some? (:db m)) (some? (:schema m))))))
+  (s/keys :req-un [::wkspc-output/schema]))
 
 (s/def ::workspace-database-config
   (s/keys :req-un [::input_schemas ::output]))
@@ -76,12 +69,6 @@
       (throw (ex-info (str "Workspace config references unknown database: " (pr-str db-name))
                       {:database-name db-name}))))
 
-(defn- workspace-schema
-  "The schema the `workspace` section names for a database: `:output`'s `:schema`, else its `:db` (the parent puts
-  the namespace there on engines without schemas, such as MySQL)."
-  [{:keys [output]}]
-  (or (:schema output) (:db output)))
-
 (defn check-schemas-agree!
   "Throw when, for one database, the `databases` section's `database-workspace-schema` and the `workspace` section name
   different schemas. Each boot would write both in turn, and each write of a different schema deletes the database's
@@ -89,7 +76,7 @@
   [config]
   (let [section-schemas (into {}
                               (map (fn [[db-name database]]
-                                     [(clojure.core/name db-name) (workspace-schema database)]))
+                                     [(clojure.core/name db-name) (get-in database [:output :schema])]))
                               (:databases (ordered->plain (:workspace config))))]
     (doseq [{db-name :name settings :settings} (:databases config)
             :let [settings-schema (:database-workspace-schema settings)
@@ -109,7 +96,7 @@
 
      {:name      \"<workspace-name>\"
       :databases {\"<db-name>\" {:input_schemas [<schema-name>, ...]
-                                  :output        {:db ?, :schema ?}}
+                                  :output        {:schema <schema-name>}}
                   ...}}
 
    Resolves each database name to a `:model/Database` (rows are populated by the
@@ -117,16 +104,13 @@
    [[metabase-enterprise.advanced-config.file/initialize!]]) and makes the instance a
    workspace. A database the section does not list loses its
    `database-workspace-schema` and its remap rows. Each database's schema is `:output`'s
-   `:schema`, else its `:db` (the parent puts the namespace there on engines without
-   schemas, such as MySQL). On
-   engines with a catalog slot, an `:output` `:db` given with a `:schema` is ignored;
-   the catalog comes from `Database.details`."
+   `:schema`."
   [section-config]
   (let [{:keys [name databases]} (ordered->plain section-config)
         schemas (into {}
                       (map (fn [[db-name-kw database]]
                              [(:id (resolve-db (clojure.core/name db-name-kw)))
-                              (workspace-schema database)]))
+                              (get-in database [:output :schema])]))
                       databases)]
     (ws/set-instance-workspace! schemas)
     (log/infof "Loaded workspace %s from config.yml with %d database(s)"

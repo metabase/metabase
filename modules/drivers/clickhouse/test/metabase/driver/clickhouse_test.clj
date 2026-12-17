@@ -1189,6 +1189,13 @@
   (let [workspace {:id (rand-int 100000000) :name label}]
     (merge workspace (driver/workspace-isolation-details :clickhouse (mt/db) workspace))))
 
+(defmacro ^:private with-login
+  "Run `body` with `login`, a map such as `{:user ... :password ...}`, merged into the details of the test Database."
+  {:style/indent 1}
+  [login & body]
+  `(mt/with-temp-vals-in-db :model/Database (mt/id) {:details (merge (:details (mt/db)) ~login)}
+     ~@body))
+
 (defn- workspace-user-spec [workspace]
   (sql-jdbc.conn/connection-details->spec :clickhouse (merge (:details (mt/db)) (:database_details workspace))))
 
@@ -1412,7 +1419,7 @@
                "the workspace user's query is running")
            (testing "KILL QUERY fails without the grant, but teardown still drops the database, then reports the error"
              (let [e (is (thrown? clojure.lang.ExceptionInfo
-                                  (driver.conn/with-swapped-connection-details (mt/id) no-kill
+                                  (with-login no-kill
                                     (driver/destroy-workspace-isolation! :clickhouse (mt/db) workspace))))]
                (testing "with a message that names the missing grant and says what teardown dropped"
                  (is (= (format (str "Dropped the workspace user `%s` and its database `%s`, but could not check for "
@@ -1451,7 +1458,7 @@
                         ;; KILL QUERY reads system.processes, which needs a grant when the system database requires one
                         (format "GRANT SELECT ON system.processes TO `%s`" (:user no-alter))]]
              (jdbc/execute! admin [sql]))
-           (driver.conn/with-swapped-connection-details (mt/id) no-alter
+           (with-login no-alter
              (testing "init succeeds without ALTER USER"
                (is (nil? (driver/init-workspace-isolation! :clickhouse (mt/db) workspace)))
                (is (user-exists?))
@@ -1676,13 +1683,13 @@
            (testing "control: with the full admin, init refuses the existing user with the 409 that forbids teardown"
              (is (=? {:status-code 409, :workspace/cleanup? false}
                      (ex-data (workspace-init-error #(driver/init-workspace-isolation! :clickhouse (mt/db) workspace))))))
-           (let [e (driver.conn/with-swapped-connection-details (mt/id) admin2
+           (let [e (with-login admin2
                      (workspace-init-error #(driver/init-workspace-isolation! :clickhouse (mt/db) workspace)))]
              (testing "an admin that cannot read system.users gets an init error that forbids teardown"
                (is (some? e))
                (is (false? (:workspace/cleanup? (ex-data e)))
                    (ex-message e)))
-             (driver.conn/with-swapped-connection-details (mt/id) admin2
+             (with-login admin2
                (cleanup-unless-refused! workspace e)))
            (testing "the other owner's user survives provisioning, with its password"
              (is (true? (exists?)))
@@ -1712,7 +1719,7 @@
              (is (= 497 ; ACCESS_DENIED
                     (sql-error-code #(jdbc/query (workspace-user-spec {:database_details no-processes})
                                                  ["SELECT query_id, user, query FROM system.processes LIMIT 0"])))))
-           (driver.conn/with-swapped-connection-details (mt/id) no-processes
+           (with-login no-processes
              (testing "init answers 412, names the grant, creates nothing, and forbids teardown"
                (let [e (is (thrown? clojure.lang.ExceptionInfo
                                     (driver/init-workspace-isolation! :clickhouse (mt/db) workspace)))]
@@ -1791,7 +1798,7 @@
                (let [e (with-redefs [driver/destroy-workspace-isolation! (fn [& args]
                                                                            (swap! destroyed inc)
                                                                            (apply destroy args))]
-                         (driver.conn/with-swapped-connection-details (mt/id) no-processes
+                         (with-login no-processes
                            (try
                              (provision! wsd-id provisioner)
                              nil
@@ -1818,7 +1825,7 @@
      (mt/with-premium-features #{:workspaces}
        (let [workspace (workspace-for-test "ws-no-connection")]
          (testing "init that cannot connect created nothing, so its error says :workspace/cleanup? false"
-           (driver.conn/with-swapped-connection-details (mt/id) {:password "not-the-password"}
+           (with-login {:password "not-the-password"}
              (let [e (workspace-init-error #(driver/init-workspace-isolation! :clickhouse (mt/db) workspace))]
                (is (some? e))
                (is (false? (:workspace/cleanup? (ex-data e)))

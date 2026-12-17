@@ -61,7 +61,7 @@
                                      expected)))
         (testing "the settings hold it"
           (is (true? (ws.settings/workspaces-enabled)))
-          (is (= {:schema "ws_api_install"} (ws/db-workspace-namespace (mt/id)))))
+          (is (= "ws_api_install" (ws/db-workspace-schema (mt/id)))))
         (testing "GET reflects the workspace just installed"
           (is (= {:data expected}
                  (mt/user-http-request :crowberto :get 200 "ee/workspace-instance/current"))))))))

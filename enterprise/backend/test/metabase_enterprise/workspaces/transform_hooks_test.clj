@@ -29,7 +29,7 @@
 
 (deftest workspace-transform-target-no-workspace-passthrough-test
   (testing "without a provisioned WorkspaceDatabase, target passes through unchanged"
-    (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace  (constantly nil)
+    (mt/with-dynamic-fn-redefs [ws/db-workspace-schema  (constantly nil)
                                 ws.table-remapping/transform-target-remapping
                                 (fn [& _] (throw (ex-info "transform-target-remapping must not be called when no workspace is active" {})))]
       (let [target {:schema "public" :name "orders" :type :table}]
@@ -39,31 +39,31 @@
   (testing "on a workspace instance, the read-only target of a database with no workspace schema is refused too,
             so no existence check reads the production table"
     (mt/with-dynamic-fn-redefs [ws/workspace-mode?         (constantly true)
-                                ws/db-workspace-namespace (constantly nil)]
+                                ws/db-workspace-schema (constantly nil)]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Database 42 has no workspace schema"
                             (ws.transform-hooks/workspace-transform-target
                              42 {:schema "public" :name "orders" :type :table}))))
     (testing "control: outside workspace mode the canonical target passes through"
       (mt/with-dynamic-fn-redefs [ws/workspace-mode?         (constantly false)
-                                  ws/db-workspace-namespace (constantly nil)]
+                                  ws/db-workspace-schema (constantly nil)]
         (is (= {:schema "public" :name "orders" :type :table}
                (ws.transform-hooks/workspace-transform-target
                 42 {:schema "public" :name "orders" :type :table})))))))
 
 (deftest workspace-transform-target-rewrites-schema-test
   (testing "with a provisioned WorkspaceDatabase, target's :schema and :name come from the computed to-spec, and nothing is recorded"
-    (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace  (constantly {:schema "ws_alice"})
+    (mt/with-dynamic-fn-redefs [ws/db-workspace-schema  (constantly "ws_alice")
                                 ws.table-remapping/transform-target-remapping
-                                (constantly {:db nil :schema "ws_alice" :name "public__orders"})
+                                (constantly {:schema "ws_alice" :name "public__orders"})
                                 ws.table-remapping/add-transform-target-mapping!
                                 (fn [& _] (throw (ex-info "rewriting the target must not record a remapping" {})))]
       (let [result (ws.transform-hooks/workspace-transform-target 42 {:schema "public" :name "orders" :type :table})]
-        (is (= {:db nil :schema "ws_alice" :name "public__orders" :type :table} result)
+        (is (= {:schema "ws_alice" :name "public__orders" :type :table} result)
             "schema and collision-resistant name come from the to-spec; other target keys are preserved")))))
 
 (defn- with-instance-workspace-for-db!
-  "Make the test database write to `output-schema`, so `db-workspace-namespace`
-   returns `{:schema output-schema}` for it, run `body-fn`, undo it on the way out."
+  "Make the test database write to `output-schema`, so `db-workspace-schema`
+   returns it, run `body-fn`, undo it on the way out."
   [output-schema body-fn]
   (workspaces.tu/with-workspace-db! (mt/id) output-schema body-fn))
 
@@ -75,7 +75,7 @@
           (ws.table-remapping/clear-mappings-for-db! (mt/id))
           (let [target {:schema "PUBLIC" :name "ORDERS" :type :table}]
             (testing "the rewrite gives the workspace schema and the collision-resistant name, and records nothing"
-              (is (= {:db nil :schema "ws_test_schema" :name "PUBLIC__ORDERS" :type :table}
+              (is (= {:schema "ws_test_schema" :name "PUBLIC__ORDERS" :type :table}
                      (ws.transform-hooks/workspace-transform-target (mt/id) target)))
               (is (zero? (t2/count :model/TableRemapping :database_id (mt/id)))))
             (testing "recording inserts the row the rewrite pointed at, with the canonical (schema, name) on the from-side"
@@ -767,9 +767,9 @@
                 (mt/with-temp [:model/Transform transform {:name "t3a stale row" :source {:type :query :query query} :target target}]
                   (try
                     (ws.table-remapping/clear-mappings-for-db! (mt/id))
-                    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
+                    (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
                                                        :from_table_name "t3a_stale_row"
-                                                       :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__t3a_stale_row"})
+                                                       :to_schema "ws_old" :to_table_name "PUBLIC__t3a_stale_row"})
                     (is (= 204 (:status (delete (:id transform)))))
                     (is (= [{:schema "ws_old" :name "PUBLIC__t3a_stale_row"}] @drops))
                     (finally
@@ -802,9 +802,9 @@
         (mt/with-temp [:model/Transform transform {:name "t3a leftover row" :source {:type :query :query query} :target target}]
           (try
             (ws.table-remapping/clear-mappings-for-db! (mt/id))
-            (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_db "" :from_schema "PUBLIC"
+            (t2/insert! :model/TableRemapping {:database_id (mt/id) :from_schema "PUBLIC"
                                                :from_table_name "t3a_leftover_row"
-                                               :to_db "" :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
+                                               :to_schema "ws_old" :to_table_name "PUBLIC__t3a_leftover_row"})
             (is (false? (ws/workspace-mode?)))
             (with-redefs [driver/drop-transform-target! (fn [_driver _database target]
                                                           (swap! drops conj (select-keys target [:schema :name])))]
@@ -824,18 +824,18 @@
                            (ws.transform-hooks/workspace-transform-target (mt/id) canonical)
                            (catch clojure.lang.ExceptionInfo _
                              :refused))
-              real-read (mt/original-fn #'ws/db-workspace-namespace)]
+              real-read (mt/original-fn #'ws/db-workspace-schema)]
           (testing "control: with the schema in place, the target is the workspace copy"
-            (is (= {:db nil :schema "ws_cleared" :name "PUBLIC__VENUES" :type :table} (resolve!))))
+            (is (= {:schema "ws_cleared" :name "PUBLIC__VENUES" :type :table} (resolve!))))
           (let [first-read (promise)
                 proceed    (promise)
                 reads      (atom 0)]
-            (mt/with-dynamic-fn-redefs [ws/db-workspace-namespace (fn [db-id]
-                                                                    (let [result (real-read db-id)]
-                                                                      (when (= 1 (swap! reads inc))
-                                                                        (deliver first-read true)
-                                                                        @proceed)
-                                                                      result))]
+            (mt/with-dynamic-fn-redefs [ws/db-workspace-schema (fn [db-id]
+                                                                 (let [result (real-read db-id)]
+                                                                   (when (= 1 (swap! reads inc))
+                                                                     (deliver first-read true)
+                                                                     @proceed)
+                                                                   result))]
               (let [call (future (resolve!))]
                 (is (true? (deref first-read 30000 ::timeout)) "premise: the call read the schema once")
                 (try

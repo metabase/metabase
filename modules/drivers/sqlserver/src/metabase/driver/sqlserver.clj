@@ -90,21 +90,6 @@
                               :stage-ctes                             true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
-(defmethod driver/qualified-name-components :sqlserver
-  [_driver]
-  ;; SQL Server emits `db.schema.table` (3-part) when crossing databases. Single-DB
-  ;; queries are typically `schema.table`, but workspace remap rows must be keyed
-  ;; on the more general 3-part shape.
-  [:db :schema])
-
-(defmethod driver.sql/table-qualification-style :sqlserver
-  [_driver]
-  :table-qualification-style/db-schema-table)
-
-(defmethod driver.sql/db-slot-value :sqlserver
-  [_driver database]
-  (:db (:details database)))
-
 (mu/defn- approx-percentiles-supported? :- :boolean
   "Whether `db` has `APPROX_PERCENTILE_CONT` and `APPROX_PERCENTILE_DISC`, which both arrived in SQL Server 2022 (major
   version 16)."

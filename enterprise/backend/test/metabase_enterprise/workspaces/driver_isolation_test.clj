@@ -72,58 +72,23 @@
                     (walk (.getCause t) seen')))))]
     (walk t #{})))
 
-(defn- reuse-bound-db-as-input?
-  "Drivers where the workspace input namespace IS the bound database, i.e. the
-   `:details.db` of the canonical `Database` row. MySQL has no schema-within-DB,
-   so the only shipping workspace config (see `workspace_config_mysql.yml`) lists
-   the bound DB as the input namespace. The driver-isolation tests mirror that
-   shape: source tables live in the bound DB; `grant-workspace-read-access!`
-   grants `SELECT ON <bound-db>.*`; the JDBC handshake's DB-access check finds
-   the resulting `mysql.db` row and lets the iso user connect with the bound
-   DB as the default.
-
-   For these drivers we skip [[create-input-namespace-sql]] (the bound DB already
-   exists) and [[drop-input-namespace-sqls]] (we don't own the bound DB, only the
-   per-run tables inside it -- caller cleans those up explicitly)."
-  [driver]
-  (= driver :mysql))
-
-(defn- input-namespace-name
-  "Resolve the input-namespace name for a per-run test.
-   - On [[reuse-bound-db-as-input?]] drivers (MySQL): return the bound DB.
-     `fresh-name` is ignored; source tables go in the bound DB with random
-     per-run suffixes so they don't collide.
-   - On schema-having drivers: return `fresh-name` -- a freshly-created schema
-     inside the bound DB, which the caller will create + drop. Fresh schemas
-     are required on Redshift specifically because `public` has `CREATE`
-     granted to `PUBLIC` by default, breaking the input-deny contract."
-  [driver database fresh-name]
-  (if (reuse-bound-db-as-input? driver)
-    (-> database :details :db)
-    fresh-name))
-
 (defn- create-input-namespace-sql
   "DDL to create a fresh per-run input namespace (a schema for schema'd drivers,
-   a database for schema-less ones like MySQL/ClickHouse)."
+   a database for ClickHouse)."
   [driver namespace-name]
   (case driver
     (:postgres :redshift) (str "CREATE SCHEMA \"" namespace-name "\"")
     :sqlserver                       (str "CREATE SCHEMA [" namespace-name "]")
-    (:mysql :clickhouse)             (str "CREATE DATABASE `" namespace-name "`")))
+    :clickhouse                      (str "CREATE DATABASE `" namespace-name "`")))
 
-(defn- maybe-create-input-namespace!
-  "Create the per-run input namespace UNLESS the caller is using the bound DB as
-   the input (the [[reuse-bound-db-as-input?]] path on MySQL) -- in which case the
-   namespace already exists and is owned by the test DB, not by us."
-  [admin-spec driver database namespace-name]
-  (when-not (and (reuse-bound-db-as-input? driver)
-                 (= namespace-name (-> database :details :db)))
-    (jdbc/execute! admin-spec [(create-input-namespace-sql driver namespace-name)])))
+(defn- create-input-namespace!
+  "Create the per-run input namespace."
+  [admin-spec driver namespace-name]
+  (jdbc/execute! admin-spec [(create-input-namespace-sql driver namespace-name)]))
 
 (defn- drop-input-namespace-sqls
   "DDL to drop the per-run input namespace and any tables left in it. Schema'd
-   drivers with CASCADE (postgres/redshift) and database-as-namespace
-   drivers (mysql/clickhouse) take a single statement; SQL Server has no DROP
+   drivers with CASCADE (postgres/redshift) and ClickHouse take a single statement; SQL Server has no DROP
    SCHEMA CASCADE so each source table has to be dropped explicitly first.
 
    `table-names` may be a single name or a sequence -- the cross-workspace test
@@ -136,23 +101,14 @@
                                         (for [t tables]
                                           (str "DROP TABLE [" namespace-name "].[" t "]"))
                                         [(str "DROP SCHEMA [" namespace-name "]")])
-      (:mysql :clickhouse)             [(str "DROP DATABASE `" namespace-name "`")])))
+      :clickhouse                      [(str "DROP DATABASE `" namespace-name "`")])))
 
-(defn- maybe-drop-input-namespace!
-  "Issue [[drop-input-namespace-sqls]] UNLESS the caller is using the bound DB
-   as the input (the [[reuse-bound-db-as-input?]] path on MySQL) -- in which
-   case we don't own the bound DB and only need to drop the per-run tables
-   inside it. Errors are swallowed per-statement so we keep cleaning up after
+(defn- drop-input-namespace!
+  "Issue [[drop-input-namespace-sqls]]. Errors are swallowed per-statement so we keep cleaning up after
    a partial-failure run."
-  [admin-spec driver database namespace-name table-names]
-  (let [tables (if (sequential? table-names) table-names [table-names])]
-    (if (and (reuse-bound-db-as-input? driver)
-             (= namespace-name (-> database :details :db)))
-      (doseq [t tables]
-        (try (jdbc/execute! admin-spec [(str "DROP TABLE IF EXISTS `" namespace-name "`.`" t "`")])
-             (catch Throwable _ nil)))
-      (doseq [sql (drop-input-namespace-sqls driver namespace-name table-names)]
-        (try (jdbc/execute! admin-spec [sql]) (catch Throwable _ nil))))))
+  [admin-spec driver namespace-name table-names]
+  (doseq [sql (drop-input-namespace-sqls driver namespace-name table-names)]
+    (try (jdbc/execute! admin-spec [sql]) (catch Throwable _ nil))))
 
 (defn- list-namespaces-sql
   "SQL that enumerates the namespaces visible to the connecting user. JDBC
@@ -163,7 +119,7 @@
    in addition to data-level isolation."
   [driver]
   (case driver
-    (:postgres :redshift :sqlserver :mysql)
+    (:postgres :redshift :sqlserver)
     "SELECT schema_name AS ns FROM information_schema.schemata"
 
     :clickhouse
@@ -176,7 +132,7 @@
    discover other workspaces' table names."
   [driver]
   (case driver
-    (:postgres :redshift :sqlserver :mysql)
+    (:postgres :redshift :sqlserver)
     "SELECT table_schema AS ns, table_name AS tbl FROM information_schema.tables"
 
     :clickhouse
@@ -202,7 +158,7 @@
 (defn- qualify
   "Per-driver identifier-quoted `schema.table` (or `database.table` for schema-less
    drivers — see [[input-schema]]). Uses `sql.u/quote-name` so identifiers with
-   hyphens or other special chars (e.g. MySQL's `test-data` db-name) survive."
+   hyphens or other special chars survive."
   [driver schema table]
   (sql.u/quote-name driver :table schema table))
 
@@ -277,13 +233,6 @@
                  [:create-user  (str "CREATE USER \"" hacker-name "_u\" PASSWORD 'Pass1234X'")]]
     :redshift   [[:create-user  (str "CREATE USER \"" hacker-name "\" PASSWORD 'Pass1234X'")]
                  [:create-group (str "CREATE GROUP \"" hacker-name "_grp\"")]]
-    :mysql      [[:create-user  (str "CREATE USER '" hacker-name "'@'%' IDENTIFIED BY 'Pass1234X'")]
-                 [:create-role  (str "CREATE ROLE '" hacker-name "_r'")]
-                 ;; Driver-specific quirk #11: workspace user must not have
-                 ;; GRANT OPTION on anything. Granting *any* privilege to *any*
-                 ;; principal requires the granter to hold the priv WITH
-                 ;; GRANT OPTION, which the workspace user does not.
-                 [:grant-other  "GRANT SELECT ON mysql.* TO 'metabase'@'%'"]]
     :sqlserver  [[:create-user  (str "CREATE USER [" hacker-name "] WITHOUT LOGIN")]
                  [:create-role  (str "CREATE ROLE [" hacker-name "_r]")]
                  [:execute-as   "EXECUTE AS USER = 'dbo'"]]
@@ -294,7 +243,7 @@
   "Per-driver SQL the workspace user attempts when renaming a granted input
    table — RENAME requires ALTER on the table, which the workspace user only
    has SELECT on. Engines spell rename three different ways: `ALTER TABLE …
-   RENAME TO …` (postgres / mysql / redshift), `RENAME TABLE …
+   RENAME TO …` (postgres / redshift), `RENAME TABLE …
    TO …` (clickhouse), and `EXEC sp_rename '…', '…'` (sql server)."
   [driver schema src-name new-name]
   (case driver
@@ -311,7 +260,7 @@
    check, not parse: if denial flips to success, the workspace user has
    storage perms it shouldn't.
 
-   Drivers without a meaningful storage-bridge primitive (postgres / mysql /
+   Drivers without a meaningful storage-bridge primitive (postgres /
    sqlserver / clickhouse — all of which keep data in-engine without an
    external-storage SQL surface) return an empty list."
   [driver hacker-name]
@@ -323,7 +272,7 @@
                 ;; UNLOAD to S3 — write side of the same path; equally denied.
                 [:unload-to-s3   (str "UNLOAD ('SELECT 1') TO 's3://nonexistent-mb-iso-bucket/' "
                                       "IAM_ROLE 'arn:aws:iam::000000000000:role/nonexistent-role'")]]
-    (:postgres :mysql :sqlserver :clickhouse) []))
+    (:postgres :sqlserver :clickhouse) []))
 
 (defn- random-suffix
   "Eight hex chars from a random UUID. Per-run unique enough to avoid collisions
@@ -359,7 +308,7 @@
             ;; (`(mt/db)`), so anything we create has to be uniquely named or
             ;; it'll collide with leftover state from a prior failed run.
             run-id       (random-suffix)
-            in-schema    (input-namespace-name driver database (str "mb_iso_in_" run-id))
+            in-schema    (str "mb_iso_in_" run-id)
             src-name     (str "ws_iso_src_" run-id)
             sneaky-name  (str "ws_iso_sneaky_" run-id)
             out-name     (str "ws_iso_out_" run-id)
@@ -368,7 +317,7 @@
                           :name (str "wsd-permstest-" run-id)}
             workspace    (with-isolation-details driver database workspace)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database in-schema)
+          (create-input-namespace! admin-spec driver in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " src " VALUES (1, 'a')")])
           (init! driver database workspace)
@@ -408,7 +357,7 @@
                     ungranted-tbl  (str "ws_iso_secret_" run-id)
                     ungranted-fq   (qualify driver ungranted-ns ungranted-tbl)]
                 (try
-                  (maybe-create-input-namespace! admin-spec driver database ungranted-ns)
+                  (create-input-namespace! admin-spec driver ungranted-ns)
                   (jdbc/execute! admin-spec [(str "CREATE TABLE " ungranted-fq " (id INT, secret VARCHAR(8))"
                                                   (create-table-tail driver))])
                   (jdbc/execute! admin-spec [(str "INSERT INTO " ungranted-fq " VALUES (1, 'hidden')")])
@@ -416,7 +365,7 @@
                                       (str "SELECT * FROM " ungranted-fq)
                                       :select-ungranted-namespace)
                   (finally
-                    (maybe-drop-input-namespace! admin-spec driver database ungranted-ns ungranted-tbl)))))
+                    (drop-input-namespace! admin-spec driver ungranted-ns ungranted-tbl)))))
             (testing "workspace user has full read+write access to its own output schema"
               (jdbc/execute! user-spec [(str "CREATE TABLE " out " (id INT, v VARCHAR(8))" (create-table-tail driver))])
               (jdbc/execute! user-spec [(str "INSERT INTO " out " VALUES (1, 'a')")])
@@ -456,7 +405,7 @@
               ;; Redshift COPY/UNLOAD is the SQL-level bridge to external object
               ;; storage — high-value bypass path because it lets a sandboxed user
               ;; pull data in (COPY) or push data out (UNLOAD) without going through
-              ;; grant-mediated tables. The other JDBC drivers (postgres / mysql /
+              ;; grant-mediated tables. The other JDBC drivers (postgres /
               ;; sqlserver / clickhouse) have no equivalent SQL surface and are
               ;; no-ops here.
               (let [hacker-name (str "ws_iso_storage_" run-id)]
@@ -479,7 +428,7 @@
                    (log/warnf t "destroy-workspace-isolation! failed for %s during test cleanup"
                               driver)))
             ;; Then drop the input namespace.
-            (maybe-drop-input-namespace! admin-spec driver database in-schema src-name)))))))
+            (drop-input-namespace! admin-spec driver in-schema src-name)))))))
 
 (deftest ^:synchronized cross-workspace-isolation-perms-test
   ;; Exercises *mutual* isolation between two workspaces on the same database — the
@@ -490,16 +439,8 @@
   ;;
   ;; BigQuery isolation works through GCP IAM rather than SQL grants — see
   ;; `cross-workspace-isolation-perms-bigquery-test` for its sibling.
-  ;;
-  ;; MySQL/MariaDB excluded: the test premise requires two distinct workspace input
-  ;; namespaces on the same Database row, but MySQL has no schema layer -- the only
-  ;; shipping config (`workspace_config_mysql.yml`) lists the bound DB as the input,
-  ;; so two workspaces on the same Database row would necessarily share input
-  ;; namespace. Cross-Database isolation across two separate MySQL servers is a
-  ;; different scenario from what this test asserts.
   (mt/test-drivers (->> (mt/normal-drivers-with-feature :workspace)
-                        (filter #(isa? driver/hierarchy % :sql-jdbc))
-                        (remove #{:mysql}))
+                        (filter #(isa? driver/hierarchy % :sql-jdbc)))
     (testing "two workspaces on the same database are mutually isolated"
       (let [driver       driver/*driver*
             database     (mt/db)
@@ -511,8 +452,7 @@
             ws-a-id      (random-suffix)
             ws-b-id      (random-suffix)
             ;; Each workspace gets its own input namespace. Some drivers
-            ;; (notably MySQL — see `grant-workspace-read-access-sqls` in
-            ;; `metabase.driver.mysql`) intentionally grant SELECT at the
+            ;; intentionally grant SELECT at the
             ;; database/namespace level rather than per-table, so co-locating
             ;; A's and B's source tables in a single namespace would let
             ;; either workspace SELECT both tables and break the
@@ -532,8 +472,8 @@
             ws-a         (with-isolation-details driver database ws-a)
             ws-b         (with-isolation-details driver database ws-b)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database in-schema-a)
-          (maybe-create-input-namespace! admin-spec driver database in-schema-b)
+          (create-input-namespace! admin-spec driver in-schema-a)
+          (create-input-namespace! admin-spec driver in-schema-b)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " (qualify driver in-schema-a src-a-name)
                                           " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " (qualify driver in-schema-a src-a-name)
@@ -618,8 +558,8 @@
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for ws-B on %s during cross-workspace test cleanup"
                               driver)))
-            (maybe-drop-input-namespace! admin-spec driver database in-schema-a src-a-name)
-            (maybe-drop-input-namespace! admin-spec driver database in-schema-b src-b-name)))))))
+            (drop-input-namespace! admin-spec driver in-schema-a src-a-name)
+            (drop-input-namespace! admin-spec driver in-schema-b src-b-name)))))))
 
 (deftest ^:synchronized init-handles-pre-existing-namespace-test
   ;; The output-namespace name init creates is *deterministic* from `workspace.id`
@@ -638,22 +578,20 @@
   ;; with data before init runs, the workspace user inherits read access to that
   ;; data. Whether to refuse-on-collision or clear-on-collision is a design
   ;; decision tracked separately; this test does not assert one way or the other.
-  ;; The test skips MySQL: its init refuses an existing database with a 409, which
-  ;; `metabase.driver.mysql.workspace-test` covers.
   ;; ClickHouse refuses the collision: `init-workspace-isolation-refuses-existing-objects-test`.
   ;; SQL Server also refuses an existing schema with a 409
   ;; (`metabase.driver.sqlserver-test/init-workspace-isolation-refuses-existing-objects-test`).
   ;; Redshift refuses the existing namespace with a 409: metabase.driver.redshift-test covers that.
   (mt/test-drivers (->> (mt/normal-drivers-with-feature :workspace)
                         (filter #(isa? driver/hierarchy % :sql-jdbc))
-                        (remove #{:mysql :postgres :clickhouse :sqlserver :redshift}))
+                        (remove #{:postgres :clickhouse :sqlserver :redshift}))
     (testing "init-workspace-isolation! is robust when its target output namespace already exists"
       (let [driver       driver/*driver*
             database     (mt/db)
             details      (:details database)
             admin-spec   (sql-jdbc.conn/connection-details->spec driver details)
             run-id       (random-suffix)
-            in-schema    (input-namespace-name driver database (str "mb_iso_in_" run-id))
+            in-schema    (str "mb_iso_in_" run-id)
             src-name     (str "ws_iso_src_" run-id)
             out-name     (str "ws_iso_out_" run-id)
             src          (qualify driver in-schema src-name)
@@ -662,12 +600,12 @@
             workspace    (with-isolation-details driver database workspace)
             out-schema   (:schema workspace)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database in-schema)
+          (create-input-namespace! admin-spec driver in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " src " VALUES (1, 'a')")])
           ;; Pre-create the output namespace at exactly the name init will target,
           ;; before init runs.
-          (maybe-create-input-namespace! admin-spec driver database out-schema)
+          (create-input-namespace! admin-spec driver out-schema)
           (init! driver database workspace)
           (let [user-spec       (workspace-user-spec driver details workspace)
                 out             (qualify driver out-schema out-name)]
@@ -694,10 +632,10 @@
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during collision test cleanup"
                               driver)))
-            (maybe-drop-input-namespace! admin-spec driver database in-schema src-name)
+            (drop-input-namespace! admin-spec driver in-schema src-name)
             ;; Belt-and-suspenders: if destroy didn't clean up the (originally pre-
             ;; created, then taken-over) output namespace, drop it directly.
-            (maybe-drop-input-namespace! admin-spec driver database out-schema [])))))))
+            (drop-input-namespace! admin-spec driver out-schema [])))))))
 
 (deftest ^:synchronized grant-accumulation-test
   ;; Pins the *additive* contract of `grant-workspace-read-access!`: each call
@@ -718,7 +656,7 @@
             details      (:details database)
             admin-spec   (sql-jdbc.conn/connection-details->spec driver details)
             run-id       (random-suffix)
-            in-schema    (input-namespace-name driver database (str "mb_iso_in_" run-id))
+            in-schema    (str "mb_iso_in_" run-id)
             src-a-name   (str "ws_iso_src_a_" run-id)
             src-b-name   (str "ws_iso_src_b_" run-id)
             src-a        (qualify driver in-schema src-a-name)
@@ -727,7 +665,7 @@
                           :name (str "wsd-grantaccum-" run-id)}
             workspace    (with-isolation-details driver database workspace)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database in-schema)
+          (create-input-namespace! admin-spec driver in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src-a " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           (jdbc/execute! admin-spec [(str "INSERT INTO " src-a " VALUES (1, 'a')")])
           (jdbc/execute! admin-spec [(str "CREATE TABLE " src-b " (id INT, v VARCHAR(8))" (create-table-tail driver))])
@@ -740,12 +678,11 @@
             (testing "after first grant, A is readable and B is not"
               (is (= [{:id 1 :v "a"}]
                      (jdbc/query user-spec [(str "SELECT id, v FROM " src-a)])))
-              ;; MySQL and ClickHouse grant at db.* granularity (database-as-namespace
-              ;; drivers), so a single grant on the input db happens to allow B too.
+              ;; ClickHouse grants at db.* granularity, so a single grant on the input db happens to allow B too.
               ;; Skip the negative assertion there: this isn't an additivity question,
               ;; it's a grant-granularity question (covered separately in the
               ;; cross-workspace test by using *separate* input namespaces per workspace).
-              (when-not (contains? #{:mysql :clickhouse} driver)
+              (when-not (= :clickhouse driver)
                 (expect-sql-denied! user-spec
                                     (str "SELECT id, v FROM " src-b)
                                     :select-b-before-grant)))
@@ -763,7 +700,7 @@
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during grant-accumulation test cleanup"
                               driver)))
-            (maybe-drop-input-namespace! admin-spec driver database in-schema [src-a-name src-b-name])))))))
+            (drop-input-namespace! admin-spec driver in-schema [src-a-name src-b-name])))))))
 
 (defn- permission-error?
   "True when `sqle` is the engine's error for a missing privilege, as opposed to any other SQL error such as a
@@ -790,9 +727,7 @@
                       (ex-message (or sqle t)))))))))
 
 (deftest ^:synchronized revoke-read-access-test
-  ;; MySQL has no revoke: its workspaces read only the bound database, so `input_schemas` is always empty there
-  (mt/test-drivers (disj (set (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace)))
-                         :mysql)
+  (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc) (mt/normal-drivers-with-feature :workspace))
     (testing "revoke-workspace-read-access! takes back the read access grant gave on a schema, and only on that one"
       (let [driver     driver/*driver*
             database   (mt/db)
@@ -811,7 +746,7 @@
             revoke!    #(driver/revoke-workspace-read-access! driver database workspace %)]
         (try
           (doseq [[schema src v] [[schema-a src-a "a"] [schema-b src-b "b"]]]
-            (maybe-create-input-namespace! admin-spec driver database schema)
+            (create-input-namespace! admin-spec driver schema)
             (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
             (jdbc/execute! admin-spec [(str "INSERT INTO " src " VALUES (1, '" v "')")]))
           (init! driver database workspace)
@@ -839,8 +774,8 @@
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
-            (maybe-drop-input-namespace! admin-spec driver database schema-a ["src"])
-            (maybe-drop-input-namespace! admin-spec driver database schema-b ["src" "later"])))))))
+            (drop-input-namespace! admin-spec driver schema-a ["src"])
+            (drop-input-namespace! admin-spec driver schema-b ["src" "later"])))))))
 
 (deftest ^:synchronized revoke-read-access-removes-default-privileges-test
   (mt/test-drivers (filter #{:postgres} (mt/normal-drivers-with-feature :workspace))
@@ -855,7 +790,7 @@
                                                                 :name (str "wsd-revoke-default-" run-id)})
             user-spec  (workspace-user-spec driver details workspace)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (create-input-namespace! admin-spec driver schema-b)
           (jdbc/execute! admin-spec [(format "GRANT USAGE ON SCHEMA \"%s\" TO PUBLIC" schema-b)])
           (init! driver database workspace)
           (driver/grant-workspace-read-access! driver database workspace [schema-b])
@@ -870,7 +805,7 @@
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
-            (maybe-drop-input-namespace! admin-spec driver database schema-b [])))))))
+            (drop-input-namespace! admin-spec driver schema-b [])))))))
 
 (deftest ^:synchronized revoke-read-access-leaves-no-table-readable-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
@@ -888,7 +823,7 @@
             user       (-> workspace :database_details :user)
             user-spec  (workspace-user-spec driver details workspace)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (create-input-namespace! admin-spec driver schema-b)
           (doseq [t [t-b t2-b]]
             (jdbc/execute! admin-spec [(str "CREATE TABLE " t " (id INT)")])
             (jdbc/execute! admin-spec [(str "INSERT INTO " t " VALUES (1)")]))
@@ -909,7 +844,7 @@
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
-            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t" "t2"])))))))
+            (drop-input-namespace! admin-spec driver schema-b ["t" "t2"])))))))
 
 (deftest ^:synchronized revoke-read-access-leaves-no-database-wide-read-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
@@ -925,7 +860,7 @@
                                                                 :name (str "wsd-revoke-dbwide-" run-id)})
             user       (-> workspace :database_details :user)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (create-input-namespace! admin-spec driver schema-b)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
           (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
           (init! driver database workspace)
@@ -941,7 +876,7 @@
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
-            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+            (drop-input-namespace! admin-spec driver schema-b ["t"])))))))
 
 (deftest ^:synchronized revoke-read-access-leaves-no-read-through-impersonation-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
@@ -965,7 +900,7 @@
                              (jdbc/query conn [(str "SELECT id FROM " t-b)])
                              (finally (jdbc/execute! conn ["REVERT"])))))]
         (try
-          (maybe-create-input-namespace! admin-spec driver database schema-b)
+          (create-input-namespace! admin-spec driver schema-b)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
           (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
           (init! driver database workspace)
@@ -985,7 +920,7 @@
             (try (driver/destroy-workspace-isolation! driver database workspace)
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
-            (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))))
+            (drop-input-namespace! admin-spec driver schema-b ["t"])))))))
 
 (defn- do-with-role-reading-b!
   "Calls `(f env)` on SQL Server with a provisioned workspace granted schema B, which holds a table
@@ -1004,7 +939,7 @@
                                                             :name (str "wsd-revoke-role-" run-id)})
         user       (-> workspace :database_details :user)]
     (try
-      (maybe-create-input-namespace! admin-spec driver database schema-b)
+      (create-input-namespace! admin-spec driver schema-b)
       (jdbc/execute! admin-spec [(str "CREATE TABLE " t-b " (id INT)")])
       (jdbc/execute! admin-spec [(str "INSERT INTO " t-b " VALUES (1)")])
       (jdbc/execute! admin-spec [(format "CREATE ROLE [%s]" role)])
@@ -1027,7 +962,7 @@
         (try (driver/destroy-workspace-isolation! driver database workspace)
              (catch Throwable t
                (log/warnf t "destroy-workspace-isolation! failed for %s during revoke test cleanup" driver)))
-        (maybe-drop-input-namespace! admin-spec driver database schema-b ["t"])))))
+        (drop-input-namespace! admin-spec driver schema-b ["t"])))))
 
 (deftest ^:synchronized revoke-refusal-names-a-runnable-statement-for-control-on-a-role-test
   (mt/test-drivers (filter #{:sqlserver} (mt/normal-drivers-with-feature :workspace))
@@ -1057,7 +992,7 @@
 ;; and BigQuery host *many* databases/projects on one account/server, and a
 ;; workspace user/SA could in principle reach another database it was never
 ;; granted on. The drivers without a meaningful "outside-the-current-db" surface
-;; (postgres / mysql / clickhouse / redshift — they treat each database as a
+;; (postgres / clickhouse / redshift — they treat each database as a
 ;; separate connection and the existing ungranted-namespace assertion in
 ;; `workspace-isolation-perms-test` already exercises the equivalent isolation)
 ;; are excluded from this fanout. BigQuery's "different project" requires
@@ -1114,7 +1049,7 @@
             details      (:details database)
             admin-spec   (sql-jdbc.conn/connection-details->spec driver details)
             run-id       (random-suffix)
-            in-schema    (input-namespace-name driver database (str "mb_iso_in_" run-id))
+            in-schema    (str "mb_iso_in_" run-id)
             src-name     (str "ws_iso_src_" run-id)
             other-db     (str "mb_iso_otherdb_" run-id)
             secret-tbl   (str "secret_" run-id)
@@ -1123,7 +1058,7 @@
             workspace    (with-isolation-details driver database workspace)
             second-db-created? (atom false)]
         (try
-          (maybe-create-input-namespace! admin-spec driver database in-schema)
+          (create-input-namespace! admin-spec driver in-schema)
           (jdbc/execute! admin-spec [(str "CREATE TABLE " (qualify driver in-schema src-name)
                                           " (id INT, v VARCHAR(8))" (create-table-tail driver))])
           ;; Provision a second database, create a `secret` table in it, populate.
@@ -1144,110 +1079,12 @@
                  (catch Throwable t
                    (log/warnf t "destroy-workspace-isolation! failed for %s during cross-database test cleanup"
                               driver)))
-            (maybe-drop-input-namespace! admin-spec driver database in-schema src-name)
+            (drop-input-namespace! admin-spec driver in-schema src-name)
             (when @second-db-created?
               (try (jdbc/execute! admin-spec [(drop-second-db-sql driver other-db)])
                    (catch Throwable t
                      (log/warnf t "DROP DATABASE %s failed for %s during cross-database test cleanup"
                                 other-db driver))))))))))
-
-;; --- PUBLIC / anonymous default-grant probes --------------------------------
-;; Defense-in-depth tests for the original review's #10 concern: assert that
-;; init+grant did not accidentally land any grant on a "default" principal
-;; (MySQL's anonymous `''@'%'` user). These are principals that all users
-;; implicitly inherit; a stray grant on them would break workspace isolation
-;; for every other connecting user.
-;;
-;; Postgres / Redshift's `public` schema CREATE-grant case is already covered
-;; in production by `assert-no-public-create-grant!`. ClickHouse / SQL Server
-;; don't have an analogous default-principal threat that's tractable here.
-
-(defn- supports-public-default-grant-test?
-  "True for drivers with a meaningful default principal (anonymous user) whose
-   grants on workspace resources we want to verify are absent."
-  [driver]
-  (contains? #{:mysql} driver))
-
-(defn- public-grant-probe-sql
-  "Per-driver SQL that, run as admin, returns rows iff the anonymous user holds
-   *any* grant whose target name contains `ws-fragment` (the workspace's
-   deterministic id-derived suffix). The workspace's role, schema/database, and
-   user names all embed `ws-fragment`, so a single LIKE match catches every
-   flavor.
-
-   MySQL: `mysql.tables_priv` and `mysql.db` are the system tables that store
-   per-table and per-database grants; filtering by `User = ''` finds anonymous-
-   user grants. The anonymous user is often disabled on modern installs (no
-   row exists), so the query returns 0 rows in the happy path."
-  [driver ws-fragment]
-  (case driver
-    :mysql     (str "SELECT CONCAT(Db, '.', COALESCE(Table_name, '*')) AS resource "
-                    "FROM mysql.tables_priv WHERE User = '' AND Db LIKE '%" ws-fragment "%' "
-                    "UNION ALL "
-                    "SELECT Db AS resource FROM mysql.db WHERE User = '' AND Db LIKE '%" ws-fragment "%'")))
-
-(defn- public-grant-pre-query-sql
-  "Some drivers need an introspection query run *before* the probe. Returns nil
-   for drivers that don't need a setup step."
-  [_driver]
-  nil)
-
-(deftest ^:synchronized no-public-default-grant-test
-  ;; Verifies that after `init-workspace-isolation!` and
-  ;; `grant-workspace-read-access!`, no grant has landed on a default principal
-  ;; (MySQL's anonymous `''@'%'` user). A stray grant on that principal would
-  ;; silently leak the workspace's resources to every other
-  ;; user/role on the warehouse.
-  ;;
-  ;; The probe queries the warehouse's own grants catalog as admin, filtering
-  ;; for any row whose target name contains the workspace's deterministic id-
-  ;; derived suffix. Workspace role, schema/db, and user names all embed that
-  ;; suffix, so a single substring match catches every flavor of accidental
-  ;; grant. Empty result = test passes (no leakage); any row = regression.
-  (mt/test-drivers (filter supports-public-default-grant-test?
-                           (mt/normal-drivers-with-feature :workspace))
-    (testing "init+grant did not place any grant on PUBLIC / anonymous principal"
-      (let [driver       driver/*driver*
-            database     (mt/db)
-            details      (:details database)
-            admin-spec   (sql-jdbc.conn/connection-details->spec driver details)
-            run-id       (random-suffix)
-            in-schema    (input-namespace-name driver database (str "mb_iso_in_" run-id))
-            src-name     (str "ws_iso_src_" run-id)
-            src          (qualify driver in-schema src-name)
-            workspace    {:id   (Long/parseLong run-id 16)
-                          :name (str "wsd-public-" run-id)}
-            workspace    (with-isolation-details driver database workspace)
-            ws-fragment  (:schema workspace)]
-        (try
-          (maybe-create-input-namespace! admin-spec driver database in-schema)
-          (jdbc/execute! admin-spec [(str "CREATE TABLE " src " (id INT, v VARCHAR(8))" (create-table-tail driver))])
-          (init! driver database workspace)
-          (driver/grant-workspace-read-access! driver database workspace
-                                               [in-schema])
-          (testing "no leakage to default principal after init+grant"
-            ;; Search both the workspace-namespace name and the workspace-user
-            ;; name fragment, since per-driver grants can land on either.
-            (let [user-fragment (get-in workspace [:database_details :user])
-                  leaks         (atom #{})]
-              (doseq [fragment [ws-fragment user-fragment]]
-                (when-let [pre-sql (public-grant-pre-query-sql driver)]
-                  (try (jdbc/query admin-spec [pre-sql]) (catch Throwable _ nil)))
-                (let [rows (try (jdbc/query admin-spec [(public-grant-probe-sql driver fragment)])
-                                (catch Throwable t
-                                  (log/warnf t "public-grant probe failed on %s; skipping" driver)
-                                  nil))]
-                  (when (seq rows)
-                    (swap! leaks into (map :resource rows)))))
-              (is (empty? @leaks)
-                  (format "PUBLIC / anonymous principal unexpectedly has grants on workspace resources: %s"
-                          @leaks))))
-          (finally
-            (try (driver/destroy-workspace-isolation! driver database workspace)
-                 (catch Throwable t
-                   (log/warnf t "destroy-workspace-isolation! failed for %s during public-grant test cleanup"
-                              driver)))
-            (maybe-drop-input-namespace! admin-spec driver database in-schema src-name)))))))
 
 ;; --- Password leak probes (GHY-3660) -----------------------------------------
 
@@ -1319,12 +1156,6 @@
             ws-a       (with-isolation-details driver database ws-a)]
         (try
           (init! driver database ws-a)
-          ;; MySQL: the workspace user's JDBC handshake needs access to the
-          ;; bound DB (see [[reuse-bound-db-as-input?]]), which comes from a
-          ;; read grant.
-          (when (reuse-bound-db-as-input? driver)
-            (driver/grant-workspace-read-access! driver database ws-a
-                                                 [(-> database :details :db)]))
           ;; The ticket's failure shape is a caller that CAN create schemas but
           ;; CANNOT create users: postgres/redshift check CREATE at the database
           ;; level, so grant it to user A — execution then reaches the
@@ -1336,11 +1167,7 @@
           ;; runs no such statement: init first looks for an existing login, user
           ;; and schema (a 409 if the low-privilege login can see ws-b's schema),
           ;; then its batch starts with the password-bearing CREATE LOGIN, which
-          ;; that login cannot run. MySQL runs no `IF NOT EXISTS`, so the pre-created
-          ;; namespace does not matter there: its init first checks that the
-          ;; login can see and end other users' sessions, which the
-          ;; low-privilege login cannot, so init fails with a 412 before any
-          ;; DDL. ClickHouse runs plain CREATEs, after reading `system.users`
+          ;; that login cannot run. ClickHouse runs plain CREATEs, after reading `system.users`
           ;; before any DDL; the low-privilege login cannot read it, so init
           ;; fails there and never reaches CREATE USER either. The leak
           ;; assertion still covers whatever exception surfaces, it just can't

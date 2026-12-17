@@ -584,19 +584,27 @@
                                            :database_ids [db-id]})
                     nil
                     (catch ExceptionInfo e {:message (ex-message e) :data (ex-data e)}))))
-          (is (not (t2/exists? :model/Workspace :name "No Inputs"))))))
-    (testing "a schemaless database (MySQL) is accepted with empty input_schemas"
-      (mt/with-temp [:model/Database {db-id :id} {:engine   :mysql
-                                                  :details  {}
-                                                  :settings {:database-enable-workspaces true}}
-                     :model/Table _ {:db_id db-id :schema nil :active true}]
-        (mt/with-model-cleanup [:model/Workspace]
-          (is (=? [{:database_id   db-id
-                    :input_schemas []
-                    :status        :provisioned}]
-                  (:databases (ws/create-workspace! {:name         "MySQL"
-                                                     :creator_id   (mt/user->id :crowberto)
-                                                     :database_ids [db-id]})))))))))
+          (is (not (t2/exists? :model/Workspace :name "No Inputs"))))))))
+
+(deftest create-workspace-refuses-mysql-test
+  (testing "a MySQL database is rejected before anything is created, even with database-enable-workspaces stored"
+    (mt/with-temp [:model/Database {db-id :id} {:engine   :postgres
+                                                :details  {}
+                                                :settings {:database-enable-workspaces true}}
+                   :model/Table _ {:db_id db-id :schema "public" :active true}]
+      ;; a raw update: the model refuses the setting on MySQL
+      (t2/update! (t2/table-name :model/Database) :toucan/pk db-id {:engine "mysql"})
+      (mt/with-model-cleanup [:model/Workspace]
+        (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+          (is (=? {:message "Workspaces are not enabled for this database"
+                   :data    {:status-code 400 :database_id db-id}}
+                  (try
+                    (ws/create-workspace! {:name         "MySQL"
+                                           :creator_id   (mt/user->id :crowberto)
+                                           :database_ids [db-id]})
+                    nil
+                    (catch ExceptionInfo e {:message (ex-message e) :data (ex-data e)}))))
+          (is (not (t2/exists? :model/Workspace :name "MySQL"))))))))
 
 (deftest refused-init-row-is-never-torn-down-by-a-concurrent-delete-test
   (testing "a DELETE that runs once a refused init has released the per-row lock destroys nothing"

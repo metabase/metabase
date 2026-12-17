@@ -106,8 +106,7 @@
 (defn database-input-schemas
   "The distinct schema names of `database`'s active tables that a workspace may read, sorted. Leaves out blank names,
    workspace output schemas ([[workspace-output-schema-name?]]), and the schemas the driver does not sync, such as
-   ClickHouse's `system`: a sync or the notify endpoint can still record a Table row in one. Empty for schemaless
-   drivers (e.g. MySQL)."
+   ClickHouse's `system`: a sync or the notify endpoint can still record a Table row in one."
   [database]
   (let [engine   (:engine database)
         excluded (if (isa? driver/hierarchy engine :sql-jdbc) (sql-jdbc.sync/excluded-schemas engine) #{})]

@@ -33,11 +33,7 @@
     :postgres [{:details (:details (mt/db)) :default "public"}]
     ;; the connection uses only `:dbname`
     :clickhouse (let [{:keys [db] :as details} (:details (mt/db))]
-                  [{:details (-> details (dissoc :db) (assoc :dbname db)) :default db}])
-    ;; the admin form stores the name of a MySQL database as `:dbname`
-    :mysql    (let [{:keys [db] :as details} (:details (mt/db))]
-                [{:details details :default db}
-                 {:details (-> details (dissoc :db) (assoc :dbname db)) :default db}])))
+                  [{:details (-> details (dissoc :db) (assoc :dbname db)) :default db}])))
 
 (defn- quoted [& parts]
   (apply sql.u/quote-name driver/*driver* :table parts))
@@ -68,14 +64,14 @@
         (workspaces.tu/with-workspace-db! db-id copy
           (fn []
             (let [copied (ws.table-remapping/add-transform-target-mapping!
-                          db-id {:type :table :schema (when-not (= :mysql driver/*driver*) default) :name table})]
+                          db-id {:type :table :schema default :name table})]
               (execute! "CREATE TABLE " (quoted copy (:name copied)) columns)
               (execute! "INSERT INTO " (quoted copy (:name copied)) " VALUES (3)")
               (f database {:default default :other other :copy copy :table table})))))
       (finally
         (doseq [sql (if (= :h2 driver/*driver*)
                       [["SHUTDOWN"]]
-                      (let [cascade (when-not (#{:mysql :clickhouse} driver/*driver*) " CASCADE")]
+                      (let [cascade (when-not (= :clickhouse driver/*driver*) " CASCADE")]
                         [["DROP TABLE IF EXISTS " (quoted default table)]
                          ["DROP " schema "IF EXISTS " (quoted other) cascade]
                          ["DROP " schema "IF EXISTS " (quoted copy) cascade]]))]
@@ -130,7 +126,7 @@
                                   "SELECT " (quoted table) ".v FROM " (quoted default table) ") u"))))))))))))
 
 (deftest ^:synchronized native-sql-reads-the-copy-however-it-names-the-table-test
-  (mt/test-drivers #{:h2 :postgres :mysql}
+  (mt/test-drivers #{:h2 :postgres}
     (test-native-sql-reads-the-copy!)))
 
 ;; Only the job of the ClickHouse driver runs ClickHouse, and it runs only the tests with this tag.

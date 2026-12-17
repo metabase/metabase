@@ -245,9 +245,9 @@
                             (ex-message e)))
                      (ex-data e))))))))))
 
-(deftest build-workspace-config-three-slot-engine-test
+(deftest build-workspace-config-output-names-no-catalog-test
   (when (workspaces.tu/driver-loadable? :sqlserver)
-    (testing "SQL Server (3-slot, qualified-name-components=[:db :schema]) gets the :db slot populated from connection details"
+    (testing "SQL Server: the output is the workspace schema; the database is in the connection details only"
       (mt/with-temp [:model/Database {db-id :id}
                      {:name    "MSSQL DW"
                       :engine  :sqlserver
@@ -264,7 +264,7 @@
         (let [cfg (config/build-workspace-config ws-id)]
           (is (= {"MSSQL DW"
                   {:input_schemas ["dbo"]
-                   :output        {:db "AnalyticsDB" :schema "ws_alice"}}}
+                   :output        {:schema "ws_alice"}}}
                  (-> cfg :config :workspace :databases))))))))
 
 (deftest build-workspace-config-joins-multiple-input-schemas-test
@@ -576,30 +576,6 @@
                         first)]
         (is (false? (get-in own-db [:details :let-user-control-scheduling])))))))
 
-(deftest build-workspace-config-schemaless-engine-omits-filters-test
-  (testing "MySQL (no schemas) omits schema-filters-*/dataset-filters-* entirely (the :else {} branch)"
-    (mt/with-temp [:model/Database {db-id :id}
-                   {:name "MySQL DW" :engine :mysql :details {:dbname "dw"}}
-                   :model/Workspace {ws-id :id} {:name       "mysql-ws"
-                                                 :creator_id (mt/user->id :crowberto)}
-                   :model/WorkspaceDatabase _
-                   {:workspace_id     ws-id
-                    :database_id      db-id
-                    :database_details {:user "u" :password "p"}
-                    :output_namespace "ws_alice"
-                    :input_schemas    ["public"]
-                    :status           :provisioned}]
-      ;; Select the MySQL entry explicitly rather than relying on `first` -- `:databases` also carries
-      ;; stub/sample entries (e.g. a pre-existing Sample Database), so its ordering isn't something this
-      ;; test should depend on.
-      (let [details (->> (config/build-workspace-config ws-id) :config :databases
-                         (u/seek #(= :mysql (:engine %)))
-                         :details)]
-        (is (nil? (:schema-filters-type details)))
-        (is (nil? (:schema-filters-patterns details)))
-        (is (nil? (:dataset-filters-type details)))
-        (is (nil? (:dataset-filters-patterns details)))))))
-
 (deftest build-workspace-config-emits-sample-database-test
   (testing "When a Sample Database exists in the instance, /config emits an entry with
             standardized name/engine, empty :details, and :is_sample true. The entry is
@@ -727,14 +703,12 @@
         (is (= {:user "iso" :password "iso-pass" :additional-options "sslmode=require&tcpKeepAlive=true"}
                (select-keys (login-dw-details (config/build-workspace-config ws-id))
                             [:user :password :additional-options]))))))
-  (testing "control: option names that contain a credential word but name no credential ship as is"
-    (doseq [additional-options ["passwordCharacterEncoding=UTF-8" "TokenType=ACCESS_TOKEN"]]
-      (testing additional-options
-        (with-postgres-workspace
-          {:host "h" :port 5432 :additional-options additional-options}
-          (fn [_db-id ws-id]
-            (is (= additional-options
-                   (:additional-options (login-dw-details (config/build-workspace-config ws-id))))))))))
+  (testing "control: an option name that contains a credential word but names no credential ships as is"
+    (with-postgres-workspace
+      {:host "h" :port 5432 :additional-options "TokenType=ACCESS_TOKEN"}
+      (fn [_db-id ws-id]
+        (is (= "TokenType=ACCESS_TOKEN"
+               (:additional-options (login-dw-details (config/build-workspace-config ws-id))))))))
   (testing "options that set the parent's login are a 422: pgjdbc lets them override the workspace login, and the
             config's holder would read them"
     (doseq [[additional-options option-name] {"user=parent_admin&password=parent-secret" "user"
