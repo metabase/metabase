@@ -23,6 +23,7 @@ type ListItem = SearchResultType | typeof FOOTER_ITEM;
 
 type RenderFooterOpts = {
   total: number;
+  isTotalCapped: boolean;
   isSelected: boolean;
 };
 
@@ -46,7 +47,7 @@ export function SearchResults({
   onFooterSelect,
 }: SearchResultsProps) {
   const navigate = useNavigate();
-  const { results, total, isLoading } = useDebouncedSearch({
+  const { results, total, isTotalCapped, isLoading } = useDebouncedSearch({
     searchText,
     models,
     context,
@@ -118,7 +119,11 @@ export function SearchResults({
       </Box>
       {renderFooter && (
         <Box ref={getRef(FOOTER_ITEM)}>
-          {renderFooter({ total, isSelected: selectedItem === FOOTER_ITEM })}
+          {renderFooter({
+            total,
+            isTotalCapped,
+            isSelected: selectedItem === FOOTER_ITEM,
+          })}
         </Box>
       )}
     </Stack>
