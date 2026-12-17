@@ -1,13 +1,13 @@
-(ns metabase-enterprise.agent-api.api-test
+(ns metabase-enterprise.cli-usage.api-test
   "Integration tests for CLI usage recording via the `wrap-record-cli-usage` middleware in
-  `metabase.metabot.agent-api.usage`. Drives the middleware directly so recording fires on the same
+  `metabase.cli-usage.usage`. Drives the middleware directly so recording fires on the same
   synchronous thread, where identity, status, duration, and PII are all in scope. Recording
   runs on every EE instance (`:feature :none`); PII is gated by `analytics-pii-retention-enabled`
   (itself `:audit-app`-gated)."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.api.common :as api]
-   [metabase.metabot.agent-api.usage :as agent-api.usage]
+   [metabase.cli-usage.usage :as cli-usage]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
@@ -31,7 +31,7 @@
    (invoke-middleware request {:status 200, :body "ok"}))
   ([request handler-response]
    (let [p       (promise)
-         handler (agent-api.usage/wrap-record-cli-usage
+         handler (cli-usage/wrap-record-cli-usage
                   (fn [_req respond _raise]
                     (respond handler-response)))]
      (binding [api/*current-user-id* (:metabase-user-id request)]

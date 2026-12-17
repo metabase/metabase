@@ -1,4 +1,4 @@
-(ns metabase-enterprise.agent-api.v-agent-api-calls-test
+(ns metabase-enterprise.cli-usage.v-agent-api-calls-test
   "Tests for the `v_agent_api_calls` SQL view. Client identity is stored on each call row, and the
   view derives `client_display_name` / `user_display_name` from it and LEFT JOINs core_user + tenant."
   (:require

@@ -1,13 +1,13 @@
-(ns metabase-enterprise.agent-api.usage-test
+(ns metabase-enterprise.cli-usage.usage-test
   "Tests for the Agent API (CLI) usage write point — one lean `agent_api_call_log` row per direct
   Agent API HTTP call. Exercises the `defenterprise` dispatch via the OSS entry point in
-  `metabase.metabot.agent-api.usage`. Collection runs on every EE instance (`:feature :none`); PII is gated
+  `metabase.cli-usage.usage`. Collection runs on every EE instance (`:feature :none`); PII is gated
   by `analytics-pii-retention-enabled` (itself `:audit-app`-gated). The end-to-end path through the
-  real `routes` wrapper is covered in `metabase-enterprise.agent-api.api-test`."
+  real `routes` wrapper is covered in `metabase-enterprise.cli-usage.api-test`."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
-   [metabase.agent-api.models.agent-api-call-log :as agent-api-call-log]
-   [metabase.metabot.agent-api.usage :as usage]
+   [metabase.cli-usage.models.agent-api-call-log :as agent-api-call-log]
+   [metabase.cli-usage.usage :as usage]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
