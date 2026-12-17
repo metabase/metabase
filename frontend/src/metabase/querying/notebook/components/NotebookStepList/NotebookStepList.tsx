@@ -81,6 +81,9 @@ export function NotebookStepList({
       options: UpdateQueryOptions = {},
     ) => {
       if (options.keepOpen) {
+        // the step may be visible only because it has clauses (e.g. a saved
+        // question), so removing the last one would hide it unless it's open;
+        // set before updating so the step never unmounts in between
         setOpenSteps((openSteps) => ({ ...openSteps, [step.id]: true }));
       }
       const updatedQuestion = question.setQuery(Lib.dropEmptyStages(query));
