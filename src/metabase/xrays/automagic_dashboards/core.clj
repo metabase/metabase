@@ -153,6 +153,7 @@
    [metabase.lib.schema.aggregation :as lib.schema.aggregation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.query-processor.util :as qp.util]
    [metabase.segments.schema :as segments.schema]
    [metabase.types.core :as types]
@@ -702,7 +703,7 @@
 (mu/defn- automagic-dashboard
   "Create dashboards for table `root` using the best matching heuristics."
   [{:keys [dashboard-template dashboard-templates-prefix] :as root} :- ::ads/root]
-  (let [base-context    (make-base-context root)
+  (let [base-context    (make-base-context (assoc root :required-field-visible? (memoize perms/sandbox-keeps-field?)))
         {template-dimensions :dimensions
          template-metrics    :metrics
          template-filters    :filters

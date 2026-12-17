@@ -77,7 +77,9 @@
    [:rules-prefix               {:optional true} [:maybe [:sequential :string]]]
    [:dashboard-template         {:optional true} [:maybe [:sequential :string]]]
    [:show                       {:optional true} [:maybe [:or pos-int? [:= :all]]]]
-   [:query-defaults             {:optional true} ::query-defaults]])
+   [:query-defaults             {:optional true} ::query-defaults]
+   ;; whether the user's column sandbox keeps a field, asked at most once per field for the cards of one x-ray
+   [:required-field-visible?    {:optional true} ifn?]])
 
 (mr/def ::source
   [:or

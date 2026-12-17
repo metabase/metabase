@@ -8,6 +8,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
+   [metabase.permissions.core :as perms]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -109,12 +110,12 @@
 
 (mu/defn- inject-filter
   "Inject filter clause into card, then the defaults of `root`'s starting Table."
-  [{:keys [query-filter cell-query query-defaults] :as root} :- ::ads/root
-   card                                                      :- CardOrProcessed]
+  [{:keys [query-filter cell-query] :as root} :- ::ads/root
+   card                                       :- CardOrProcessed]
   (-> card
       (update :dataset_query #(-> %
                                   (add-filter-clauses (cons cell-query query-filter))
-                                  (combination/apply-query-defaults query-defaults)))
+                                  (combination/apply-query-defaults root)))
       (update :series (partial map (partial inject-filter root)))))
 
 (mu/defn- multiseries?
@@ -306,12 +307,13 @@
     (let [opts               (-> opts
                                  (m/update-existing-in [:left  :cell-query] (partial lib/normalize ::ads/root.cell-query))
                                  (m/update-existing-in [:right :cell-query] (partial lib/normalize ::ads/root.cell-query)))
+          visible?           (memoize perms/sandbox-keeps-field?)
           left               (-> left
                                  ->root
-                                 (merge (:left opts)))
+                                 (merge (:left opts) {:required-field-visible? visible?}))
           right              (-> right
                                  ->root
-                                 (merge (:right opts)))
+                                 (merge (:right opts) {:required-field-visible? visible?}))
           left               (cond-> left
                                (-> opts :left :cell-query)
                                (assoc :comparison-name (->> opts
