@@ -1,5 +1,6 @@
 (ns ^:mb/driver-tests metabase.driver.sql-jdbc.execute-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [malli.error :as me]
    [metabase.config.core :as config]
@@ -13,6 +14,7 @@
    [metabase.query-processor :as qp]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr])
   (:import
    (java.sql Connection DatabaseMetaData)
@@ -354,3 +356,24 @@
             (reset! cancels 0)
             (is (= 4 (count (venues-rows 4))))
             (is (pos? @cancels))))))))
+
+(deftest ^:parallel failed-query-error-keeps-sql-as-written-test
+  (mt/test-driver :h2
+    (testing "A failed query's error carries its SQL unformatted, as formatting takes time that grows faster than the SQL (#80261)"
+      (let [mp     (mt/metadata-provider)
+            sql    (str "SELECT 1 AS x FROM no_such_table WHERE x IN (" (str/join ", " (range 40000)) ")")
+            sql-of (fn [thunk]
+                     (try
+                       (thunk)
+                       nil
+                       (catch Exception e
+                         (some (comp :sql ex-data) (u/full-exception-chain e)))))]
+        (testing "when running the query fails"
+          (is (=? [#"-- Metabase.*" sql]
+                  (sql-of #(qp/process-query (lib/native-query mp sql))))))
+        (testing "when preparing the statement fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql 1]))))))
+        (testing "when running a query outside the query processor fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql]))))))))))
