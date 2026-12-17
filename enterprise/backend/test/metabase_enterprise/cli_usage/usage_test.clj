@@ -1,9 +1,8 @@
 (ns metabase-enterprise.cli-usage.usage-test
-  "Tests for the Agent API (CLI) usage write point — one lean `agent_api_call_log` row per direct
-  Agent API HTTP call. Exercises the `defenterprise` dispatch via the OSS entry point in
-  `metabase.cli-usage.usage`. Collection runs on every EE instance (`:feature :none`); PII is gated
-  by `analytics-pii-retention-enabled` (itself `:audit-app`-gated). The end-to-end path through the
-  real `routes` wrapper is covered in `metabase-enterprise.cli-usage.api-test`."
+  "Tests for the Metabase CLI usage write point, one lean `agent_api_call_log` row per CLI call.
+  They exercise the `defenterprise` dispatch through the OSS entry point in `metabase.cli-usage.usage`.
+  Collection runs on every EE instance (`:feature :none`), and PII is kept only with `analytics-pii-retention-enabled`.
+  The middleware itself is driven directly in `metabase-enterprise.cli-usage.api-test`."
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase.cli-usage.models.agent-api-call-log :as agent-api-call-log]
