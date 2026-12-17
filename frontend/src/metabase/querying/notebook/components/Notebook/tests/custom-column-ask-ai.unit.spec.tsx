@@ -333,6 +333,26 @@ describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
     expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
     expect(updateQuestion).not.toHaveBeenCalled();
   });
+
+  it("closes on Escape without asking when only an answered prompt is left, and can send it again", async () => {
+    const { answer } = await setup();
+    await sendPrompt("price after a 10% discount");
+    await answer({ status: "generated", expression: "[Price] * 0.9" });
+    await userEvent.click(
+      await screen.findByRole("radio", { name: "Ask AI", checked: false }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove the expression" }),
+    );
+    expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
+
+    await userEvent.type(getPromptInput(), "{Escape}");
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+  });
 });
 
 describe("Notebook > custom column editor > Ask AI context", () => {
