@@ -256,6 +256,85 @@ function createDiscountDataset() {
   return createMockDataset({ data: { cols: [discountedPrice], rows: [[9]] } });
 }
 
+describe("Notebook > custom column editor > unsent Ask AI prompt", () => {
+  const CLOSE_MODAL_TITLE = "Keep editing your custom expression?";
+
+  async function openDiscountedPrice() {
+    await userEvent.click(getPill());
+    await waitFor(() => expect(getEditorValue()).toBe("[Price] * 0.9"));
+    await userEvent.click(screen.getByRole("radio", { name: "Ask AI" }));
+  }
+
+  function getPill() {
+    return within(screen.getByTestId("step-expression-0-0")).getByText(
+      "Discounted price",
+    );
+  }
+
+  function getPromptInput() {
+    return screen.getByRole("textbox", { name: "Prompt for AI" });
+  }
+
+  it("asks before the open pill or Escape drops an unsent prompt, and keeps it on Keep editing", async () => {
+    const { updateQuestion } = await setup({
+      query: createProductsQueryWithDiscount(),
+      isNewColumn: false,
+    });
+    await openDiscountedPrice();
+    await userEvent.type(getPromptInput(), "round it");
+
+    await userEvent.click(getPill());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(getPromptInput()).toHaveValue("round it");
+
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Write an expression" }),
+    );
+    await pressKey("Escape");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+    );
+    await openDiscountedPrice();
+    expect(getPromptInput()).toHaveValue("");
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+
+  it("asks while AI answers, and closes at once after an answer that keeps the formula", async () => {
+    const { answer, updateQuestion } = await setup({
+      query: createProductsQueryWithDiscount(),
+      isNewColumn: false,
+    });
+    await openDiscountedPrice();
+    await sendPrompt("keep the discount");
+
+    await userEvent.click(getPill());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    await answer({ status: "generated", expression: "[Price] * 0.9" });
+    expect(
+      await screen.findByRole("radio", {
+        name: "Write an expression",
+        checked: true,
+      }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(getPill());
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("expression-editor")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText(CLOSE_MODAL_TITLE)).not.toBeInTheDocument();
+    expect(updateQuestion).not.toHaveBeenCalled();
+  });
+});
+
 describe("Notebook > custom column editor > Ask AI context", () => {
   it("clears the attached formula and closes the preview, and keeps the prompt and the applied column", async () => {
     const { updateQuestion } = await setup({

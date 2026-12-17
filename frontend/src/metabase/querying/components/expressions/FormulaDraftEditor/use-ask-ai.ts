@@ -51,8 +51,8 @@ export function useAskAi({
   const defaultMode = isNewClause ? "ai" : "code";
   const mode: EditorMode = isAvailable ? (selectedMode ?? defaultMode) : "code";
   const attachment = source.trim() !== "" ? source : null;
-  const hasPromptToRun =
-    mode === "ai" && prompt.trim() !== "" && prompt !== lastRunPrompt;
+  const hasUnsentPrompt = prompt.trim() !== "" && prompt !== lastRunPrompt;
+  const hasPromptToRun = mode === "ai" && hasUnsentPrompt;
 
   const enterCode = useCallback(() => {
     setSelectedMode("code");
@@ -123,6 +123,7 @@ export function useAskAi({
     error,
     isGenerating: generation.isGenerating,
     hasPromptToRun,
+    hasPendingPrompt: hasUnsentPrompt || generation.isGenerating,
     codeExtensions,
     changeCode,
     changePrompt,
