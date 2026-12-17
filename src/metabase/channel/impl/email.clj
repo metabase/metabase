@@ -343,15 +343,18 @@
                                                     :dashboard_content  dashboard-content
                                                     :icon_cid           (:content-id icon-attachment)
                                                     :dashboard_has_tabs (some-> dashboard :tabs seq)
-                                                    :management_text    (if (nil? non-user-email)
-                                                                          "Manage your subscriptions"
-                                                                          "Unsubscribe")
-                                                    :management_url     (if (nil? non-user-email)
-                                                                          (urls/notification-management-url)
-                                                                          ;; an unsaved notification's recipients have no handler, so no link
-                                                                          (when-let [handler-id (:notification_handler_id
-                                                                                                 (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
-                                                                            (notification-unsubscribe-url-for-non-user handler-id non-user-email)))
+                                                    ;; links only for a saved notification: an unsaved send's recipients may name
+                                                    ;; another notification's handler
+                                                    :management_text    (when (:id dashboard_subscription)
+                                                                          (if (nil? non-user-email)
+                                                                            "Manage your subscriptions"
+                                                                            "Unsubscribe"))
+                                                    :management_url     (when (:id dashboard_subscription)
+                                                                          (if (nil? non-user-email)
+                                                                            (urls/notification-management-url)
+                                                                            (when-let [handler-id (:notification_handler_id
+                                                                                                   (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
+                                                                              (notification-unsubscribe-url-for-non-user handler-id non-user-email))))
                                                     :filters            (when-not attachment_only
                                                                           (some-> (seq top_level_parameters)
                                                                                   (render.util/render-parameters)))})
