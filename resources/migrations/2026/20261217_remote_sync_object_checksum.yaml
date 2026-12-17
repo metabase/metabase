@@ -1,4 +1,5 @@
 ## idq4ap dropped remote_sync_object in releases up to v66.1 and now renames it to remote_sync_object_for_downgrade.
+## The rollback records the checksum too, because reset-checksums replaces it.
 
 databaseChangeLog:
   - changeSet:
@@ -9,3 +10,5 @@ databaseChangeLog:
         - sql:
             sql: UPDATE DATABASECHANGELOG SET MD5SUM = '9:049b33efe34d981e66d22ddecb3ac85b' WHERE ID = 'idq4ap'
       rollback:
+        - sql:
+            sql: UPDATE DATABASECHANGELOG SET MD5SUM = '9:049b33efe34d981e66d22ddecb3ac85b' WHERE ID = 'idq4ap'
