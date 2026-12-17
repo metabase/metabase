@@ -491,7 +491,8 @@
          (is (.next rs))
          (let [failure (try (.next rs) (catch SQLException e e))]
            (is (nil? (.getSQLState ^SQLException failure)))
-           (is (= 3 (.getErrorCode ^SQLException failure)))))
+           (is (= 3 (.getErrorCode ^SQLException failure)))
+           (is (true? (driver/query-canceled? :presto-jdbc failure)))))
        (mt/with-temp [:model/Database db {:engine :presto-jdbc
                                           :details {:host "127.0.0.1", :port port, :user "test", :ssl false}}]
          (mt/with-db db
