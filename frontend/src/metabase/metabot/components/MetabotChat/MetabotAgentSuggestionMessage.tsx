@@ -116,8 +116,9 @@ export const AgentSuggestionMessage = ({
       </Group>
 
       <Collapse
-        in={opened}
+        expanded={opened}
         transitionDuration={0}
+        keepMounted={false}
         transitionTimingFunction="linear"
       >
         {match({ isLoading: isLoading || !isPreviewLoaded, error })
