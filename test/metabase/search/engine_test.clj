@@ -101,17 +101,23 @@
           (refresh-gauges!)
           (is (= [0.0 1.0 1.0] (snapshot))))))))
 
+(defmacro ^:private with-blocked-refresh
+  "Run `body` with every refresh job parked until `release` is delivered, after `started` reports that it began."
+  [[started release] & body]
+  `(let [~started (promise)
+         ~release (promise)]
+     (mt/with-dynamic-fn-redefs [mdb/db-is-set-up?             (constantly true)
+                                 search/refresh-engine-gauges! (fn [_#]
+                                                                 (deliver ~started true)
+                                                                 (deref ~release 5000 :timeout))]
+       ~@body)))
+
 (deftest engine-refresh-overlap-test
   (mc/with-bindings {@#'search/engine-refresh (volatile! nil)}
-    (let [refresh! (:f (analytics/pull-collector :metabase.search.core/engine-gauges))
-          started  (promise)
-          release  (promise)]
+    (let [refresh! (:f (analytics/pull-collector :metabase.search.core/engine-gauges))]
       (mt/with-dynamic-fn-redefs [mdb/db-is-set-up? (constantly false)]
         (is (nil? (refresh!))))
-      (mt/with-dynamic-fn-redefs [mdb/db-is-set-up?              (constantly true)
-                                  search/refresh-engine-gauges! (fn [_]
-                                                                  (deliver started true)
-                                                                  (deref release 5000 :timeout))]
+      (with-blocked-refresh [started release]
         (let [first-run (startup/def-startup-logic! :metabase.search.core/engine-gauges)]
           (try
             (is (true? (deref started 5000 :timeout)))
@@ -122,14 +128,9 @@
           (is (= :done (deref (refresh!) 5000 :timeout))))))))
 
 (deftest engine-refresh-stop-test
-  (let [handle  (system/mutable-component-handle ::test-refresh (constantly nil))
-        started (promise)
-        release (promise)]
+  (let [handle (system/mutable-component-handle ::test-refresh (constantly nil))]
     (with-redefs [search/engine-refresh handle]
-      (mt/with-dynamic-fn-redefs [mdb/db-is-set-up? (constantly true)
-                                  search/refresh-engine-gauges! (fn [_]
-                                                                  (deliver started true)
-                                                                  (deref release 5000 :timeout))]
+      (with-blocked-refresh [started release]
         (try
           (let [job (#'search/request-engine-refresh!)]
             (is (true? (deref started 5000 :timeout)))
