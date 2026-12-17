@@ -17,6 +17,7 @@ import {
   useListMeasuresQuery,
 } from "metabase/api";
 import { getErrorMessage } from "metabase/api/utils/errors";
+import { LeaveRouteConfirmModal } from "metabase/common/components/LeaveConfirmModal";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
 import { MetadataCard } from "metabase/common/data-studio/components/AboutSidebar/MetadataCard";
@@ -175,9 +176,9 @@ import {
 } from "./ComponentDimensionsTab";
 import {
   CreatePanelContext,
+  DiscardPanelModal,
   NewMeasureSidebar,
   NewSegmentSidebar,
-  ReplacePanelModal,
   useSidePanel,
 } from "./CreateSidebars";
 import { DefinitionEditor, ReadOnlyFormula } from "./DefinitionEditor";
@@ -1374,6 +1375,7 @@ function SidePanelLayout({
   onCreateSegment: (segment: Segment) => void;
 }) {
   const { panel } = sidePanel;
+  const { pathname } = useLocation();
   const openedId = panel?.kind === "entity" ? panel.id : null;
   const [openedType, openedRawId] = openedId?.split(":") ?? [];
   const closePanel = () => sidePanel.show(null);
@@ -1396,7 +1398,7 @@ function SidePanelLayout({
               table={panel.table}
               initialName={panel.name}
               onDirtyChange={sidePanel.setDirty}
-              onClose={closePanel}
+              onClose={sidePanel.requestClose}
               onCreated={(measureId) => {
                 panel.insert(measureId);
                 closePanel();
@@ -1409,7 +1411,7 @@ function SidePanelLayout({
               initialName={panel.name}
               table={panel.table}
               onDirtyChange={sidePanel.setDirty}
-              onClose={closePanel}
+              onClose={sidePanel.requestClose}
               onSave={(segment) => {
                 onCreateSegment(segment);
                 setDraft({
@@ -1441,12 +1443,17 @@ function SidePanelLayout({
             />
           )}
         </Flex>
-        {sidePanel.pending != null && (
-          <ReplacePanelModal
-            onCancel={sidePanel.cancelPending}
-            onConfirm={sidePanel.confirmPending}
+        {sidePanel.isDiscardAsked && (
+          <DiscardPanelModal
+            onCancel={sidePanel.keepEditing}
+            onConfirm={sidePanel.discard}
           />
         )}
+        <LeaveRouteConfirmModal
+          isEnabled={sidePanel.isDirty}
+          // The chart keeps its state in the URL's hash.
+          isLocationAllowed={(next) => next?.pathname === pathname}
+        />
       </CreatePanelContext.Provider>
     </OpenEntityContext.Provider>
   );

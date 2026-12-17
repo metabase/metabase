@@ -44,7 +44,7 @@ Each choice is a localStorage key read with `useSyncExternalStore`.
   `sidebar`) skip V7's drafts and open in the right side panel (`pill_filters_v3/CreateSidebars.tsx`):
   the notebook's Summarize block (`MeasureAggregationPicker`) or Filter block (`SegmentFilterEditor`),
   asked for through `CreatePanelContext`. The page has one side panel (`useSidePanel`): opening a measure,
-  metric, New measure or New segment replaces it, after `ReplacePanelModal` if what's open is filled in. The name is the panel's editable title, suggested
+  metric, New measure or New segment replaces it. That, closing it and leaving the page ask first if what's open is filled in (`DiscardPanelModal`, `LeaveRouteConfirmModal`). The name is the panel's editable title, suggested
   from the definition; before a table is picked, the Summarize block shows disabled. A segment's conditions are the filters' display
   names. Any side panel hides About's panel; About's panel has its About title (`withAboutTitle`).
 - V8 notebook picker (`v8-notebook-picker`, iteration 8) is V8, but New measure's table is picked as in a

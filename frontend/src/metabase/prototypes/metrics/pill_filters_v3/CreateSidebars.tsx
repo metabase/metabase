@@ -61,37 +61,41 @@ export const CreatePanelContext = createContext<
 >(null);
 
 /**
- * One side panel at a time. Opening another replaces it, after a
- * confirmation if what's open has something filled in.
+ * One side panel at a time. Opening another replaces it. That, and closing
+ * it, ask first if what's open has something filled in.
  */
 export function useSidePanel() {
   const [panel, setPanel] = useState<SidePanel | null>(null);
   const [key, setKey] = useState(0);
   const [isDirty, setDirty] = useState(false);
-  const [pending, setPending] = useState<SidePanel | null>(null);
+  const [pending, setPending] = useState<{ next: SidePanel | null } | null>(
+    null,
+  );
   const show = (next: SidePanel | null) => {
     setPanel(next);
     setKey((current) => current + 1);
     setDirty(false);
     setPending(null);
   };
-  const request = (next: SidePanel) =>
-    isDirty ? setPending(next) : show(next);
+  const request = (next: SidePanel | null) =>
+    isDirty ? setPending({ next }) : show(next);
   return {
     panel,
     key,
-    pending,
+    isDirty,
+    isDiscardAsked: pending != null,
     show,
     request,
+    requestClose: () => request(null),
     setDirty,
     openEntity: (id: string) => request({ kind: "entity", id }),
-    cancelPending: () => setPending(null),
-    confirmPending: () => show(pending),
+    keepEditing: () => setPending(null),
+    discard: () => pending && show(pending.next),
   };
 }
 
-/** Asked before a filled-in New measure / segment is replaced. */
-export function ReplacePanelModal({
+/** Asked before a filled-in New measure / segment is closed or replaced. */
+export function DiscardPanelModal({
   onCancel,
   onConfirm,
 }: {
@@ -112,6 +116,9 @@ export function ReplacePanelModal({
 }
 
 const STAGE_INDEX = -1;
+
+/** As on Data Studio's own New measure page. */
+const NAME_MAX_LENGTH = 254;
 
 /** The Sample Database's tables, and a query on the picked one. */
 function useTableQuery(initialTable: string) {
@@ -218,6 +225,7 @@ function CreateSidebar({
           miw={0}
           variant="unstyled"
           placeholder={title}
+          maxLength={NAME_MAX_LENGTH}
           value={name}
           onChange={(event) => onNameChange(event.currentTarget.value)}
           styles={{
