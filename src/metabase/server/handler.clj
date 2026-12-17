@@ -3,9 +3,9 @@
   (:require
    [metabase.analytics.core :as analytics]
    [metabase.api.macros :as api.macros]
+   [metabase.cli-usage.usage :as cli-usage]
    [metabase.config.core :as config]
    [metabase.embedding.sdk-react-18 :as embedding.sdk-react-18]
-   [metabase.metabot.agent-api.usage :as agent-api.usage]
    [metabase.server.middleware.auth :as mw.auth]
    [metabase.server.middleware.body-limit :as mw.body-limit]
    [metabase.server.middleware.browser-cookie :as mw.browser-cookie]
@@ -96,7 +96,7 @@
         #'mw.exceptions/catch-uncaught-exceptions    ; catch any Exceptions that weren't passed to `raise`
         #(#'mw.exceptions/catch-api-exceptions % cors) ; catch exceptions and return them in our expected format
         #'mw.log/log-api-call                        ; log info about the request, db call counts etc.
-        #'agent-api.usage/wrap-record-cli-usage      ; record CLI usage analytics for metabase-cli REST API calls
+        #'cli-usage/wrap-record-cli-usage            ; record CLI usage analytics for metabase-cli REST API calls
         #'embedding.sdk-react-18/wrap-record-react-18-sdk-host ; record host apps that use the React SDK with React 18; must run after auth
         #'mw.browser-cookie/ensure-browser-id-cookie ; add cookie to identify browser; add `:browser-id` to the request
         #(#'mw.security/add-security-headers % cors) ; Add HTTP headers to API responses to prevent them from being cached

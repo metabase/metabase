@@ -1,8 +1,8 @@
-(ns metabase-enterprise.agent-api.task.agent-api-usage-trimmer-test
+(ns metabase-enterprise.cli-usage.task.agent-api-usage-trimmer-test
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
-   [metabase-enterprise.agent-api.task.agent-api-usage-trimmer :as agent-api-usage-trimmer]
+   [metabase-enterprise.cli-usage.task.agent-api-usage-trimmer :as agent-api-usage-trimmer]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))

@@ -1,7 +1,7 @@
-(ns metabase.agent-api.models.agent-api-call-log-test
+(ns metabase.cli-usage.models.agent-api-call-log-test
   (:require
    [clojure.test :refer :all]
-   [metabase.agent-api.models.agent-api-call-log :as agent-api-call-log]
+   [metabase.cli-usage.models.agent-api-call-log :as agent-api-call-log]
    [metabase.events.test-util :as events.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
