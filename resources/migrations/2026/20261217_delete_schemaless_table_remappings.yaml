@@ -1,0 +1,14 @@
+## Every supported workspace writes its copies to a schema, so a remapping whose copy has none comes from a MySQL
+## workspace, whose copies were in a database of their own. Workspaces no longer support MySQL, and such a row now names
+## the original table as the copy, which the deletion of a transform's table would drop.
+
+databaseChangeLog:
+  - changeSet:
+      id: g9wk4h
+      author: nvoxland
+      comment: Delete the table_remapping rows whose workspace copy has no schema
+      changes:
+        - sql:
+            sql: DELETE FROM table_remapping WHERE to_schema = ''
+      ## the deleted rows are not recoverable
+      rollback: []
