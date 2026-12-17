@@ -15,6 +15,7 @@
    [mb.hawk.core :as hawk]
    [mb.hawk.hooks]
    [metabase.analytics.core :as analytics.core]
+   [metabase.app-db.liquibase-yaml-cache :as liquibase-yaml-cache]
    [metabase.config.core :as config]
    [metabase.core.bootstrap]
    [metabase.driver.test-util :as driver.tu]
@@ -50,6 +51,8 @@
 
 ;;; Same for https://github.com/camsaul/humane-are
 (humane-are/install!)
+
+(liquibase-yaml-cache/install!)
 
 ;;; Ignore any directories for drivers that are not in the [[tx.env/test-drivers]] (i.e., not in `DRIVERS`)
 ;;;
