@@ -101,8 +101,11 @@
                                        (for [{:keys [id required], param-type :type, :as parameter} parameters
                                              :when (contains? visible-ids id)]
                                          [id {:jsType   (parameter-js-types param-type "unknown")
+                                              ;; A run that leaves out a field with a default writes the default,
+                                              ;; which on an update replaces the column's value.
                                               :required (if (= :row/update kind)
-                                                          (actions/row-key-parameter? parameter)
+                                                          (or (actions/row-key-parameter? parameter)
+                                                              (contains? defaults id))
                                                           (and (boolean required) (not (contains? defaults id))))}]))}]))
                implicit-actions
                (actions/adhoc-actions adhoc)))))

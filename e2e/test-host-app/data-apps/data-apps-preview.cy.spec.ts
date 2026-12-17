@@ -8,7 +8,9 @@ import {
   readDiagnosticsUntil,
 } from "e2e/support/helpers/e2e-data-app-dev-helpers";
 import {
+  DATA_APP_DEV_APP_SRC_DIR,
   DATA_APP_DEV_APP_SRC_PATH,
+  DATA_APP_DEV_COLLECTIONS_PATH,
   DATA_APP_DEV_ENV_PATH,
   DATA_APP_DEV_MANIFEST_PATH,
   setUpDataAppDevServer,
@@ -660,6 +662,98 @@ describe("Embedding SDK: data-app dev preview", () => {
             "dev-app probe error",
           );
         });
+    });
+  });
+  describe("the questions of the repository", () => {
+    const QUESTION_ENTITY_ID = "devPreviewOrdersCnt01";
+    const ORDERS_COUNT = "18760";
+    // The original source is kept on disk, and gitignored: the test's first
+    // visit to the dev server's origin reloads the spec, which runs `before`
+    // again after the test rewrote App.tsx.
+    const APP_SRC_BACKUP_NAME = "App.tsx.local";
+    const APP_SRC_BACKUP_PATH = `${DATA_APP_DEV_APP_SRC_DIR}/${APP_SRC_BACKUP_NAME}`;
+    let originalAppSrc: string;
+
+    before(() => {
+      cy.task<string[] | null>("readDirectory", DATA_APP_DEV_APP_SRC_DIR).then(
+        (files) => {
+          const hasBackup = files?.includes(APP_SRC_BACKUP_NAME) ?? false;
+
+          cy.readFile(
+            hasBackup ? APP_SRC_BACKUP_PATH : DATA_APP_DEV_APP_SRC_PATH,
+          ).then((content: string) => {
+            originalAppSrc = content;
+            cy.writeFile(APP_SRC_BACKUP_PATH, content);
+          });
+        },
+      );
+      cy.writeFile(
+        `${DATA_APP_DEV_COLLECTIONS_PATH}/dev_preview/orders_count.yaml`,
+        [
+          "name: Orders count",
+          `entity_id: ${QUESTION_ENTITY_ID}`,
+          "display: scalar",
+          "dataset_query:",
+          "  lib/type: mbql/query",
+          "  database: Sample Database",
+          "  stages:",
+          "  - lib/type: mbql.stage/mbql",
+          "    source-table: [Sample Database, PUBLIC, ORDERS]",
+          "    aggregation:",
+          "    - [count, {}]",
+          "serdes/meta:",
+          "- model: Card",
+          `  id: ${QUESTION_ENTITY_ID}`,
+          "",
+        ].join("\n"),
+      );
+    });
+
+    after(() => {
+      cy.writeFile(DATA_APP_DEV_APP_SRC_PATH, originalAppSrc);
+      cy.task("removeDataAppPaths", {
+        paths: [DATA_APP_DEV_COLLECTIONS_PATH, APP_SRC_BACKUP_PATH],
+      });
+    });
+
+    it("runs a question the app defines by the entity ID of its file", () => {
+      cy.writeFile(
+        DATA_APP_DEV_APP_SRC_PATH,
+        [
+          'import { defineQuery, useMetabaseQuery } from "@metabase/embedding-sdk-react/data-app";',
+          "",
+          "const OrdersCount = defineQuery({",
+          `  entityId: "${QUESTION_ENTITY_ID}",`,
+          '  columns: { count: { type: "column", name: "count", jsType: "number" } },',
+          "});",
+          "",
+          "export default function App() {",
+          "  const orders = useMetabaseQuery(OrdersCount);",
+          "  const count = orders.data?.rawRows?.[0]?.[0];",
+          "",
+          "  return (",
+          '    <div data-testid="dev-app-content">',
+          '      <output data-testid="dev-app-repository-question">',
+          "        {orders.error instanceof Error",
+          "          ? orders.error.message",
+          "          : orders.error",
+          "            ? JSON.stringify(orders.error)",
+          '            : String(count ?? "")}',
+          "      </output>",
+          "    </div>",
+          "  );",
+          "}",
+          "",
+        ].join("\n"),
+      );
+
+      visitDataAppDevApp(CLIENT_HOST);
+
+      // In dev mode, the SDK reads the question's file from the dev server and
+      // has the instance convert its query, a request a data app makes.
+      cy.findByTestId("dev-app-repository-question", {
+        timeout: TIMEOUT_MS,
+      }).should("have.text", ORDERS_COUNT);
     });
   });
 });
