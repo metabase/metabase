@@ -105,15 +105,18 @@
   [search-ctx]
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
     (try
-      (let [{:keys [results raw-count]}
-            (semantic.pgvector-api/query (semantic.env/get-pgvector-datasource!)
-                                         (semantic.env/get-index-metadata)
-                                         search-ctx)
-            final-count (count results)
-            threshold   (semantic.settings/semantic-search-min-results-threshold)
-            ;; :search-string is nil when using search to populate the list of tables for a given database in the
+      (let [;; :search-string is nil when using search to populate the list of tables for a given database in the
             ;; native query editor. Semantic search doesn't support this, so fallback in this case.
-            blank?      (str/blank? (:search-string search-ctx))]
+            blank?      (str/blank? (:search-string search-ctx))
+            ;; A blank query has nothing to embed, so skip pgvector, as `query-index` would return no results anyway.
+            {:keys [results raw-count]}
+            (if blank?
+              {:results [] :raw-count 0}
+              (semantic.pgvector-api/query (semantic.env/get-pgvector-datasource!)
+                                           (semantic.env/get-index-metadata)
+                                           search-ctx))
+            final-count (count results)
+            threshold   (semantic.settings/semantic-search-min-results-threshold)]
         (if (or (>= final-count threshold)
                 (and (not blank?)
                      (or (zero? raw-count)

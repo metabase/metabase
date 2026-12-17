@@ -348,6 +348,26 @@
               (let [results (semantic.core/results (assoc search-ctx :search-string ""))]
                 (is (= fallback-results results))))))))))
 
+(deftest blank-search-skips-pgvector-test
+  (testing "a blank semantic search makes no pgvector calls and returns what the fallback engine returns"
+    (mt/with-premium-features #{:semantic-search}
+      (let [fallback-results [(make-card-result 1 "fallback-card-1")]
+            pgvector-calls   (atom 0)]
+        (with-search-engine-mocks! {:results [] :raw-count 0} fallback-results
+          (fn []
+            (mt/with-dynamic-fn-redefs
+              [semantic.pgvector-api/query      (fn [& _] (swap! pgvector-calls inc) {:results [] :raw-count 0})
+               semantic.env/get-pgvector-datasource! (fn [] (swap! pgvector-calls inc) nil)
+               semantic.env/get-index-metadata  (fn [] (swap! pgvector-calls inc) nil)]
+              (doseq [search-string [nil "" "  "]]
+                (testing (pr-str search-string)
+                  (is (= fallback-results
+                         (vec (semantic.core/results (assoc search-context :search-string search-string)))))))
+              (testing "a threshold of 0 returns the empty semantic result without supplementation"
+                (mt/with-temporary-setting-values [semantic-search-min-results-threshold 0]
+                  (is (empty? (semantic.core/results (assoc search-context :search-string ""))))))
+              (is (zero? @pgvector-calls)))))))))
+
 (deftest test-semantic-search-error-fallback
   (testing "a failed semantic search records both engine attempts and returns the keyword results"
     (mt/with-premium-features #{:semantic-search}
