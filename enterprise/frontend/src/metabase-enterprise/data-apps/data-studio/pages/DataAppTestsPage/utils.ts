@@ -1,7 +1,9 @@
 import { msgid, ngettext, t } from "ttag";
 
 import type { TestResultOutcome } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import { getDataTestTypeDefinition } from "metabase-enterprise/data-testing/test-types";
+import { getTableItemTestUrlOutsideSubject } from "metabase-enterprise/data-testing/test-types/table-item";
 import type { DataTestByType } from "metabase-enterprise/data-testing/types";
 import { formatDataTestRunStatus } from "metabase-enterprise/data-testing/utils";
 import {
@@ -92,6 +94,31 @@ export function getDependencies(
   );
 }
 
+function getTestUrl(test: DataTestByType[DataTestType]) {
+  if ("card_id" in test) {
+    return Urls.dataStudioMetricTest(test.card_id, test.id);
+  }
+  if ("action_id" in test) {
+    return Urls.dataStudioActionTest(test.action_id, test.id);
+  }
+  if ("transform_id" in test) {
+    return Urls.transformTest(test.transform_id, test.id);
+  }
+  return "segment_id" in test
+    ? getTableItemTestUrlOutsideSubject(
+        "segment",
+        test.table,
+        test.segment_id,
+        test.id,
+      )
+    : getTableItemTestUrlOutsideSubject(
+        "measure",
+        test.table,
+        test.measure_id,
+        test.id,
+      );
+}
+
 type Catalogs = { [K in DataTestType]: DataTestByType[K][] | undefined };
 
 export function getDependencyTests(
@@ -117,12 +144,22 @@ export function getDependencyTests(
       const run = test.last_run;
       const matches =
         run === null || (run.test_type === type && run.test_id === test.id);
+      const url = getTestUrl(test);
       const group = bySubject.get(key) ?? [];
       group.push({
         type,
         id: test.id,
         name: test.name,
+        url,
         run: matches ? run : null,
+        canRun:
+          matches &&
+          !!url &&
+          type !== "action" &&
+          type !== "transform" &&
+          test.database_refusal == null &&
+          test.can_run &&
+          run?.status !== "started",
       });
       bySubject.set(key, group);
     }
@@ -169,12 +206,19 @@ export function countTests(count: number) {
   return ngettext(msgid`${count} test`, `${count} tests`, count);
 }
 
-export function getTestStatus(test: SavedTest) {
-  return test.run?.status ?? "none";
+export function isActiveTest(test: SavedTest, active?: SavedTest) {
+  return active?.type === test.type && active.id === test.id;
 }
 
-export function getOutcome(test: SavedTest): TestResultOutcome {
-  const status = getTestStatus(test);
+export function getTestStatus(test: SavedTest, active?: SavedTest) {
+  return isActiveTest(test, active) ? "started" : (test.run?.status ?? "none");
+}
+
+export function getOutcome(
+  test: SavedTest,
+  active?: SavedTest,
+): TestResultOutcome {
+  const status = getTestStatus(test, active);
   switch (status) {
     case "started":
       return "running";

@@ -27,11 +27,18 @@ import { TestFilters } from "./TestFilters";
 import type {
   DependencyTests,
   FilteredDependency,
+  SavedTest,
   Scope,
   TestStatus,
 } from "./types";
 import { useDependencyTests } from "./use-dependency-tests";
-import { getLatestRunTime, getOutcome, getTestStatus } from "./utils";
+import { useRunTests } from "./use-run-tests";
+import {
+  getLatestRunTime,
+  getOutcome,
+  getTestStatus,
+  isActiveTest,
+} from "./utils";
 
 export function DataAppTestsPage() {
   const { app, isLoading, error } = useRouteDataApp();
@@ -42,8 +49,16 @@ export function DataAppTestsPage() {
 }
 
 function AppTests({ app }: { app: DataApp }) {
-  const { rows, isLoading, itemsError, graphError, catalogError } =
-    useDependencyTests(app);
+  const {
+    rows,
+    isLoading,
+    isFetching,
+    refreshCatalog,
+    itemsError,
+    graphError,
+    catalogError,
+  } = useDependencyTests(app);
+  const runner = useRunTests(refreshCatalog);
   const hasError = itemsError || graphError || catalogError;
   return (
     <PageContainer gap="lg">
@@ -66,6 +81,9 @@ function AppTests({ app }: { app: DataApp }) {
       )}
       {!isLoading && rows.length > 0 && (
         <Results
+          appSlug={app.slug}
+          runner={runner}
+          refreshing={isFetching}
           rows={rows}
           partial={itemsError || graphError || !PLUGIN_DEPENDENCIES.isEnabled}
         />
@@ -75,10 +93,16 @@ function AppTests({ app }: { app: DataApp }) {
 }
 
 function Results({
+  appSlug,
   rows,
+  runner,
+  refreshing,
   partial,
 }: {
+  appSlug: string;
   rows: DependencyTests[];
+  runner: ReturnType<typeof useRunTests>;
+  refreshing: boolean;
   partial: boolean;
 }) {
   const [scope, setScope] = useState<Scope>("all");
@@ -86,32 +110,75 @@ function Results({
   const scoped = rows.filter((row) => scope === "all" || scope === row.scope);
   const filtered: FilteredDependency[] = scoped.map((row) => {
     const visibleTests = row.tests.filter(
-      (test) => !statuses.length || statuses.includes(getTestStatus(test)),
+      (test) =>
+        !statuses.length ||
+        statuses.includes(getTestStatus(test, runner.active)),
     );
     const visible = row.emptyStatus
       ? !statuses.length || statuses.includes(row.emptyStatus)
       : visibleTests.length > 0;
     return { ...row, visibleTests, visible };
   });
+  const tests = filtered.flatMap((row) => row.visibleTests);
+  const runnable = tests.filter((test) => test.canRun);
+  const count = runnable.length;
+  const busy = !!runner.active || refreshing;
+
   return (
     <>
-      <Title order={3}>{t`Test results`}</Title>
+      <Group justify="space-between">
+        <Title order={3}>{t`Test results`}</Title>
+        {count > 0 && (
+          <Button
+            variant="filled"
+            leftSection={<Icon name="play" aria-hidden />}
+            disabled={busy}
+            onClick={() => runner.run(runnable)}
+          >
+            {runner.active
+              ? t`Running tests…`
+              : ngettext(msgid`Run ${count} test`, `Run ${count} tests`, count)}
+          </Button>
+        )}
+      </Group>
       <Summary
         rows={rows}
+        active={runner.active}
         partial={
           partial || rows.some((row) => row.emptyStatus === "unavailable")
         }
         filtered={scope !== "all" || statuses.length > 0}
       />
+      {tests.some(
+        (test) => test.type === "action" || test.type === "transform",
+      ) && (
+        <Text
+          size="sm"
+          c="text-secondary"
+        >{t`Open an action or transform test to check whether you can run it.`}</Text>
+      )}
+      {runner.error && (
+        <Text role="alert" c="feedback-negative">
+          {runner.error}
+        </Text>
+      )}
       <TestFilters
         rows={rows}
+        active={runner.active}
         scope={scope}
         onScopeChange={setScope}
         statuses={statuses}
         onChange={setStatuses}
       />
       {filtered.some((row) => row.visible) ? (
-        <DependencyTestTree rows={filtered} incompleteDependencies={partial} />
+        <DependencyTestTree
+          appSlug={appSlug}
+          rows={filtered}
+          incompleteDependencies={partial}
+          active={runner.active}
+          busy={busy}
+          onRun={runner.run}
+        />
       ) : (
         <Stack align="center">
           <Text>{t`No tests match these filters`}</Text>
@@ -129,17 +196,20 @@ function Results({
 
 function Summary({
   rows,
+  active,
   partial,
   filtered,
 }: {
   rows: DependencyTests[];
+  active?: SavedTest;
   partial: boolean;
   filtered: boolean;
 }) {
   const tests = rows.flatMap((row) => row.tests);
   const timezone = useSetting("system-timezone");
   const completed = tests.filter(
-    (test) => test.run && test.run.status !== "started",
+    (test) =>
+      !isActiveTest(test, active) && test.run && test.run.status !== "started",
   );
   const latest = getLatestRunTime(completed);
   const total = rows.filter((row) => row.emptyStatus !== "unsupported").length;
@@ -147,7 +217,7 @@ function Summary({
   const runs = completed.length;
   return (
     <TestResultSummary
-      outcomes={tests.map(getOutcome)}
+      outcomes={tests.map((test) => getOutcome(test, active))}
       incomplete={partial}
       details={
         <Group gap="lg">

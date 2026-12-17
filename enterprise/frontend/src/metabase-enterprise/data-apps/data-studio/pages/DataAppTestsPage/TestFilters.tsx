@@ -11,11 +11,12 @@ import {
   Text,
 } from "metabase/ui";
 
-import type { DependencyTests, Scope, TestStatus } from "./types";
+import type { DependencyTests, SavedTest, Scope, TestStatus } from "./types";
 import { formatStatus, getTestStatus } from "./utils";
 
 type TestFiltersProps = {
   rows: DependencyTests[];
+  active?: SavedTest;
   scope: Scope;
   onScopeChange: (scope: Scope) => void;
   statuses: TestStatus[];
@@ -24,6 +25,7 @@ type TestFiltersProps = {
 
 export function TestFilters({
   rows,
+  active,
   scope,
   onScopeChange,
   statuses,
@@ -36,7 +38,7 @@ export function TestFilters({
     }
     const values = row.emptyStatus
       ? [row.emptyStatus]
-      : row.tests.map(getTestStatus);
+      : row.tests.map((test) => getTestStatus(test, active));
     for (const value of values) {
       counts.set(value, (counts.get(value) ?? 0) + 1);
     }

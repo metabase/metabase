@@ -21,7 +21,9 @@ export type SavedTest = {
   id: DataTestId;
   type: DataTestType;
   name: string;
+  url?: string;
   run: DataTestRun | null;
+  canRun: boolean;
 };
 
 export type DependencyTests = Dependency & {

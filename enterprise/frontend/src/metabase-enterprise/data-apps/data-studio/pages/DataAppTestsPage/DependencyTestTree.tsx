@@ -1,4 +1,4 @@
-import { t } from "ttag";
+import { msgid, ngettext, t } from "ttag";
 
 import { useSetting } from "metabase/settings";
 import {
@@ -11,37 +11,72 @@ import {
   type TestResultTreeRow,
   formatTestRunDuration,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
+import { useTestLink } from "metabase-enterprise/data-testing/hooks/use-test-link";
 
 import type { FilteredDependency, SavedTest } from "./types";
-import { countTests, formatStatus, getOutcome, getTestStatus } from "./utils";
+import { countTests, formatStatus, getOutcome, isActiveTest } from "./utils";
 
 type DependencyTestTreeProps = {
+  appSlug: string;
   rows: FilteredDependency[];
   incompleteDependencies: boolean;
+  active?: SavedTest;
+  busy: boolean;
+  onRun: (tests: SavedTest[]) => void;
 };
 
 export function DependencyTestTree({
+  appSlug,
   rows,
   incompleteDependencies,
+  active,
+  busy,
+  onRun,
 }: DependencyTestTreeProps) {
+  const link = useTestLink();
   const timezone = useSetting("system-timezone");
 
   function getTestRow(test: SavedTest): TestResultTreeRow {
-    const { name, type, id, run } = test;
+    const { url, name, type, id } = test;
+    const pending = isActiveTest(test, active);
+    const run = pending ? null : test.run;
     const duration = getRunDurationMs(run);
     const started = run && parseTimestampWithTimezone(run.start_time, timezone);
+    const runUrl =
+      url && run && run.status !== "started"
+        ? Urls.dataTestRun(url, run.id)
+        : undefined;
     return {
       id: `${type}-${id}`,
       name,
-      status: formatStatus(getTestStatus(test)),
-      muted: !run,
-      outcome: getOutcome(test),
+      action: url
+        ? { kind: "open", title: t`Open test`, ...link(url) }
+        : undefined,
+      result: runUrl
+        ? link(
+            run?.status === "failed"
+              ? `${runUrl}?dataApp=${encodeURIComponent(appSlug)}`
+              : runUrl,
+          )
+        : undefined,
+      status: pending ? t`Running…` : formatStatus(run?.status ?? "none"),
+      muted: !pending && !run,
+      outcome: getOutcome(test, active),
       duration:
         duration != null && duration >= 0
           ? formatTestRunDuration(duration)
           : undefined,
       message: started?.isValid()
         ? started.format(TEST_RUN_TIME_FORMAT)
+        : undefined,
+      run: test.canRun
+        ? {
+            label: t`Run test ${name}`,
+            disabled: busy,
+            loading: pending,
+            onRun: () => onRun([test]),
+          }
         : undefined,
     };
   }
@@ -54,11 +89,26 @@ export function DependencyTestTree({
     const tests = dependencies.flatMap((row) => row.tests);
     const incomplete =
       partial || dependencies.some((row) => row.emptyStatus === "unavailable");
+    const runnable = dependencies
+      .flatMap((row) => row.visibleTests)
+      .filter((test) => test.canRun);
+    const count = runnable.length;
     return {
       name,
       count: incomplete ? undefined : countTests(tests.length),
-      outcomes: tests.map(getOutcome),
+      outcomes: tests.map((test) => getOutcome(test, active)),
       incomplete,
+      run: count
+        ? {
+            label: ngettext(
+              msgid`Run ${count} test in ${name}`,
+              `Run ${count} tests in ${name}`,
+              count,
+            ),
+            disabled: busy,
+            onRun: () => onRun(runnable),
+          }
+        : undefined,
     };
   }
 

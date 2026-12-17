@@ -6,41 +6,57 @@ import {
   setupActionEndpoints,
   setupCardEndpoints,
   setupCardQueryEndpoints,
+  setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupDataAppEndpoint,
   setupDataAppGroupsEndpoint,
   setupDataAppRepoStatusEndpoint,
   setupDatabaseListEndpoint,
   setupDependencyGraphsEndpoint,
+  setupGetDataTestEndpoint,
+  setupGetDataTestRunEndpoint,
   setupListDataAppsEndpoint,
+  setupListDataTestRunsEndpoint,
   setupListDataTestsEndpoint,
   setupListDataTestsEndpointError,
+  setupRunDataTestEndpoint,
+  setupRunDataTestEndpointError,
   setupTableQueryMetadataEndpoint,
   setupUserAcknowledgementEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
-import { reinitialize } from "metabase/plugins";
+import { PLUGIN_DATA_TESTING, reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
-import type { DataApp } from "metabase-types/api";
+import * as Urls from "metabase/urls";
+import { defer } from "metabase/utils/promise";
+import type {
+  CardTest,
+  DataApp,
+  RunCardTestResponse,
+} from "metabase-types/api";
 import {
   createMockActionTest,
   createMockCard,
   createMockCardDependencyNode,
   createMockCardTest,
+  createMockCollection,
   createMockCollectionItem,
   createMockDataApp,
   createMockDataTestRun,
+  createMockDataTestRunDetail,
   createMockDatabase,
   createMockDataset,
   createMockField,
   createMockImplicitQueryAction,
+  createMockListDataTestRunsResponse,
   createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
@@ -107,6 +123,9 @@ function setup({ initialRoute }: SetupOpts) {
   return renderWithProviders(
     <Route path="/data-studio">
       {getDataStudioDataAppRoutes(IsAdmin)}
+      <Route path="library/metrics">
+        {PLUGIN_DATA_TESTING.getMetricTestRoutes()}
+      </Route>
       <Route path="*" element={<div>Other page</div>} />
     </Route>,
     { withRouter: true, initialRoute },
@@ -378,6 +397,9 @@ describe("data app routes in Data Studio", () => {
         await screen.findByRole("region", { name: "Test results" }),
       );
       expect(tree.getByText("Unique projects")).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: /Run / }),
+      ).not.toBeInTheDocument();
       expect(tree.queryByText("Failed")).not.toBeInTheDocument();
       expect(tree.getAllByText("No result").length).toBeGreaterThan(0);
       expect(fetchMock.callHistory.called("path:/api/ee/action-test")).toBe(
@@ -460,7 +482,7 @@ describe("data app routes in Data Studio", () => {
         },
       ]);
       setupListDataTestsEndpoint("card", [
-        failedTest,
+        { ...failedTest, can_run: true },
         createMockCardTest({
           name: "Totals",
           id: 2,
@@ -477,6 +499,13 @@ describe("data app routes in Data Studio", () => {
       );
       expect(summary.getByText("1 of 2 passed")).toBeVisible();
       expect(summary.getByText("50%")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Run 2 tests" }),
+      ).toHaveAttribute("data-size", "md");
+      expect(screen.getByRole("link", { name: "Failed" })).toHaveAttribute(
+        "href",
+        `${Urls.dataTestRun(Urls.dataStudioMetricTest(1, 1), 103)}?dataApp=teams`,
+      );
       const filter = screen.getByRole("button", { name: "Filter" });
       expect(filter).toHaveAttribute("data-size", "md");
       await userEvent.click(filter);
@@ -486,6 +515,9 @@ describe("data app routes in Data Studio", () => {
       await userEvent.keyboard("{Escape}");
       expect(screen.queryByText("Has an owner")).not.toBeInTheDocument();
       expect(screen.getByText("Totals")).toBeVisible();
+      expect(
+        screen.getByRole("button", { name: "Run 1 test in Projects" }),
+      ).toBeVisible();
       await userEvent.click(screen.getByRole("button", { name: "Filter (1)" }));
       await userEvent.click(
         screen.getByRole("checkbox", { name: "Failed (1)" }),
@@ -542,6 +574,261 @@ describe("data app routes in Data Studio", () => {
       expect(
         screen.getByRole("button", { name: /Projects.*1\/1 passed/ }),
       ).toBeVisible();
+    });
+
+    it("hides the previous failure until the new result has loaded", async () => {
+      setupEnterpriseOnlyPlugin("dependencies");
+      setupDependencyGraphsEndpoint([
+        {
+          entity: { type: "data-app", id: TEAMS_APP.id },
+          graph: { nodes: [], edges: [] },
+        },
+      ]);
+      const finished = defer<RunCardTestResponse>();
+      const refreshed = defer<CardTest[]>();
+      const test = { ...failedTest, can_run: true };
+      fetchMock.getOnce("path:/api/ee/card-test", [test]);
+      fetchMock.get("path:/api/ee/card-test", () => refreshed.promise);
+      fetchMock.post("path:/api/ee/card-test/1/run", () => finished.promise);
+      setup({ initialRoute });
+      const tree = within(
+        await screen.findByRole("region", { name: "Test results" }),
+      );
+      const tab = screen.getByRole("tab", { name: "Tests" });
+      expect(tab).toHaveTextContent(/^Tests$/);
+      expect(tab).not.toHaveAccessibleDescription();
+      expect(
+        tree.getByRole("link", { name: "Failed" }),
+      ).toHaveAccessibleDescription("Has an owner");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Run test Has an owner" }),
+      );
+      expect(tree.getByText("Running…")).toBeVisible();
+      expect(tab).not.toHaveAccessibleDescription();
+      expect(screen.queryByText(/Most recent run/)).not.toBeInTheDocument();
+      expect(
+        tree.queryByRole("link", { name: "Failed" }),
+      ).not.toBeInTheDocument();
+      finished.resolve({ status: "passed", tables: {}, expectations: [] });
+      await waitFor(() =>
+        expect(
+          fetchMock.callHistory.calls("path:/api/ee/card-test"),
+        ).toHaveLength(2),
+      );
+      expect(tree.getByText("Running…")).toBeVisible();
+      refreshed.resolve([
+        {
+          ...test,
+          last_run: createMockDataTestRun({ id: 104, test_type: "card" }),
+        },
+      ]);
+      expect(await tree.findByRole("link", { name: "Passed" })).toHaveAttribute(
+        "href",
+        Urls.dataTestRun(Urls.dataStudioMetricTest(1, 1), 104),
+      );
+      expect(screen.getByRole("button", { name: "Run 1 test" })).toBeEnabled();
+      expect(tab).toHaveTextContent(/^Tests$/);
+      expect(fetchMock.callHistory.calls(/test-suite/)).toHaveLength(0);
+    });
+
+    it("runs only the tests in the chosen dependency and refreshes the saved results", async () => {
+      setupCollectionItemsEndpoint({
+        collection: { id: TEAMS_APP.resource_collection_id },
+        collectionItems: [
+          createMockCollectionItem({ model: "card", id: 1, name: "Projects" }),
+          createMockCollectionItem({ model: "card", id: 2, name: "Users" }),
+        ],
+      });
+      const first = createMockCardTest({ name: "Project totals" });
+      const tests = [
+        first,
+        createMockCardTest({ name: "Unique names", id: 2 }),
+        createMockCardTest({ name: "Active users", id: 3, card_id: 2 }),
+        createMockCardTest({ name: "Restricted", id: 4, can_run: false }),
+        createMockCardTest({
+          name: "Refused",
+          id: 5,
+          database_refusal: {
+            message: "Unavailable",
+            error_code: "unavailable",
+            database_id: 1,
+          },
+        }),
+      ];
+      setupListDataTestsEndpoint("card", tests);
+      for (const id of [1, 2]) {
+        setupRunDataTestEndpoint("card", id, {
+          status: "passed",
+          tables: {},
+          expectations: [],
+        });
+      }
+      setup({ initialRoute });
+      const button = await screen.findByRole("button", {
+        name: "Run 2 tests in Projects",
+      });
+      expect(screen.getByRole("button", { name: "Run 3 tests" })).toBeVisible();
+      expect(
+        screen.queryByRole("button", { name: "Run test Restricted" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Run test Refused" }),
+      ).not.toBeInTheDocument();
+      tests[0] = {
+        ...first,
+        last_run: createMockDataTestRun({ id: 103, test_type: "card" }),
+      };
+      await userEvent.click(button);
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls(/-test\/2\/run/)).toHaveLength(1),
+      );
+      expect(
+        await screen.findByRole("link", { name: "Passed" }),
+      ).toHaveAttribute(
+        "href",
+        Urls.dataTestRun(Urls.dataStudioMetricTest(1, 1), 103),
+      );
+      expect(fetchMock.callHistory.calls(/-test\/1\/run/)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(/-test\/\d+\/run/)).toHaveLength(2);
+      expect(
+        fetchMock.callHistory.calls(/dependencies|test-suite/),
+      ).toHaveLength(0);
+    });
+
+    it("filters scope actions to runnable tests and reports a rejected run", async () => {
+      setupListDataTestsEndpoint("card", [
+        failedTest,
+        createMockCardTest({
+          id: 2,
+          name: "Matches totals",
+          last_run: createMockDataTestRun({
+            id: 104,
+            test_type: "card",
+            test_id: 2,
+          }),
+        }),
+        createMockCardTest({ id: 3, name: "Never run" }),
+        createMockCardTest({
+          id: 4,
+          name: "Already running",
+          last_run: createMockDataTestRun({
+            id: 105,
+            test_type: "card",
+            test_id: 4,
+            status: "started",
+            end_time: null,
+          }),
+        }),
+      ]);
+      setupRunDataTestEndpointError("card", 2, {
+        status: 403,
+        body: "Forbidden",
+      });
+      setup({ initialRoute });
+      expect(
+        await screen.findByRole("button", { name: "Run 2 tests" }),
+      ).toBeVisible();
+      const tree = within(screen.getByRole("region", { name: "Test results" }));
+      expect(tree.getByText("In progress")).toBeVisible();
+      expect(
+        tree.queryByRole("link", { name: "In progress" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Filter" }));
+      await userEvent.click(
+        await screen.findByRole("checkbox", { name: /Passed/ }),
+      );
+      await userEvent.keyboard("{Escape}");
+      expect(screen.queryByText("Never run")).not.toBeInTheDocument();
+      expect(screen.queryByText("Has an owner")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Run 1 test" }));
+      expect(await screen.findByText(/Failed to run the test/)).toBeVisible();
+      expect(fetchMock.callHistory.calls(/-test\/2\/run/)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(/-test\/\d+\/run/)).toHaveLength(1);
+    });
+
+    it("opens a question test, browses runs, and restores the app and exact result through history", async () => {
+      setupListDataTestsEndpoint("card", [failedTest]);
+      setupCollectionByIdEndpoint({
+        collections: [createMockCollection({ id: "root" })],
+      });
+      setupCardEndpoints(
+        createMockCard({ id: 1, type: "question", name: "Projects" }),
+      );
+      setupGetDataTestEndpoint(
+        "card",
+        createMockCardTest({
+          id: 1,
+          entity_id: "shared-id",
+          card_id: 1,
+          name: "Has an owner",
+          can_run: false,
+        }),
+      );
+      const recorded = createMockDataTestRunDetail({
+        id: 103,
+        test_type: "card",
+        test_id: 1,
+        status: "failed",
+        can_read_result: false,
+        result: null,
+      });
+      setupListDataTestRunsEndpoint(
+        createMockListDataTestRunsResponse({ data: [recorded], total: 1 }),
+      );
+      setupGetDataTestRunEndpoint(recorded);
+      const { router } = setup({ initialRoute });
+      const testUrl = Urls.dataStudioMetricTest(1, 1);
+      const runUrl = Urls.dataTestRun(testUrl, 103);
+
+      await userEvent.click(
+        await screen.findByRole("link", { name: "Has an owner" }),
+      );
+      expect(
+        await screen.findByRole("tab", { name: "Overview", selected: true }),
+      ).toBeVisible();
+      expect(router?.location.pathname).toBe(testUrl);
+      expect(screen.getByTestId("card-test-overview")).toHaveTextContent(
+        "Has an owner",
+      );
+      expect(screen.getByRole("button", { name: /Run now/ })).toBeDisabled();
+      await userEvent.click(screen.getByRole("tab", { name: "Runs" }));
+      expect(
+        await screen.findByRole("tab", { name: "Runs", selected: true }),
+      ).toBeVisible();
+      await userEvent.click(await screen.findByRole("row", { name: /Failed/ }));
+      expect(
+        await screen.findByText(/permission to see the result/),
+      ).toBeVisible();
+      expect(router?.location.pathname).toBe(runUrl);
+      expect(
+        within(screen.getByTestId("data-test-run")).getByRole("link", {
+          name: "Projects",
+        }),
+      ).toHaveAttribute(
+        "href",
+        Urls.card({ id: 1, name: "Projects", type: "question" }),
+      );
+      act(() => router?.back());
+      expect(
+        await screen.findByRole("tab", { name: "Runs", selected: true }),
+      ).toBeVisible();
+      act(() => router?.forward());
+      expect(
+        await screen.findByText(/permission to see the result/),
+      ).toBeVisible();
+      act(() => router?.back());
+      await screen.findByRole("tab", { name: "Runs", selected: true });
+      act(() => router?.back());
+      await screen.findByRole("tab", { name: "Overview", selected: true });
+      act(() => router?.back());
+      await userEvent.click(
+        await screen.findByRole("link", { name: "Failed" }),
+      );
+      expect(
+        await screen.findByText(/permission to see the result/),
+      ).toBeVisible();
+      expect(router?.location.pathname).toBe(runUrl);
+      expect(router?.location.search).toBe("?dataApp=teams");
     });
   });
 
