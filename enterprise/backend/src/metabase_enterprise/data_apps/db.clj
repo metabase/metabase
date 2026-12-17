@@ -143,6 +143,7 @@
 (mu/defn actions-with-collections :- [:sequential [:map
                                                    [:id                   ::lib.schema.id/action]
                                                    [:name                 :string]
+                                                   [:type                 :keyword]
                                                    [:archived             :boolean]
                                                    [:model_id             [:maybe ::lib.schema.id/card]]
                                                    [:collection_id        [:maybe ::lib.schema.id/collection]]
@@ -151,7 +152,7 @@
   "The Actions with `action-ids`, each with the name and the namespace of its Collection, if any."
   [action-ids :- [:sequential ::lib.schema.id/action]]
   (mdb/select-batched #(t2/select :model/Action
-                                  {:select    [:action.id :action.name :action.archived :action.model_id
+                                  {:select    [:action.id :action.name :action.type :action.archived :action.model_id
                                                :action.collection_id
                                                [:collection.name :collection_name]
                                                [:collection.namespace :collection_namespace]]

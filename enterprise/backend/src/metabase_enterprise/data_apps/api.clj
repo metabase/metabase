@@ -17,6 +17,7 @@
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib-be.schema :as lib-be.schema]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.server.middleware.security :as mw.security]
@@ -33,14 +34,20 @@
 ;; Slug must not collide with the literal `repo-status`/`generate` sub-routes.
 (def ^:private slug-regex #"(?!repo-status$|generate$)[^/]+")
 
+(def ^:private bundle-cache-control
+  ;; `no-cache` so the browser may cache but must revalidate via the content-hash ETag, which we answer with a 304.
+  ;; `private` as the response names the actions its viewer runs, which no shared cache may give another.
+  "private, no-cache")
+
 (def ^:private bundle-response-headers
-  ;; `no-cache` so the browser may cache but must revalidate via
-  ;; the content-hash ETag — we answer If-None-Match with 304 below.
   {"Content-Type"                 "application/javascript"
    "X-Content-Type-Options"       "nosniff"
    "Cross-Origin-Resource-Policy" "same-origin"
    "Referrer-Policy"              "no-referrer"
-   "Cache-Control"                "no-cache"})
+   "Cache-Control"                bundle-cache-control})
+
+(def ^:private runnable-actions-header
+  "X-Metabase-Data-App-Runnable-Actions")
 
 ;;; ------------------------------------------------ Helpers ------------------------------------------------
 
@@ -117,12 +124,19 @@
 (def ^:private GenerateActionsRequest
   [:map {:closed true}
    [:actions (exports-schema
-              [:map {:closed true}
-               [:name      ::data-apps.schema/export-name]
-               [:entity_id ms/NanoIdString]
-               [:kind      ::actions.schema/implicit-action.kind]
-               [:table_id  ::lib.schema.id/table]
-               [:visualization_settings {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]])]])
+              [:multi {:dispatch #(if (= "http_action" (some-> (:type %) name)) :http_action :implicit)}
+               [:http_action [:map {:closed true}
+                              [:name        ::data-apps.schema/export-name]
+                              [:entity_id   ms/NanoIdString]
+                              [:type        [:= "http_action"]]
+                              [:http_action ::lib.schema.common/open-json.object]]]
+               [:implicit [:map {:closed true}
+                           [:name      ::data-apps.schema/export-name]
+                           [:entity_id ms/NanoIdString]
+                           [:kind      ::actions.schema/implicit-action.kind]
+                           [:table_id  ::lib.schema.id/table]
+                           [:visualization_settings {:optional true}
+                            [:maybe ::lib.schema.visualization/visualization-settings]]]]])]])
 
 (def ^:private AddGroupsRequest
   [:map {:closed true}
@@ -191,9 +205,9 @@
   (generated-file-response (data-apps.generate/queries queries)))
 
 (api.macros/defendpoint :post "/generate/actions" :- :any
-  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each implicit action in `actions`
-  under its `name`, with its `entity_id` and the parameters of its `kind` on its Table. Nothing is saved. Superusers
-  only."
+  "The `src/metabase.actions.ts` file of a data app, as plain text, which declares each action in `actions` under its
+  `name`, with its `entity_id`: an implicit action with the parameters of its `kind` on its Table, and an HTTP action
+  with the types of its parameters and result, from its `http_action`. Nothing is saved. Superusers only."
   [_route-params
    _query-params
    {:keys [actions]} :- GenerateActionsRequest]
@@ -264,8 +278,9 @@
     (data-app-response (cond-> app (not api/*is-superuser?*) check-not-outdated))))
 
 (api.macros/defendpoint :get ["/:slug/bundle" :slug slug-regex] :- :any
-  "Serve the cached JS bundle and its CSP for a single data app by slug, disabled ones to superusers only.
-   Honors `If-None-Match` against the content-hash ETag with a 304."
+  "Serve the cached JS bundle and its CSP for a single data app by slug, disabled ones to superusers only, with the
+   entity ids of the actions it lists that the user runs through it.
+   Honors `If-None-Match` against the content-hash ETag with a 304, which carries those ids too."
   {:scope api-scope/data-app}
   [{:keys [slug]} :- [:map {:closed true} [:slug ms/NonBlankString]]
    _query-params
@@ -274,15 +289,19 @@
    respond
    raise]
   (try
-    (let [row  (check-not-outdated (data-apps.checks/live-app-by-slug slug))
-          hash (:bundle_hash row)
-          etag (some->> hash (format "\"%s\""))]
+    (let [row      (check-not-outdated (data-apps.checks/live-app-by-slug slug))
+          hash     (:bundle_hash row)
+          etag     (some->> hash (format "\"%s\""))
+          runnable (json/encode (data-apps.checks/runnable-action-entity-ids row))]
       (cond
         (and hash (contains? (if-none-match-hashes (get-in request [:headers "if-none-match"])) hash))
         ;; 304 carries only the cacheable headers (Cache-Control) + ETag — never
         ;; Content-Type or a body, per RFC 9110 §15.4.5. `:body` must be present, even nil:
-        ;; without it the endpoint wrapper sends this map as the JSON body of a 200.
-        (respond {:status 304, :headers {"Cache-Control" "no-cache", "ETag" etag}, :body nil})
+        ;; without it the endpoint wrapper sends this map as the JSON body of a 200. The runnable actions go too, as
+        ;; they change with grants while the bundle doesn't.
+        (respond {:status  304
+                  :headers {"Cache-Control" bundle-cache-control, "ETag" etag, runnable-actions-header runnable}
+                  :body    nil})
 
         :else
         (let [^bytes bundle (data-apps.db/data-app-bundle (:id row))]
@@ -292,7 +311,9 @@
                                    (assoc "X-Metabase-Data-App-Allowed-Hosts"
                                           (json/encode (:allowed_hosts row))
                                           "X-Metabase-Data-App-Content-Security-Policy"
-                                          (mw.security/embedded-data-app-content-security-policy (:allowed_hosts row)))
+                                          (mw.security/embedded-data-app-content-security-policy (:allowed_hosts row))
+                                          runnable-actions-header
+                                          runnable)
                                    (cond-> etag (assoc "ETag" etag)))
                       :body    (ByteArrayInputStream. bundle)})
             (respond {:status  404

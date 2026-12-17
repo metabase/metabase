@@ -171,9 +171,12 @@ summary: Breaking changes to the Metabase API, listed by release.
     feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
     `GET /api/collection/:id/items` for its app's collection. A data app never reads them: `GET /api/action/:id`
     answers `403`.
-  - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, and answers
-    `403` with the `error-code` `not-allowed` otherwise. Success is a `200` whose body holds only the result fields
-    the action declares. An error's body is `{message, error-code, upstream-status?, errors?}`. The codes are
+  - `POST /api/action/:id/execute` runs an HTTP action only for the data app whose collection holds it, called by a
+    user who can open the app. It answers `403` with the `error-code` `not-allowed` to another app or a request that
+    isn't an app's, a plain `403` to a user who can't open the app, and `404` for a missing app, a disabled one to a
+    non-superuser, or an id that names no action. Success is a `200` whose body holds only the result fields the
+    action declares. An error's
+    body is `{message, error-code, upstream-status?, errors?}`. The codes are
     `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
     `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with a
@@ -219,6 +222,12 @@ summary: Breaking changes to the Metabase API, listed by release.
     each secret and variable stored under it, used or not. For a node of one of these types,
     `GET /api/ee/dependencies/graph` and `GET /api/ee/dependencies/graph/dependents` bring the dependencies of the
     HTTP actions and services up to date first, so they count a write of a service, secret or variable at once.
+  - The new `POST /api/ee/http-action/run` runs the HTTP action that `definition` defines, as
+    `POST /api/ee/apps/generate/http-actions` takes and checks each, with `parameters`, and saves nothing: a data app's
+    dev preview runs the actions its code defines before they are on the instance. It answers what
+    `POST /api/action/:id/execute` answers for the action once imported: the same status, body and errors. Only a dev
+    preview that a superuser's API key authenticates may call it; any other request is answered `403` with the
+    `error-code` `not-allowed`. Without the data apps feature it answers `402`.
 
 - `POST /api/action/:id/execute`, `POST /api/action/execute` and
   `POST /api/dashboard/:dashboard-id/dashcard/:dashcard-id/execute` answer a parameter value that is an object, or a

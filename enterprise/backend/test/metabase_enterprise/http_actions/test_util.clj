@@ -177,6 +177,20 @@
      (mt/user-http-request-full-response user :post status (format "action/%d/execute" (:id action))
                                          {:parameters params}))))
 
+(defn usage-rows
+  "The audit rows of the action runs after the `query_execution` row with id `since` that match `pred`, as
+  `query_execution` holds them and as usage analytics reads them through `v_query_log`, whose `is_preview` MySQL
+  returns as a number."
+  [pred since]
+  (let [executions (filterv pred (mt/action-executions since))]
+    {:execution (mapv #(select-keys % [:embedding_client :embedding_client_identifier]) executions)
+     :log       (mapv #(update % :is_preview (fn [v] (if (number? v) (pos? (long v)) (boolean v))))
+                      (when (seq executions)
+                        (t2/query {:select   [:embedding_client :embedding_client_identifier :is_preview]
+                                   :from     [:v_query_log]
+                                   :where    [:in :entity_id (mapv :id executions)]
+                                   :order-by [[:entity_id :asc]]})))}))
+
 (defn- do-with-crm-values
   "Call `f` with [[crm-service]] stored as [[with-crm-service]] stores it, or with `commit?` as
   [[with-committed-crm-service]] does, and with its variable `crm_base_url`, `base-url`, and its secret

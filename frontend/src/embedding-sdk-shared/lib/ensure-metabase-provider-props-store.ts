@@ -18,6 +18,8 @@ export type MetabaseProviderPropsStoreInternalProps<TStore = unknown> = {
     name: string;
     isDev?: boolean;
     exportIframeGrant?: <T>(fn: () => Promise<T>) => Promise<T>;
+    /** The entity IDs of the HTTP actions the app's viewer can run. */
+    runnableActions?: string[];
   } | null;
 };
 

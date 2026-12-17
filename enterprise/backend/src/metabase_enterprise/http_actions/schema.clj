@@ -88,10 +88,9 @@
    [:response   {:optional true} ::http-request.schema/response]])
 
 (mr/def ::http-action.definition
-  "An HTTP action as a data app's `metabase.http-actions.ts` defines it: the keys of its YAML file but its collection,
-  templates as written. Checked once the request has kept it as it arrived, so that a key it doesn't declare is refused
-  rather than dropped; its type and entity id are checked on their own, and the rest as an import of its file checks
-  it."
+  "An HTTP action as its YAML file holds it, but its collection, templates as written: what a data app's dev preview
+  runs before it is on the instance. A key it doesn't declare is refused rather than dropped, and its definition is
+  checked as a test run checks a draft."
   [:map {:closed true}
    [:entity_id   {:optional true} [:maybe :string]]
    [:name        :string]

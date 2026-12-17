@@ -12,9 +12,7 @@ export type MetabaseActionMock = {
   respond: (parameters: ActionParameters) => Promise<ExecuteActionResult>;
 };
 
-type ActionHandlers = {
-  executeAction: MetabaseEmbeddingSdkBundleExports["executeAction"];
-};
+type ActionHandlers = Pick<MetabaseEmbeddingSdkBundleExports, "executeAction">;
 
 function getActionLabel(input: SdkActionInput) {
   if (typeof input !== "object") {
@@ -33,19 +31,23 @@ function createNoActionMockError(input: SdkActionInput) {
 export function createActionHandlers(
   actions: readonly MetabaseActionMock[],
 ): ActionHandlers {
+  async function respond(
+    input: SdkActionInput,
+    parameters: ActionParameters,
+  ): Promise<ExecuteActionResult> {
+    const mock = actions.find(({ definition }) => _.isEqual(definition, input));
+
+    if (!mock) {
+      throw createNoActionMockError(input);
+    }
+
+    return mock.respond(parameters);
+  }
+
   return {
     executeAction:
       () =>
-      async ({ actionId, parameters = {} }) => {
-        const mock = actions.find(({ definition }) =>
-          _.isEqual(definition, actionId),
-        );
-
-        if (!mock) {
-          throw createNoActionMockError(actionId);
-        }
-
-        return mock.respond(parameters);
-      },
+      ({ actionId, parameters = {} }) =>
+        respond(actionId, parameters),
   };
 }

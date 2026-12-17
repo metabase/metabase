@@ -11,6 +11,7 @@
   "actionApi:listPublicActions",
   "actionApi:prefetchActionValues",
   "actionApi:prefetchDashcardValues",
+  "actionApi:runHttpActionDefinition",
   "actionApi:updateAction",
   "actionTestApi:getActionTest",
   "actionTestApi:listActionTests",

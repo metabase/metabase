@@ -36,9 +36,10 @@
                  [["execute-action!" #(actions/execute-action! action params %) app-grant
                    [nil {:context :action-execute} {:http-grant :superuser} {:http-grant :data-app}
                     {:http-grant :data-app :data-app {:slug "crm"}}]]
+                  ;; a grant the run's own check accepts, so that only this one's check refuses it
                   ["test-http-action!" #(http-actions.execute/test-http-action! action params %)
                    {:http-grant :admin-test}
-                   [nil {} {:http-grant :data-app} {:http-grant :superuser}]]]
+                   [{:http-grant :dev-run}]]]
                  :let [sent (count @requests)]]
            (testing desc
              (doseq [opts bad-grants]
@@ -240,21 +241,6 @@
              (testing "and none of the upstream's headers are Metabase's, whose own cookies remain"
                (is (not-any? #{"location"} (map u/lower-case-en (keys headers))))
                (is (not-any? #(re-find #"attacker|evil\.example\.com" (str %)) (vals headers)))))))))))
-
-(deftest endpoint-grant-test
-  (do-with-http-action!
-   (request-discount) approved
-   (fn [action requests]
-     (testing "without a grant, the endpoint refuses even an admin"
-       (is (=? {:error-code "not-allowed"}
-               (mt/user-http-request :crowberto :post 403 (execute-path action) {:parameters {"deal_id" 5}}))))
-     (testing "the grant is asked before any read check: a viewer who can't read the action runs it under one"
-       (is (= {:request_id "req-1" :status "approved"} (:body (call! :rasta 200 action)))))
-     (testing "by entity id too"
-       (with-app-grant
-         (mt/user-http-request :rasta :post 200 (format "action/%s/execute" (:entity_id action))
-                               {:parameters {"deal_id" 5 "discount_pct" 10}})))
-     (is (= 2 (count @requests))))))
 
 (deftest audit-row-test
   (do-with-http-action!

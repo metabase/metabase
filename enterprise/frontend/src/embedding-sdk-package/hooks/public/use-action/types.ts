@@ -4,6 +4,10 @@
  */
 
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
+import type {
+  HttpActionParameter,
+  HttpActionResultFieldType,
+} from "metabase-types/api";
 
 import type {
   RowValue,
@@ -83,10 +87,15 @@ export type AnyActionResult =
  * `error.data.message` is the actionable diagnostic for end users.
  * `error.data.errors` is a per-parameter map (`{ <name>: <message> }`) when the
  * backend reports parameter-level validation failures; it is `{}` for
- * whole-request failures (e.g. a foreign-key constraint:
- * `{ message: "Other rows refer to this row…", errors: {} }`).
+ * a data action's whole-request failures (e.g. a foreign-key constraint:
+ * `{ message: "Other rows refer to this row…", errors: {} }`), and absent for
+ * an HTTP action's error other than `invalid-parameters`.
  * `status` is absent for transport-layer failures (offline, aborted) where
  * no HTTP response was received.
+ * `error.data.errorCode` names the failure when the backend reports one, e.g.
+ * an HTTP action's `upstream-rejected` or `upstream-timeout`, and
+ * `error.data.upstreamStatus` is the status the action's upstream answered
+ * with, when it answered.
  *
  * @category useAction
  */
@@ -95,6 +104,8 @@ export type ActionExecuteError = {
   data: {
     message?: string;
     errors?: Record<string, string>;
+    errorCode?: string;
+    upstreamStatus?: number;
   };
   isCancelled: boolean;
 };
@@ -276,6 +287,175 @@ export type UseActionResult<
   error: ActionExecuteError | null;
   /** Clear `result` and `error`. */
   reset: () => void;
+  /** Always `true`: the server checks a query or implicit action when it runs. */
+  canExecute: boolean;
+};
+
+// ============================================================================
+// HTTP actions
+// ----------------------------------------------------------------------------
+// A data app declares an HTTP action by its entity id and the types of its
+// parameters and result, which `mb data-app generate-actions` generates from
+// the action's YAML file. The hooks type the action's calls from them.
+// ============================================================================
+
+/**
+ * The type of an HTTP action's parameter.
+ *
+ * @category useAction
+ */
+export type HttpParameterType = HttpActionParameter["type"];
+
+/**
+ * The type of a field of an HTTP action's result.
+ *
+ * @category useAction
+ */
+export type HttpResultType = HttpActionResultFieldType;
+
+/**
+ * An HTTP action as a data app declares it: the entity id of the saved action,
+ * each parameter a caller sets, by slug, with its type, whether a call needs
+ * it, and an enum's values, and each field of its result, by name, with its
+ * type or an enum's values.
+ *
+ * @category useAction
+ */
+export type HttpActionTypes = {
+  entityId: string;
+  parameters: Record<
+    string,
+    { type: HttpParameterType; required?: boolean; values?: readonly string[] }
+  >;
+  result?: Record<
+    string,
+    HttpResultType | { type: "enum"; values: readonly string[] }
+  >;
+};
+
+/**
+ * An HTTP action that `defineHttpAction` declared, which a data app's
+ * `useAction` takes.
+ *
+ * @category useAction
+ */
+export type DefinedHttpAction = HttpActionTypes & {
+  readonly type: "http_action";
+};
+
+type HttpValueTypes = {
+  string: string;
+  date: string;
+  datetime: string;
+  integer: number;
+  number: number;
+  boolean: boolean;
+  json: unknown;
+};
+
+/** An enum's values, or the TypeScript type of a parameter's or field's type. */
+type HttpValue<TType> = TType extends keyof HttpValueTypes
+  ? HttpValueTypes[TType]
+  : TType extends { values: readonly (infer TValue)[] }
+    ? TValue
+    : TType extends { type: infer TName extends keyof HttpValueTypes }
+      ? HttpValueTypes[TName]
+      : never;
+
+type HttpParameterTypes<TDefinition extends HttpActionTypes> =
+  TDefinition["parameters"];
+
+/** One object type in place of an intersection, as editors show it. */
+type Flatten<T> = { [TKey in keyof T]: T[TKey] };
+
+/**
+ * An HTTP action's parameters by slug: a required parameter is a required
+ * key, and any other is optional.
+ *
+ * @category useAction
+ * @notExported HttpValue
+ */
+export type HttpActionParameters<TDefinition extends HttpActionTypes> = Flatten<
+  {
+    -readonly [TSlug in keyof HttpParameterTypes<TDefinition> as HttpParameterTypes<TDefinition>[TSlug] extends {
+      required: true;
+    }
+      ? TSlug
+      : never]: HttpValue<HttpParameterTypes<TDefinition>[TSlug]>;
+  } & {
+    -readonly [TSlug in keyof HttpParameterTypes<TDefinition> as HttpParameterTypes<TDefinition>[TSlug] extends {
+      required: true;
+    }
+      ? never
+      : TSlug]?: HttpValue<HttpParameterTypes<TDefinition>[TSlug]>;
+  }
+>;
+
+type HttpResultTypes<TDefinition extends HttpActionTypes> = NonNullable<
+  TDefinition["result"]
+>;
+
+/**
+ * An HTTP action's result by field name. A field the upstream's response
+ * doesn't have is left out.
+ *
+ * @category useAction
+ * @notExported HttpValue
+ */
+export type HttpActionResult<TDefinition extends HttpActionTypes> = {
+  -readonly [TName in keyof HttpResultTypes<TDefinition>]?: HttpValue<
+    HttpResultTypes<TDefinition>[TName]
+  >;
+};
+
+/**
+ * @category useAction
+ */
+export type ExecuteHttpActionOptions = {
+  /**
+   * The request id to send in place of the one the hook keeps, e.g. one the
+   * app stored to resubmit after a reload. It must be a UUID, such as one from
+   * `crypto.randomUUID()`: the server ignores any other value and makes a new
+   * id for the call.
+   */
+  requestId?: string;
+};
+
+/**
+ * @interface
+ * @expand
+ * @category useAction
+ */
+export type UseHttpActionResult<TDefinition extends HttpActionTypes> = {
+  /**
+   * Run the action with the given parameters. Resolves to its result and
+   * throws on failure, like `UseActionResult`'s `execute`.
+   *
+   * Each call sends a request id, which the action's upstream can use to
+   * tell a resubmission from a new submission. A call reuses the id of the
+   * previous call while that call runs, or after it failed, as long as the
+   * parameters are equal: a double click or a retry is the same submission.
+   * A success, other parameters or `reset()` start a new one. In the dev
+   * preview every call gets a new id.
+   */
+  execute: (
+    parameters: HttpActionParameters<TDefinition>,
+    options?: ExecuteHttpActionOptions,
+  ) => Promise<HttpActionResult<TDefinition> | null>;
+  isExecuting: boolean;
+  /** Last result, or `null` before the first call and after `reset()`. */
+  result: HttpActionResult<TDefinition> | null;
+  /** Last thrown error, normalized to the public `ActionExecuteError` shape, or `null`. */
+  error: ActionExecuteError | null;
+  /** Clear `result` and `error`, and start a new submission. */
+  reset: () => void;
+  /**
+   * Whether the viewer can run the action in this app: the app lists it, and
+   * one of the viewer's groups can read its collection. `false` outside a data
+   * app. It turns `false` for every hook of the action when a call fails with
+   * `errorCode` `"no-access"`.
+   */
+  canExecute: boolean;
 };
 
 /**
@@ -309,9 +489,18 @@ export interface UseAction {
 }
 
 /**
- * A data app's `useAction`: only a `defineAction(...)` definition.
+ * A data app's `useAction`: a `defineAction(...)` or `defineHttpAction(...)`
+ * declaration.
  */
 export interface UseDataAppAction {
+  <TDefinition extends DefinedHttpAction>(
+    action: TDefinition | null,
+  ): UseHttpActionResult<TDefinition>;
+
+  // Last, because TypeScript reports the last overload's error for an argument
+  // that matches none: an inline definition object is then refused, at the
+  // argument, for lacking the `defineAction` mark, not at a key that an HTTP
+  // action doesn't have.
   <TDefinition extends DefinedAction & ActionDefinition>(
     action: TDefinition | null,
   ): UseActionResult<
