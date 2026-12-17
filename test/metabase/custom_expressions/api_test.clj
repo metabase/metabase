@@ -656,8 +656,8 @@
 
 (deftest generate-source-size-limit-test
   (testing "generate caps the length of the current formula"
-    (check-size-limit! {:source (string-of-length 2000)}
-                       {:source (string-of-length 2001)})))
+    (check-size-limit! {:source (string-of-length @#'custom-expressions.api/max-source-chars)}
+                       {:source (string-of-length (inc @#'custom-expressions.api/max-source-chars))})))
 
 (deftest generate-table-name-size-limit-test
   (testing "generate caps the length of the table name"
