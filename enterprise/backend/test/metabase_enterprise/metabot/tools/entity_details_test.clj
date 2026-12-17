@@ -14,6 +14,7 @@
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (defn- sandboxed-query []
@@ -127,7 +128,7 @@
                                                                                :with-field-values? false}))]
             (is (= ["Category ID is 7" "a filter on a column the current user cannot see"]
                    (:definition_filters output)))
-            (is (not (str/includes? (str/lower-case (pr-str output)) "price")))))))))
+            (is (not (str/includes? (u/lower-case-en (pr-str output)) "price")))))))))
 
 (deftest sandboxed-metric-dimension-through-one-visible-fk-test
   (testing "a card metric whose sandbox hides one of two FK columns to a table gives a Reference that builds"
