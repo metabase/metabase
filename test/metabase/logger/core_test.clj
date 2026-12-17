@@ -11,7 +11,7 @@
    [metabase.logger.core :as logger]
    [metabase.test :as mt])
   (:import
-   (org.apache.logging.log4j Level)
+   (org.apache.logging.log4j CloseableThreadContext Level)
    (org.apache.logging.log4j.core Logger)
    (org.apache.logging.log4j.core.config LoggerConfig)))
 
@@ -364,3 +364,25 @@
     "metabase.task" "metabase.task-history"        false
     "metabase.task" "metabase"                     false
     'metabase.task  'metabase.task.sync            true))
+
+(deftest buffer-keeps-log-context-test
+  (let [marker (str "buffer-keeps-log-context-test " (random-uuid))
+        logged (fn [] (first (filter #(= marker (str (:msg %))) (logger/messages))))]
+    (testing "an event keeps the log context that Metabase set, without the mb- prefix"
+      (with-empty-buffer
+        (with-open [_ (CloseableThreadContext/putAll {"mb-db-id" "1", "mb-db-name" "Toucans"})]
+          (log/warn marker))
+        (is (= {"db-id" "1", "db-name" "Toucans"} (select-keys (:context (logged)) ["db-id" "db-name"])))))
+    (testing "an event keeps no log context that other code set"
+      (with-empty-buffer
+        (with-open [_ (CloseableThreadContext/putAll {"not-metabase" "value of other code"})]
+          (log/warn marker))
+        (is (some? (logged)))
+        (is (not-any? #{"value of other code"} (vals (:context (logged)))))))
+    (testing "the buffer cuts a long value, and counts the characters of the log context"
+      (with-empty-buffer
+        (with-open [_ (CloseableThreadContext/putAll {"mb-db-name" (apply str (repeat 1000 "x"))})]
+          (log/warn marker))
+        (let [entry (logged)]
+          (is (= 200 (count (get-in entry [:context "db-name"]))))
+          (is (<= (+ (count marker) (count "db-name") 200) (#'logger/entry-chars entry))))))))
