@@ -1,5 +1,0 @@
-details: {}
-name: Denormalized 57
-type: channel/http
-serdes/meta:
-- model: Channel

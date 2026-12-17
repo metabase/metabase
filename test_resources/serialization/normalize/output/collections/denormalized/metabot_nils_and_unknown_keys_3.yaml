@@ -1,4 +1,0 @@
-name: Metabot use verified content
-entity_id: denormalized_00000081
-serdes/meta:
-- model: Metabot

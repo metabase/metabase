@@ -14,7 +14,8 @@ endpoints read or write it, and all of them follow from the spec of the model an
   references and calls the write functions of the model. A column whose key the file lacks is
   reset to the default of its schema, or to nil.
 - **Lint** reports every schema error and missing reference without writing. It must never throw on a malformed file.
-- **Normalize** rewrites a file as an export would: decoded by the external schema, without defaults and unknown keys.
+- **Normalize** rewrites a file as an export after its import would: decoded by the external schema, which fills in what
+  an import sets and the file alone determines, without the `:defaults` and unknown keys.
 
 | What | Where |
 |---|---|
@@ -59,6 +60,7 @@ is dropped on export.
 | New format of a value, also in JSON | change the property schema and add `:decode/normalize` from the old format. The migration fixes rows, never files |
 | New key or clause in JSON | add it to the schema; a walker and dependencies if it holds an id |
 | New exported model | spec, `::external-x`, `metabase-enterprise.serialization.v2.models`, then the rows of `backend-model-rules` |
+| Column a hook fills in from the row | the same value from the external schema: a `:default` under `:required`, or a `:decode/normalize` `{:leave f}` on the map when it comes from other keys, as the slug of a Collection; `f` also runs in lint, so it must take malformed values |
 | New default | a file without the key now means the new default: avoid it |
 
 **Old files.** Every format that a release exported stays importable.
@@ -73,32 +75,45 @@ is dropped on export.
 
 ## The test corpus
 
-`test_resources/serialization/`, checked over HTTP by `metabase-enterprise.serialization.corpus-test`. Extend it with
-every change above:
+`test_resources/serialization/`, checked over HTTP by `metabase-enterprise.serialization.corpus-test`. Extend it by hand
+with every change above:
 
-| Directory | Holds | Add |
-|---|---|---|
-| `import_export/` | an export with every value that the schemas take | generated |
-| `lint/files/`, `lint/findings.edn` | a file for every mistake, and the findings | generated |
-| `normalize/input/`, `normalize/output/` | files that normalization changes, and the result | generated |
-| `older/input/`, `older/output/` | files in formats that an export no longer writes, and the export after importing them | by hand: a file in `input/`, named after the change |
-| `refused/files/`, `refused/errors.edn` | files that only an import refuses, and what its log says | by hand |
-| `export.edn` | for the parameters of an export, the files it takes or its error | the parameters by hand, the rest generated |
+| Directory | Holds |
+|---|---|
+| `import_export/input/` | an export with every value that the schemas take; importing and exporting it gives the same files |
+| `lint/input/`, `lint/findings.edn` | a file for every mistake, and the findings of each file |
+| `normalize/input/`, `normalize/output/` | files that normalization changes, and the result |
+| `older/input/`, `older/output/` | files in formats that an export no longer writes, and the files that importing them adds to an export |
+| `refused/input/`, `refused/errors.edn` | files that only an import refuses, and what its log says about each |
 
-A file is named `<entity>_<case>`. Keep the corpus small: every mistake that fits goes into one file, all shapes of a query
-are in one MBQL Card and one native Card, and other models with queries only have a smoke case, since they share the code.
-Do the same for other shared parts: cover them in one place and give the rest a short value in `serialization.test-util.rules`.
+A file is named `<entity>_<case>` and sits where an export puts the files of its model. The file at the same path in
+`output/` is its result. Keep the corpus small: add to an existing file when the change fits in it, and add a file only
+when it does not. All shapes of a query are in one MBQL Card and one native Card, and other models with queries only have
+a smoke case, since they share the code. Do the same for other shared parts.
+
+| Change | Files |
+|---|---|
+| New key or value | `import_export/input/`: in the `_every_key` file of the entity where it has one, or in another if the values exclude each other |
+| | `lint/input/`: a wrong value in a `_wrong_values` file, a missing reference in a `_missing_references` file, and their entries in `lint/findings.edn` |
+| | `normalize/input/`: a nil or a non-canonical form in a `_nils_and_unknown_keys` file, and the result in `normalize/output/` |
+| Old format that stays importable | `older/input/` and `older/output/`, named after the change. Export the input on the previous release rather than writing it |
+| Check that only an import makes | `refused/input/` and an entry in `refused/errors.edn` |
+| Removed key | remove it from the files of `import_export/` and `lint/`, and keep a file with it in `older/input/` |
+| New exported model | all of `import_export/`, `lint/` and `normalize/` |
+
+1. Write the input files, with entity ids of 21 characters that no other file of the corpus has.
+2. Run `corpus-test`. It compares whole files, so a failure shows the actual text or findings. Check that they are what
+   the change should do, then write them to `output/` or to the EDN file. Never copy a result that you cannot explain.
+3. A change of a file in `import_export/input/` or `output/` that you did not intend is a change of the file format.
+4. When a value that the schema allows does not import, or comes out different, fix the schema, the transform or the write
+   function, not the file.
 
 The tests also import the corpus over files with only the required keys, over files with swapped values, and next to every
-broken file. `test-util.corpus` lists the keys that an import cannot change (`fixed-keys`, `unswapped-keys`). These are the
-only tests of the EE module: cover a change with a file, not with a test of a function.
+broken file. `corpus-test` lists the keys that an import cannot change (`fixed-keys`, `unswapped-keys`), and fails for a
+key of an external schema that no file has.
 
-1. Add the file to `older/input/` when an old format exists. Export it on the previous release rather than writing it.
-2. Run `(metabase-enterprise.serialization.corpus-test/regenerate!)` in a REPL (about 15 minutes). It writes all the rest.
-3. Review the diff. A changed line in `import_export/` that you did not intend is a change of the file format. A new
-   value must appear in all three generated directories. Never edit generated files.
-4. When a value that the schema allows does not import, or comes out different, fix the schema, the transform or the write
-   function. Only tell the generator (`serialization.test-util.{rules,entities}`) about limits a schema cannot state, such
-   as which entity a reference points at.
+`metabase-enterprise.serialization.api-test` covers what does not depend on the entities: the parameters, permissions,
+errors and events of the endpoints, over a few basic rows. Cover everything else with a file of the corpus, not with a
+test of a function.
 
-Then run `corpus-test` and `metabase.serialization.spec-test` (every column, default and key is declared).
+Then run `corpus-test`, `api-test` and `metabase.serialization.spec-test` (every column, default and key is declared).

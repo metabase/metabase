@@ -1,8 +1,0 @@
-name: DENORMALIZED_72
-db_id: Fixture Database
-active: false
-field_order: database
-serdes/meta:
-- model: Table
-data_authority: unconfigured
-data_layer: internal

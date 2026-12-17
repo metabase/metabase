@@ -57,7 +57,7 @@
                                                                                        (apply str (repeat 256 "Б"))
                                                                                        "MetaBase@metabase.com"
                                                                                        :site)))
-              (var-get #'collection/collection-slug-max-length))))))
+              (var-get #'collections.schema/collection-slug-max-length))))))
 
 (deftest user->personal-collection-name-test
   (testing "test that we can get the name of a user's personal collection as :site"

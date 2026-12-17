@@ -1,9 +1,0 @@
-entity_id: denormalized_00000061
-job_tags:
-- position: 0
-  tag_id: tag_00000000000000000
-name: Transform job every key
-schedule: 0 0 0 * * ? *
-ui_display_type: cron/raw
-serdes/meta:
-- model: TransformJob

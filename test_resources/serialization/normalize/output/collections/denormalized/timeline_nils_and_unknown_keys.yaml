@@ -1,6 +1,0 @@
-creator_id: user@example.com
-entity_id: denormalized_00000025
-icon: star
-name: Timeline every key
-serdes/meta:
-- model: Timeline
