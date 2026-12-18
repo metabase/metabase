@@ -21,8 +21,8 @@
 
 (defn- create-notification!
   "Create the dashboard notification that sends `dashcards` of `dashboard` to the Slack `channel` on `schedule`, and
-  return it."
-  [{dashboard-id :id :keys [parameters]} dashcards channel schedule]
+  return it. It stores no filter values, so the dashboard's own filters apply at send."
+  [{dashboard-id :id} dashcards channel schedule]
   (tools.create-alert/do-with-refusal
    ::no-subscription-permission
    (tru "You don''t have permission to create a subscription for this dashboard.")
@@ -31,7 +31,7 @@
       :active        true
       :creator_id    api/*current-user-id*
       :payload       {:dashboard_id                     dashboard-id
-                      :parameters                       parameters
+                      :parameters                       []
                       :skip_if_empty                    false
                       :dashboard_subscription_dashcards (notification.api/dashboard-subscription-dashcards dashcards)}
       :subscriptions [{:type          :notification-subscription/cron
