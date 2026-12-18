@@ -58,7 +58,10 @@
 (defmethod search.engine/reset-tracking! :search.engine/appdb [_]
   (mc/reset! indexes-component {}))
 
-;; A thread works in every worktree only while the default worktree is the only one.
+;; A thread that works in every worktree, such as a request made while only the default worktree exists, or setup and
+;; the app DB copy, uses the default worktree's indexes. Code that reads or writes index metadata for such a thread
+;; must also narrow its DB scope with `(mdb/with-worktree-scope (index-worktree-id) ...)`, or it acts on the metadata of
+;; every worktree.
 (defn- index-worktree-id
   "The id of the worktree whose indexes this thread uses: the one it works in, or the default one when it works in every
   worktree."
@@ -95,7 +98,9 @@
   ;; Locks the indexes so the reset! doesn't lose data written to the db by a different thread between the read and write
   (mc/with-slot-lock indexes-component
     (let [indexes (into {}
-                        (for [[status table-name] (search-index-metadata/indexes :appdb (search.spec/index-version-hash))]
+                        ;; read only the metadata of the worktree whose slot this updates
+                        (for [[status table-name] (mdb/with-worktree-scope (index-worktree-id)
+                                                    (search-index-metadata/indexes :appdb (search.spec/index-version-hash)))]
                           (if (exists? table-name)
                             [status (keyword table-name)]
                             ;; For debugging, make it clear why we are not tracking the given metadata.
@@ -188,7 +193,10 @@
     (log/warn "Triggering a late initialization of the appdb search index.")
     (future
       (try
-        (search.engine/init! :search.engine/appdb {:force-reset? false})
+        ;; The future keeps this thread's scope, which may be every worktree. The indexes it builds hold only the
+        ;; default worktree's rows, as in [[metabase.search.core/init-index!]].
+        (mdb/with-default-worktree-scope
+          (search.engine/init! :search.engine/appdb {:force-reset? false}))
         (catch Exception e
           (log/error e "The late initialization of the appdb search index failed")))))
   (throw (ex-info "Search Index not found."

@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.engine :as search.engine]
    [metabase.test.fixtures :as fixtures]
@@ -43,6 +44,10 @@
                                         :worktree-active worktree-table
                                         :worktree-table  (search.index/exists? worktree-table)
                                         :metadata        (metadata-worktree-ids [main-table worktree-table])})))
+                             (testing "a thread working in every worktree tracks only main's index"
+                               (is (= main-table
+                                      (mdb/with-all-worktrees-scope
+                                        (:active (#'search.index/sync-tracking-atoms!))))))
                              worktree-table)
                            (finally
                              (t2/delete! :model/RemoteSyncWorktree :id worktree-id)))]
