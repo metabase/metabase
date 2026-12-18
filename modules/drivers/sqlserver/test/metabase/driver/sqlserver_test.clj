@@ -2514,8 +2514,26 @@
            (testing "a distinct count that counts NULL as a value, as a sample does"
              (is (= 10 (get-in answer [:fields (:id a) :fingerprint :global :distinct-count]))))
            (is (= 0.1 (get-in answer [:fields (:id a) :fingerprint :global :nil%])))
-           (is (= {:source :catalog :kind :estimate} (get-in answer [:fields (:id a) :origin])))
-           (is (= {:value 1000 :origin {:source :catalog :kind :estimate}} (:row-count answer)))))))
+           (is (= {:source :catalog :kind :estimate} (get-in answer [:fields (:id a) :origin])))))))
+    (testing "nothing that is not wanted: the method gives no row count"
+      (do-with-stats-table!
+       true
+       (fn [database _spec table fields]
+         (is (= {} (driver/table-statistics :sqlserver database table fields {:max-cost :metadata :want #{:row-count}})))
+         (is (= {} (driver/table-statistics :sqlserver database table fields {:max-cost :metadata :want #{:values}})))
+         (is (= #{:fields} (set (keys (driver/table-statistics :sqlserver database table fields
+                                                               {:max-cost :metadata :want #{:fingerprint}}))))))))
+    (testing "a column with two statistics: the one that read the most rows"
+      (do-with-stats-table!
+       true
+       (fn [database spec table [_id a :as fields]]
+         ;; 50 more rows with an eleventh value leave the first statistic fresh, and the second one counts them
+         (jdbc/execute! spec [(str "INSERT INTO dbo.kb_stats SELECT n, 42"
+                                   " FROM (SELECT TOP 50 1000 + ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
+                                   "       FROM sys.all_objects) x")])
+         (jdbc/execute! spec ["CREATE STATISTICS kb_stats_a2 ON dbo.kb_stats (a) WITH FULLSCAN"])
+         (is (= 11 (get-in (driver/table-statistics :sqlserver database table fields {:max-cost :metadata})
+                           [:fields (:id a) :fingerprint :global :distinct-count]))))))
     (testing "a column with no statistics: nothing for it"
       (do-with-stats-table!
        false
@@ -2555,8 +2573,56 @@
               (is (= 4 (get-in answer [:fields (:id tenant) :fingerprint :global :distinct-count])))
               (is (nil? (get-in answer [:fields (:id id)]))))
             (testing "a filtered statistic, which covers only some rows, is not used"
-              (is (nil? (get-in answer [:fields (:id email)]))))
-            (testing "the row count of the table, from its partitions"
-              (is (= 1000 (get-in answer [:row-count :value]))))))
+              (is (nil? (get-in answer [:fields (:id email)]))))))
         (finally
           (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_keys"]))))))
+
+(deftest table-statistics-of-other-columns-test
+  (mt/test-driver :sqlserver
+    (let [database (lib.metadata/database (mt/metadata-provider))
+          spec     (sql-jdbc.conn/db->pooled-connection-spec database)
+          stats    (fn [table-name columns]
+                     (mt/with-temp [:model/Table table {:db_id (mt/id) :name table-name :schema "dbo"}]
+                       (let [fields (mapv (fn [column]
+                                            (t2/insert-returning-instance! :model/Field
+                                                                           {:table_id (:id table) :name column
+                                                                            :base_type :type/Text
+                                                                            :database_type "varchar"}))
+                                          columns)]
+                         (update-keys (:fields (driver/table-statistics :sqlserver database table fields
+                                                                        {:max-cost :metadata}))
+                                      (into {} (map (juxt :id :name)) fields)))))]
+      (testing "a column of a type that `sql_variant` cannot hold: its histogram keys are not NULL"
+        (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_max"])
+        (jdbc/execute! spec ["CREATE TABLE dbo.kb_max (id INT PRIMARY KEY, vm VARCHAR(MAX) NULL, hid HIERARCHYID NULL)"])
+        (try
+          (jdbc/execute! spec [(str "INSERT INTO dbo.kb_max SELECT n,"
+                                    " CASE WHEN n % 10 = 0 THEN NULL ELSE CONCAT('v', n % 7) END,"
+                                    " CASE WHEN n % 10 = 0 THEN NULL ELSE hierarchyid::Parse(CONCAT('/', n % 4, '/')) END"
+                                    " FROM (SELECT TOP 1000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
+                                    "       FROM sys.all_objects a CROSS JOIN sys.all_objects b) x")])
+          (jdbc/execute! spec ["CREATE STATISTICS kb_max_vm ON dbo.kb_max (vm) WITH FULLSCAN"])
+          (jdbc/execute! spec ["CREATE STATISTICS kb_max_hid ON dbo.kb_max (hid) WITH FULLSCAN"])
+          (is (= {"vm"  {:distinct-count 8 :nil% 0.1}
+                  "hid" {:distinct-count 5 :nil% 0.1}}
+                 (update-vals (stats "kb_max" ["vm" "hid"]) #(get-in % [:fingerprint :global]))))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_max"]))))
+      (testing "a sampled statistic: its histogram holds scaled values"
+        (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_sampled"])
+        (jdbc/execute! spec ["CREATE TABLE dbo.kb_sampled (id INT PRIMARY KEY, a INT NULL, pad CHAR(200) NOT NULL DEFAULT 'x')"])
+        (try
+          (jdbc/execute! spec [(str "INSERT INTO dbo.kb_sampled (id, a) SELECT n, CASE WHEN n % 10 = 0 THEN NULL ELSE n % 10 END"
+                                    " FROM (SELECT TOP 200000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n"
+                                    "       FROM sys.all_objects a CROSS JOIN sys.all_objects b) x")])
+          (jdbc/execute! spec ["CREATE STATISTICS kb_sampled_a ON dbo.kb_sampled (a) WITH SAMPLE 5 PERCENT"])
+          (is (< (-> (jdbc/query spec [(str "SELECT sp.rows_sampled FROM sys.stats s"
+                                            " CROSS APPLY sys.dm_db_stats_properties(s.object_id, s.stats_id) sp"
+                                            " WHERE s.name = 'kb_sampled_a'")])
+                     first :rows_sampled)
+                 200000))
+          (let [{:keys [distinct-count nil%]} (get-in (stats "kb_sampled" ["a"]) ["a" :fingerprint :global])]
+            (is (= 10 distinct-count))
+            (is (< 0.09 nil% 0.11)))
+          (finally
+            (jdbc/execute! spec ["DROP TABLE IF EXISTS dbo.kb_sampled"])))))))

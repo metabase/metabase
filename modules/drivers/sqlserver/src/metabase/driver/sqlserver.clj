@@ -1154,18 +1154,6 @@
                (:schema table) (:name table)]
               {:timeout table-statistics-timeout-seconds}))
 
-(defn- table-row-count
-  "The rows of `table`, from its heap or clustered index partitions in `sys.partitions`."
-  [database table]
-  (some-> (jdbc/query (sql-jdbc.conn/db->pooled-connection-spec database)
-                      [(str "SELECT SUM(p.rows) AS row_count FROM sys.partitions p"
-                            " WHERE p.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) AND p.index_id IN (0, 1)")
-                       (:schema table) (:name table)]
-                      {:timeout table-statistics-timeout-seconds})
-          first
-          :row_count
-          long))
-
 (defn- fresh-statistic?
   "Whether a statistic has rows and at most [[max-statistics-modified-fraction]] of them changed since it was updated."
   [{:keys [rows modification_counter]}]
@@ -1179,7 +1167,7 @@
   (let [nulls (some-> null_rows double)]
     {:global (cond-> {}
                nulls
-               ;; at most 1: statistics updated at different times can count more NULL rows than rows
+               ;; at most 1: the histogram of a sampled statistic holds scaled values, which are rounded
                (assoc :nil% (min 1.0 (/ nulls (double rows))))
 
                (some-> distinct_count pos?)
@@ -1191,23 +1179,20 @@
 ;; with a full scan, and its distinct counts are estimates.
 (defmethod driver/table-statistics :sqlserver
   [_driver database table fields {:keys [want]}]
-  (let [want?     #(or (empty? want) (contains? want %))
-        rows      (when (want? :fingerprint)
-                    (filterv fresh-statistic? (statistics-rows database table)))
-        origin    {:source :catalog :kind :estimate}
-        by-name   (update-vals (group-by :column_name rows) #(apply max-key (fn [r] (or (:rows_sampled r) 0)) %))
-        by-field  (when (want? :fingerprint)
-                    (into {}
-                          (keep (fn [{:keys [id] field-name :name}]
-                                  (when-let [stats (by-name field-name)]
-                                    (let [fingerprint (column-fingerprint stats)]
-                                      (when (seq (:global fingerprint))
-                                        [id {:fingerprint fingerprint :origin origin}])))))
-                          fields))
-        row-count (when (want? :row-count) (table-row-count database table))]
-    (cond-> {}
-      (and row-count (want? :row-count)) (assoc :row-count {:value row-count :origin origin})
-      (seq by-field)                     (assoc :fields by-field))))
+  (if (or (empty? want) (contains? want :fingerprint))
+    (let [rows     (filterv fresh-statistic? (statistics-rows database table))
+          origin   {:source :catalog :kind :estimate}
+          by-name  (update-vals (group-by :column_name rows) #(apply max-key (fn [r] (or (:rows_sampled r) 0)) %))
+          by-field (into {}
+                         (keep (fn [{:keys [id] field-name :name}]
+                                 (when-let [stats (by-name field-name)]
+                                   (let [fingerprint (column-fingerprint stats)]
+                                     (when (seq (:global fingerprint))
+                                       [id {:fingerprint fingerprint :origin origin}])))))
+                         fields)]
+      (cond-> {}
+        (seq by-field) (assoc :fields by-field)))
+    {}))
 
 ;; From the dox:
 ;;
