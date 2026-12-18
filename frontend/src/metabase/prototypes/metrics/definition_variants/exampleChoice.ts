@@ -86,8 +86,10 @@ export function useChosenExample(
   variant: PrototypeVariant,
   cardId: string,
 ): [string | undefined, (exampleId: string | undefined) => void] {
+  // The New metric page's scope ("new") is not a card.
+  const id = Number(cardId);
   const { data: card } = useGetCardQuery(
-    cardId ? { id: Number(cardId) } : skipToken,
+    Number.isInteger(id) && id > 0 ? { id } : skipToken,
   );
   // A metric named after an example, like the seeded ones, starts as it.
   const namesake = EXAMPLES_BY_VARIANT[variant].find(
