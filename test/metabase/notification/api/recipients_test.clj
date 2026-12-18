@@ -400,3 +400,20 @@
                                         :recipients   [{:type :notification-recipient/raw-value :details {:value "#general"}}]}]}]
         (doseq [fetched (fetched-by :rasta notification)]
           (is (= expected (recipient-flags fetched))))))))
+
+(deftest recipient-filters-match-nothing-for-a-hidden-user-test
+  (with-notification [notification _group-id]
+    (let [listed? (fn [filter-key user]
+                    (contains? (into #{} (map :id) (mt/user-http-request :rasta :get 200 "notification"
+                                                                         filter-key (mt/user->id user)))
+                               (:id notification)))]
+      (doseq [filter-key [:recipient_id :creator_or_recipient_id]]
+        (testing filter-key
+          (testing "a sandboxed caller filtering by a user hidden from them matches nothing"
+            (sandboxed
+             (is (false? (listed? filter-key :crowberto)))))
+          (testing "a sandboxed caller filtering by a user they can see, themselves, matches"
+            (sandboxed
+             (is (true? (listed? filter-key :rasta)))))
+          (testing "an unrestricted caller filtering by the same user matches"
+            (is (true? (listed? filter-key :crowberto)))))))))

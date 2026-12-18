@@ -33,6 +33,11 @@
                                            (not (contains? member-group-ids permissions_group_id)))
         false))))
 
+(defn visible-user?
+  "Whether the current caller may see the User `user-id` as a recipient, by the rule of [[hide-invisible-recipients]]."
+  [user-id]
+  (contains? (users/visible-user-ids [user-id]) user-id))
+
 (defn- all-recipients [notifications]
   (into [] (comp (mapcat :handlers) (mapcat :recipients)) notifications))
 
