@@ -1121,6 +1121,16 @@
          (is (= {:row-count {:value 1000 :origin {:source :catalog :kind :estimate}}}
                 (driver/table-statistics :oracle database table fields {:max-cost :metadata :want #{:row-count}})))
          (is (= {} (driver/table-statistics :oracle database table fields {:max-cost :metadata :want #{:values}}))))))
+    (testing "a later gather of some columns: only those columns, since the others have an older row count"
+      (do-with-stats-table!
+       true
+       (fn [database spec _qname table [a b]]
+         ;; `LAST_ANALYZED` has a resolution of one second
+         (Thread/sleep 1100)
+         (jdbc/execute! spec [(str "BEGIN DBMS_STATS.GATHER_TABLE_STATS('\"" oracle.tx/session-schema
+                                   "\"', '\"kb_stats\"', method_opt => 'FOR COLUMNS \"a\"'); END;")])
+         (is (= #{(:id a)}
+                (set (keys (:fields (driver/table-statistics :oracle database table [a b] {:max-cost :metadata})))))))))
     (testing "a table with no statistics: nothing"
       (do-with-stats-table!
        false

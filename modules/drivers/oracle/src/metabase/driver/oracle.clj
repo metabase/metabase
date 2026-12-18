@@ -23,6 +23,7 @@
    [metabase.driver.sql.query-processor.empty-string-is-null :as sql.qp.empty-string-is-null]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -860,7 +861,9 @@
                     " AND t.global_stats = 'YES'"
                     ;; a gather of some columns writes a new row count and keeps the old statistics of the others
                     " AND c.last_analyzed >= t.last_analyzed"
-                    ;; real-time statistics add a second row for a column, of the changes since the gather
+                    ;; real-time statistics add a second row for the table and each column, of the changes since
+                    ;; the gather
+                    " AND (t.notes IS NULL OR t.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')"
                     " AND (c.notes IS NULL OR c.notes NOT LIKE '%STATS_ON_CONVENTIONAL_DML%')")
                (:schema table) (:name table)]
               {:timeout table-statistics-timeout-seconds}))
@@ -886,7 +889,7 @@
         rows     (when (or (want? :fingerprint) (want? :row-count))
                    (statistics-rows database table))
         origin   {:source :catalog :kind :estimate}
-        by-name  (into {} (map (juxt :column_name identity)) rows)
+        by-name  (u/index-by :column_name rows)
         by-field (when (want? :fingerprint)
                    (into {}
                          (keep (fn [{:keys [id] field-name :name}]
