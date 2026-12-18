@@ -26,9 +26,83 @@ Segments and measures on [published tables](../semantic-layer/published-tables.m
 
 Only data actions that you create with SQL have tests. Data actions that change one row of a table don't have a **Tests** tab.
 
-## Create data tests
+## Create data tests with an AI coding agent
 
-In Metabase, you can see and run data tests, but you can't create or edit them. To create a test, use the [Metabase CLI](../../installation-and-operation/metabase-cli.md), or add the test to the Git repository that [Remote Sync](../semantic-layer/remote-sync.md) syncs with.
+Data tests are designed to be written by an AI coding agent. In Metabase, you can see and run data tests, but you can't create or edit them.
+
+To create a test:
+
+1. Install the [Metabase CLI](../../installation-and-operation/metabase-cli.md).
+2. Add the [metabase-cli skill](../../installation-and-operation/metabase-cli.md#the-metabase-cli-skill) to your coding agent. The skill points the agent to the CLI's own skills for planning and writing data tests.
+3. Describe what the item should return, and ask the agent to write a test, run it, and fix it until it passes.
+
+For example, here's a prompt for a segment named **Large orders** that keeps orders with a **Total** over 100:
+
+> Write a test for the Large orders segment. Check that it keeps orders
+> with a total over 100, and leaves out orders with a total of exactly 100,
+> under 100, or empty. Run the test and fix it until it passes.
+
+You can also add tests to the Git repository that [Remote Sync](../semantic-layer/remote-sync.md) syncs with.
+
+## What a data test looks like
+
+Behind the scenes, a test is a JSON document that the CLI sends to Metabase. To check what an agent wrote, you can read any test's JSON:
+
+```sh
+mb test get --id segment-test:YOUR_TEST_ID --full --json
+```
+
+Here's a small test for the **Large orders** segment, on a PostgreSQL database:
+
+```json
+{
+  "name": "keeps only orders over 100",
+  "inputs": [
+    {
+      "table": { "schema": "public", "name": "orders" },
+      "format": "rows",
+      "columns": [
+        { "name": "id", "cast_type": "INTEGER" },
+        { "name": "total", "cast_type": "DOUBLE PRECISION" }
+      ],
+      "rows": [
+        { "id": 1, "total": 50 },
+        { "id": 2, "total": 150 },
+        { "id": 3, "total": 100 },
+        { "id": 4, "total": null }
+      ]
+    }
+  ],
+  "expectations": [
+    {
+      "type": "equals",
+      "name": "only order 2",
+      "format": "rows",
+      "columns": [{ "name": "id", "cast_type": "INTEGER" }],
+      "rows": [{ "id": 2 }]
+    }
+  ]
+}
+```
+
+- **`inputs`**: One input for each table the item reads. `rows` is the test data, and `columns` lists the columns that the segment's filter reads, plus any column that a check reads. `cast_type` is the SQL type that Metabase casts each value to, so the names depend on your database: for example, `DOUBLE PRECISION` on PostgreSQL, but `DOUBLE` on MySQL.
+- **`expectations`**: The checks. This one requires the segment's output to be exactly order 2, and compares only the `id` column. A check can also be a SQL query that must return no rows, like {% raw %}`SELECT * FROM {{output}} WHERE total <= 100`{% endraw %}, where {% raw %}`{{output}}`{% endraw %} stands for the item's output.
+
+When the test runs, Metabase loads the input rows into temporary tables, runs the segment's filter on them in place of the **Orders** table, and compares the result with each check. The work in a test is picking the rows and working out the expected result by hand. An agent does the same work, so check its expected rows against what the item should return.
+
+To create and run this test yourself, save the JSON as `test.json`, and create the test. The CLI replies with the new test's ID, like `Created segment-test:12`:
+
+```sh
+mb test create --id segment:YOUR_SEGMENT_ID --file test.json
+```
+
+Then run the test:
+
+```sh
+mb test run --id segment-test:YOUR_TEST_ID
+```
+
+If a test is missing an input or a column, Metabase refuses it and names the tables or columns. To see every field a test can have, run `mb schema test create`.
 
 ## Data action tests can still change real data
 
