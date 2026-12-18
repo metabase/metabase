@@ -99,16 +99,6 @@
   [^Integer db-id ^Integer table-id]
   (format "%s/question?db=%d&table=%d" (site-url) db-id table-id))
 
-(defn public-card-prefix
-  "URL prefix for a public Cards. Get the complete URL by adding the UUID to the end."
-  []
-  (str (site-url) "/public/question/"))
-
-(defn public-dashboard-prefix
-  "URL prefix for a public Dashboards. Get the complete URL by adding the UUID to the end."
-  []
-  (str (site-url) "/public/dashboard/"))
-
 (defn notification-management-url
   "URL for the notification management page in account settings."
   []

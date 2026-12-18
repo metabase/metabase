@@ -1,0 +1,9 @@
+# The values of a Field, which up to release 64 named their Field only in `serdes/meta`.
+type: full
+values: [1, 2]
+serdes/meta:
+- {id: Fixture Database, model: Database}
+- {id: PUBLIC, model: Schema}
+- {id: OLDER, model: Table}
+- {id: OLDER, model: Field}
+- {id: '0', model: FieldValues}

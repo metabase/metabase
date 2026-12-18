@@ -1,125 +1,145 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { t } from "ttag";
 
-import { useUpsellLink } from "metabase/common/components/upsells/components/use-upsell-link";
+import type { UpsellAction } from "metabase/common/components/upsells/components/UpsellCta";
 import { useStoreUrl, useToast } from "metabase/common/hooks";
-import { getUser } from "metabase/current-user";
+import { useDefaultUpsellFlow } from "metabase/common/hooks/use-upgrade-url/use-upgrade-url";
+import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
-import { useSetting } from "metabase/settings";
-import { useLicense } from "metabase-enterprise/settings/hooks/use-license";
+import {
+  type UpgradeUrlOpts,
+  withUserDetails,
+  withUtmParams,
+} from "metabase/selectors/settings";
+import {
+  getPlan,
+  useSetting,
+  useUpdateSettingMutation,
+} from "metabase/settings";
+import { reload } from "metabase/utils/dom";
+import {
+  LICENSE_ACCEPTED_URL_HASH,
+  getTokenUpdateError,
+  markLicenseActivated,
+} from "metabase-enterprise/settings/hooks/use-license";
 
 const NOTIFICATION_TIMEOUT = 30_000;
 const METABASE_INSTANCE_WINDOW_NAME = "metabase-instance";
 
-/**
- * This hook allows to create an upsell flow that listens to the events from the Store tab
- *   and sends back results of token activation to the Store
- */
-export function useUpsellFlow({
+/** Admins of unlicensed self-hosted instances buy in a Store tab and get its license token activated; others get `useDefaultUpsellFlow`. */
+export function useUpsellFlow(opts: UpgradeUrlOpts): UpsellAction {
+  const defaultFlow = useDefaultUpsellFlow(opts);
+  const storeTabFlow = useStoreTabUpsellFlow(opts);
+  const plan = getPlan(useSetting("token-features"));
+  const isAdmin = useSelector(getUserIsAdmin);
+  // Only admins can save the token the Store sends back; hosted is never "oss"
+  const canActivateLicense = isAdmin && plan === "oss";
+  return canActivateLicense ? storeTabFlow : defaultFlow;
+}
+
+function useStoreTabUpsellFlow({
   campaign,
   location,
-}: {
-  campaign: string;
-  location: string;
-}) {
-  const isHosted = useSetting("is-hosted?");
-  const storeWindowRef = useRef<WindowProxy | null>(null);
+}: UpgradeUrlOpts): UpsellAction {
   const [sendToast] = useToast();
-  const storeUrl = useStoreUrl("checkout/upgrade/self-hosted");
-  const storeOrigin = storeUrl ? new URL(storeUrl).origin : undefined;
-  const { updateToken, tokenStatus, error } = useLicense(() => {
-    sendToast({
-      message: t`License activated successfully`,
-      icon: "check_filled",
-      timeout: NOTIFICATION_TIMEOUT,
-    });
-    if (storeWindowRef.current) {
-      sendMessageTokenActivation(true, storeWindowRef.current, storeOrigin);
-    }
-  });
-  const currentUser = useSelector(getUser);
-  const siteName = useSetting("site-name");
+  const [updateSetting] = useUpdateSettingMutation();
+  const storeUrl = useStoreUrl(
+    "checkout/upgrade/self-hosted",
+    withUserDetails,
+    withUtmParams({ campaign, location }),
+  );
 
-  const upsellLink = useUpsellLink({
-    url: getStoreUrlWithParams({
-      storeUrl,
-      firstName: currentUser?.first_name ?? "",
-      lastName: currentUser?.last_name ?? "",
-      email: currentUser?.email ?? "",
-      siteName,
-    }),
-    campaign,
-    location,
-  });
-
-  function openStoreTab() {
-    const storeWindow = window.open(upsellLink, "_blank");
-    if (storeWindow) {
-      storeWindowRef.current = storeWindow;
-    }
-  }
-
+  // The first mounted CTA strips the hash, so the toast shows once per reload
   useEffect(() => {
-    const { name } = window;
-    // Setting window name allows Store to move the focus back to the named window
-    if (name !== METABASE_INSTANCE_WINDOW_NAME) {
-      window.name = METABASE_INSTANCE_WINDOW_NAME;
-    }
-
-    const listener = createListener({
-      updateToken,
-      storeOrigin,
-    });
-
-    window.addEventListener("message", listener);
-
-    return () => {
-      window.name = name;
-      window.removeEventListener("message", listener);
-    };
-  }, [updateToken, storeOrigin]);
-
-  useEffect(() => {
-    if (error) {
+    if (window.location.hash === LICENSE_ACCEPTED_URL_HASH) {
+      history.pushState("", document.title, window.location.pathname);
       sendToast({
-        variant: "negative",
-        message: error,
+        message: t`License activated successfully`,
+        icon: "check_filled",
         timeout: NOTIFICATION_TIMEOUT,
       });
     }
-    if (error && storeWindowRef.current) {
-      sendMessageTokenActivation(false, storeWindowRef.current, storeOrigin);
-    }
-  }, [tokenStatus, error, sendToast, storeOrigin]);
+  }, [sendToast]);
 
-  // upsell flow is available only for self-hosted instances
-  if (isHosted) {
-    return {
-      triggerUpsellFlow: undefined,
-    };
-  }
-
-  return {
-    triggerUpsellFlow: openStoreTab,
-  };
-}
-
-function createListener({
-  updateToken,
-  storeOrigin,
-}: {
-  updateToken: (token: string) => Promise<void>;
-  storeOrigin: string | undefined;
-}) {
-  return (event: MessageEvent<LicenseTokenMessage>) => {
-    if (!storeOrigin) {
+  async function activateToken(
+    token: string,
+    storeWindow: WindowProxy,
+    storeOrigin: string,
+  ) {
+    try {
+      await updateSetting({
+        key: "premium-embedding-token",
+        value: token,
+      }).unwrap();
+    } catch (error) {
+      sendToast({
+        variant: "negative",
+        message: getTokenUpdateError(error),
+        timeout: NOTIFICATION_TIMEOUT,
+      });
+      sendMessageTokenActivation(false, storeWindow, storeOrigin);
       return;
     }
-    const token = handleMessageFromStore(event, storeOrigin);
-    if (token) {
-      updateToken(token);
+    sendMessageTokenActivation(true, storeWindow, storeOrigin);
+    // Features apply only after a full reload
+    markLicenseActivated();
+    reload();
+  }
+
+  function openStoreTab() {
+    const url = new URL(storeUrl);
+    url.searchParams.set("return_url", window.location.href);
+    const storeWindow = window.open(url.toString(), "_blank");
+    if (!storeWindow) {
+      return;
     }
-  };
+    listenToStore({
+      storeOrigin: url.origin,
+      activate: (token) => void activateToken(token, storeWindow, url.origin),
+    });
+  }
+
+  return { kind: "callback", onClick: openStoreTab };
+}
+
+interface StoreListener {
+  storeOrigin: string;
+  activate: (token: string) => void;
+}
+
+// One listener per window, kept after the clicked CTA unmounts; the latest click wins.
+let activeStoreListener: StoreListener | null = null;
+let originalWindowName = "";
+
+function handleStoreMessage(event: MessageEvent<LicenseTokenMessage>) {
+  if (!activeStoreListener) {
+    return;
+  }
+  const token = handleMessageFromStore(event, activeStoreListener.storeOrigin);
+  if (token) {
+    const { activate } = activeStoreListener;
+    stopListeningToStore();
+    activate(token);
+  }
+}
+
+function listenToStore(listener: StoreListener) {
+  if (!activeStoreListener) {
+    originalWindowName = window.name;
+    // Setting window name allows Store to move the focus back to the named window
+    window.name = METABASE_INSTANCE_WINDOW_NAME;
+    window.addEventListener("message", handleStoreMessage);
+  }
+  activeStoreListener = listener;
+}
+
+export function stopListeningToStore() {
+  if (!activeStoreListener) {
+    return;
+  }
+  activeStoreListener = null;
+  window.name = originalWindowName;
+  window.removeEventListener("message", handleStoreMessage);
 }
 
 interface LicenseTokenActivationMessage {
@@ -158,11 +178,8 @@ function handleMessageFromStore(
 function sendMessageTokenActivation(
   success: boolean,
   storeWindow: WindowProxy,
-  storeOrigin: string | undefined,
+  storeOrigin: string,
 ) {
-  if (!storeOrigin) {
-    return;
-  }
   storeWindow.postMessage(
     {
       source: "metabase-instance",
@@ -173,29 +190,4 @@ function sendMessageTokenActivation(
     } satisfies LicenseTokenActivationMessage,
     storeOrigin,
   );
-}
-
-function getStoreUrlWithParams({
-  storeUrl,
-  firstName,
-  lastName,
-  email,
-  siteName,
-}: {
-  storeUrl: string | undefined;
-  firstName: string;
-  lastName: string;
-  email: string;
-  siteName: string;
-}) {
-  if (!storeUrl) {
-    return undefined;
-  }
-  const returnUrl = window.location.href;
-  const returnUrlEncoded = encodeURIComponent(returnUrl);
-  const siteNameEncoded = encodeURIComponent(siteName);
-  const userDetails = `first_name=${encodeURIComponent(firstName)}&last_name=${encodeURIComponent(lastName)}&email=${encodeURIComponent(email)}`;
-  const storeUrlWithParams = `${storeUrl}?return_url=${returnUrlEncoded}&${userDetails}&company=${siteNameEncoded}`;
-
-  return storeUrlWithParams;
 }

@@ -76,30 +76,31 @@
                           (do
                             (sync-databases-trigger/unschedule-tasks-for-db! (mi/instance :model/Database {:id database-id}))
                             (log/warnf "Cannot sync Database %d: Database does not exist." database-id)))]
-    (if-let [ex (try
-                  ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
-                  ;; purposes of creating a new H2 database.
-                  (binding [driver.settings/*allow-testing-h2-connections* true
-                            driver.settings/*allow-testing-sqlite-connections* true]
-                    (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
-                  nil
-                  (catch Throwable e
-                    e))]
-      (log/warnf "Cannot sync Database %d: %s" database-id (ex-message ex))
-      (database-routing/with-anonymous-router-access
-        (let [db-id            (:id database)
-              metadata-results (tracing/with-span :sync "sync.metadata" {:db/id db-id}
-                                 (sync-metadata/sync-db-metadata! db-id))
-              analyze-results  (when (:is_full_sync database)
-                                 (tracing/with-span :sync "sync.analyze" {:db/id db-id}
-                                   (analyze/analyze-db! db-id)))
-              refingerprint-results (when (and (:refingerprint database)
-                                               (should-refingerprint-fields? analyze-results))
-                                      (tracing/with-span :sync "sync.refingerprint" {:db/id db-id}
-                                        (analyze/refingerprint-db! db-id)))]
-          (cond-> {:metadata-results metadata-results}
-            analyze-results (assoc :analyze-results analyze-results)
-            refingerprint-results (assoc :refingerprint-results refingerprint-results)))))))
+    (driver.u/with-database-log-context database
+      (if-let [ex (try
+                    ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
+                    ;; purposes of creating a new H2 database.
+                    (binding [driver.settings/*allow-testing-h2-connections* true
+                              driver.settings/*allow-testing-sqlite-connections* true]
+                      (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))
+                    nil
+                    (catch Throwable e
+                      e))]
+        (log/warnf "Cannot sync Database %d: %s" database-id (ex-message ex))
+        (database-routing/with-anonymous-router-access
+          (let [db-id            (:id database)
+                metadata-results (tracing/with-span :sync "sync.metadata" {:db/id db-id}
+                                   (sync-metadata/sync-db-metadata! db-id))
+                analyze-results  (when (:is_full_sync database)
+                                   (tracing/with-span :sync "sync.analyze" {:db/id db-id}
+                                     (analyze/analyze-db! db-id)))
+                refingerprint-results (when (and (:refingerprint database)
+                                                 (should-refingerprint-fields? analyze-results))
+                                        (tracing/with-span :sync "sync.refingerprint" {:db/id db-id}
+                                          (analyze/refingerprint-db! db-id)))]
+            (cond-> {:metadata-results metadata-results}
+              analyze-results (assoc :analyze-results analyze-results)
+              refingerprint-results (assoc :refingerprint-results refingerprint-results))))))))
 
 (defn- sync-and-analyze-database!
   "The sync and analyze database job, as a function that can be used in a test"

@@ -1,0 +1,7 @@
+name: Denormalized 52
+is_on_demand: null
+is_audit: null
+is_attached_dwh: null
+serdes/meta:
+- model: Database
+uploads_enabled: null

@@ -443,14 +443,13 @@ jobs:
     # sets this to true when appropriate.
     if: ${{ needs.read-sdk-release-metadata.outputs.tag_as_latest == 'true' }}
     needs:
-      - runners
       - publish-npm
       - read-sdk-release-metadata
+    permissions:
+      id-token: write # the called job needs it for npm trusted publishing
     uses: ./.github/workflows/embedding-sdk-tag-latest.yml
     with:
-      runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-tag-latest - tag-latest'] }}
       version: ${{ needs.read-sdk-release-metadata.outputs.sdk_version }}
-    secrets: inherit
 
   git-tag:
     needs:

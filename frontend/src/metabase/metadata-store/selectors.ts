@@ -292,9 +292,7 @@ export const getShallowSchemaTables = createSelector(
           ? getDatabaseTables(databaseId, databases, tables)
           : [];
       if (databaseTables.length > 0) {
-        return databaseTables.filter(
-          (table) => table.schema_name === schema.name,
-        );
+        return databaseTables.filter((table) => table.schema === schemaId);
       }
       return Object.values(tables).filter((table) => table.schema === schemaId);
     },
