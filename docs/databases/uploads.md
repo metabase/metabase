@@ -69,7 +69,7 @@ People also need [Curate access](../permissions/collections.md#curate-access) to
 Some features block uploads:
 
 - **Row and column security** (Pro and Enterprise plans): If [row and column security](../permissions/row-and-column-security.md#other-features-arent-available-to-people-with-row-and-column-security) applies to a person on any table, in any database, that person can't upload CSVs.
-- **Database routing** (Pro and Enterprise plans): You can't store uploads in a database that has [database routing](../permissions/database-routing.md#functionality-limitations) turned on (a router database), and you can't turn on routing for a database that has uploads enabled.
+- **Database routing** (Pro and Enterprise plans): You can't store uploads in a database that has [database routing](../permissions/database-routing.md#functionality-limitations) turned on, and you can't turn on routing for a database that has uploads enabled.
 
 ## Note on uploading data to a MySQL database
 
