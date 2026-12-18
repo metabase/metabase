@@ -816,6 +816,8 @@
               archive            (archive-content-archive {"question" question})]
           (mt/with-temp [:model/Card _ {:entity_id     "adhocArchiveQuestion1"
                                         :database_id   (mt/id)
-                                        :dataset_query (mt/mbql-query people)}]
+                                        :dataset_query (lib/query (mt/metadata-provider)
+                                                                  (lib.metadata/table (mt/metadata-provider)
+                                                                                      (mt/id :people)))}]
             (is (=? {:status "passed" :results [{:status "passed"}]}
                     (post-archive :crowberto 200 archive)))))))))
