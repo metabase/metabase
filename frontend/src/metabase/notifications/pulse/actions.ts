@@ -22,9 +22,6 @@ export const TEST_PULSE = "TEST_PULSE";
 
 export const FETCH_PULSE_FORM_INPUT = "FETCH_PULSE_FORM_INPUT";
 
-export const FETCH_PULSE_LIST_BY_DASHBOARD_ID =
-  "FETCH_PULSE_LIST_BY_DASHBOARD_ID";
-
 export const updateEditingPulse =
   createAction<DashboardSubscriptionDraft>(UPDATE_EDITING_PULSE);
 export const cancelEditingPulse = createAction(CANCEL_EDITING_PULSE);

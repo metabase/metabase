@@ -1,29 +1,4 @@
-import type { RegularCollectionId } from "./collection";
 import type { DashCardId, DashboardCard, DashboardId } from "./dashboard";
-import type { BaseEntityId } from "./entity-id";
-import type { Channel } from "./notification-channels";
-import type { Parameter } from "./parameters";
-import type { User } from "./user";
-
-export interface DashboardSubscription {
-  archived: boolean;
-  can_write: boolean;
-  cards: SubscriptionSupportingCard[];
-  channels: Channel[];
-  collection_id: RegularCollectionId | null;
-  collection_position: number | null;
-  created_at: string;
-  creator: User;
-  creator_id: number;
-  dashboard_id: DashboardId;
-  disable_links: boolean;
-  entity_id: BaseEntityId;
-  id: number;
-  name: string | null;
-  parameters: Parameter[];
-  skip_if_empty: boolean;
-  updated_at: string;
-}
 
 export type SubscriptionSupportingCard = Pick<
   DashboardCard["card"],
