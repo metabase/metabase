@@ -556,6 +556,32 @@
                                              :failed (table-ids @failed)
                                              :other  (table-ids other-id))))))))))))))))))))
 
+(deftest ^:synchronized failed-worktree-lookup-leaves-main-table-changes-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "worktree_fanout_lookup_failure"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mdb/with-default-worktree-scope
+             (mt/with-prometheus-system! [_ system]
+               (mt/with-dynamic-fn-redefs [search.db/table-settings-worktree-ids
+                                           (fn [_table-ids] (throw (ex-info "Ownership read failed" {})))]
+                 (let [{:keys [thrown messages]}
+                       (mt/with-log-messages-for-level [messages [metabase.search.ingestion :error]]
+                         {:thrown   (try
+                                      (written! :model/Table table-id)
+                                      nil
+                                      (catch Exception e e))
+                          :messages (into #{} (map :message) (messages))})]
+                   (testing "a failure finding the Tables each worktree holds does not fail main's write"
+                     (is (nil? thrown))
+                     (is (contains? (indexed-ids (search.index/active-table) "table") (str table-id))))
+                   (testing "the failure is logged and counted"
+                     (is (contains? messages
+                                    "Failed to find the worktree indexes for the default worktree's changes to Tables"))
+                     (is (== 1 (mt/metric-value system :metabase-search/index-error))))))))))))))
+
 (deftest ^:synchronized queued-updates-apply-in-their-worktree-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
