@@ -287,7 +287,7 @@
 (defn- drop-empty-children
   "`entity`, an entity of `model`, and its nested children without the keys of children that hold an empty list."
   [model entity]
-  (reduce-kv (fn [entity k child-model]
+  (reduce-kv (fn [entity k {child-model :model}]
                (if (seq (get entity k))
                  (update entity k (partial mapv #(drop-empty-children child-model %)))
                  (dissoc entity k)))
@@ -374,7 +374,7 @@
   "The set of the keys of the entities in `files`, nested ones included, by model."
   [files]
   (letfn [(add [by-model model entity]
-            (reduce-kv (fn [by-model k child] (reduce #(add %1 child %2) by-model (filter map? (get entity k))))
+            (reduce-kv (fn [by-model k {child :model}] (reduce #(add %1 child %2) by-model (filter map? (get entity k))))
                        (update by-model model (fnil into #{}) (keys entity))
                        (serialization.spec/children model)))]
     (reduce (fn [by-model [path text]]
@@ -408,7 +408,7 @@
 (deftest ^:parallel corpus-covers-every-key-test
   (let [exported (keys-by-model (read-files "import_export/input"))
         input    (keys-by-model (read-files "normalize/input"))]
-    (doseq [model (distinct (mapcat #(tree-seq some? (comp vals serialization.spec/children) %)
+    (doseq [model (distinct (mapcat #(tree-seq some? (comp (partial map :model) vals serialization.spec/children) %)
                                     (disj (set serdes.models/exported-models) :model/Setting)))
             :let  [ks          (disj (set (serialization.entity/external-keys model)) :serdes/meta :serdes/resources)
                    no-values   (get keys-without-values model #{})
