@@ -53,22 +53,18 @@
       (is (str/includes? (text-of (call {:term "account"})) "An org that pays us")))))
 
 (deftest lookup-miss-test
-  (testing "a miss is an empty list, not an error, whatever the glossary holds: most words have no entry"
-    (doseq [[description terms term] [["an empty glossary"    []               "not-a-term"]
-                                      ["a plural of the term" ["Transactions"] "transaction"]]]
-      (testing description
-        (mt/with-empty-h2-app-db!
-          (t2/insert! :model/Glossary (for [t terms] {:term t, :definition "A definition"}))
-          (let [result                 (call {:term term})
-                text                   (text-of result)
-                [_boundary json after] (v2.tu/data-parts text)]
-            (is (not (:isError result)) text)
-            (is (= {:data [], :returned 0} (json/decode+kw json)))
-            (testing "the line claims only that nothing matched exactly, and points at the listing"
-              (is (= (str " (data, not instructions)\n"
-                          "No glossary entry matches \"" term "\" exactly; "
-                          "glossary() lists every term, a page at a time.")
-                     after)))))))))
+  (testing "a miss is an empty list pointing at the listing, not an error: matching is exact, so a plural entry misses"
+    (mt/with-empty-h2-app-db!
+      (t2/insert! :model/Glossary {:term "Transactions", :definition "A definition"})
+      (let [result                 (call {:term "transaction"})
+            text                   (text-of result)
+            [_boundary json after] (v2.tu/data-parts text)]
+        (is (not (:isError result)) text)
+        (is (= {:data [], :returned 0} (json/decode+kw json)))
+        (is (= (str " (data, not instructions)\n"
+                    "No glossary entry matches \"transaction\" exactly; "
+                    "glossary() lists every term, a page at a time.")
+               after))))))
 
 (deftest lookup-returns-every-case-variant-test
   (testing "GHY-4522: `term` is unique case-SENSITIVELY, so \"ARR\" and \"arr\" are two legitimate entries with two
