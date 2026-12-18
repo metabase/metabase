@@ -305,16 +305,15 @@
   (t2/count :model/User)
   row)
 
-(defn- expire-settings-cache!
-  "Empties the settings cache and makes its next read check the app DB, as when a refresh is due."
-  []
-  (reset! (#'setting.cache/cache*) nil)
-  (.set ^java.util.concurrent.atomic.AtomicLong (:last-update-check (setting.cache/current-state)) 0))
-
 (t2/define-before-insert ::setting-reading-before-insert
   [row]
-  (expire-settings-cache!)
-  (assoc row :value (str (setting/get :site-locale))))
+  ;; Bind here so insert setup cannot warm the cache before the hook runs.
+  (let [state (#'setting.cache/new-state)]
+    (mt/with-dynamic-fn-redefs [setting.cache/current-state (constantly state)]
+      (is (nil? (setting.cache/cache)) "cache is empty when the hook runs")
+      (let [site-locale (setting/get :site-locale)]
+        (is (some? (setting.cache/cache)) "reading the setting refreshes the cache inside the hook")
+        (assoc row :value (str site-locale))))))
 
 (def ^:private guard-test-key
   "The setting key the hook guard tests write."
@@ -359,7 +358,6 @@
   (try
     (t2/insert! ::setting-reading-before-insert {:key guard-test-key, :value "v"})
     (testing "hook read its setting from refreshed cache"
-      (is (some? (setting.cache/cache)))
       (is (= (str (setting/get :site-locale))
              (t2/select-one-fn :value (t2/table-name :model/Setting) :key guard-test-key))))
     (finally
