@@ -67,6 +67,7 @@
   "chai-friendly/no-unused-expressions": "chai-friendly/no-unused-expressions",
   "quotes": "eslint-js/quotes",
   "no-restricted-imports": "eslint-js/no-restricted-imports",
+  "import/no-restricted-paths": "import-js/no-restricted-paths",
   "import/no-unresolved": "import-js/no-unresolved",
   "metabase/no-direct-helper-import": "metabase/no-direct-helper-import",
   "metabase/no-unsafe-element-filtering": "metabase/no-unsafe-element-filtering",
