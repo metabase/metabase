@@ -5,9 +5,14 @@
   width: 100%;
 
   &:not(:last-child) {
-    border-bottom: 1px solid
+    border-bottom: var(--tree-table-row-border-width, 1px) solid
       var(--tree-table-row-border-color, var(--mb-color-border-neutral));
   }
+}
+
+/* :where keeps the specificity below the focus ring on .content */
+:where(.root:not(:last-child)) .content {
+  box-shadow: var(--tree-table-row-inner-border, none);
 }
 
 .pinned {
@@ -34,12 +39,18 @@
   user-select: none;
 
   &:hover {
-    background-color: var(--mb-color-background_surface-hover);
+    background-color: var(
+      --tree-table-row-hover-bg,
+      var(--mb-color-background_surface-hover)
+    );
   }
 
   &:focus:not(.disabled) {
     outline: none;
-    background-color: var(--mb-color-background_surface-hover);
+    background-color: var(
+      --tree-table-row-hover-bg,
+      var(--mb-color-background_surface-hover)
+    );
   }
 
   &:focus-visible {
@@ -56,10 +67,16 @@
 }
 
 .content.active {
-  background-color: var(--mb-color-background_surface-selected);
+  background-color: var(
+    --tree-table-row-selected-bg,
+    var(--mb-color-background_surface-selected)
+  );
 
   &:hover {
-    background-color: var(--mb-color-background_surface-selected);
+    background-color: var(
+      --tree-table-row-selected-bg,
+      var(--mb-color-background_surface-selected)
+    );
   }
 }
 

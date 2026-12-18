@@ -34,6 +34,10 @@ interface BookmarksTableProps {
   onRemove: (bookmark: BookmarkListItem) => void;
 }
 
+const NAME_MIN_WIDTH = 240;
+// PROTOTYPE: Roman's version widens the gap after the name by 48px.
+const ROMANS_VERSION_NAME_MIN_WIDTH = 288;
+
 const getNodeId = (bookmark: BookmarkListItem) => bookmark.id;
 
 const matchesSearchQuery = (
@@ -59,13 +63,16 @@ export function BookmarksTable({
   onRemove,
 }: BookmarksTableProps) {
   const navigate = useNavigate();
+  const [isRomansVersion] = useRomansVersion();
 
   const columns = useMemo<TreeTableColumnDef<BookmarkListItem>[]>(
     () => [
       {
         id: "name",
         header: t`Name`,
-        minWidth: 240,
+        minWidth: isRomansVersion
+          ? ROMANS_VERSION_NAME_MIN_WIDTH
+          : NAME_MIN_WIDTH,
         accessorFn: (bookmark) => bookmark.name,
         cell: ({ row }) => (
           <EntityNameCell
@@ -128,7 +135,7 @@ export function BookmarksTable({
         ),
       },
     ],
-    [onRemove],
+    [onRemove, isRomansVersion],
   );
 
   const handleRowActivate = useCallback(
@@ -137,8 +144,6 @@ export function BookmarksTable({
     },
     [navigate],
   );
-
-  const [isRomansVersion] = useRomansVersion();
 
   const instance = useTreeTableInstance({
     data: bookmarks,
@@ -157,7 +162,7 @@ export function BookmarksTable({
       withScrollArea={isRomansVersion}
       headerVariant={isRomansVersion ? "subtle" : "pill"}
       rowVariant={isRomansVersion ? "spacious" : "default"}
-      classNames={isRomansVersion ? { row: S.mutedDetails } : undefined}
+      classNames={isRomansVersion ? { row: S.row } : undefined}
       emptyState={<ListEmptyState label={t`No bookmarks found`} />}
       renderRowLink={renderRowLink}
     />
@@ -180,6 +185,7 @@ function BookmarkActionsMenu({ bookmark, onRemove }: BookmarkActionsMenuProps) {
     <Menu position="bottom-end">
       <Menu.Target>
         <ActionIcon
+          className={S.rowActions}
           variant="subtle"
           aria-label={t`Bookmark actions`}
           onClick={handleTriggerClick}

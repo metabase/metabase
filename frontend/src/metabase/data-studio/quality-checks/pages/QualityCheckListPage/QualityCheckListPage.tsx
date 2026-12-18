@@ -14,6 +14,7 @@ import {
   PrototypePageHeader,
   PrototypeTopBar,
 } from "metabase/common/components/PrototypePageHeader";
+import { PrototypeSkeletonCrossfade } from "metabase/common/components/PrototypeSkeletonCrossfade";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
@@ -232,7 +233,7 @@ export function QualityCheckListPage() {
       )}
       <Stack
         className={isRomansVersion ? S.contentWithShadow : S.content}
-        {...(isRomansVersion ? { gap: "xxl" } : {})}
+        {...(isRomansVersion ? { gap: "xxl", flex: 1 } : {})}
       >
         {isRomansVersion ? (
           <PrototypePageHeader title={t`Quality checks`}>
@@ -283,9 +284,15 @@ export function QualityCheckListPage() {
         )}
         {!hasError && (
           <Card {...tableCardProps} p={0}>
-            {isLoading ? (
-              <TreeTableSkeleton columnWidths={SKELETON_COLUMN_WIDTHS} />
-            ) : (
+            <PrototypeSkeletonCrossfade
+              isLoading={isLoading}
+              skeleton={
+                <TreeTableSkeleton
+                  columnWidths={SKELETON_COLUMN_WIDTHS}
+                  variant={isRomansVersion ? "spacious" : "default"}
+                />
+              }
+            >
               <TreeTable
                 instance={treeTableInstance}
                 hierarchical={false}
@@ -296,7 +303,7 @@ export function QualityCheckListPage() {
                 emptyState={emptyState}
                 onRowClick={handleRowActivate}
               />
-            )}
+            </PrototypeSkeletonCrossfade>
           </Card>
         )}
       </Stack>

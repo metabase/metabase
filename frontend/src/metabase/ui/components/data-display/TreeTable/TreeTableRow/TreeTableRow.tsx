@@ -159,7 +159,7 @@ const TreeTableRowContent = memo(function TreeTableRowContent<
         <Flex
           align="center"
           pl="0.75rem"
-          w={CHECKBOX_COLUMN_WIDTH}
+          w={`var(--tree-table-checkbox-column-width, ${CHECKBOX_COLUMN_WIDTH}px)`}
           className={S.checkboxWrapper}
           onClick={handleCheckboxToggle}
         >
@@ -187,6 +187,7 @@ const TreeTableRowContent = memo(function TreeTableRowContent<
             <Flex
               key={cell.id}
               role="gridcell"
+              data-first-column
               className={cx(S.treeCell, classNames?.treeCell)}
               align="center"
               gap="0.25rem"
@@ -227,6 +228,7 @@ const TreeTableRowContent = memo(function TreeTableRowContent<
           <Flex
             key={cell.id}
             role="gridcell"
+            data-first-column={colIndex === 0 ? true : undefined}
             className={cx(S.cell, classNames?.cell)}
             align="center"
             gap="0.5rem"

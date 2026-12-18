@@ -4,6 +4,7 @@ import { t } from "ttag";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
 import { useTableCardProps } from "metabase/common/components/PrototypeBar/use-table-card-props";
+import { PrototypeSkeletonCrossfade } from "metabase/common/components/PrototypeSkeletonCrossfade";
 import { Card, Flex, Stack, TreeTableSkeleton } from "metabase/ui";
 
 import type { BookmarkListItem, BookmarkedItemModel } from "../types";
@@ -54,7 +55,7 @@ export function BookmarksList({
 
   return (
     // Roman's version: the list is as tall as the page allows, and the rows scroll in the card
-    <Stack gap="lg" mih={isRomansVersion ? 0 : undefined}>
+    <Stack gap="lg" {...(isRomansVersion ? { flex: 1, mih: 0 } : {})}>
       {hasControls && (
         <Flex gap="lg">
           <BookmarksControls
@@ -70,13 +71,32 @@ export function BookmarksList({
         </Flex>
       )}
       <Card {...tableCardProps} p={0}>
-        {isLoading || error ? (
+        {isRomansVersion && !error ? (
+          <PrototypeSkeletonCrossfade
+            isLoading={isLoading}
+            skeleton={
+              <TreeTableSkeleton
+                columnWidths={SKELETON_COLUMN_WIDTHS}
+                variant="spacious"
+              />
+            }
+          >
+            <BookmarksTable
+              bookmarks={bookmarksOfSelectedType}
+              searchQuery={searchQuery}
+              onRemove={onRemove}
+            />
+          </PrototypeSkeletonCrossfade>
+        ) : isLoading || error ? (
           <Flex direction="column" justify="center" mih={LOADING_MIN_HEIGHT}>
             <DelayedLoadingAndErrorWrapper
               loading={isLoading}
               error={error}
               loader={
-                <TreeTableSkeleton columnWidths={SKELETON_COLUMN_WIDTHS} />
+                <TreeTableSkeleton
+                  columnWidths={SKELETON_COLUMN_WIDTHS}
+                  variant={isRomansVersion ? "spacious" : "default"}
+                />
               }
             />
           </Flex>

@@ -1,0 +1,1 @@
+export { PrototypeTablePagination } from "./PrototypeTablePagination";

@@ -117,7 +117,8 @@ export function BookmarksPage() {
           mih={0}
           px={PROTOTYPE_PAGE_PADDING_X}
         >
-          <Flex direction="column" mih={0} mb="xl">
+          {/* the 32px bottom padding comes from S.main */}
+          <Flex direction="column" flex={1} mih={0}>
             {bookmarksContent}
           </Flex>
         </Flex>

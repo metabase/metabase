@@ -1,4 +1,12 @@
-/* PROTOTYPE: Roman's version. Every column after the name is dimmed, so the name stands out. */
-.mutedDetails [role="gridcell"]:not(:first-child) {
-  color: var(--mb-color-text-disabled);
+/* PROTOTYPE: Roman's version. The row's "…" button is hidden until the row is
+   hovered or focused, or its menu is open. */
+.row .rowActions {
+  opacity: 0;
+}
+
+.row:hover .rowActions,
+.row:focus-visible .rowActions,
+.row .rowActions:focus-visible,
+.row .rowActions[aria-expanded="true"] {
+  opacity: 1;
 }

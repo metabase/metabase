@@ -1,0 +1,40 @@
+/* PROTOTYPE: Roman's version. */
+.footer {
+  flex: 0 0 auto;
+  height: 3.25rem;
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+.buttons {
+  overflow: hidden;
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: var(--mantine-radius-xxs);
+  box-shadow: var(--mantine-shadow-xs);
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 1.5rem;
+  color: var(--mb-color-text-primary);
+  background-color: var(--mb-color-button-default-neutral-default);
+
+  &:not(:first-child) {
+    border-left: 0.5px solid var(--mb-color-border-neutral-strong);
+  }
+
+  &:hover:not(:disabled) {
+    background-color: var(--mb-color-button-default-neutral-hover);
+  }
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--mb-color-input-focus);
+  }
+
+  &:disabled {
+    color: var(--mb-color-text-disabled);
+    cursor: default;
+  }
+}

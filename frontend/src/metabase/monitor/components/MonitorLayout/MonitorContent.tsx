@@ -8,6 +8,7 @@ import {
 
 import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
 import {
+  PROTOTYPE_PAGE_PADDING_BOTTOM,
   PROTOTYPE_PAGE_PADDING_TOP,
   PROTOTYPE_PAGE_PADDING_X,
   PrototypeTopBar,
@@ -69,6 +70,7 @@ export function MonitorContent({ children }: MonitorContentProps) {
                 <AreaContent
                   paddingX={PROTOTYPE_PAGE_PADDING_X}
                   paddingTop={PROTOTYPE_PAGE_PADDING_TOP}
+                  paddingBottom={PROTOTYPE_PAGE_PADDING_BOTTOM}
                 >
                   {children}
                 </AreaContent>

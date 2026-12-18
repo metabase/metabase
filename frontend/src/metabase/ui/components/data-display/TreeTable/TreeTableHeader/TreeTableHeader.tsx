@@ -75,7 +75,7 @@ export function TreeTableHeader<TData extends TreeNodeData>({
               align="center"
               pl="0.75rem"
               style={{
-                width: CHECKBOX_COLUMN_WIDTH,
+                width: `var(--tree-table-checkbox-column-width, ${CHECKBOX_COLUMN_WIDTH}px)`,
                 flexShrink: 0,
                 ...styles?.headerCell,
               }}
@@ -129,6 +129,7 @@ export function TreeTableHeader<TData extends TreeNodeData>({
                 align="center"
                 style={columnStyle}
                 role="columnheader"
+                data-first-column={isFirstColumn ? true : undefined}
                 tabIndex={isSortable ? 0 : undefined}
                 aria-sort={
                   sortDirection

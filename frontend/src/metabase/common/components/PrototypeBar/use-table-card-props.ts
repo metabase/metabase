@@ -5,7 +5,7 @@ import { useRomansVersion } from "./use-romans-version";
 
 export type TableCardProps = Pick<
   CardProps,
-  "withBorder" | "radius" | "shadow"
+  "withBorder" | "radius" | "shadow" | "flex"
 >;
 
 const ORIGINAL_PROPS: TableCardProps = { withBorder: true };
@@ -14,6 +14,8 @@ const ROMANS_VERSION_PROPS: TableCardProps = {
   withBorder: false,
   radius: "md",
   shadow: "xs_outline",
+  // the card reaches down to the bottom padding of the page
+  flex: 1,
 };
 
 /** Props to spread on the `Card` around a table: a border, or the look of "Roman's version" when it's on. */

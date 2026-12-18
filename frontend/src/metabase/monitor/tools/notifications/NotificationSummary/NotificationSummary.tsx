@@ -1,3 +1,4 @@
+import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
 import { dayjs } from "metabase/dayjs";
 import { FixedSizeIcon, Flex, Stack, Text, Tooltip } from "metabase/ui";
 import type { NotificationRunSummary } from "metabase-types/api";
@@ -12,6 +13,9 @@ type Props = {
 };
 
 export const NotificationSummary = ({ run, isCompact }: Props) => {
+  const [isRomansVersion] = useRomansVersion();
+  // PROTOTYPE: in a table, Roman's version lets the date take the cell's color.
+  const dateColor = isRomansVersion && isCompact ? undefined : "text-primary";
   const isFailing = run?.status === "failing";
   const error = isFailing ? run.error : null;
 
@@ -23,7 +27,7 @@ export const NotificationSummary = ({ run, isCompact }: Props) => {
     <Stack gap="xxs">
       <Flex gap="sm" align="center">
         <Tooltip label={dayjs(run.at).fromNow()}>
-          <Text size="md" c="text-primary" component="span">
+          <Text size="md" c={dateColor} component="span">
             {formatRelativeDate(run.at)}
           </Text>
         </Tooltip>

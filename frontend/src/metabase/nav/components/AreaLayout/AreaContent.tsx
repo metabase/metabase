@@ -16,6 +16,8 @@ type AreaContentProps = {
   paddingX?: string;
   /** PROTOTYPE: overrides the top padding. */
   paddingTop?: string;
+  /** PROTOTYPE: overrides the bottom padding. */
+  paddingBottom?: string;
 };
 
 export const AreaContent = memo(function AreaContent({
@@ -23,13 +25,14 @@ export const AreaContent = memo(function AreaContent({
   fullWidth = false,
   paddingX = CONTENT_PADDING_X,
   paddingTop = CONTENT_PADDING_Y,
+  paddingBottom = CONTENT_PADDING_Y,
 }: AreaContentProps) {
   return (
     <Box
       h="100%"
       px={fullWidth ? 0 : paddingX}
       pt={fullWidth ? 0 : paddingTop}
-      pb={fullWidth ? 0 : CONTENT_PADDING_Y}
+      pb={fullWidth ? 0 : paddingBottom}
       style={{ overflowY: "auto" }}
     >
       <ErrorBoundary>{children}</ErrorBoundary>

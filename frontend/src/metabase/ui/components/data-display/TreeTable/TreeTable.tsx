@@ -27,6 +27,7 @@ import { TreeTableRow } from "./TreeTableRow";
 import {
   CHECKBOX_COLUMN_WIDTH,
   DEFAULT_INDENT_WIDTH,
+  SPACIOUS_CHECKBOX_COLUMN_WIDTH,
   SPACIOUS_ROW_PADDING_X,
 } from "./constants";
 import type { TreeNodeData, TreeTableProps } from "./types";
@@ -111,6 +112,10 @@ export function TreeTable<TData extends TreeNodeData>({
   );
 
   const rowPaddingX = rowVariant === "spacious" ? SPACIOUS_ROW_PADDING_X : 0;
+  const checkboxColumnWidth =
+    rowVariant === "spacious"
+      ? SPACIOUS_CHECKBOX_COLUMN_WIDTH
+      : CHECKBOX_COLUMN_WIDTH;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -121,14 +126,20 @@ export function TreeTable<TData extends TreeNodeData>({
     const observer = new ResizeObserver(() => {
       const width = container.clientWidth - 1 - 2 * rowPaddingX;
       const adjustedWidth = showCheckboxes
-        ? width - CHECKBOX_COLUMN_WIDTH
+        ? width - checkboxColumnWidth
         : width;
       setContainerWidth(adjustedWidth);
     });
 
     observer.observe(container);
     return () => observer.disconnect();
-  }, [containerRef, rowPaddingX, setContainerWidth, showCheckboxes]);
+  }, [
+    checkboxColumnWidth,
+    containerRef,
+    rowPaddingX,
+    setContainerWidth,
+    showCheckboxes,
+  ]);
 
   const hasExpandableRows = useMemo(
     () => rows.some((row) => row.getCanExpand()),
@@ -141,8 +152,8 @@ export function TreeTable<TData extends TreeNodeData>({
       0,
     );
     const rowWidth = columnsWidth + 2 * rowPaddingX;
-    return showCheckboxes ? rowWidth + CHECKBOX_COLUMN_WIDTH : rowWidth;
-  }, [columnWidths, rowPaddingX, showCheckboxes]);
+    return showCheckboxes ? rowWidth + checkboxColumnWidth : rowWidth;
+  }, [checkboxColumnWidth, columnWidths, rowPaddingX, showCheckboxes]);
 
   const measureElement = useCallback(
     (element: HTMLElement | null) => {

@@ -15,6 +15,7 @@ import {
   PROTOTYPE_SEARCH_WIDTH,
   PrototypePageHeader,
 } from "metabase/common/components/PrototypePageHeader";
+import { PrototypeTablePagination } from "metabase/common/components/PrototypeTablePagination";
 import { useConfirmation, useToast } from "metabase/common/hooks";
 import { usePageInRange } from "metabase/common/hooks/use-page-in-range";
 import { useUrlState } from "metabase/common/hooks/use-url-state";
@@ -280,9 +281,23 @@ export const WebhooksPage = () => {
             onSortingChange={handleSortingChange}
             onRowSelectionChange={setRowSelection}
             onRowClick={navigateToWebhook}
+            footer={
+              isRomansVersion &&
+              !isLoading &&
+              error === undefined && (
+                <PrototypeTablePagination
+                  page={urlState.page}
+                  pageSize={PAGE_SIZE}
+                  itemsLength={webhooks.length}
+                  total={total}
+                  onPreviousPage={() => goToPage(urlState.page - 1)}
+                  onNextPage={() => goToPage(urlState.page + 1)}
+                />
+              )
+            }
           />
 
-          {!isLoading && error === undefined && (
+          {!isRomansVersion && !isLoading && error === undefined && (
             <Flex justify="end">
               <PaginationControls
                 page={urlState.page}

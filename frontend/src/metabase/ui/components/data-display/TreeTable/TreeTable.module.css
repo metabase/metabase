@@ -32,7 +32,34 @@
 /* PROTOTYPE: the "spacious" row variant. The rows and the header row read these.
    The row is 52px tall with its 1px border; the padding matches SPACIOUS_ROW_PADDING_X. */
 .spaciousRows {
-  --tree-table-row-height: 51px;
+  /* The bottom border is drawn inside the row, like an inside stroke in Figma. */
+  --tree-table-row-height: 52px;
+  --tree-table-row-border-width: 0;
+  --tree-table-row-inner-border: inset 0 -1px 0 0
+    var(--tree-table-row-border-color);
   --tree-table-row-padding-x: 12px;
+  --tree-table-checkbox-column-width: 40px;
   --tree-table-row-border-color: var(--mb-color-border-neutral-subtle);
+  --tree-table-row-hover-bg: var(--mb-color-background_surface-primary-hover);
+  --tree-table-row-selected-bg: var(
+    --mb-color-background_surface-primary-hover
+  );
+}
+
+/*
+ * PROTOTYPE: in "spacious" rows the first column is the name of the row. It is semibold,
+ * every other column is dimmed, and the gap after it is three times the 1.5rem gap
+ * between the other columns. The cells set their padding inline, hence !important.
+ */
+.spaciousRows [role="gridcell"] {
+  color: var(--mb-color-text-secondary);
+}
+
+.spaciousRows [role="gridcell"][data-first-column] {
+  color: inherit;
+  font-weight: 600;
+}
+
+.spaciousRows [data-first-column] {
+  padding-right: 3.75rem !important;
 }

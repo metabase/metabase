@@ -9,6 +9,7 @@ export const PROTOTYPE_PAGE_PADDING_X = "3rem";
 
 /** The space above the title row in "Roman's version", below the app bar or the top bar. */
 export const PROTOTYPE_PAGE_PADDING_TOP = "3rem";
+export const PROTOTYPE_PAGE_PADDING_BOTTOM = "2rem";
 
 /** Every search input in a prototype page header has this width. */
 export const PROTOTYPE_SEARCH_WIDTH = "16rem";

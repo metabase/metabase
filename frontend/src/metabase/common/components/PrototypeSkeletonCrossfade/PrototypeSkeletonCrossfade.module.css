@@ -1,0 +1,36 @@
+/* PROTOTYPE: Roman's version. */
+
+/* While loading, the wrapper takes no part in the layout. */
+.inFlow {
+  display: contents;
+}
+
+/*
+ * Covers the content while it fades out. It is opaque, so it also hides the frames in which
+ * the table is still measuring its columns. Sits above the table's sticky header and scrollbar.
+ */
+.fadingOut {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--mantine-color-body);
+  pointer-events: none;
+
+  /* Keep the duration and delay in sync with FADE_OUT_MS */
+  animation: fade-out 220ms ease-out 60ms forwards;
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fadingOut {
+    display: none;
+  }
+}

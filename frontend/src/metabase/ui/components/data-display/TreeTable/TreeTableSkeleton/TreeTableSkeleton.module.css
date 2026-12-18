@@ -10,3 +10,33 @@
 .checkboxColumn {
   flex-shrink: 0;
 }
+
+/* PROTOTYPE: matches the TreeTable's "subtle" header and "spacious" rows. */
+.spacious .header,
+.spacious .row {
+  padding-inline: var(--mantine-spacing-md);
+}
+
+.spacious .header {
+  position: relative;
+  z-index: 1;
+  border-bottom: none;
+  background:
+    linear-gradient(
+      var(--mb-color-background_surface-secondary),
+      var(--mb-color-background_surface-secondary)
+    ),
+    var(--mb-color-background_page-primary);
+  /* stylelint-disable-next-line color-function-notation, alpha-value-notation */
+  box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.1);
+}
+
+.spacious .row:not(:last-child) {
+  border-bottom: none;
+  box-shadow: inset 0 -1px 0 0 var(--mb-color-border-neutral-subtle);
+}
+
+/* The wider gap after the name column. */
+.spacious .cell:first-of-type {
+  padding-right: 3.75rem;
+}

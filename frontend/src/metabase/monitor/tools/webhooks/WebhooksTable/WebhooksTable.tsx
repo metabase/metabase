@@ -5,12 +5,13 @@ import type {
   SortingState,
   Updater,
 } from "@tanstack/react-table";
-import { useCallback, useEffect, useMemo } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useRomansVersion } from "metabase/common/components/PrototypeBar/use-romans-version";
 import { useTableCardProps } from "metabase/common/components/PrototypeBar/use-table-card-props";
+import { PrototypeSkeletonCrossfade } from "metabase/common/components/PrototypeSkeletonCrossfade";
 import { useScrollToTop } from "metabase/common/hooks";
 import { MonitorEmptyState } from "metabase/monitor/components/MonitorEmptyState";
 import { MonitorTableCard } from "metabase/monitor/components/MonitorTableCard";
@@ -44,6 +45,8 @@ type WebhooksTableProps = {
   onSortingChange: (sorting: SortingState) => void;
   onRowSelectionChange: OnChangeFn<RowSelectionState>;
   onRowClick: (id: WebhookId) => void;
+  /** PROTOTYPE: rendered inside the card, under the table. */
+  footer?: ReactNode;
 };
 
 const SKELETON_COLUMN_WIDTHS = [0.26, 0.3, 0.16, 0.1, 0.18];
@@ -63,6 +66,7 @@ export const WebhooksTable = ({
   onSortingChange,
   onRowSelectionChange,
   onRowClick,
+  footer,
 }: WebhooksTableProps) => {
   const selectedRowId =
     shownWebhookId !== undefined ? String(shownWebhookId) : null;
@@ -200,29 +204,32 @@ export const WebhooksTable = ({
       data-testid="webhooks-table"
       cardProps={tableCardProps}
     >
-      {isLoading ? (
-        <TreeTableSkeleton
-          showCheckboxes
-          columnWidths={SKELETON_COLUMN_WIDTHS}
-        />
-      ) : (
-        <>
-          <LoadingOverlay visible={isFetching} />
-          <TreeTable
-            instance={instance}
-            hierarchical={false}
+      <PrototypeSkeletonCrossfade
+        isLoading={isLoading}
+        skeleton={
+          <TreeTableSkeleton
             showCheckboxes
-            onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
-            headerCheckboxAriaLabel={t`Select all`}
-            ariaLabel={t`Webhooks`}
-            withScrollArea={isRomansVersion}
-            headerVariant={isRomansVersion ? "subtle" : "pill"}
-            rowVariant={isRomansVersion ? "spacious" : "default"}
-            onRowClick={handleRowActivate}
-            emptyState={<MonitorEmptyState label={emptyLabel} />}
+            columnWidths={SKELETON_COLUMN_WIDTHS}
+            variant={isRomansVersion ? "spacious" : "default"}
           />
-        </>
-      )}
+        }
+      >
+        <LoadingOverlay visible={isFetching} />
+        <TreeTable
+          instance={instance}
+          hierarchical={false}
+          showCheckboxes
+          onHeaderCheckboxClick={() => instance.table.toggleAllRowsSelected()}
+          headerCheckboxAriaLabel={t`Select all`}
+          ariaLabel={t`Webhooks`}
+          withScrollArea={isRomansVersion}
+          headerVariant={isRomansVersion ? "subtle" : "pill"}
+          rowVariant={isRomansVersion ? "spacious" : "default"}
+          onRowClick={handleRowActivate}
+          emptyState={<MonitorEmptyState label={emptyLabel} />}
+        />
+      </PrototypeSkeletonCrossfade>
+      {footer}
     </MonitorTableCard>
   );
 };

@@ -28,7 +28,7 @@ export function TabCountBadge({ count, id }: TabCountBadgeProps) {
       <Badge
         id={id}
         variant="light"
-        size="xs"
+        size="sm"
         color="neutral"
         flex="none"
         data-testid="pill-tab-count"
