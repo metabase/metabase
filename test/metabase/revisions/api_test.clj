@@ -279,6 +279,24 @@
           (is (=? {:current {:name "After"} :diff {:before nil :after nil}}
                   (revision-vs-current :rasta 200 :card card-id (latest-revision-id "Card" card-id)))))))))
 
+(deftest revision-vs-current-leaves-out-what-the-snapshot-schema-does-not-list-test
+  (testing "a Revision stored with columns that its snapshot schema does not list comes back without them"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Before"}]
+      (let [legacy-columns {:public_uuid       "f4d2f1ac-0000-4000-8000-000000000000"
+                            :made_public_by_id (mt/user->id :crowberto)
+                            :enable_embedding  true
+                            :embedding_params  {:id "enabled"}}
+            rev-id         (:id (t2/insert-returning-instance! :model/Revision
+                                                               {:model       "Card"
+                                                                :model_id    card-id
+                                                                :user_id     (mt/user->id :crowberto)
+                                                                :object      (merge (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                                                                    legacy-columns)
+                                                                :is_creation true}))
+            {:keys [revision]} (revision-vs-current :rasta 200 :card card-id rev-id)]
+        (is (= "Before" (get-in revision [:object :name])))
+        (is (not-any? (set (keys (:object revision))) (keys legacy-columns)))))))
+
 (deftest revision-vs-current-transform-test
   (testing "a Revision of a Transform comes back with the source it recorded, the source now, and the diff"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]

@@ -86,7 +86,7 @@
     (catch Exception e
       (invalid-snapshot model snapshot (ex-message e)))))
 
-(defn- stripped
+(defn stripped
   "The `snapshot` of `model` without the top-level keys that its schema does not list, which an older snapshot may
   still hold, for the history of a row, which shows what a Revision recorded; as it is for a model without a spec."
   [model snapshot]

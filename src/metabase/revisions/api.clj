@@ -200,11 +200,14 @@
                                        [:revision-id ms/PositiveInt]]]
   (let [[model instance]                (model-and-instance entity id)
         _                               (api/read-check instance)
-        {:keys [object] :as revision}   (api/check-404 (revisions.db/revision (name model) id revision-id))
-        _                               (api/check-403 (first (revision/revisions-readable? model [object])))
+        revision                        (api/check-404 (revisions.db/revision (name model) id revision-id))
+        _                               (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))
+        ;; Only the keys of the snapshot schema, as the history's diffs: an older snapshot can hold others.
+        object                          (revision/stripped model (:object revision))
         current                         (revision/snapshot model instance)]
     {:revision (-> (t2/hydrate revision :user)
-                   (select-keys [:id :timestamp :user :object])
+                   (select-keys [:id :timestamp :user])
+                   (assoc :object object)
                    (update :user select-keys [:id :first_name :last_name :common_name]))
      :current  current
      :diff     (revision/diff model object current)}))
