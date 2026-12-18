@@ -326,7 +326,7 @@ const PivotTableInner = forwardRef<HTMLDivElement, VisualizationProps>(
       topHeaderItems,
       rowCount,
       columnCount,
-      rowIndex,
+      getRowPathsForDepth,
       getRowSection,
       rowIndexes,
       columnIndexes,
@@ -514,7 +514,7 @@ const PivotTableInner = forwardRef<HTMLDivElement, VisualizationProps>(
                               key={key}
                               style={style}
                               item={leftHeaderItems[index]}
-                              rowIndex={rowIndex}
+                              getRowPathsForDepth={getRowPathsForDepth}
                               onUpdateVisualizationSettings={
                                 onUpdateVisualizationSettings
                               }

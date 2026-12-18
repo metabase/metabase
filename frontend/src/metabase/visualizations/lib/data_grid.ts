@@ -51,6 +51,7 @@ export type MultiLevelPivotData = {
   rowCount: number;
   columnCount: number;
   rowIndex: RowValue[][];
+  getRowPathsForDepth: (depth: number) => RowValue[][];
   getRowSection: (columnIndex: number, rowIndex: number) => BodyItem[];
   rowIndexes: number[];
   columnIndexes: number[];
@@ -153,12 +154,52 @@ export function multiLevelPivot(
       return null;
     }
 
+    const pivotGroupingIndex = data.cols.findIndex(isPivotGroupColumn);
+    const nonPivotGroupColIndexes = data.cols.reduce<number[]>(
+      (acc, col, idx) => {
+        if (!isPivotGroupColumn(col)) {
+          acc.push(idx);
+        }
+        return acc;
+      },
+      [],
+    );
+
+    const getRowPathsForDepth = (depth: number): RowValue[][] => {
+      if (depth < 1 || depth > rowIndexes.length) {
+        return [];
+      }
+      const rawRowIndexes = rowIndexes
+        .slice(0, depth)
+        .map((idx) => nonPivotGroupColIndexes[idx]);
+      const seen = new Set<string>();
+      const paths: RowValue[][] = [];
+
+      for (const row of data.rows) {
+        if (
+          pivotGroupingIndex !== -1 &&
+          !isPivotDetailRow(row, pivotGroupingIndex)
+        ) {
+          continue;
+        }
+        const path = rawRowIndexes.map((colIdx) => row[colIdx]);
+        const key = JSON.stringify(path);
+        if (!seen.has(key)) {
+          seen.add(key);
+          paths.push(path);
+        }
+      }
+
+      return paths;
+    };
+
     return {
       leftHeaderItems,
       topHeaderItems,
       rowCount: rowIndex.length,
       columnCount: columnIndex.length,
       rowIndex,
+      getRowPathsForDepth,
       getRowSection,
       rowIndexes: rowIndexes,
       columnIndexes: columnIndexes,

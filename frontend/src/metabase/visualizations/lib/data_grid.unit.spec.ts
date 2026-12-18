@@ -1082,5 +1082,48 @@ describe("data_grid", () => {
         ]);
       });
     });
+
+    describe("getRowPathsForDepth", () => {
+      it("returns all unique paths at a depth even when ancestor levels are collapsed (#89783)", () => {
+        const baseData = makePivotData(
+          [
+            ["Doohickey", "Affiliate", "2020", "East", 1],
+            ["Doohickey", "Affiliate", "2020", "West", 2],
+            ["Doohickey", "Affiliate", "2021", "East", 3],
+            ["Doohickey", "Facebook", "2020", "East", 4],
+            ["Gadget", "Affiliate", "2022", "East", 5],
+            ["Gadget", null, "2023", "West", 6],
+          ],
+          [D1, D2, D3, D4, M],
+        );
+        const threeLevelData = {
+          ...baseData,
+          rows: [
+            ...baseData.rows,
+            ["Doohickey", "Affiliate", null, null, 6, 12],
+            [null, null, null, null, 21, 15],
+          ],
+        };
+
+        const { rowIndex, getRowPathsForDepth } = multiLevelPivotForIndexes(
+          threeLevelData,
+          [3],
+          [0, 1, 2],
+          [4],
+          { collapsedRows: ["1", "2"] },
+        );
+
+        expect(rowIndex).toEqual([["Doohickey"], ["Gadget"], []]);
+        expect(getRowPathsForDepth(1)).toEqual([["Doohickey"], ["Gadget"]]);
+        expect(getRowPathsForDepth(2)).toEqual([
+          ["Doohickey", "Affiliate"],
+          ["Doohickey", "Facebook"],
+          ["Gadget", "Affiliate"],
+          ["Gadget", null],
+        ]);
+        expect(getRowPathsForDepth(0)).toEqual([]);
+        expect(getRowPathsForDepth(4)).toEqual([]);
+      });
+    });
   });
 });
