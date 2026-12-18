@@ -291,7 +291,7 @@
 
       model (update :object (partial mi/do-after-select model)))))
 
-(defn- normalized-or-nil
+(defn normalized-or-nil
   "The `snapshot` of `model` decoded with the schema of its spec, nil when it is invalid."
   [model snapshot]
   (try

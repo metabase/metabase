@@ -180,14 +180,22 @@
    [:revision [:map {:closed true}
                [:id        ms/PositiveInt]
                [:timestamp ms/TemporalInstant]
-               [:user      [:maybe [:map {:closed true}
-                                    [:id          ms/PositiveInt]
-                                    [:first_name  [:maybe :string]]
-                                    [:last_name   [:maybe :string]]
-                                    [:common_name [:maybe :string]]]]]
+               [:user      [:map {:closed true}
+                            [:id          ms/PositiveInt]
+                            [:first_name  [:maybe :string]]
+                            [:last_name   [:maybe :string]]
+                            [:common_name [:maybe :string]]]]
                [:object    :map]]]
    [:current  :map]
    [:diff     [:maybe :map]]])
+
+(defn- comparable
+  "The `snapshot` of `model` decoded with the schema of its spec, as a revert decodes it, so that a stored snapshot,
+  read back from JSON, equals a fresh one that records the same; for an older snapshot that no longer decodes, only the
+  keys of the schema, as the history's diffs show it. Either way the keys that the schema does not list are left out."
+  [model snapshot]
+  (or (revision/normalized-or-nil model snapshot)
+      (revision/stripped model snapshot)))
 
 (api.macros/defendpoint :get "/:entity/:id/:revision-id" :- RevisionVsCurrent
   "Fetch the Revision `revision-id` of an object, with the snapshot it recorded under `:object`, the snapshot of the
@@ -202,9 +210,8 @@
         _                               (api/read-check instance)
         revision                        (api/check-404 (revisions.db/revision (name model) id revision-id))
         _                               (api/check-403 (first (revision/revisions-readable? model [(:object revision)])))
-        ;; Only the keys of the snapshot schema, as the history's diffs: an older snapshot can hold others.
-        object                          (revision/stripped model (:object revision))
-        current                         (revision/snapshot model instance)]
+        object                          (comparable model (:object revision))
+        current                         (comparable model (revision/snapshot model instance))]
     {:revision (-> (t2/hydrate revision :user)
                    (select-keys [:id :timestamp :user])
                    (assoc :object object)

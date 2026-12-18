@@ -297,6 +297,61 @@
         (is (= "Before" (get-in revision [:object :name])))
         (is (not-any? (set (keys (:object revision))) (keys legacy-columns)))))))
 
+(deftest revision-vs-current-snapshot-that-no-longer-decodes-test
+  (testing "a Revision whose snapshot no longer decodes comes back as stored, with only the keys of its schema"
+    (mt/with-temp [:model/Card {card-id :id} {:name "Current"}]
+      (let [rev-id (:id (t2/insert-returning-instance! :model/Revision
+                                                       {:model       "Card"
+                                                        :model_id    card-id
+                                                        :user_id     (mt/user->id :crowberto)
+                                                        :object      (assoc (revision/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+                                                                            :name        {:not "a name"}
+                                                                            :public_uuid "f4d2f1ac-0000-4000-8000-000000000000")
+                                                        :is_creation true}))
+            {:keys [revision diff]} (revision-vs-current :rasta 200 :card card-id rev-id)]
+        (is (= {:not "a name"} (get-in revision [:object :name])))
+        (is (not (contains? (:object revision) :public_uuid)))
+        (is (=? {:before {:name {:not "a name"}} :after {:name "Current"}} diff))))))
+
+(deftest revision-vs-current-dashboard-test
+  (testing "the newest Revision of a Dashboard with a mapped dashcard diffs as nothing against the Dashboard"
+    (mt/with-temp [:model/Card          {card-id :id} {:dataset_query (mt/mbql-query venues)}
+                   :model/Dashboard     {dash-id :id} {:parameters [{:id "p1" :name "Price" :slug "price" :type :category}]}
+                   :model/DashboardCard _             {:dashboard_id           dash-id
+                                                       :card_id                card-id
+                                                       :parameter_mappings     [{:parameter_id "p1"
+                                                                                 :card_id      card-id
+                                                                                 :target       [:dimension [:field (mt/id :venues :price) nil]]}]
+                                                       :visualization_settings {:column_settings {"[\"name\",\"PRICE\"]" {:column_title "Cost"}}}}]
+      (create-dashboard-revision! dash-id true :rasta)
+      (is (=? {:revision {:object {:cards [{:parameter_mappings [{:parameter_id "p1"}]}]}}
+               :diff     {:before nil :after nil}}
+              (revision-vs-current :rasta 200 :dashboard dash-id (latest-revision-id "Dashboard" dash-id)))))))
+
+(deftest revision-vs-current-segment-test
+  (testing "a Segment's diff lists each changed column with its value before and after"
+    (mt/with-temp [:model/Segment {segment-id :id} {:name       "Before"
+                                                    :table_id   (mt/id :venues)
+                                                    :definition (venues-segment-definition)}]
+      (let [push! #(revisions.tu/push-revision! {:object       (t2/select-one :model/Segment :id segment-id)
+                                                 :entity       :model/Segment
+                                                 :id           segment-id
+                                                 :user-id      (mt/user->id :crowberto)
+                                                 :is-creation? %})]
+        (push! true)
+        (let [tested (latest-revision-id "Segment" segment-id)]
+          (t2/update! :model/Segment :id segment-id {:name "After"})
+          (push! false)
+          (is (=? {:revision {:id tested :object {:name "Before"}}
+                   :current  {:name "After"}
+                   :diff     {:name {:before "Before" :after "After"}}}
+                  (revision-vs-current :crowberto 200 :segment segment-id tested)))
+          (testing "and no column that did not change"
+            (is (= #{:name} (set (keys (:diff (revision-vs-current :crowberto 200 :segment segment-id tested))))))))
+        (testing "the newest Revision diffs as nothing"
+          (is (= {} (:diff (revision-vs-current :crowberto 200 :segment segment-id
+                                                (latest-revision-id "Segment" segment-id))))))))))
+
 (deftest revision-vs-current-transform-test
   (testing "a Revision of a Transform comes back with the source it recorded, the source now, and the diff"
     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
