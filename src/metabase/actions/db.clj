@@ -123,9 +123,10 @@
   (t2/select-one-fn :action_id :model/DashboardCard :id dashcard-id))
 
 (def action-columns
-  "The columns that are common to all Action types."
+  "The columns the write functions write: those every type of Action has, and the definition of an HTTP action."
   [:archived :archived_directly :collection_id :created_at :creator_id :description :entity_id :made_public_by_id :model_id :name
-   :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings])
+   :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings
+   :http_action])
 
 (mu/defn insert-actions!
   "Insert the Action `rows` and return the inserted instances."
@@ -359,10 +360,10 @@
 
 (mu/defn dependency-action-items :- :map
   "The query of the Actions the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: those of a
-  model in the collections the user reads, and those without one in the data actions collections the user reads,
-  without those in personal collections unless `:include-personal-collections?`, located by their collection or the
-  root they sit in."
-  [{:keys [include-archived include-personal-collections?] :as opts}
+  model in the collections the user reads, and those without one in the data actions collections the user reads, HTTP
+  actions only for a superuser, without those in personal collections unless `:include-personal-collections?`,
+  located by their collection or the root they sit in."
+  [{:keys [include-archived include-personal-collections? is-superuser?] :as opts}
    :- :metabase.dependencies.items/items-opts]
   (let [location [:coalesce
                   :collection.name
@@ -382,17 +383,20 @@
                          (collections.listing/visible-in-collections-clause :action opts include-archived nil)]
                         [:and
                          [:= :action.model_id nil]
+                         (when-not is-superuser?
+                           [:<> :action.type "http_action"])
                          (collections.listing/visible-in-collections-clause :action opts include-archived :data-actions)]]
                        (collections.listing/archived-clause :action include-archived)
                        (when-not include-personal-collections?
                          (collections.listing/outside-personal-collections-clause :action :collection))])}))
 
 (mu/defn collection-action-items :- [:maybe :map]
-  "The query of the actions without a model in `collection` that the collection items listing of `opts` holds, nil when
-  `collection` is not in the namespace of data actions or data apps or `opts` restrict the items to those created by a user,
-  which actions do not record, and none of them when `opts` restrict the items to the pinned ones, which no action is."
-  [collection                                       :- :map
-   {:keys [archived? pinned-state created-by-id]} :- :map]
+  "The query of the actions without a model in `collection` that the collection items listing of `opts` holds, HTTP
+  actions only with `:include-http?`, nil when `collection` is not in the namespace of data actions or data apps or
+  `opts` restrict the items to those created by a user, which actions do not record, and none of them when `opts`
+  restrict the items to the pinned ones, which no action is."
+  [collection                                                   :- :map
+   {:keys [archived? pinned-state created-by-id include-http?]} :- :map]
   (when (and (contains? #{collection/data-actions-ns collection/data-apps-ns} (some-> (:namespace collection) keyword))
              (nil? created-by-id))
     {:select [:action.id :action.collection_id :action.name :action.description :action.entity_id
@@ -402,4 +406,6 @@
               (collections.listing/poison-when-pinned-clause pinned-state)
               [:= :action.collection_id (:id collection)]
               [:= :action.model_id nil]
+              (when-not include-http?
+                [:<> :action.type "http_action"])
               [:= :action.archived (boolean archived?)]]}))
