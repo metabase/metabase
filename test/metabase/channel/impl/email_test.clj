@@ -173,10 +173,16 @@
           (let [body (content (assoc recipient :notification_handler_id 5))]
             (is (str/includes? body "Unsubscribe"))
             (is (str/includes? body "notification-handler-id"))))
-        (testing "without one, as on an unsaved notification: no link, and no pulse link from the subscription's id"
+        (testing "without one: no link, and no pulse link from the subscription's id"
           (let [body (content recipient)]
             (is (not (str/includes? body "Unsubscribe")))
-            (is (not (str/includes? body "pulse-id")))))))))
+            (is (not (str/includes? body "pulse-id")))))
+        (testing "on an unsaved notification: no link, even when the recipient names a handler"
+          (let [body (-> (render-email! (update-in notification [:payload :dashboard_subscription] dissoc :id)
+                                        {:recipients [(assoc recipient :notification_handler_id 5)]})
+                         first :message first :content)]
+            (is (not (str/includes? body "Unsubscribe")))
+            (is (not (str/includes? body "notification-handler-id")))))))))
 
 (deftest dashboard-subscription-part-error-isolation-test
   (testing "One card failing to render does not break the whole dashboard subscription; the failed

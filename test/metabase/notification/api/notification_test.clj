@@ -2123,6 +2123,70 @@
                 (is (=? {:channel/email [{:recipients ["crowberto@metabase.com"]}]} sent))
                 (is (= {:status "sent"} result))))))))))
 
+(deftest send-unsaved-archived-dashboard-notification-api-test
+  (testing "POST /api/notification/send skips an unsaved dashboard notification whose dashboard is archived"
+    (notification.tu/with-notification-testing-setup!
+      (do-with-dashboard!
+       nil
+       (fn [dashboard-id dashcards]
+         (let [executions        (atom 0)
+               execute-dashboard (mt/original-fn #'notification.execute/execute-dashboard)
+               send!             (fn []
+                                   (let [result (volatile! nil)
+                                         sent   (notification.tu/with-captured-channel-send!
+                                                  (vreset! result (mt/user-http-request :crowberto :post 200 "notification/send"
+                                                                                        (dashboard-body dashboard-id dashcards))))]
+                                     {:result @result :sent sent}))]
+           (mt/with-dynamic-fn-redefs [notification.execute/execute-dashboard
+                                       (fn [& args] (swap! executions inc) (apply execute-dashboard args))]
+             (t2/update! :model/Dashboard :id dashboard-id {:archived true})
+             (let [{:keys [result sent]} (send!)]
+               (is (zero? @executions))
+               (is (empty? sent))
+               (is (= {:status "skipped" :skip_reason "Archived"} result)))
+             (testing "control: once restored, it runs and sends"
+               (t2/update! :model/Dashboard :id dashboard-id {:archived false})
+               (reset! executions 0)
+               (let [{:keys [result sent]} (send!)]
+                 (is (= 1 @executions))
+                 (is (=? {:channel/email [{:recipients ["crowberto@metabase.com"]}]} sent))
+                 (is (= {:status "sent"} result)))))))))))
+
+(deftest send-unsaved-dashboard-notification-external-unsubscribe-link-test
+  (let [email "external@example.com"]
+    (notification.tu/with-dashboard-notification
+      [saved {:handlers [{:channel_type :channel/email
+                          :recipients   [{:type    :notification-recipient/raw-value
+                                          :details {:value email}}]}]}]
+      (let [handler-id (-> saved :handlers first :id)]
+        (notification.tu/with-channel-fixtures [:channel/email]
+          (testing "A draft cannot sign an unsubscribe link for another user's subscription"
+            (let [messages  (notification.tu/with-captured-channel-send!
+                              (mt/user-http-request :rasta :post 200 "notification/send"
+                                                    {:payload_type  :notification/dashboard
+                                                     :payload       {:dashboard_id (-> saved :payload :dashboard_id)}
+                                                     :subscriptions [{:type          :notification-subscription/cron
+                                                                      :cron_schedule "0 0 8 * * ?"}]
+                                                     :handlers      [{:id           handler-id
+                                                                      :channel_type :channel/email
+                                                                      :recipients   [{:type    :notification-recipient/raw-value
+                                                                                      :details {:value email}
+                                                                                      :notification_handler_id handler-id}]}]}))
+                  [message] (:channel/email messages)
+                  content   (-> message :message first :content)]
+              (is (= [email] (:recipients message)))
+              (is (not (str/includes? content "Unsubscribe")))
+              (is (not (str/includes? content "notification-handler-id")))))
+          (testing "Sending the saved subscription still includes its unsubscribe link"
+            (let [messages  (notification.tu/with-captured-channel-send!
+                              (mt/user-http-request :crowberto :post 200
+                                                    (format "notification/%d/send" (:id saved))))
+                  [message] (:channel/email messages)]
+              (is (= [email] (:recipients message)))
+              ;; the email template escapes the link's `=` as `&#x3D;`
+              (is (str/includes? (-> message :message first :content)
+                                 (str "notification-handler-id&#x3D;" handler-id))))))))))
+
 (deftest dashboard-notification-permissions-test
   (mt/with-model-cleanup [:model/Notification]
     (let [rasta-coll-id    (t2/select-one-pk :model/Collection :personal_owner_id (mt/user->id :rasta))

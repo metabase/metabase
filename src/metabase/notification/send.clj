@@ -210,10 +210,12 @@
        (not-any? deliverable-handler? handlers)))
 
 (defn archived-dashboard?
-  "Whether `notification` is a stored dashboard notification whose Dashboard is archived."
-  [{:keys [payload_type payload_id]}]
-  (boolean (when (and (= :notification/dashboard payload_type) payload_id)
-             (notification.db/dashboard-archived? (notification.db/notification-dashboard-dashboard-id payload_id)))))
+  "Whether `notification` is a dashboard notification, stored or unsaved, whose Dashboard is archived."
+  [{:keys [payload_type payload_id payload]}]
+  (boolean (when (= :notification/dashboard payload_type)
+             (notification.db/dashboard-archived? (if payload_id
+                                                    (notification.db/notification-dashboard-dashboard-id payload_id)
+                                                    (:dashboard_id payload))))))
 
 (defmulti do-after-notification-sent
   "Runs after the handlers of a send, by `:payload_type`, also when the send was skipped or a message failed.
