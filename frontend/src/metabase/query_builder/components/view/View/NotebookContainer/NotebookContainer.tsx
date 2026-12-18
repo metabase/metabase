@@ -5,7 +5,7 @@ import { ResizableBox } from "react-resizable";
 import { useWindowSize } from "react-use";
 
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
-import { useIsQueryFilterBarEnabled } from "metabase/querying/filters/components/QueryFilterBar";
+import { getIsWebApp } from "metabase/embedding/selectors";
 import {
   Notebook,
   type NotebookProps,
@@ -43,7 +43,7 @@ export const NotebookContainer = ({
   setQueryBuilderMode,
 }: NotebookContainerProps) => {
   const [shouldShowNotebook, setShouldShowNotebook] = useState(isOpen);
-  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
+  const isFilterBarEnabled = useSelector(getIsWebApp);
   const hasFilterBar = isFilterBarEnabled && !readOnly;
   const { width: windowWidth } = useWindowSize();
 
