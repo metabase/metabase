@@ -83,7 +83,7 @@
 
 (defsetting fingerprint-driver-timeout-seconds
   "The time limit, in seconds, of a driver call that sync's fingerprint step can do without, such as the catalog
-  statistics of a table. When the call takes longer, the step goes on without the answer, and does not make that call
+  statistics of a table or a sample better than its first rows. When the call takes longer, the step goes on without the answer, and does not make that call
   for the tables of that database for the rest of the run."
   :visibility :internal
   :export?    false

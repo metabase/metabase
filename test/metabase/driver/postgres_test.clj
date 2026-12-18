@@ -13,6 +13,7 @@
    [metabase.actions.error :as actions.error]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver-api.core :as driver-api]
    [metabase.driver.postgres :as postgres]
    [metabase.driver.postgres.actions :as postgres.actions]
    [metabase.driver.sql :as driver.sql]
@@ -26,6 +27,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.preprocess :as qp.preprocess]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
    ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
@@ -521,3 +523,30 @@
           (is (= ["timestamp with time zone '2020-06-17 21:00:00.000 +09:00'"]
                  (sql.qp/format-honeysql :postgres form)))
           (is (= "timestamptz" (h2x/database-type form))))))))
+
+(deftest ^:parallel table-sample-split-stage-compile-test
+  (let [mp     (lib.tu/merged-mock-metadata-provider meta/metadata-provider {:database {:engine :postgres}})
+        stages (fn [nest query]
+                 (mapv :table-sample (:stages (nest (qp.preprocess/preprocess query)))))]
+    (driver/with-driver :postgres
+      (qp.store/with-metadata-provider mp
+        (testing "a breakout on an expression splits the stage; the sample stays with the source table"
+          (let [query (as-> (lib/query mp (meta/table-metadata :venues)) $
+                        (lib/expression $ "price2" (lib/+ (meta/field-metadata :venues :price) 1))
+                        (lib/breakout $ (lib/expression-ref $ "price2"))
+                        (lib/aggregate $ (lib/count))
+                        (lib/with-table-sample $ {:percent 2.5}))
+                sql   (:query (qp.compile/compile query))]
+            (is (= [{:percent 2.5} nil] (stages driver-api/nest-expressions query)))
+            (is (re-find #"\(SELECT .* FROM \"PUBLIC\"\.\"VENUES\" TABLESAMPLE SYSTEM \(2\.5\)\)" sql))
+            (is (= 1 (count (re-seq #"TABLESAMPLE" sql))))))
+        (testing "a cumulative aggregation with a breakout splits the stage; the sample stays with the source table"
+          (let [query (-> (lib/query mp (meta/table-metadata :checkins))
+                          (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :checkins :date) :month))
+                          (lib/aggregate (lib/cum-count))
+                          (lib/with-table-sample {:percent 2.5}))
+                sql   (:query (qp.compile/compile query))]
+            (is (= [{:percent 2.5} nil]
+                   (stages driver-api/nest-breakouts-in-stages-with-window-aggregation query)))
+            (is (re-find #"\(SELECT .* FROM \"PUBLIC\"\.\"CHECKINS\" TABLESAMPLE SYSTEM \(2\.5\)\)" sql))
+            (is (= 1 (count (re-seq #"TABLESAMPLE" sql))))))))))
