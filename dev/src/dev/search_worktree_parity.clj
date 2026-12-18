@@ -25,8 +25,6 @@
 
 (defn- rng-words [^java.util.Random r n] (str/join " " (repeatedly n #(nth words (.nextInt r (count words))))))
 
-(defn- rand-nth* [^java.util.Random r xs] (nth xs (.nextInt r (count xs))))
-
 (defn- spec
   "The content to create, the same in main and in the worktree."
   [seed]
@@ -35,7 +33,7 @@
     {:collections (vec (for [i (range 60)]  {:name (str (rng-words r 2) " c" i) :description (rng-words r 10)}))
      :dashboards  (vec (for [i (range 150)] {:name (str (rng-words r 3) " d" i) :description (rng-words r 12) :view_count (view-count)}))
      :cards       (vec (for [i (range 800)] {:name (str (rng-words r 3) " q" i) :description (rng-words r 15) :view_count (view-count)
-                                             :type (rand-nth* r [:question :question :question :model :metric])}))}))
+                                             :type (nth [:question :question :question :model :metric] (.nextInt r 5))}))}))
 
 (defn- create-content! [{:keys [collections dashboards cards]}]
   (doseq [c collections] (t2/insert! :model/Collection (merge (t2.with-temp/with-temp-defaults :model/Collection) c)))

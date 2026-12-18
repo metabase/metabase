@@ -151,7 +151,7 @@
   [search-ctx]
   ;; Each query would otherwise score recency against the database's time when it runs, and the two run apart, so the
   ;; later one would score every document a little lower.
-  (let [search-ctx (update search-ctx :scored-at #(or % (t/offset-date-time)))
+  (let [search-ctx (assoc search-ctx :scored-at (t/offset-date-time))
         shared     (shared-documents-clause)]
     (search.index/do-with-active-table
      (fn [worktree-table]

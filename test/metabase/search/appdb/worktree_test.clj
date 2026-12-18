@@ -826,37 +826,24 @@
            (finally
              (mc/swap! handle assoc mdb/default-worktree-id main-state))))))))
 
-(deftest ^:synchronized worktree-search-scores-view-counts-on-main-scale-test
+(deftest ^:synchronized worktree-search-scores-on-one-scale-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
     (search.index/ensure-ready!)
     (mt/user->id :rasta)
-    (let [main-table (search.index/active-table)
-          scales     (atom [])
-          percentiles @#'metabase.search.appdb.core/view-count-percentiles]
-      (with-redefs [metabase.search.appdb.core/view-count-percentiles (fn [table p-value]
-                                                                        (swap! scales conj table)
-                                                                        (percentiles table p-value))]
-        (do-with-worktree-index!
-         (fn [_worktree-id]
-           (search.tu/search-results "orders" {:search-engine "appdb"})
-           (testing "both indexes of a worktree search score view counts against main's percentiles"
-             (is (= [main-table main-table] @scales)))))))))
-
-(deftest ^:synchronized worktree-search-scores-recency-at-one-time-test
-  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
-    (search.index/ensure-ready!)
-    (mt/user->id :rasta)
-    (let [scored-at   (atom [])
+    (let [main-table  (search.index/active-table)
+          calls       (atom [])
           query-index (mt/original-fn #'metabase.search.appdb.core/query-index)]
-      (mt/with-dynamic-fn-redefs [metabase.search.appdb.core/query-index (fn [table search-ctx & more]
-                                                                           (swap! scored-at conj (:scored-at search-ctx))
-                                                                           (apply query-index table search-ctx more))]
+      (mt/with-dynamic-fn-redefs [metabase.search.appdb.core/query-index
+                                  (fn [table search-ctx & [_restriction percentiles-table :as more]]
+                                    (swap! calls conj [(or percentiles-table table) (:scored-at search-ctx)])
+                                    (apply query-index table search-ctx more))]
         (do-with-worktree-index!
          (fn [_worktree-id]
            (search.tu/search-results "orders" {:search-engine "appdb"})
-           (testing "both indexes of a worktree search score recency from the same time"
-             (is (=? [some? some?] @scored-at))
-             (is (apply = @scored-at)))))))))
+           (testing "both indexes of a worktree search score view counts against main's percentiles, and recency from one time"
+             (let [[[_ scored-at]] @calls]
+               (is (some? scored-at))
+               (is (= [[main-table scored-at] [main-table scored-at]] @calls))))))))))
 
 (deftest ^:synchronized worktree-diagnosis-reads-shared-documents-from-main-test
   (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
