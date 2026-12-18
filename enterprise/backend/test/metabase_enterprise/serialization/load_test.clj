@@ -7,6 +7,8 @@
    [metabase.settings.core :as setting]
    [metabase.test :as mt]))
 
+(set! *warn-on-reflection* true)
+
 (defn- settings-ingestion
   "An ingestion of a `settings.yaml` with `settings`, in their order, and no other files."
   [settings]
@@ -45,7 +47,7 @@
   (testing "an entity file whose path ends in a Setting cannot set an SMTP setting either"
     (mt/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
                                        email-smtp-password "hunter2"]
-      (let [dir (str (java.nio.file.Files/createTempDirectory "serdes-load-test" (make-array java.nio.file.attribute.FileAttribute 0)))
+      (let [dir (str (java.nio.file.Files/createTempDirectory "serdes-load-test" ^"[Ljava.nio.file.attribute.FileAttribute;" (make-array java.nio.file.attribute.FileAttribute 0)))
             f   (io/file dir "collections" "setting.yaml")]
         (io/make-parents f)
         (spit (io/file dir "settings.yaml") "site-name: After\n")
