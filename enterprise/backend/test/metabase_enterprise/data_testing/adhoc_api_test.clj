@@ -796,7 +796,7 @@
             (mt/with-dynamic-fn-redefs [data-testing.adhoc/import-column (fn [& _]
                                                                            (throw (InterruptedException. "interrupted")))]
               (is (thrown? InterruptedException
-                           (mt/with-test-user :crowberto (run-below-endpoint! archive)))))
+                           (mt/with-test-user :crowberto (run-below-endpoint! archive false)))))
             (finally
               (Thread/interrupted))))))))
 
