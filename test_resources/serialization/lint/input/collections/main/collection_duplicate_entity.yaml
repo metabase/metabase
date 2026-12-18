@@ -1,0 +1,5 @@
+name: Collection duplicate
+entity_id: duplicate_00000000001
+slug: collection_duplicate
+serdes/meta:
+- model: Collection

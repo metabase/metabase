@@ -232,6 +232,49 @@
     (is (=? {:status "failed", :results [{:file collection-path}]}
             (ts/post-archive 200 "lint" {collection-path (collection-file {:name 1})})))))
 
+(def ^:private copy-path "collections/main/z_copy.yaml")
+
+(def ^:private second-collection-file
+  (serialization/yaml-content {:name        "Second"
+                               :slug        "second"
+                               :entity_id   second-id
+                               :serdes/meta [{:model "Collection" :id second-id :label "second"}]}))
+
+(def ^:private duplicate-files
+  "Two files with the entity id `first-id`, and one file with `second-id`."
+  {collection-path                (collection-file {})
+   copy-path                      (collection-file {:name "Copy"})
+   "collections/main/second.yaml" second-collection-file})
+
+(deftest lint-duplicate-entity-test
+  (mt/with-premium-features #{:serialization}
+    (testing "two files with one entity id are two read errors"
+      (let [detail (str "The files " collection-path ", " copy-path " hold the same entity")]
+        (is (= {:status  "failed"
+                :summary {:errors 2 :warnings 0 :files 3}
+                :results [{:rule_id "read-error"
+                           :file    collection-path
+                           :message (str "Failed to read file: " collection-path)
+                           :detail  detail}
+                          {:rule_id "read-error"
+                           :file    copy-path
+                           :message (str "Failed to read file: " copy-path)
+                           :detail  detail}]}
+               (select-keys (ts/post-archive 200 "lint" duplicate-files) [:status :summary :results])))))))
+
+(deftest import-duplicate-entity-test
+  (testing "an import of two files of one entity fails, naming both, and takes nothing"
+    (do-in-empty-app-db
+     (let [log (import-log 500 "?reindex=false" duplicate-files)]
+       (is (str/includes? log (str "Failed to read 2 file(s) during ingestion: " collection-path ", " copy-path)))
+       (is (not (t2/exists? :model/Collection :entity_id [:in [first-id second-id]]))))))
+  (testing "an import with `continue_on_error` takes neither file of the entity, and takes the rest"
+    (do-in-empty-app-db
+     (let [log (import-log 200 "?reindex=false&continue_on_error=true" duplicate-files)]
+       (is (str/includes? log (str "The files " collection-path ", " copy-path " hold the same entity")))
+       (is (not (t2/exists? :model/Collection :entity_id first-id)))
+       (is (t2/exists? :model/Collection :entity_id second-id))))))
+
 (deftest normalize-errors-test
   (mt/with-premium-features #{:serialization}
     (testing "files that do not read or do not match their schema"
