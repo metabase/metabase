@@ -406,6 +406,7 @@ function visitPublicDocumentById(documentId) {
  * @param {Function} [options.onBeforeLoad]
  */
 export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
+  mockFullAppEmbedding();
   cy.visit({
     url,
     qs,
@@ -415,6 +416,16 @@ export const visitFullAppEmbeddingUrl = ({ url, qs, onBeforeLoad }) => {
       window.Cypress = undefined;
       onBeforeLoad?.(window);
     },
+  });
+};
+
+/**
+ * Makes every page loaded later in the test run as full-app embedding.
+ * Unlike `visitFullAppEmbeddingUrl`, it works with the helpers that visit a page on their own.
+ */
+export const mockFullAppEmbedding = () => {
+  cy.on("window:before:load", (window) => {
+    window.overrideIsWithinIframe = true;
   });
 };
 

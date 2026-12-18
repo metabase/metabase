@@ -2,7 +2,7 @@ import userEvent from "@testing-library/user-event";
 import { Editor } from "@tiptap/core";
 import type { EditorProps } from "@tiptap/pm/view";
 
-import { act, getConfig, screen } from "__support__/ui";
+import { act, getConfig, screen, within } from "__support__/ui";
 
 export const getEditor = () =>
   screen.getByText(
@@ -39,6 +39,31 @@ export const typeText = (text: string) =>
   );
 
 export const focusBar = () => userEvent.click(getEditor());
+
+const pickSuggestion = async (name: string) => {
+  const [option] = within(await screen.findByRole("listbox")).getAllByText(
+    name,
+  );
+  await userEvent.click(option);
+};
+
+export const pickColumnAndOperator = async (
+  column: string,
+  operator: string,
+) => {
+  await typeText(column);
+  await pickSuggestion(column);
+  await pickSuggestion(operator);
+};
+
+export const selectTextBeforeCaret = (length: number) =>
+  act(() => {
+    const editor = getTiptapEditor();
+    if (editor) {
+      const { to } = editor.state.selection;
+      editor.commands.setTextSelection({ from: to - length, to });
+    }
+  });
 
 export const getPillTexts = () =>
   screen.queryAllByTestId("filter-pill").map((pill) => pill.textContent);
