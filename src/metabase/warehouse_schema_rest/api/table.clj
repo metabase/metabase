@@ -245,25 +245,29 @@
          [:ids [:sequential ms/PositiveInt]]]
         table-update-entries))
 
-(defn- with-required-filter-set-at
-  "`changes` to `table` with the time its required field is set, when they set a field other than its own, and with no
-  default value and no time when they clear the field. A Table whose required field is gone keeps a default only
-  when `changes` give one."
-  [{field-id :required_filter_field_id :as changes} {stored-field-id :required_filter_field_id}]
-  (cond
-    (nil? field-id)              (assoc changes
-                                        :required_filter_default nil
-                                        :required_filter_set_at  nil)
-    (= field-id stored-field-id) changes
-    (nil? stored-field-id)       (merge {:required_filter_default nil}
-                                        changes
-                                        {:required_filter_set_at (t/offset-date-time)})
-    :else                        (assoc changes :required_filter_set_at (t/offset-date-time))))
+(defn- with-required-filter
+  "`changes` with all three required filter columns, which a settings row records together, from the request `body`
+  and the stored `table`, or without them when they equal what `table` holds. Clearing the field clears the default
+  and the time; the time moves only when the field changes."
+  [changes body {stored-field :required_filter_field_id
+                 stored-default :required_filter_default
+                 stored-set-at :required_filter_set_at}]
+  (let [field-id (get body :required_filter_field_id stored-field)
+        columns  (if (nil? field-id)
+                   {:required_filter_field_id nil :required_filter_default nil :required_filter_set_at nil}
+                   {:required_filter_field_id field-id
+                    :required_filter_default  (get body :required_filter_default (when stored-field stored-default))
+                    :required_filter_set_at   (if (= field-id stored-field) stored-set-at (t/offset-date-time))})]
+    (if (= columns {:required_filter_field_id stored-field
+                    :required_filter_default  stored-default
+                    :required_filter_set_at   stored-set-at})
+      (apply dissoc changes (keys columns))
+      (merge changes columns))))
 
 (mu/defn ^:private update-existing-tables!
   "Takes the existing tables and the changes, updates them all in the database with one write of their user settings,
   and returns them as the database holds them, read once, hydrating the Fields of those whose field order changed.
-  Only the body of one Table sets its required field."
+  Only the body of one Table sets its required filter."
   [existing-tables :- [:sequential :metabase.warehouse-schema.schema/table]
    body            :- [:or TableUpdateBodySingle TableUpdateBodyBulk]]
   (when-let [changes (-> body
@@ -274,8 +278,8 @@
                                     :required_filter_field_id :required_filter_default :default_segment_id])
                          (u/update-some :data_layer keyword)
                          (u/update-some :data_source keyword)
-                         (cond-> (contains? body :required_filter_field_id)
-                           (with-required-filter-set-at (first existing-tables)))
+                         (cond-> (some #(contains? body %) [:required_filter_field_id :required_filter_default])
+                           (with-required-filter body (first existing-tables)))
                          not-empty)]
     (schema.table-user-settings/upsert-table-user-settings-for-tables! (into #{} (map :id) existing-tables) changes))
   (let [updated-by-id (u/index-by :id (warehouse-schema-rest.db/tables-by-ids (mapv :id existing-tables)))

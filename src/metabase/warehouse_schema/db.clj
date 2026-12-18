@@ -517,7 +517,8 @@
   [:table_id :created_at :updated_at :display_name :description :entity_type :caveats
    :points_of_interest :data_layer :data_source :owner_email :owner_user_id :field_order :show_in_getting_started
    :data_authority :is_published :collection_id :description_set
-   :data_layer_set :data_source_set :required_filter_field_id :required_filter_default :required_filter_set_at
+   :data_layer_set :data_source_set :required_filter_set :required_filter_field_id :required_filter_default
+   :required_filter_set_at
    :default_segment_id])
 
 (mu/defn table-user-settings
@@ -817,19 +818,6 @@
                                                collection-ids))
         root      (delay (collection.root/hydrated-root-collection))]
     (update-vals published #(if % (get by-id %) @root))))
-
-(mu/defn default-segment-ids-by-table-id :- [:map-of ::lib.schema.id/table ::lib.schema.id/segment]
-  "A map of Table ID to the ID of its default Segment, for the Tables among `table-ids` that have one. An archived
-  default Segment is left out, as in the Segments of a Table."
-  [table-ids :- [:set ::lib.schema.id/table]]
-  (app-db/select-batched-map #(t2/select-fn->fn :table_id :default_segment_id
-                                                [:model/TableUserSettings :table_id :default_segment_id]
-                                                :table_id [:in %]
-                                                :default_segment_id [:in ^:allow-subquery
-                                                                     {:select [:id]
-                                                                      :from   [(t2/table-name :model/Segment)]
-                                                                      :where  [:= :archived false]}])
-                             table-ids))
 
 (mu/defn table-ids-requiring-filters-on-fields :- [:maybe [:set ::lib.schema.id/table]]
   "The ids of the Tables whose settings require a filter on one of the Fields with `field-ids`, nil when there are
