@@ -232,6 +232,39 @@ describe("DashboardNotificationCard", () => {
     expect(onArchive).not.toHaveBeenCalled();
   });
 
+  const getUnwritableListItem = (caller_is_recipient: boolean) => {
+    const listItem = getListItem({ handlers: [getSlackHandler(["#sales"])] });
+    return {
+      ...listItem,
+      item: {
+        ...listItem.item,
+        can_write: false,
+        caller_is_recipient,
+        has_other_recipients: true,
+      },
+    };
+  };
+
+  it("offers no action to a creator who cannot write and is not a recipient", () => {
+    setup({ listItem: getUnwritableListItem(false) });
+
+    expect(screen.queryByLabelText("close icon")).not.toBeInTheDocument();
+  });
+
+  it("offers unsubscribe to a creator who cannot write and is a recipient", async () => {
+    const { onUnsubscribe, onArchive } = setup({
+      listItem: getUnwritableListItem(true),
+    });
+
+    const action = screen.getByLabelText("close icon");
+    await userEvent.hover(action);
+    expect(await screen.findByText("Unsubscribe")).toBeInTheDocument();
+
+    await userEvent.click(action);
+    expect(onUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(onArchive).not.toHaveBeenCalled();
+  });
+
   it("offers no action when not editable", () => {
     setup({ isEditable: false });
 

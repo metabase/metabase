@@ -277,6 +277,40 @@ describe("NotificationCard", () => {
     expect(onArchive).toHaveBeenCalledWith(alert);
   });
 
+  it.each([
+    { caller_is_recipient: false, unsubscribeCalls: 0 },
+    { caller_is_recipient: true, unsubscribeCalls: 1 },
+  ])(
+    "should offer unsubscribe to a creator who cannot write only when caller_is_recipient=$caller_is_recipient",
+    ({ caller_is_recipient, unsubscribeCalls }) => {
+      const creator = createMockUser();
+      const alert = getQuestionAlertItem({
+        creator,
+        can_write: false,
+        caller_is_recipient,
+        has_other_recipients: true,
+      });
+      const onUnsubscribe = jest.fn();
+      const onArchive = jest.fn();
+
+      renderWithTheme(
+        <NotificationCard
+          listItem={alert}
+          user={creator}
+          onUnsubscribe={onUnsubscribe}
+          onArchive={onArchive}
+          isEditable
+        />,
+      );
+
+      screen
+        .queryAllByLabelText("close icon")
+        .forEach((icon) => fireEvent.click(icon));
+      expect(onUnsubscribe).toHaveBeenCalledTimes(unsubscribeCalls);
+      expect(onArchive).not.toHaveBeenCalled();
+    },
+  );
+
   it("should not crash when the payload is null (metabase#73073)", () => {
     const alert = getQuestionAlertItem({ payload: null });
     const user = createMockUser();
