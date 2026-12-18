@@ -110,7 +110,15 @@ Re-aggregate — average daily total by month:
 
 ## Rates and ratios (numerator ÷ denominator)
 
-A rate like **open rate**, **bounce rate**, **conversion rate**, or **% of total** divides one aggregation by another. What you **cannot** do is divide two aggregations inside `expressions:` — a custom column is computed per row, so aggregations aren't allowed there and you get a *non-aggregation expression* error. Two shapes do work:
+A rate like **open rate**, **bounce rate**, **conversion rate**, or **% of total** divides one aggregation by another. Keep the result a fraction (0.427, not 42.7) and never multiply it by 100: a saved question that stores 42.7 gives wrong answers when it is reused in another calculation.
+
+When the rate is the fraction of rows that match a condition ("what percentage of orders are under $50?"), use `share` instead of dividing. It is one aggregation, and its result is typed as a percentage, so Metabase shows 0.427 as 42.7%:
+
+```json
+"aggregation": [["share", {}, ["<", {}, ["field", {}, ["Sample Database", null, "ORDERS", "TOTAL"]], 50]]]
+```
+
+Divide when the numerator and denominator are different aggregations (a sum over a sum, a count over a distinct count), or when you also want them as their own columns. What you **cannot** do is divide two aggregations inside `expressions:` — a custom column is computed per row, so aggregations aren't allowed there and you get a *non-aggregation expression* error. Two shapes do work:
 
 **One stage — divide inside `aggregation:`** (simplest when the ratio is all you need). An arithmetic clause over aggregations is itself a valid aggregation:
 
@@ -147,7 +155,7 @@ Worked example — share of small orders per month (`count of orders under $50 �
                ["expression", {}, "Small Order Rate"]]}]}
 ```
 
-Stage 2 references each stage-1 aggregation by the **output column name** it produced — `count`, `sum`, `avg`, etc., and `count_where` for `count-where` — and a `breakout`/passthrough column keeps its own name (e.g. `CREATED_AT`). Don't worry about the exact spelling: the tool canonicalises common variants for you (a hyphenated `count-where` or a quoted `"count"` is matched to the real column), so use the natural name. If two aggregations would collide on a name, give one an explicit `{"name": "..."}` to disambiguate. Multiply by 100 for a percentage: `["*", {}, ["/", {}, ["field", {}, "count_where"], ["field", {}, "count"]], 100]`.
+Stage 2 references each stage-1 aggregation by the **output column name** it produced — `count`, `sum`, `avg`, etc., and `count_where` for `count-where` — and a `breakout`/passthrough column keeps its own name (e.g. `CREATED_AT`). Don't worry about the exact spelling: the tool canonicalises common variants for you (a hyphenated `count-where` or a quoted `"count"` is matched to the real column), so use the natural name. If two aggregations would collide on a name, give one an explicit `{"name": "..."}` to disambiguate.
 
 ## Saved questions and models (`source-card`)
 
