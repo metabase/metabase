@@ -402,6 +402,44 @@
                         (is (= 17 (get-table-row-count target-table))
                             "the next run does not append the rows again")))))))))))))
 
+(deftest canceled-append-keeps-a-newer-checkpoint-test
+  (testing "A run canceled after its append does not move back a checkpoint that a newer run saved meanwhile"
+    (mt/test-drivers (test-drivers)
+      (mt/with-premium-features #{:transforms-basic}
+        (mt/dataset transforms-test
+          (with-transform-cleanup! [target-table (target-table-gen "canceled_append_newer")]
+            (let [checkpoint-config (get checkpoint-configs :integer)
+                  field-name        (:field-name checkpoint-config)
+                  run!              (fn [transform-id]
+                                      (execute-transform-with-ordering!
+                                       (t2/select-one :model/Transform :id transform-id)
+                                       :mbql field-name {:run-method :manual}))]
+              (mt/with-temp [:model/Transform {transform-id :id}
+                             (make-incremental-transform-payload "Canceled Append Newer" target-table :mbql
+                                                                 checkpoint-config)]
+                (run! transform-id)
+                (transforms.tu/wait-for-table (:name target-table) 10000)
+                (with-insert-test-products!
+                  [{:name       "Canceled Append Newer Product"
+                    :category   "Gadget"
+                    :price      379.99
+                    :created-at "2024-01-20T10:00:00"}]
+                  (let [run-transform! driver/run-transform!
+                        newer          "1000000"]
+                    (with-redefs [driver/run-transform!
+                                  (fn [& args]
+                                    (u/prog1 (with-redefs [driver/run-transform! run-transform!]
+                                               (apply run-transform! args))
+                                      (let [run (t2/select-one :model/TransformRun
+                                                               :transform_id transform-id :is_active true)]
+                                        (canceling/cancel-run! run (OffsetDateTime/now))
+                                        ;; a newer run starts once this one is no longer active, and saves its
+                                        ;; checkpoint before this one looks for the cancel
+                                        (t2/update! :model/Transform :id transform-id {:last_checkpoint_value newer}))))]
+                      (is (thrown-with-msg? Exception #"cancelled after query execution"
+                                            (run! transform-id))))
+                    (is (= newer (t2/select-one-fn :last_checkpoint_value :model/Transform :id transform-id)))))))))))))
+
 (deftest canceled-run-that-wrote-no-row-keeps-its-checkpoint-test
   (testing "A run that is canceled while its write fails does not move its checkpoint"
     (mt/test-drivers (test-drivers)

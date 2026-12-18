@@ -114,6 +114,13 @@
                                              :id [:in %])
                           transform-ids))
 
+(mu/defn lock-transform-checkpoint-value :- [:maybe :string]
+  "The last checkpoint value of the Transform with `transform-id`, its row locked for update."
+  [transform-id :- ::lib.schema.id/transform]
+  (t2/select-one-fn :last_checkpoint_value [:model/Transform :last_checkpoint_value]
+                    {:where [:= :id transform-id]
+                     :for   :update}))
+
 (mu/defn insert-transforms! :- [:sequential ::transforms.schema/transform]
   "Insert the Transform `rows` and return the new instances."
   [rows :- [:sequential {:min 1} ::transforms.schema/transform.create]]
