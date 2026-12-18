@@ -7,7 +7,7 @@ import {
 } from "__support__/server-mocks/notification";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
-import type { Notification } from "metabase-types/api";
+import type { DashboardNotification, Notification } from "metabase-types/api";
 import {
   createMockDashboardNotification,
   createMockNotification,
@@ -27,11 +27,15 @@ const createAlert = (creatorId: number) =>
     creator_id: creatorId,
   });
 
-const createSubscription = (creatorId: number) =>
+const createSubscription = (
+  creatorId: number,
+  opts?: Partial<DashboardNotification>,
+) =>
   createMockDashboardNotification({
     id: 11,
     creator: createMockUserInfo({ id: creatorId }),
     creator_id: creatorId,
+    ...opts,
   });
 
 type SetupOpts = {
@@ -112,5 +116,21 @@ describe("UnsubscribeAlertModal", () => {
     );
     expect(router?.location.search).toBe("?unsubscribed=true");
     expect(isUnsubscribeCalled(notification)).toBe(true);
+  });
+
+  it("does not offer the creator to delete a subscription that others still receive", async () => {
+    const notification = createSubscription(CURRENT_USER.id, {
+      caller_is_recipient: true,
+      has_other_recipients: true,
+    });
+    const { onClose, router } = setup({ notification });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Unsubscribe" }),
+    );
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(isUnsubscribeCalled(notification)).toBe(true);
+    expect(router?.location.pathname).toBe("/");
   });
 });

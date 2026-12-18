@@ -1,10 +1,14 @@
 import {
   createMockDashboardNotification,
   createMockNotificationCronSubscription,
+  createMockNotificationDashboardHandlerEmail,
   createMockNotificationDashboardPayload,
+  createMockNotificationRecipientUser,
+  createMockUser,
+  createMockUserInfo,
 } from "metabase-types/api/mocks";
 
-import { formatSubscriptionSchedule, formatTitle } from "./utils";
+import { canArchive, formatSubscriptionSchedule, formatTitle } from "./utils";
 
 describe("formatSubscriptionSchedule", () => {
   it.each([
@@ -62,5 +66,63 @@ describe("formatTitle", () => {
     expect(formatTitle({ item, type: "dashboard-notification" })).toBe(
       "Subscription",
     );
+  });
+});
+
+describe("canArchive", () => {
+  const creator = createMockUser({ id: 1 });
+
+  const getNotification = (
+    recipientIds: number[],
+    flags: { caller_is_recipient: boolean; has_other_recipients: boolean },
+  ) =>
+    createMockDashboardNotification({
+      creator: createMockUserInfo({ id: creator.id }),
+      creator_id: creator.id,
+      handlers: [
+        createMockNotificationDashboardHandlerEmail({
+          recipients: recipientIds.map((user_id) =>
+            createMockNotificationRecipientUser({ user_id }),
+          ),
+        }),
+      ],
+      ...flags,
+    });
+
+  it("unsubscribes a creator whose co-recipients are hidden from them", () => {
+    const notification = getNotification([creator.id], {
+      caller_is_recipient: true,
+      has_other_recipients: true,
+    });
+
+    expect(canArchive(notification, creator)).toBe(false);
+  });
+
+  it("unsubscribes a creator whose recipients the server stripped", () => {
+    const notification = getNotification([], {
+      caller_is_recipient: true,
+      has_other_recipients: true,
+    });
+
+    expect(canArchive(notification, creator)).toBe(false);
+  });
+
+  it.each([
+    { caller_is_recipient: true, has_other_recipients: false },
+    { caller_is_recipient: false, has_other_recipients: true },
+  ])(
+    "archives for a creator when caller_is_recipient=$caller_is_recipient and has_other_recipients=$has_other_recipients",
+    (flags) => {
+      expect(canArchive(getNotification([], flags), creator)).toBe(true);
+    },
+  );
+
+  it("never archives for a recipient who is not the creator", () => {
+    const notification = getNotification([2], {
+      caller_is_recipient: true,
+      has_other_recipients: false,
+    });
+
+    expect(canArchive(notification, createMockUser({ id: 2 }))).toBe(false);
   });
 });
