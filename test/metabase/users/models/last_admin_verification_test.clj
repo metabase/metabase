@@ -50,15 +50,23 @@
     (cond-> {:a a :plain plain :inactive inactive :outsider outsider :member member}
       b (assoc :b b))))
 
-(defn- try-update!
-  "Run the update of `named-rows`, pairs of a User's name and its changes, on a fresh population and check that it is
-  refused with a 400 that changes nothing when `refused?`, and accepted otherwise."
-  [two-admins? named-rows refused?]
+(defn- with-population!
+  "Create the population for `two-admins?` once inside a rollback-only transaction and pass `[ids watched before]`
+  to `f`."
+  [two-admins? f]
   (t2/with-transaction [_conn nil {:rollback-only true}]
     (let [ids     (population! two-admins?)
-          rows    (mapv (fn [[n changes]] (assoc changes :id (ids n))) named-rows)
           watched (vec (vals ids))
-          before  (state watched)
+          before  (state watched)]
+      (f ids watched before))))
+
+(defn- try-update-on-population!
+  "Run the update of `named-rows`, pairs of a User's name and its changes, inside a nested rollback-only savepoint on
+  the prepared population and check that it is refused with a 400 that changes nothing when `refused?`, and accepted
+  otherwise."
+  [two-admins? ids watched before named-rows refused?]
+  (t2/with-transaction [_conn nil {:rollback-only true}]
+    (let [rows    (mapv (fn [[n changes]] (assoc changes :id (ids n))) named-rows)
           refusal (try
                     (user/update-users! rows)
                     nil
@@ -107,11 +115,16 @@
 
 (deftest update-users-refuses-losing-every-admin-test
   (mt/with-model-cleanup [:model/User]
-    (doseq [[names one-admin two-admins] name-sets
-            [two-admins? refused-set?]    [[false one-admin] [true two-admins]]
-            :when                         (some? refused-set?)
-            [changes losing?]             uniform-changes]
-      (try-update! two-admins? (for [n names] [n changes]) (and refused-set? losing?)))))
+    (doseq [two-admins? [false true]]
+      (with-population! two-admins?
+        (fn [ids watched before]
+          (doseq [[names one-admin two-admins] name-sets
+                  :let  [refused-set? (if two-admins? two-admins one-admin)]
+                  :when (some? refused-set?)
+                  [changes losing?] uniform-changes]
+            (try-update-on-population! two-admins? ids watched before
+                                       (for [n names] [n changes])
+                                       (and refused-set? losing?))))))))
 
 (def ^:private mixed-cases
   "Calls whose rows give different Users different changes, with whether the population has two admins and whether the
@@ -130,20 +143,25 @@
 
 (deftest update-users-with-different-changes-per-row-test
   (mt/with-model-cleanup [:model/User]
-    (doseq [[two-admins? named-rows refused?] mixed-cases]
-      (try-update! two-admins? named-rows refused?))))
+    (doseq [[two-admins? cases] (group-by first mixed-cases)]
+      (with-population! two-admins?
+        (fn [ids watched before]
+          (doseq [[_ named-rows refused?] cases]
+            (try-update-on-population! two-admins? ids watched before named-rows refused?)))))))
 
 (deftest update-users-refuses-last-admins-across-batches-test
   (testing "deactivating one admin and demoting other, in batches of one row, is refused before first batch"
     (mt/with-model-cleanup [:model/User]
       (let [batch-reads (atom 0)
             read-users  (mt/original-fn #'users.db/users-with-all-columns)]
-        (mt/with-partition-size 1
-          (mt/with-dynamic-fn-redefs [users.db/users-with-all-columns (fn [user-ids]
-                                                                        (swap! batch-reads inc)
-                                                                        (read-users user-ids))]
-            (doseq [named-rows [[[:a {:is_active false}] [:b {:is_superuser false}]]
-                                [[:b {:is_superuser false}] [:plain {:first_name "Renamed"}] [:a {:is_active false}]]]]
-              (try-update! true named-rows true))))
+        (with-population! true
+          (fn [ids watched before]
+            (mt/with-partition-size 1
+              (mt/with-dynamic-fn-redefs [users.db/users-with-all-columns (fn [user-ids]
+                                                                            (swap! batch-reads inc)
+                                                                            (read-users user-ids))]
+                (doseq [named-rows [[[:a {:is_active false}] [:b {:is_superuser false}]]
+                                    [[:b {:is_superuser false}] [:plain {:first_name "Renamed"}] [:a {:is_active false}]]]]
+                  (try-update-on-population! true ids watched before named-rows true))))))
         (testing "no batch starts"
           (is (zero? @batch-reads)))))))
