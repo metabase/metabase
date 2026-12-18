@@ -328,9 +328,6 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
       H.getNotebookStep("expression").within(() => {
         moveElement({ name: "E1", horizontal: 100, index: 1 });
       });
-      H.getNotebookStep("filter").within(() => {
-        moveElement({ name: "ID is 2", horizontal: -100, index: 0 });
-      });
       H.getNotebookStep("summarize").within(() => {
         cy.findByTestId("aggregate-step").within(() => {
           moveElement({ name: "Count", vertical: 100, index: 4 });
@@ -414,9 +411,19 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
         ],
       },
     };
-    H.createQuestion(questionDetails, { visitQuestion: true });
+    H.createQuestion(questionDetails, { visitQuestion: true, wrapId: true });
     H.openNotebook();
     verifyDragAndDrop();
+
+    cy.log("drag filters in the legacy filter step");
+    cy.window().then(() => {
+      H.mockFullAppEmbedding();
+    });
+    H.visitQuestion("@questionId");
+    H.openNotebook();
+    H.getNotebookStep("filter").within(() => {
+      moveElement({ name: "ID is 2", horizontal: -100, index: 0 });
+    });
     verifyPopoverDoesNotMoveElement({
       type: "filter",
       name: "ID is 1",
@@ -475,29 +482,54 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
           "order-by": [["asc", ["expression", CUSTOM_COLUMN_LONG_NAME, null]]],
         },
       },
-      { visitQuestion: true },
+      { visitQuestion: true, wrapId: true },
     );
     H.openNotebook();
 
-    H.verifyNotebookQuery("Orders", [
-      {
-        expressions: [CUSTOM_COLUMN_LONG_NAME],
-        filters: [`${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`],
-        aggregations: [`Average of ${CUSTOM_COLUMN_LONG_NAME}`],
-        breakouts: [CUSTOM_COLUMN_LONG_NAME],
-        sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
-      },
-    ]);
+    assertNotebookClauses({
+      filter: `${CUSTOM_COLUMN_LONG_NAME} < 1000000`,
+      clauseCount: 4,
+    });
 
-    cy.findAllByTestId("notebook-cell-item")
-      .filter(`:contains(${CUSTOM_COLUMN_LONG_NAME})`)
-      .then((items) => {
-        for (let index = 0; index < items.length; ++index) {
-          cy.wrap(items[index]).within(() => {
-            assertRemoveClauseIconSize();
-          });
-        }
-      });
+    cy.log("legacy filter step");
+    cy.window().then(() => {
+      H.mockFullAppEmbedding();
+    });
+    H.visitQuestion("@questionId");
+    H.openNotebook();
+    assertNotebookClauses({
+      filter: `${CUSTOM_COLUMN_LONG_NAME} is less than 1000000`,
+      clauseCount: 5,
+    });
+
+    function assertNotebookClauses({
+      filter,
+      clauseCount,
+    }: {
+      filter: string;
+      clauseCount: number;
+    }) {
+      H.verifyNotebookQuery("Orders", [
+        {
+          expressions: [CUSTOM_COLUMN_LONG_NAME],
+          filters: [filter],
+          aggregations: [`Average of ${CUSTOM_COLUMN_LONG_NAME}`],
+          breakouts: [CUSTOM_COLUMN_LONG_NAME],
+          sort: [{ column: CUSTOM_COLUMN_LONG_NAME, order: "asc" }],
+        },
+      ]);
+
+      cy.findAllByTestId("notebook-cell-item")
+        .filter(`:contains(${CUSTOM_COLUMN_LONG_NAME})`)
+        .should("have.length", clauseCount)
+        .then((items) => {
+          for (let index = 0; index < items.length; ++index) {
+            cy.wrap(items[index]).within(() => {
+              assertRemoveClauseIconSize();
+            });
+          }
+        });
+    }
 
     function assertRemoveClauseIconSize() {
       cy.findByLabelText("close icon").invoke("outerWidth").should("eq", 16);

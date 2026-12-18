@@ -455,6 +455,10 @@ function setupSavedNative(props: Partial<SetupOpts> = {}) {
   };
 }
 
+afterEach(() => {
+  delete window.overrideIsWithinIframe;
+});
+
 describe("ViewTitleHeader", () => {
   const TEST_CASE = {
     SAVED_GUI_QUESTION: {
@@ -796,6 +800,7 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     const card = getAdHocQuestionCard(FILTERED_GUI_QUESTION);
 
     it("shows all filters by default", () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
       expect(screen.getByText("Total is less than 50")).toBeInTheDocument();
       expect(screen.getByText("Tax is not empty")).toBeInTheDocument();
@@ -832,6 +837,7 @@ describe("ViewHeader | Ad-hoc GUI question", () => {
     });
 
     it("can collapse and expand filters", async () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
 
       fireEvent.click(screen.getByTestId("filters-visibility-control"));
@@ -907,6 +913,7 @@ describe("View Header | Saved GUI question", () => {
     });
 
     it("can collapse and expand filters", () => {
+      window.overrideIsWithinIframe = true;
       setup({ card, queryBuilderMode: "view" });
 
       fireEvent.click(screen.getByTestId("filters-visibility-control"));
@@ -935,6 +942,7 @@ describe("View Header | Saved GUI question", () => {
     });
 
     it("keeps custom columns that use aggregations when removing a filter from the previous stage (metabase#13857, metabase#14193)", async () => {
+      window.overrideIsWithinIframe = true;
       const { updateQuestion } = setup({
         card: getSavedGUIQuestionCard(FILTERED_MULTI_STAGE_GUI_QUESTION),
         queryBuilderMode: "view",
