@@ -89,9 +89,6 @@
               undo       (fn [status undo-token]
                            (mt/client :post status "notification/unsubscribe/undo" {:undo_token undo-token}))]
           (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id)))
-          (testing "A token cannot be used on the dashboard subscription endpoint"
-            (is (= "Invalid undo token."
-                   (mt/client :post 400 "pulse/unsubscribe/undo" {:undo_token token}))))
           (testing "Undo restores the removed recipient"
             (is (= {:status "success" :title "Card notification test card"}
                    (undo 200 token)))
@@ -139,6 +136,21 @@
       (is (not (t2/exists? :model/NotificationRecipient :notification_handler_id handler-id))))))
 
 ;;; --------------------------------- links the old pulse system emailed (GDGT-3652) ---------------------------------
+
+(deftest pulse-unsubscribe-hash-test
+  (mt/with-temporary-setting-values [site-uuid-for-unsubscribing-url "08534993-94c6-4bac-a1ad-86c9668ee8f5"]
+    (let [email         "rasta@pasta.com"
+          pulse-id      12345678
+          expected-hash "37bc76b4a24279eb90a71c129a629fb8626ad0089f119d6d095bc5135377f2e2884ad80b037495f1962a283cf57cdbad031fd1f06a21d86a40bba7fe674802dd"]
+      (testing "We generate a cryptographic hash to validate the unsubscribe URLs the old pulse system emailed"
+        (is (= expected-hash (messages/generate-pulse-unsubscribe-hash pulse-id email))))
+      (testing "The hash value depends on the pulse-id, email, and site-uuid"
+        (let [alternate-site-uuid "aa147515-ade9-4298-ac5f-c7e42b69286d"
+              alternate-hashes    [(messages/generate-pulse-unsubscribe-hash 87654321 email)
+                                   (messages/generate-pulse-unsubscribe-hash pulse-id "hasta@lavista.com")
+                                   (mt/with-temporary-setting-values [site-uuid-for-unsubscribing-url alternate-site-uuid]
+                                     (messages/generate-pulse-unsubscribe-hash pulse-id email))]]
+          (is (= 3 (count (distinct (remove #{expected-hash} alternate-hashes))))))))))
 
 (defn- api:unsubscribe-pulse
   ([expected-status pulse-id email]

@@ -179,10 +179,6 @@
    :model/NotificationSubscription   :notification_subscription
    :model/PermissionsGroup           :permissions_group
    :model/PermissionsGroupMembership :permissions_group_membership
-   :model/Pulse                      :pulse
-   :model/PulseCard                  :pulse_card
-   :model/PulseChannel               :pulse_channel
-   :model/PulseChannelRecipient      :pulse_channel_recipient
    :model/Table                      :metabase_table
    :model/Tenant                     :tenant
    :model/User                       :core_user})

@@ -4,7 +4,6 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
-   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
@@ -127,30 +126,6 @@
                 (is (= (repeat (count queries) :full)
                        (perms/download-perms-levels queries (mt/user->id :rasta))))))))))))
 
-(deftest pulse-attachments-check-test
-  (testing "a subscription with attachments is refused when the user cannot download one of its Cards"
-    (mt/with-premium-features #{:advanced-permissions}
-      (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
-                     :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}
-                     :model/Collection                 {coll-id :id}  {}]
-        (mt/with-model-cleanup [:model/Database :model/Card]
-          (perms/grant-collection-readwrite-permissions! (perms/all-users-group) coll-id)
-          (let [[full-db [full-a]] (insert-database-with-tables! 1)
-                [none-db [none-a]] (insert-database-with-tables! 1)
-                _                  (give-download! group-id full-db :one-million-rows)
-                _                  (give-download! group-id none-db :no)
-                full-cards         (for [_ (range 3)] (insert-card! coll-id (table-query full-db full-a)))
-                none-card          (insert-card! coll-id (table-query none-db none-a))
-                attached           #(hash-map :id % :include_csv true)
-                can-create?        #(mt/with-current-user (mt/user->id :rasta)
-                                      (mi/can-create? :model/Pulse {:cards (map attached %) :collection_id coll-id}))]
-            (is (true? (boolean (can-create? full-cards))))
-            (is (false? (boolean (can-create? (conj (vec full-cards) none-card)))))
-            (testing "without attachments the download level does not matter"
-              (is (true? (boolean (mt/with-current-user (mt/user->id :rasta)
-                                    (mi/can-create? :model/Pulse {:cards         [{:id none-card}]
-                                                                  :collection_id coll-id}))))))))))))
-
 (defn- cards-on-own-tables!
   "Inserts a Database of `n` Tables that the group with `group-id` downloads from at the limited level, with a Card of
   each Table and a Card on each of those in the Collection with `collection-id`, and returns the Card ids."
@@ -171,34 +146,25 @@
     (call-count)))
 
 (deftest ^:synchronized download-perms-statement-count-test
-  (testing "dashboard query_metadata and GET /api/pulse cost as many statements for 10 Cards on their own Tables as for 40"
+  (testing "dashboard query_metadata costs as many statements for 10 Cards on their own Tables as for 40"
     (mt/with-premium-features #{:advanced-permissions}
       (mt/with-non-admin-groups-no-root-collection-perms
         (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
                        :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}
                        :model/Collection                 {coll-id :id}  {}]
           (perms/grant-collection-readwrite-permissions! (perms/all-users-group) coll-id)
-          (mt/with-model-cleanup [:model/Database :model/Card :model/Dashboard :model/Pulse]
+          (mt/with-model-cleanup [:model/Database :model/Card :model/Dashboard]
             (let [counts (fn [n]
                            (let [card-ids     (cards-on-own-tables! n group-id coll-id)
                                  dashboard-id (first (t2/insert-returning-pks! :model/Dashboard
                                                                                [(merge (mt/with-temp-defaults :model/Dashboard)
-                                                                                       {:collection_id coll-id})]))
-                                 pulse-id     (first (t2/insert-returning-pks! :model/Pulse
-                                                                               [(merge (mt/with-temp-defaults :model/Pulse)
-                                                                                       {:creator_id    (mt/user->id :rasta)
-                                                                                        :collection_id coll-id})]))]
+                                                                                       {:collection_id coll-id})]))]
                              (t2/insert! :model/DashboardCard (map-indexed (fn [i card-id]
                                                                              (merge (mt/with-temp-defaults :model/DashboardCard)
                                                                                     {:dashboard_id dashboard-id :card_id card-id
                                                                                      :row i :col 0}))
                                                                            card-ids))
-                             (t2/insert! :model/PulseCard (map-indexed (fn [i card-id]
-                                                                         (merge (mt/with-temp-defaults :model/PulseCard)
-                                                                                {:pulse_id pulse-id :card_id card-id :position i}))
-                                                                       card-ids))
-                             {:query-metadata (warm-statement-count
-                                               #(mt/user-http-request :rasta :get 200
-                                                                      (format "dashboard/%d/query_metadata" dashboard-id)))
-                              :pulses         (warm-statement-count #(mt/user-http-request :rasta :get 200 "pulse"))}))]
+                             (warm-statement-count
+                              #(mt/user-http-request :rasta :get 200
+                                                     (format "dashboard/%d/query_metadata" dashboard-id)))))]
               (is (= (counts 10) (counts 40))))))))))

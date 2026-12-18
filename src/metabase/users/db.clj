@@ -294,6 +294,25 @@
          (concat (when type [:type type])
                  (when (some? is-active?) [:is_active is-active?]))))
 
+(mu/defn users-matching :- [:sequential :map]
+  "The `columns` of the personal Users, active or deactivated, whose name or email contains `text`, ignoring case,
+  sorted by first name, at most `limit` of them. It needs a bound current user. When the current user is sandboxed or
+  impersonated, only the account of the current user can match."
+  [columns :- [:sequential :keyword]
+   text    :- :string
+   limit   :- pos-int?]
+  (t2/select (into [:model/User] columns)
+             (h2x/assert-map-or-nil! (filter-clauses {:status "all" :query text :sort :first-name :limit limit}))))
+
+(mu/defn users-with-email :- [:sequential :map]
+  "The `columns` of the personal Users, active or deactivated, whose email is `email`, ignoring case. It needs a bound
+  current user. When the current user is sandboxed or impersonated, only the account of the current user can match."
+  [columns :- [:sequential :keyword]
+   email   :- :string]
+  (t2/select (into [:model/User] columns)
+             (h2x/assert-map-or-nil! (sql.helpers/where (filter-clauses {:status "all"})
+                                                        [:= [:lower :email] (u/lower-case-en email)]))))
+
 (mu/defn user-email-exists?
   "Whether a User whose lower-cased email is `lower-case-email` exists."
   [lower-case-email :- :string]

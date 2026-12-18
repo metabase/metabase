@@ -2,6 +2,7 @@
   "Tenant isolation of the recipients of `/api/notification`."
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.channel.email.messages :as messages]
    [metabase.notification.test-util :as notification.tu]
    [metabase.test :as mt]
@@ -35,7 +36,7 @@
                                                                    {:type    :notification-recipient/raw-value
                                                                     :details {:value "external@vendor.example"}})}]}]
                (let [~binding {:alice-id alice-id#, :dave-id dave-id#, :jane-id jane-id#
-                               :notification-id (:id notification#)}]
+                               :notification-id (:id notification#), :tenant-a-coll-id tenant-a-coll-id#}]
                  ~@body))))))))
 
 (defn- recipient-user-ids [notification]
@@ -61,6 +62,36 @@
           (testing "raw email recipients are preserved"
             (is (some #(= "external@vendor.example" (-> % :details :value))
                       (mapcat :recipients (:handlers notification))))))))))
+
+(deftest dashboard-notification-recipients-are-filtered-by-tenant-test
+  (testing "GET /api/notification and GET /api/notification/:id filter the recipients of a dashboard notification"
+    (with-tenant-notification! [{:keys [alice-id dave-id jane-id tenant-a-coll-id]}]
+      (let [listed  (fn [user-id notification-id]
+                      (m/find-first #(= notification-id (:id %))
+                                    (mt/user-http-request user-id :get 200 "notification"
+                                                          :creator_or_recipient_id user-id)))
+            fetched (fn [user-id notification-id]
+                      (mt/user-http-request user-id :get 200 (str "notification/" notification-id)))]
+        (testing "a tenant user sees the recipients of their own tenant and the raw addresses"
+          (notification.tu/with-dashboard-notification
+            [{id :id} {:dashboard    {:collection_id tenant-a-coll-id}
+                       :card         {:collection_id tenant-a-coll-id}
+                       :notification {:creator_id alice-id}
+                       :handlers     [(notification.tu/email-handler [alice-id dave-id jane-id "external@vendor.example"])]}]
+            (doseq [[endpoint notification] {"list" (listed alice-id id) "/:id" (fetched alice-id id)}]
+              (testing endpoint
+                (is (= #{alice-id} (recipient-user-ids notification)))
+                (is (some #(= "external@vendor.example" (-> % :details :value))
+                          (mapcat :recipients (:handlers notification))))))
+            (testing "a superuser sees everyone"
+              (is (= #{alice-id dave-id jane-id} (recipient-user-ids (fetched :crowberto id)))))))
+        (testing "an internal user sees no tenant user"
+          (notification.tu/with-dashboard-notification
+            [{id :id} {:notification {:creator_id jane-id}
+                       :handlers     [(notification.tu/email-handler [jane-id alice-id dave-id])]}]
+            (doseq [[endpoint notification] {"list" (listed jane-id id) "/:id" (fetched jane-id id)}]
+              (testing endpoint
+                (is (= #{jane-id} (recipient-user-ids notification)))))))))))
 
 (deftest internal-users-dont-see-tenant-recipients-test
   (testing "GET /api/notification hides tenant users from internal non-superusers"

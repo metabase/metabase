@@ -2611,7 +2611,7 @@
 
 (mu/defn reconcile-position-for-collection!
   "Compare `old-position` and `new-position` to determine what needs to be updated based on the position change. Used
-  for fixing card/dashboard/pulse changes that impact other instances in the collection"
+  for fixing card/dashboard/document changes that impact other instances in the collection"
   [collection-id :- [:maybe ms/PositiveInt]
    old-position  :- [:maybe ms/PositiveInt]
    new-position  :- [:maybe ms/PositiveInt]]
@@ -2631,22 +2631,22 @@
       (shift-positions! collection-id {:from new-position :to old-position} :+))))
 
 (def ^:private ModelWithPosition
-  "Intended to cover Cards/Dashboards/Pulses, it only asserts collection id and position, allowing extra keys"
+  "Intended to cover Cards/Dashboards/Documents, it only asserts collection id and position, allowing extra keys"
   [:map {:closed true}
    [:collection_id       [:maybe ms/PositiveInt]]
    [:collection_position [:maybe ms/PositiveInt]]])
 
 (def ^:private ModelWithOptionalPosition
-  "Intended to cover Cards/Dashboards/Pulses updates. Collection id and position are optional, if they are not
+  "Intended to cover Cards/Dashboards/Documents updates. Collection id and position are optional, if they are not
   present, they didn't change. If they are present, they might have changed and we need to compare."
   [:map {:closed true}
    [:collection_id       {:optional true} [:maybe ms/PositiveInt]]
    [:collection_position {:optional true} [:maybe ms/PositiveInt]]])
 
 (mu/defn maybe-reconcile-collection-position!
-  "Generic function for working on cards/dashboards/pulses. Checks the before and after changes to see if there is any
-  impact to the collection position of that model instance. If so, executes updates to fix the collection position
-  that goes with the change. The 2-arg version of this function is used for a new card/dashboard/pulse (i.e. not
+  "Generic function for working on cards/dashboards/documents. Checks the before and after changes to see if there is
+  any impact to the collection position of that model instance. If so, executes updates to fix the collection position
+  that goes with the change. The 2-arg version of this function is used for a new card/dashboard/document (i.e. not
   updating an existing instance, but creating a new one)."
   ([new-model-data :- ModelWithOptionalPosition]
    (maybe-reconcile-collection-position! nil new-model-data))

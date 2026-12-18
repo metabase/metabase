@@ -312,6 +312,7 @@
   "Convert a query in its external form to one this instance can run, with ids in place of references.
 
   Superusers only."
+  {:scope api-scope/data-app}
   [_route-params
    _query-params
    {:keys [query]} :- [:map {:closed true}

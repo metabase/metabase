@@ -130,15 +130,6 @@
                                              (add-dashcards! dashboard-id nil [card-id])
                                              (is (= [] (cards-of other-nd)))))))
 
-(deftest pulse-and-notification-both-synced-test
-  (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
-                 :model/Card      {card-id :id}      {}
-                 :model/Pulse     {pulse-id :id}     {:dashboard_id dashboard-id}]
-    (do-with-notification dashboard-id nil nil (fn [nd-id]
-                                                 (add-dashcards! dashboard-id nil [card-id])
-                                                 (is (= [card-id] (t2/select-fn-vec :card_id :model/PulseCard :pulse_id pulse-id)))
-                                                 (is (= [[card-id 0]] (cards-of nd-id)))))))
-
 (defn- sync-statement-count!
   "The number of statements of the sync after `dashboard-count` Dashboards, each with a notification, gain a dashcard."
   [dashboard-count]

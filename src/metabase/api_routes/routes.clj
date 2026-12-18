@@ -55,7 +55,6 @@
    [metabase.permissions-rest.api]
    [metabase.premium-features.rest.api]
    [metabase.public-sharing-rest.api]
-   [metabase.pulse.api]
    [metabase.queries-rest.api]
    [metabase.query-processor.api]
    [metabase.request.core :as request]
@@ -279,7 +278,6 @@
    "/preview_embed"        (+auth metabase.embedding-rest.api/preview-embedding-routes)
    "/public"               (+public-exceptions (+without-current-user metabase.public-sharing-rest.api/routes))
    "/public-link-refusal"  (+auth metabase.public-sharing-rest.api/refusal-routes)
-   "/pulse"                metabase.pulse.api/pulse-routes
    "/revision"             (+auth 'metabase.revisions.api)
    "/search"               (+auth metabase.search.api/routes)
    "/segment"              (+auth 'metabase.segments.rest.api)
