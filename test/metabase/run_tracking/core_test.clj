@@ -147,3 +147,19 @@
                                       :on-gone    #(swap! gone conj %)})
         (is (= [active timeout canceled Integer/MAX_VALUE] @beat))
         (is (= [timeout canceled] @gone))))))
+
+(deftest heartbeat-and-reconcile!-gone-status-test
+  (testing "with a status-based active guard, calls on-gone for a run whose status moved to another value"
+    (mt/with-temp [:model/TaskRun {started :id}   {:run_type :sync :entity_type :database :entity_id 1
+                                                   :status :started :started_at (minutes-ago 10)
+                                                   :updated_at (minutes-ago 10) :process_uuid "test"}
+                   :model/TaskRun {abandoned :id} {:run_type :sync :entity_type :database :entity_id 1
+                                                   :status :abandoned :started_at (minutes-ago 10)
+                                                   :updated_at (minutes-ago 10) :process_uuid "test"}]
+      (let [gone (atom [])]
+        (rt/heartbeat-and-reconcile! {:model      :model/TaskRun
+                                      :active     [:status "started"]
+                                      :ids        [started abandoned]
+                                      :heartbeat! (constantly nil)
+                                      :on-gone    #(swap! gone conj %)})
+        (is (= [abandoned] @gone))))))

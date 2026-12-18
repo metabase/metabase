@@ -625,6 +625,61 @@
                {:status :succeeded})))))
       (is (= (u/minutes->ms 90) @driver-observed-timeout-ms)))))
 
+(defn- run-with-real-canceling!
+  "Run `run-cancelable-transform!` for `run-id` with the real cancel registry and the lifecycle around it stubbed, and
+  `redefs` applied. `run-fn` gets the cancel channel. Swallows what the run throws."
+  [run-id transform-id redefs run-fn]
+  (with-redefs-fn (merge {#'driver/schema-exists?                            (constantly true)
+                          #'driver/create-schema-if-needed!                  (constantly nil)
+                          #'transforms-base.u/get-source-range-params        (constantly nil)
+                          #'transforms-base.u/save-run-checkpoint-range!     (constantly nil)
+                          #'transforms-base.u/save-watermark!                (constantly nil)
+                          #'transforms.canceling/chan-start-timeout-vthread! (constantly nil)}
+                         redefs)
+    (fn []
+      (mt/with-premium-features #{:transforms-basic}
+        (try
+          (transforms.u/run-cancelable-transform!
+           run-id (merge base-transform {:id transform-id}) :h2 {:db-id 1 :conn-spec {} :output-schema "x"}
+           (fn [cancel-chan _range-params] (run-fn cancel-chan)))
+          (catch Exception _))))))
+
+(deftest run-cancelable-transform!-deregisters-before-the-terminal-write-test
+  (testing "a heartbeat tick right after the terminal write does not signal cancel to the finished run"
+    (doseq [[outcome terminal-var run-fn]
+            [[:succeeded #'transform-run/succeed-started-run! (constantly {:status :succeeded})]
+             [:failed    #'transform-run/fail-started-run!    (fn [_] (throw (ex-info "boom" {})))]]]
+      (testing outcome
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       {:transform_id transform-id :status :started
+                                                               :is_active true :run_method :manual}]
+          (let [cancel-chan    (atom nil)
+                terminal-write @terminal-var]
+            (run-with-real-canceling! run-id transform-id
+                                      {terminal-var (fn [& args]
+                                                      (u/prog1 (apply terminal-write args)
+                                                        (transforms.canceling/heartbeat-and-reconcile-runs!)))}
+                                      (fn [chan]
+                                        (reset! cancel-chan chan)
+                                        (run-fn chan)))
+            (is (= outcome (t2/select-one-fn :status :model/TransformRun :id run-id)))
+            (is (nil? (a/poll! @cancel-chan)))))))))
+
+(deftest run-cancelable-transform!-cancel-during-the-run-test
+  (testing "a cancel that arrives while the run works reaches its channel"
+    (mt/with-temp [:model/Transform    {transform-id :id} {}
+                   :model/TransformRun {run-id :id}       {:transform_id transform-id :status :started
+                                                           :is_active true :run_method :manual}]
+      (let [signaled? (atom nil)
+            received  (atom nil)]
+        (run-with-real-canceling! run-id transform-id {}
+                                  (fn [chan]
+                                    (reset! signaled? (transforms.canceling/chan-signal-cancel! run-id))
+                                    (reset! received (a/poll! chan))
+                                    {:status :succeeded}))
+        (is (true? @signaled?))
+        (is (= :cancel! @received))))))
+
 ;;; -------------------------------------------------- `:metabase-transforms/incremental-rows` --------------------------------------------------
 
 (defn- run-cancelable-with-mocks!

@@ -55,7 +55,7 @@
    :where  [:and (active-clause active) [:in :id ids]]})
 
 (mu/defn inactive-ids
-  "The ids among `ids` of the `model` rows that no longer match `active`, a row whose column is NULL included."
+  "The ids among `ids` of the `model` rows whose `column` is not `value`, a row whose `column` is NULL included."
   [model           :- :keyword
    [column value]  :- ActivePredicate
    ids             :- [:sequential ms/PositiveInt]]
