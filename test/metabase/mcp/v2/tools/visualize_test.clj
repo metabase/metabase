@@ -242,7 +242,7 @@
           (is (= {:query_handle handle} body)))
         (testing "GHY-4544: the text mirrors the payload as JSON, then the steering line"
           (is (= (str (json/encode {:query_handle handle})
-                      "\nRendering the visualization in the interactive UI. This is the final answer — do not call an execute tool afterwards, and do not tell the user to switch display types or open a Metabase panel or sidebar.")
+                      "\nSent the visualization to the client to display inline. You cannot see it: do not say it is shown or above, and do not describe or restate its contents. Stop here — do not call an execute tool unless the user asks, and do not tell the user to switch display types or open a Metabase panel or sidebar.")
                  (response-text outcome))))))))
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table

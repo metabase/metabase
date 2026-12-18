@@ -142,7 +142,7 @@ shows every tool whatever the token holds, and a token missing the scope may not
 | `search` | `agent:content:read` | Find content across the Metabase instance by relevance. |
 | `segment_write` | `agent:content:write` | Create or update a segment: a named, reusable MBQL filter attached to one table, referenced from other queries' filters. |
 | `subscription_write` | `agent:delivery:write` | Create or update a dashboard subscription — scheduled delivery of a whole dashboard, e.g. |
-| `visualize_query` | `agent:query:run` | Visualize a query as an interactive chart or table, rendered inline in the conversation. |
+| `visualize_query` | `agent:query:run` | Send a query to the client to display inline as an interactive chart or table. |
 
 `execute_query` returns `row_limit` rows per call (default 100, max 2000) — a page size, not a bound on the result.
 A truncated page reports `truncated: true` and, when the query has a total order, a `next_cursor` to pass back as
