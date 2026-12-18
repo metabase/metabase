@@ -685,15 +685,70 @@
         (mt/with-non-admin-groups-no-root-collection-perms
           (mt/with-temp [:model/Collection {hidden :id}      {}
                          :model/Card       {hidden-card :id} {:collection_id hidden, :dataset_query (venues-count)}]
+            (is (=? {:error {:code ::recoverable.common/unknown-query-id}}
+                    (run-tool! {} {:query_id (str hidden-card), :parameters [{:id "day", :value "2024-01-02"}]})))
             (is (= (run-viewing! [{:type "question", :id Integer/MAX_VALUE}] (str Integer/MAX_VALUE))
                    (update (run-viewing! [{:type "question", :id hidden-card}] (str hidden-card))
                            :output str/replace (str hidden-card) (str Integer/MAX_VALUE)))))))
       (testing "a viewed SQL question that Metabot saved is still refused as SQL"
+        (is (=? {:error {:code ::run-query/sql-not-allowed}}
+                (run-sql-off-tool! {} {:query_id   (str metabot-sql-card)
+                                       :parameters [{:id "day", :value "2024-01-02"}]})))
         (is (= (refusal ::run-query/sql-not-allowed
                         "This query reads a saved question that holds SQL that you wrote, and SQL can't run here."
                         sql-card-step)
                (mt/with-temporary-setting-values [metabot-sql-execution-enabled? false]
                  (run-viewing! [{:type "question", :id metabot-sql-card}] (str metabot-sql-card)))))))))
+
+(deftest run-query-saved-question-parameters-test
+  (let [tag-id "00000000-0000-0000-0000-000000000001"
+        query  (-> (lib/native-query (mt/metadata-provider)
+                                     (str "SELECT ID FROM VENUES WHERE ID <= 3 "
+                                          "[[AND CAST({{day}} AS DATE) = DATE '2024-01-02']] "
+                                          "[[AND {{area}} = 'central']] ORDER BY ID"))
+                   (lib/with-template-tags {"day"  {:id tag-id, :name "day", :display-name "Day", :type :date}
+                                            "area" {:id "area-tag", :name "area", :display-name "Area", :type :text}}))]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+      (let [run (fn [parameters]
+                  (run-tool! {} {:query_id (str card-id), :parameters parameters, :row_limit 2}))]
+        (testing "a saved question accepts a date by slug or id and keeps the page limit"
+          (is (=? {:structured-output {:returned 2, :truncated? true}}
+                  (run [{:id "day", :value "2024-01-02"}])))
+          (is (=? {:structured-output {:returned 0, :truncated? false}}
+                  (run [{:id tag-id, :value "2024-01-03"}])))
+          (is (= (run []) (run-tool! {} {:query_id (str card-id), :row_limit 2}))))
+        (testing "a second filter narrows the same date"
+          (is (=? {:structured-output {:returned 0}}
+                  (run [{:id "day", :value "2024-01-02"} {:id "area", :value "west"}]))))
+        (testing "an unknown, malformed or repeated parameter never falls back to the unfiltered question"
+          (doseq [parameters [[{:id "missing", :value "2024-01-03"}]
+                              [{:id "day", :value "2024-02-31"}]
+                              [{:id "day", :value "2024-01-02~2024-01-03"}]
+                              [{:id "day", :value "2024-01-02"} {:id tag-id, :value "2024-01-03"}]]]
+            (is (=? {:error {:class :recoverable, :code ::run-query/invalid-parameters}}
+                    (run parameters))))))))
+  (testing "a query in conversation state cannot take saved question filters"
+    (is (=? {:error {:class :recoverable, :code ::run-query/invalid-parameters}}
+            (run-tool! {"q1" (venues-by-id)} {:query_id "q1", :parameters [{:id "day", :value "2024-01-02"}]})))))
+
+(deftest run-query-saved-question-date-range-test
+  (let [query (-> (lib/native-query (mt/metadata-provider)
+                                    "SELECT ID FROM CHECKINS WHERE ID <= 2 AND {{period}} ORDER BY ID")
+                  (lib/with-template-tags {"period" {:id           "date-filter"
+                                                     :name         "period"
+                                                     :display-name "Period"
+                                                     :type         :dimension
+                                                     :field-id     (mt/id :checkins :date)
+                                                     :widget-type  :date/range}}))]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query query}]
+      (let [run (fn [value]
+                  (run-tool! {} {:query_id (str card-id), :parameters [{:id "period", :value value}]}))]
+        (testing "the two check-ins on the boundaries are included"
+          (is (=? {:structured-output {:returned 2}} (run "2014-04-07~2014-09-18")))
+          (is (=? {:structured-output {:returned 0}} (run "2014-04-08~2014-09-17"))))
+        (testing "a partial or reversed range is refused"
+          (doseq [value ["2014-04-07" "2014-09-18~2014-04-07"]]
+            (is (=? {:error {:class :recoverable, :code ::run-query/invalid-parameters}} (run value)))))))))
 
 (deftest run-query-saved-question-test
   (mt/with-non-admin-groups-no-root-collection-perms

@@ -23,6 +23,7 @@
    [metabase.metabot.tools.sql.common :as sql.common]
    [metabase.metabot.tools.util :as tools.u]
    [metabase.models.interface :as mi]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.catch-exceptions :as qp.catch-exceptions]
    [metabase.query-processor.pipeline :as qp.pipeline]
@@ -226,6 +227,14 @@
   [{:keys [query-id hint]}]
   {:message  (str "You may only run SQL queries, and query " query-id " is not one.")
    :recovery [(hint-steps hint)]})
+
+(tools/defrecoverable invalid-parameters!
+  "A request for saved question filters that cannot be applied as given."
+  {:payload [:map {:closed true}]}
+  [_]
+  {:message  (str "Pass each filter of a saved SQL question once, by its parameter ID or slug. "
+                  "Only date and text filters on saved questions are supported.")
+   :recovery []})
 
 (tools/defrecoverable query-canceled!
   "The chat request ended before the query finished."
@@ -784,10 +793,60 @@
                 ;; its ID
                 :aggregate-advice? (not (contains? (shared/current-client-ids) query-id))}))
 
+(defn- valid-filter-value?
+  "Date variables take one ISO day. A range belongs on a field filter, and includes both days."
+  [{:keys [type widget-type]} value]
+  (let [kind (case type
+               :dimension widget-type
+               :date      :date/single
+               :text      :string/=
+               nil)]
+    (if (= kind :string/=)
+      (not (str/blank? value))
+      (try
+        (let [dates (mapv #(java.time.LocalDate/parse %) (str/split value #"~" -1))]
+          (case (count dates)
+            1 (contains? #{:date/single :date/all-options} kind)
+            2 (and (contains? #{:date/range :date/all-options} kind)
+                   (not (.isAfter ^java.time.LocalDate (first dates) (second dates))))
+            false))
+        (catch java.time.format.DateTimeParseException _
+          false)))))
+
+(defn- question-parameters
+  "Resolve IDs and slugs to declared template tags. Only the ID and value reach the card runner."
+  [card parameters]
+  (let [tags     (lib/all-template-tags (:dataset_query card))
+        by-id    (u/index-by :id tags)
+        by-name  (u/index-by :name tags)
+        resolved (mapv (fn [{:keys [id value]}]
+                         (let [tag (or (by-id id) (by-name id))]
+                           (when-not (and (:id tag) (valid-filter-value? tag value))
+                             (invalid-parameters! {}))
+                           {:id (:id tag), :value value}))
+                       parameters)]
+    (when-not (apply distinct? (map :id resolved))
+      (invalid-parameters! {}))
+    resolved))
+
+(defn- run-question-page!
+  "Bind explicit parameter values on the saved card itself, not on the outer source-card stage."
+  [query-id card runnable parameters row-limit]
+  ;; Never route a query requiring the SQL checks around the driver-level check in execute-page!.
+  (when-not (and card (lib/native? (:dataset_query card)) (not (:checked-sql runnable)))
+    (invalid-parameters! {}))
+  (let [values (question-parameters card parameters)]
+    (do-with-run-errors
+     #(no-permission! {:query-id query-id})
+     (fn []
+       ;; The card runner checks the saved card. Keep the original source-card query's permission check too.
+       (query-perms/check-run-permissions-for-queries [(:query runnable)])
+       (query-execution/execute-question-page! card values row-limit :metabot (run-options))))))
+
 (defn- run-query
   "Run the stored query `query_id` names and return the tool's result.
    Without `allow-non-sql?` only a SQL query runs, and any other is refused."
-  [{:keys [query_id row_limit]} allow-non-sql?]
+  [{:keys [query_id row_limit parameters]} allow-non-sql?]
   (check-rows-may-reach-model!)
   (let [{:keys [query saved-card]} (stored-query query_id allow-non-sql?)
         runnable                   (runnable-query query_id query allow-non-sql?)]
@@ -799,8 +858,10 @@
       (curation/check-curated-query! (str "query " query_id) (:query runnable)))
     (when-not (or allow-non-sql? (:checked-sql runnable))
       (not-sql! {:query-id query_id, :hint (recovery-hint allow-non-sql?)}))
-    (let [page                                 (execute-page! query_id runnable (or row_limit default-row-limit)
-                                                              allow-non-sql?)
+    (let [limit                                (or row_limit default-row-limit)
+          page                                 (if (seq parameters)
+                                                 (run-question-page! query_id saved-card runnable parameters limit)
+                                                 (execute-page! query_id runnable limit allow-non-sql?))
           {:keys [output returned truncated?]} (result-output query_id page saved-card)]
       {:output            output
        :structured-output {:query-id   query_id
@@ -813,12 +874,24 @@
    [:row_limit {:optional true}
     [:maybe [:int {:min 1 :max max-row-limit}]]]])
 
+(def ^:private saved-question-args
+  (conj run-query-args
+        [:parameters {:optional true}
+         [:maybe [:sequential [:map {:closed true}
+                               [:id [:string {:min 1}]]
+                               [:value [:string {:min 1}]]]]]]))
+
 (def ^:private run-query-description
   "Describe `run_query` for profiles with the notebook query builder."
   (str "Run an existing query and read its first rows (default 20, max 200).\n"
        "Use it when the answer needs actual values: a number, the top item, whether a filter matches anything.\n"
        "`query_id` is the ID of a query that you built or that the user is viewing.\n"
        "Use the question's or model's own ID as `query_id` for saved questions and models.\n"
+       "For a saved SQL question, `parameters` takes {id, value} pairs. Use the template tag name or ID.\n"
+       "Look up template tags with `read_resource` on metabase://question/{id} if available. If unsure, ask\n"
+       "the user for the filter name instead of running the question without the requested filter.\n"
+       "Values are strings: text for equality, YYYY-MM-DD for a date, or YYYY-MM-DD~YYYY-MM-DD for a date range\n"
+       "field filter (both ends included). Unspecified filters keep their saved defaults.\n"
        "For a saved question or model the user is viewing, its own ID runs the saved version, and its query ID\n"
        "runs the query on the user's screen.\n"
        "A SQL query that you built or that the user is viewing, and a question with SQL that Metabot saved, run only\n"
@@ -844,7 +917,7 @@
     {:name                 "run_query"
      :description          description
      :scope                required-scope
-     :args                 run-query-args
+     :args                 (if allow-non-sql? saved-question-args run-query-args)
      :metabot/capabilities #{:feature-query-execution}})
 
   (handle [_ args _ctx]
