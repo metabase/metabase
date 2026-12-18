@@ -318,41 +318,52 @@
   "How many times its row count when its Fields were fingerprinted a Table must have for sync to sample it again."
   2)
 
+(defn- origin-baseline
+  "The row count that `origin`, a fingerprint origin, counts from: the larger of its row count, or [[sample/sample-rows]]
+  when it has none, and the row count of a failed try to fingerprint the Table again."
+  [{:keys [row-count tried-row-count]}]
+  (max (if (pos-int? row-count) row-count sample/sample-rows)
+       (or tried-row-count 0)))
+
+(defn- fingerprint-baselines
+  "The baseline of each of the Tables with `table-ids` whose fingerprinted Fields have an origin, by Table id: the largest
+  [[origin-baseline]] of the origins of the Fields that sync fingerprints. A Field that sync no longer fingerprints,
+  such as one that became a PK, does not count, since a new sample would not update it."
+  [table-ids]
+  (reduce (fn [acc {table-id :table_id stored :fingerprint_origin}]
+            (if-let [origin (field/decode-fingerprint-origin stored)]
+              (update acc table-id (fnil max 0) (origin-baseline origin))
+              acc))
+          {}
+          (analyze/fingerprint-origins-of-tables (vec table-ids))))
+
 (defn- tables-grown-since-fingerprints
-  "The ids of the Tables among `table-ids` whose row count estimate is at least `factor` times the row count of their
-  newest fingerprints: the largest row count recorded in the fingerprint origins of the Fields that sync fingerprints.
-  A Field that sync no longer fingerprints, such as one that became a PK, does not count, since a new sample would not
-  update it. With `max-baseline`, only Tables whose newest fingerprints are from fewer rows than that count. A Table
-  with no estimate, or whose fingerprints recorded no row count, is not among them."
-  [table-ids factor max-baseline]
-  (let [estimates (analyze/table-row-count-estimates (vec table-ids))
-        fields    (when (seq estimates)
-                    (analyze/fields-with-fingerprint-origins (vec (keys estimates))))
-        origins   (if (seq fields) (field/fingerprint-origins (mapv :id fields)) {})
-        baselines (reduce (fn [acc {field-id :id table-id :table_id}]
-                            (if-let [row-count (:row-count (origins field-id))]
-                              (update acc table-id (fnil max 0) row-count)
-                              acc))
-                          {}
-                          fields)]
+  "The ids of `tables` whose row count estimate is at least `factor` times their [[fingerprint-baselines]]. With
+  `max-baseline`, only Tables whose baseline is below it. A Table with no estimate, or whose fingerprints have no
+  origin, is not among them."
+  [tables factor max-baseline]
+  (let [estimates (into {} (keep (fn [{:keys [id estimated_row_count]}]
+                                   (when (pos-int? estimated_row_count)
+                                     [id estimated_row_count])))
+                        tables)]
     (into #{}
-          (keep (fn [[table-id then]]
-                  (when (and (pos? then)
-                             (>= (estimates table-id) (* factor then))
-                             (or (nil? max-baseline) (< then max-baseline)))
+          (keep (fn [[table-id baseline]]
+                  (when (and (>= (estimates table-id) (* factor baseline))
+                             (or (nil? max-baseline) (< baseline max-baseline)))
                     table-id)))
-          baselines)))
+          (when (seq estimates)
+            (fingerprint-baselines (keys estimates))))))
 
 (defn- grown-table-ids
-  "The ids of the Tables of the Database `database-id` among `table-ids` that grew [[resample-growth-factor]] times
-  since their fingerprints, whose fingerprinted Fields sync fingerprints again. When the driver reads no better sample
-  than the first rows, only Tables whose fingerprints came from all of their rows: for a larger one, a new sample would
-  read the same first rows. None in a refingerprint run, which takes all Fields anyway. `database` is the Lib metadata
-  of the Database, or nil to read it when needed."
-  [database database-id table-ids]
-  (if (or *refingerprint?* (empty? table-ids))
+  "The ids of `tables`, of the Database `database-id`, that grew [[resample-growth-factor]] times since their
+  fingerprints, whose fingerprinted Fields sync fingerprints again. When the driver reads no better sample than the
+  first rows, only Tables whose fingerprints came from all of their rows: for a larger one, a new sample would read the
+  same first rows. None in a refingerprint run, which takes all Fields anyway. `database` is the Lib metadata of the
+  Database, or nil to read it when needed."
+  [database database-id tables]
+  (if (or *refingerprint?* (empty? tables))
     #{}
-    (tables-grown-since-fingerprints table-ids
+    (tables-grown-since-fingerprints tables
                                      resample-growth-factor
                                      (when-not (sample/better-sample-supported? (driver.u/database->driver database-id)
                                                                                 database-id
@@ -360,29 +371,28 @@
                                        sample/sample-rows))))
 
 (defn- fingerprint-field-counts
-  "The number of Fields to fingerprint of each of the Tables with `table-ids` of `database`, by Table id: all
-  fingerprinted Fields of a Table that grew a lot since its fingerprints."
-  [database table-ids]
-  (let [versions sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted*
-        grown    (grown-table-ids database (:id database) table-ids)]
+  "The number of Fields to fingerprint of each of the Tables with `table-ids`, by Table id: all fingerprinted Fields of
+  a Table among `grown`, the ids of the Tables that grew a lot since their fingerprints."
+  [table-ids grown]
+  (let [versions sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted*]
     (cond-> (analyze/fingerprint-field-counts table-ids *refingerprint?* versions)
       (seq grown) (merge (analyze/fingerprint-field-counts (vec grown) true versions)))))
 
 (mu/defn- fields-to-fingerprint :- [:map-of :int [:sequential ::warehouse-schema.schema/field]]
   "Up to `limit` Fields of each of `tables` to fingerprint, new active and visible ones included, by Table id, ordered
-  by id so that the selection is stable across syncs. A Table that grew a lot since its fingerprints gets all of its
-  fingerprinted Fields again. `database` is the Lib metadata of their Database, or nil to read it when needed."
-  [database :- [:maybe ::lib.schema.metadata/database]
-   tables   :- [:sequential ::warehouse-schema.schema/table]
-   limit    :- ms/PositiveInt]
-  (let [versions sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted*
-        grown    (grown-table-ids database (:db_id (first tables)) (map :id tables))]
-    (doseq [table tables
-            :when (contains? grown (:id table))]
+  by id so that the selection is stable across syncs. A Table among `grown`, the ids of the Tables that grew a lot
+  since their fingerprints, gets all of its fingerprinted Fields again."
+  [tables :- [:sequential ::warehouse-schema.schema/table]
+   grown  :- [:set :int]
+   limit  :- ms/PositiveInt]
+  (let [versions     sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted*
+        grown-tables (filterv (comp grown :id) tables)]
+    (doseq [table grown-tables]
       (log/infof "Table %s grew to about %d rows since its fingerprints; sampling it again"
                  (sync-util/name-for-logging table) (:estimated_row_count table)))
     (cond-> (group-by :table_id (analyze/fields-to-fingerprint (mapv :id tables) *refingerprint?* versions limit))
-      (seq grown) (merge (group-by :table_id (analyze/fields-to-fingerprint (vec grown) true versions limit))))))
+      (seq grown-tables) (merge (group-by :table_id (analyze/fields-to-fingerprint (mapv :id grown-tables) true
+                                                                                   versions limit))))))
 
 (mu/defn- warn-too-many-fields!
   "Log that `table` has more fields to fingerprint than fingerprint-max-fields-per-table (`limit`), so only the first
@@ -393,6 +403,19 @@
   (log/warnf (str "Table %s has more than fingerprint-max-fields-per-table (%d) fields to fingerprint; fingerprinting "
                   "the first %d and skipping the rest. Raise MB_FINGERPRINT_MAX_FIELDS_PER_TABLE to fingerprint more.")
              (sync-util/name-for-logging table) limit limit))
+
+(defn- failed-rows
+  "The update rows that advance the fingerprint version of `fields` of `table` without saving fingerprints, as
+  [[failed-row]]. A Field with a fingerprint origin keeps it, with the Table's row count estimate as `:tried-row-count`,
+  so that a Table that grew is tried again only once it has grown as much again."
+  [table fields]
+  (let [row-count (:estimated_row_count table)
+        origins   (if row-count (field/fingerprint-origins (mapv :id fields)) {})]
+    (mapv (fn [field]
+            (cond-> (failed-row field)
+              (origins (:id field)) (assoc :fingerprint_origin
+                                           (update (origins (:id field)) :tried-row-count (fnil max 0) row-count))))
+          fields)))
 
 (defn- table-fingerprints
   "The fingerprints of the first `limit` of `fields` of `table` of `database` (nil to read it when needed), unsaved, as
@@ -415,7 +438,7 @@
                      (nil? throwable)                           (:rows sample)
                      (sync-util/transient-exception? throwable) []
                      (sync-util/fatal-exception? throwable)     []
-                     :else                                      (mapv failed-row fields))
+                     :else                                      (failed-rows table fields))
            :stats  (if throwable
                      (merge (empty-stats-map 0) sample)
                      (:stats sample))})))))
@@ -428,7 +451,7 @@
                 (save-fingerprints! rows fields))]
     (if-let [throwable (:throwable saved)]
       (do (when-not (sync-util/transient-exception? throwable)
-            (save-fingerprints! (mapv failed-row fields) fields))
+            (save-fingerprints! (failed-rows table fields) fields))
           (assoc result :stats (merge (empty-stats-map 0) saved)))
       result)))
 
@@ -450,7 +473,8 @@
   fields, the rest are skipped (with a warning) so we don't load a huge number of Fields into memory at once."
   [table :- ::warehouse-schema.schema/table]
   (let [limit  (sync.settings/fingerprint-max-fields-per-table)
-        fields (get (fields-to-fingerprint nil [table] (inc limit)) (:id table))]
+        grown  (grown-table-ids nil (:db_id table) [table])
+        fields (get (fields-to-fingerprint [table] grown (inc limit)) (:id table))]
     (:stats (first (save-fingerprints-of-tables! [(table-fingerprints nil table fields limit)])))))
 
 (defn- add-table-stats
@@ -467,10 +491,11 @@
 
 (defn- fingerprint-group!
   "Fingerprint the Tables of `group` of `database` one by one and save their fingerprints at once, returning `acc` with
-  their stats added, `reduced` once `continue?` says to stop or a Table could not reach its database."
-  [database acc group log-progress-fn continue?]
+  their stats added, `reduced` once `continue?` says to stop or a Table could not reach its database. `grown` is the
+  set of the ids of the Tables that grew a lot since their fingerprints."
+  [database acc [group grown] log-progress-fn continue?]
   (let [limit                    (sync.settings/fingerprint-max-fields-per-table)
-        table-id->fields         (fields-to-fingerprint database group (inc limit))
+        table-id->fields         (fields-to-fingerprint group grown (inc limit))
         step                     (if *refingerprint?* "refingerprint-fields" "fingerprint-fields")
         {:keys [results stop?]}  (reduce (fn [{:keys [results running]} table]
                                            (log-progress-fn step table)
@@ -488,6 +513,16 @@
     (cond-> acc
       stop? reduced)))
 
+(defn- chunk-groups
+  "The Tables of `chunk`, one of [[table-chunks/chunks]] of `database`, in groups whose Fields to fingerprint add up to
+  at most `budget`, each as `[group grown]`, where `grown` is the set of the ids of the Tables of the chunk that grew a
+  lot since their fingerprints."
+  [database chunk budget]
+  (let [table-ids (mapv :id chunk)
+        grown     (grown-table-ids database (:id database) chunk)]
+    (map #(vector % grown)
+         (table-chunks/chunk-groups chunk (fingerprint-field-counts table-ids grown) budget))))
+
 (mu/defn- fingerprint-fields-for-db!*
   "Fingerprint the Fields of every table in `database`, reading and saving the Fields of a group of Tables at once."
   ([database        :- ::lib.schema.metadata/database
@@ -500,9 +535,8 @@
    (let [tables (if *refingerprint?*
                   (sync-util/refingerprint-reducible-sync-tables database)
                   (sync-util/reducible-sync-tables database))
-         groups (table-chunks/groups tables
-                                     (partial fingerprint-field-counts database)
-                                     (inc (sync.settings/fingerprint-max-fields-per-table)))]
+         groups (eduction (mapcat #(chunk-groups database % (inc (sync.settings/fingerprint-max-fields-per-table))))
+                          (table-chunks/chunks tables))]
      (reduce (fn [acc group] (fingerprint-group! database acc group log-progress-fn continue?))
              (empty-stats-map 0)
              groups))))

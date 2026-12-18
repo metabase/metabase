@@ -127,24 +127,14 @@
                                   (needs-fingerprint-update-clause refingerprint? version->base-types))
                          limit))
 
-(mu/defn table-row-count-estimates :- [:map-of ::lib.schema.id/table pos-int?]
-  "The row count estimate of each of the Tables with `table-ids` that has one above 0, by Table id."
-  [table-ids :- ::table-ids]
-  (into {}
-        (map (juxt :id :estimated_row_count))
-        (app-db/select-batched
-         #(t2/select [:model/Table :id :estimated_row_count]
-                     {:where [:and [:in :id %] [:> :estimated_row_count 0]]})
-         table-ids)))
-
-(mu/defn fields-with-fingerprint-origins :- [:sequential [:map
-                                                          [:id ::lib.schema.id/field]
-                                                          [:table_id ::lib.schema.id/table]]]
-  "The id and Table id of each Field of the Tables with `table-ids` that sync fingerprints and that has a fingerprint
-  origin."
+(mu/defn fingerprint-origins-of-tables :- [:sequential [:map {:closed true}
+                                                         [:table_id           ::lib.schema.id/table]
+                                                         [:fingerprint_origin :string]]]
+  "The Table id and the stored `fingerprint_origin` text of each Field of the Tables with `table-ids` that sync
+  fingerprints and that has a fingerprint origin. Reads the table, not the model, which does not return the column."
   [table-ids :- ::table-ids]
   (app-db/select-batched
-   #(t2/select [:model/Field :id :table_id]
+   #(t2/select [(t2/table-name :model/Field) :table_id :fingerprint_origin]
                {:where [:and
                         [:in :table_id %]
                         [:not= :fingerprint_origin nil]

@@ -17,8 +17,8 @@
   [tables]
   (eduction (partition-all tables-per-chunk) tables))
 
-(defn- chunk-groups
-  "`tables` in order, in groups whose Fields, by `table-id->count`, each Table's capped at `budget`, add up to at most
+(defn chunk-groups
+  "`tables`, one of [[chunks]], in order, in groups whose Fields, by `table-id->count`, each Table's capped at `budget`, add up to at most
   `budget`."
   [tables table-id->count budget]
   (let [size           #(min budget (get table-id->count (:id %) 0))

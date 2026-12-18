@@ -33,13 +33,12 @@
  [metabase.analyze.db
   data-sensitivity-fields
   fields-to-fingerprint
-  fields-with-fingerprint-origins
   fingerprint-field-counts
+  fingerprint-origins-of-tables
   incomplete-analysis-fields
   name-field-counts
   normal-field-counts
-  normal-fields
-  table-row-count-estimates]
+  normal-fields]
  [metabase.analyze.fingerprint.fingerprinters
   col-wise
   constant-fingerprinter
