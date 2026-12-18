@@ -17,19 +17,23 @@
 (def ^:private export-walkers
   "The dependency walkers for a Card row with database ids."
   {:mbql                   serialization/export-mbql-dependencies
+   :clause                 #(serialization/walk-dependencies serialization/walk-export-clause %)
+   :parameter-mappings     serialization/export-parameter-mappings-dependencies
    :parameters             serialization/export-parameters-dependencies
    :visualization-settings serialization/export-visualization-settings-dependencies})
 
 (def ^:private import-walkers
   "The dependency walkers for Card entities, which hold references."
   {:mbql                   serialization/import-mbql-dependencies
+   :clause                 #(serialization/walk-dependencies serialization/walk-import-clause %)
+   :parameter-mappings     serialization/import-parameter-mappings-dependencies
    :parameters             serialization/import-parameters-dependencies
    :visualization-settings serialization/import-visualization-settings-dependencies})
 
 (defn- result-metadata-dependencies
-  "The dependencies of a Card's `:result_metadata`: what their field refs refer to, found with `mbql`."
-  [metadata {:keys [mbql]}]
-  (into #{} (comp (keep :field_ref) (mapcat mbql)) metadata))
+  "The dependencies of a Card's `:result_metadata`: what their field refs refer to, found with `clause`."
+  [metadata {:keys [clause]}]
+  (into #{} (comp (keep :field_ref) (mapcat clause)) metadata))
 
 (defn storage-paths
   "The storage path of each of the Card `entities`, in the directory of its Dashboard or Document when it has one."
@@ -62,6 +66,12 @@
   []
   (into #{:name} (map u/->snake_case_en) (lib/model-preserved-keys false)))
 
+(defn- without-card-table-id
+  "`column` without a `:table_id` that stands for a Card, as `card__<id>` does, instead of a Table."
+  [column]
+  (cond-> column
+    (string? (:table_id column)) (dissoc :table_id)))
+
 (defn- walk-export-result-metadata
   "The exported `result_metadata` of `card`, its ids replaced by what `visit` resolves them to. Native cards, models
   included, keep the keys of their columns, which can't be derived from the query without running it; other models
@@ -77,9 +87,10 @@
               (-> (select-keys column [:name :base_type :effective_type :field_ref :database_type :display_name
                                        :semantic_type :description :visibility_type :settings :fk_target_field_id
                                        :id :table_id])
+                  without-card-table-id
                   (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                   (m/update-existing :id field)
-                  (m/update-existing :field_ref #(serialization/walk-export visit %))
+                  (m/update-existing :field_ref #(serialization/walk-export-clause visit %))
                   (m/update-existing :fk_target_field_id field)))
             result_metadata)
 
@@ -100,9 +111,10 @@
   (cond->> (some->> result-metadata
                     (mapv (fn [column]
                             (-> column
+                                without-card-table-id
                                 (m/update-existing :table_id #(serialization/visit-some :model/Table % visit))
                                 (m/update-existing :id #(serialization/visit-some :model/Field % visit))
-                                (m/update-existing :field_ref #(serialization/walk-import-refs visit %))
+                                (m/update-existing :field_ref #(serialization/walk-import-clause visit %))
                                 (m/update-existing :fk_target_field_id
                                                    #(if (number? %) % (serialization/visit-some :model/Field % visit)))))))
     (and (some? result-metadata) (not (serialization/collecting? visit)))
@@ -179,21 +191,26 @@
   {:as     :dimension_mappings
    :import import-dimension-mappings})
 
-(defn- dimension-mappings-dependencies
-  "The dependencies of the `:dimension_mappings` a Card entity of an older export holds: what their targets refer to,
-  found with `mbql`."
-  [mappings {:keys [mbql]}]
-  (into #{} (comp (keep :target) (mapcat mbql)) mappings))
+(defn- dimension-list-dependencies
+  "The dependencies of the `dimensions` and `mappings` a Card entity of an older export holds: the Fields of their
+  sources, and the Tables and the targets of the mappings."
+  [dimensions mappings]
+  (concat (for [{:keys [sources]}  dimensions
+                {:keys [field-id]} sources
+                :when (vector? field-id)]
+            [:model/Field field-id])
+          (for [{:keys [table-id]} mappings :when (vector? table-id)]
+            [:model/Table table-id])
+          (mapcat (:clause import-walkers) (keep :target mappings))))
 
 (defn- card-dependencies
   "The dependencies of a Card, found with the `walkers` of [[export-walkers]] or [[import-walkers]]."
-  [{:keys [collection_id dataset_query dimension_mappings parameter_mappings result_metadata source_card_id
+  [{:keys [collection_id dataset_query parameter_mappings result_metadata source_card_id
            dashboard_id document_id] :as card}
-   {:keys [mbql parameters visualization-settings] :as walkers}]
+   {:keys [mbql parameter-mappings parameters visualization-settings] :as walkers}]
   (set
    (concat
-    (mapcat mbql parameter_mappings)
-    (dimension-mappings-dependencies dimension_mappings walkers)
+    (parameter-mappings parameter_mappings)
     (parameters (:parameters card))
     (when source_card_id #{[:model/Card source_card_id]})
     (when collection_id #{[:model/Collection collection_id]})
@@ -211,8 +228,9 @@
 
 (defn- import-card-dependencies
   "The `[model ref]` dependencies of a Card entity."
-  [{:keys [database_id result_metadata] :as card}]
-  (cond-> (into (card-dependencies card import-walkers)
+  [{:keys [database_id dimensions dimension_mappings result_metadata] :as card}]
+  (cond-> (into (into (card-dependencies card import-walkers)
+                      (dimension-list-dependencies dimensions dimension_mappings))
                 (mapcat (fn [{:keys [id table_id fk_target_field_id]}]
                           (concat (when (vector? table_id) [[:model/Table table_id]])
                                   (for [field-ref [id fk_target_field_id] :when (vector? field-ref)]

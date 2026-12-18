@@ -1,5 +1,6 @@
 (ns metabase.metrics.transforms
-  "Toucan JSON transforms for the dimension columns of the Card and Measure models.
+  "The Toucan JSON transform for the curated dimensions of a Card, and the import of a dimension list in the earlier
+   format.
 
    Dimensions are kebab-case (`display-name`, `dimension-id`, …) everywhere — in memory,
    on the wire, and in the JSON at rest. See [[metabase.lib-metric.schema/persisted-dimension]]."
@@ -33,9 +34,6 @@
            [:default-temporal-unit {:optional true} [:or :string :keyword]]
            [:default               {:optional true} [:maybe :boolean]]]]
   (cond-> dim
-    ;; `:lib/source` arrives as a keyword on a computed dimension and as a string once it has been through the
-    ;; JSON column. Keywordizing it here, like every other enum below, is what keeps a metric's serialization the
-    ;; same before and after its list is stored.
     (:lib/source dim)            (update :lib/source keyword)
     (:status dim)                (update :status keyword)
     (:effective-type dim)        (update :effective-type keyword)
@@ -68,29 +66,12 @@
 
 (def transform-curated-dimensions
   "Transform for the `curated_dimensions` column, a JSON array of `:metabase.lib-metric.schema/curated-dimension`.
-  Its keys are kebab-case at rest, like those of the other dimension columns."
+  Its keys are kebab-case at rest."
   {:in  mi/json-in
    :out (fn [curated-dimensions]
           (some->> curated-dimensions
                    mi/json-out-with-keywordization
                    (mapv normalize-curated-dimension)))})
-
-(def transform-dimensions
-  "Transform for dimensions column. Handles JSON serialization/deserialization."
-  {:in mi/json-in
-   :out (fn [dims]
-          (some->> dims
-                   mi/json-out-with-keywordization
-                   (remove nil?)
-                   (mapv normalize-dimension)))})
-
-(def transform-dimension-mappings
-  "Transform for dimension_mappings column. Handles JSON serialization/deserialization."
-  {:in mi/json-in
-   :out (fn [mappings]
-          (some->> mappings
-                   mi/json-out-with-keywordization
-                   (mapv normalize-dimension-mapping)))})
 
 ;;; ------------------------------------------------- Serialization -------------------------------------------------
 ;;; An export made before `curated_dimensions` holds the dimension list of a metric in `dimensions` and
@@ -112,8 +93,8 @@
 (defn walk-import-dimensions
   "Import the `:dimensions` of a Card entity that was exported before `curated_dimensions`: convert the references to
   Fields embedded in each dimension's `:sources` to the ids `visit` returns. `nil` in, `nil` out; an empty vector is
-  preserved, so a fully cleared dimension set imports as cleared rather than getting the default list. Normalized
-  like [[transform-dimensions]] output, since a file-based import reads keyword values back as strings."
+  preserved, so a fully cleared dimension set imports as cleared rather than getting the default list. Each is
+  normalized, since a file-based import reads keyword values back as strings."
   [visit dimensions]
   (when (some? dimensions)
     (mapv #(cond-> (walk-import-dimension visit %)
@@ -122,13 +103,13 @@
 
 (defn walk-import-dimension-mappings
   "Import the `:dimension_mappings` of a Card entity that was exported before `curated_dimensions`: convert
-  `:table-id` and the references to Fields inside each mapping's `:target` to the ids `visit` returns. Normalized
-  like [[transform-dimension-mappings]] output, for the same reason as [[walk-import-dimensions]]."
+  `:table-id` and the references to Fields inside each mapping's `:target` to the ids `visit` returns. Each is
+  normalized, for the same reason as in [[walk-import-dimensions]]."
   [visit mappings]
   (when (some? mappings)
     (mapv (fn [mapping]
             (cond-> (cond-> mapping
                       (vector? (:table-id mapping)) (update :table-id #(serialization/visit-some :model/Table % visit))
-                      (:target mapping)             (update :target (partial serialization/walk-import visit)))
+                      (:target mapping)             (update :target (partial serialization/walk-import-clause visit)))
               (not (serialization/collecting? visit)) normalize-dimension-mapping))
           mappings)))

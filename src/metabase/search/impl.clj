@@ -436,14 +436,44 @@
     (some? (:offset-int search-ctx)) (drop (:offset-int search-ctx))
     (some? (:limit-int search-ctx)) (take (:limit-int search-ctx))))
 
+(defn- result-counts [ctx model-set-fn ranked types-only?]
+  (let [capped? (::capped? (meta ranked))
+        counts  (when (:model-counts? ctx) (frequencies (map :model ranked)))
+        models  (cond
+                  (and types-only? counts (not capped?))
+                  (set (keys counts))
+
+                  (or types-only? (:calculate-available-models? ctx) (and capped? counts))
+                  (search.instrumentation/with-stage ctx :model-set
+                    (fn []
+                      ;; Semantic model-set drops the query text. At the keyword cap, keep the text
+                      ;; for the fallback lookup and retain semantic hits already in the ranking.
+                      (let [lookup (cond-> ctx
+                                     (and capped? counts (= :search.engine/semantic (:search-engine ctx)))
+                                     (update :search-engine search.engine/fallback-engine))]
+                        (into (set (keys counts)) (model-set-fn lookup))))))]
+    (cond-> {}
+      capped?              (assoc :total_capped true)
+      counts               (assoc :model_counts counts)
+      (and counts capped?) (assoc :model_counts_capped true)
+      models               (assoc :available_models models))))
+
+(defn- response [ctx ranked data]
+  {:data        data
+   :limit       (:limit-int ctx)
+   :models      (:models ctx)
+   :offset      (:offset-int ctx)
+   :table_db_id (get-in ctx [:filters :database-id])
+   :engine      (:search-engine ctx)
+   :total       (count ranked)})
+
 (defn search-results
   "Paginate `ranked` per `search-ctx`, hydrate and serialize that page, and wrap it in the search
   API response shape. `ranked` is any ranked seq of normalized index records — the output of
   [[ranked-results]] for a single search, or a combination of several. `:total` reports the size of
   the ranked set it was handed, so a caller that fuses rankings gets the total for the fused set.
 
-  `model-set-fn` computes `:available_models` from the context, and is only called when the context
-  asks for them."
+  Include matching types when requested or when a cap can leave types out of the requested counts."
   [search-ctx model-set-fn ranked]
   ;; Slice the ranked window down to the requested page *before* hydration/serialization so
   ;; display-only work (including the expensive per-row `:can_write` permission check) only runs
@@ -451,32 +481,20 @@
   ;; performance — the ranked set is already capped by `max-filtered-results` — but doing the
   ;; slice here lets downstream steps amortize their batch hydrations over ~limit rows instead
   ;; of the full cap.
-  (cond-> (search.instrumentation/with-stage search-ctx :page
-            (fn []
-              (let [paginated-results (cond->> (paginate-results search-ctx ranked)
-                                        true hydrate-dashboards
-                                        true hydrate-user-metadata
-                                        (:include-metadata? search-ctx) (add-metadata)
-                                        true (add-collection-effective-location)
-                                        true (hydrate-checks search-ctx :page)
-                                        true (hydrate-json-access)
-                                        true (map (partial add-can-write search-ctx))
-                                        true (map serialize)
-                                        ;; Realize within the enclosing tracing span so hydration and
-                                        ;; serialization time is attributed here rather than deferred to
-                                        ;; JSON encoding after the span closes.
-                                        true vec)]
-                {:data        paginated-results
-                 :limit       (:limit-int search-ctx)
-                 :models      (:models search-ctx)
-                 :offset      (:offset-int search-ctx)
-                 :table_db_id (get-in search-ctx [:filters :database-id])
-                 :engine      (:search-engine search-ctx)
-                 :total       (count ranked)})))
-    ;; Model counts run outside the page stage, so the two stages' timings do not overlap.
-    (:calculate-available-models? search-ctx)
-    (assoc :available_models (search.instrumentation/with-stage search-ctx :model-set
-                               #(model-set-fn search-ctx)))))
+  (let [page (search.instrumentation/with-stage search-ctx :page
+               (fn []
+                 (cond->> (paginate-results search-ctx ranked)
+                   true hydrate-dashboards
+                   true hydrate-user-metadata
+                   (:include-metadata? search-ctx) (add-metadata)
+                   true (add-collection-effective-location)
+                   true (hydrate-checks search-ctx :page)
+                   true (hydrate-json-access)
+                   true (map (partial add-can-write search-ctx))
+                   true (map serialize)
+                   true vec)))]
+    (merge (response search-ctx ranked page)
+           (result-counts search-ctx model-set-fn ranked false))))
 
 (mu/defn ranked-results
   "The scored, permission-filtered result set for `search-ctx`, ordered best-first and capped at
@@ -492,18 +510,32 @@
     (fn []
       (let [reducible-results (search.engine/results search-ctx)
             scoring-ctx       (select-keys search-ctx [:search-engine :search-string :search-native-query])
+            raw-count         (volatile! 0)
             xf                (comp
                                (take search.config/*db-max-results*)
-                               (map normalize-result)
+                               (map #(do (vswap! raw-count inc) (normalize-result %)))
                                (partition-all 500)
                                (mapcat (partial hydrate-checks search-ctx (if (:archived? search-ctx) :archived :read)))
                                (filter (partial check-permissions-for-model search-ctx))
                                (map (partial normalize-result-more search-ctx))
-                               (keep #(search.engine/score scoring-ctx %)))]
-        (scoring/top-results reducible-results search.config/max-filtered-results xf)))))
+                               (keep #(search.engine/score scoring-ctx %)))
+            ranked            (scoring/top-results reducible-results search.config/max-filtered-results xf)]
+        (vary-meta ranked assoc ::capped? (or (>= @raw-count search.config/*db-max-results*)
+                                              (>= (count ranked) search.config/max-filtered-results)))))))
 
 (mu/defn search
   "Builds a search query that includes all the searchable entities, and runs it."
   [search-ctx :- SearchContext]
   (search.instrumentation/with-stage search-ctx :request
     #(search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
+
+(mu/defn available-models
+  "Return matching types without hydrating a page. In-place search can list types without ranking results."
+  [search-ctx :- SearchContext]
+  (search.instrumentation/with-stage search-ctx :request
+    (fn []
+      (let [rank?  (not= :search.engine/in-place (:search-engine search-ctx))
+            ctx    (-> search-ctx (dissoc :limit-int :offset-int) (assoc :model-counts? rank?))
+            ranked (if rank? (ranked-results ctx) [])]
+        (merge (response (assoc ctx :limit-int 0) ranked [])
+               (result-counts ctx search.engine/model-set ranked true))))))

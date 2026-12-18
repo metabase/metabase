@@ -2,7 +2,8 @@
   "The SerDes of Fields, their Dimensions, FieldValues and user settings, and the user settings of Tables."
   (:require
    [clojure.string :as str]
-   [metabase.serialization.core :as serialization]))
+   [metabase.serialization.core :as serialization]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -18,7 +19,7 @@
 (defn field-entity-ref
   "The ref of a Field `entity`, the ref of its parent Field or Table with its name."
   [{:keys [table_id parent_id name]}]
-  (conj (or parent_id table_id) name))
+  (conj (vec (u/seek sequential? [parent_id table_id])) name))
 
 (defn field-storage-paths
   "The storage path of each of the Field `entities`, under `fields/` of its Table by its dotted name."

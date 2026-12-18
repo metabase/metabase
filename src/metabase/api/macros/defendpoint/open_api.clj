@@ -8,10 +8,10 @@
    [malli.core :as mc]
    [malli.util :as mut]
    [medley.core :as m]
-   [metabase.api.macros.defendpoint.params :as params]
    [metabase.api.open-api]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.decoder :as mu.decoder]
    [metabase.util.malli.json-schema :as mu.json-schema]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]))
@@ -273,7 +273,7 @@
                :responses  default-response-schema}
         body-schema     (assoc :requestBody (cond-> {:content {ctype {:schema body-schema}}}
                                               ;; An absent body goes through the same decoder as an empty map.
-                                              (not (mr/validate body-form ((params/decoder body-form) {})))
+                                              (not (mr/validate body-form ((mu.decoder/decoder body-form) {})))
                                               (assoc :required true)))
         ;; the endpoint's own success response replaces the default `2XX` stub, even when it names an exact status
         response-schema (update :responses #(merge (dissoc % "2XX") (schema->response-obj response-schema)))

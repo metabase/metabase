@@ -11,6 +11,8 @@
    [metabase-enterprise.security-center.matching :as matching]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase.api.macros :as api.macros]
+   [metabase.config.core :as config]
    [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
    [metabase.permissions.core :as perms]
@@ -82,6 +84,97 @@
             (is (= "SC-0000-001" (-> response :advisories first :advisory_id)))))
         (testing "non-superuser gets 403"
           (mt/user-http-request :rasta :get 403 "ee/security-center/advisories"))))))
+
+(def ^:private gdgt-3584-ranges
+  [{"min" "1.52.0" "fixed" "1.58.42"}
+   {"min" "1.59.0" "fixed" "1.64.8"}
+   {"min" "1.65.0" "fixed" "1.65.6"}])
+
+(defn- stored-advisory
+  [advisory-id match-status]
+  {:advisory_id       advisory-id
+   :severity          "high"
+   :title             "Java4Shell (CVE-2026-114938)"
+   :description       "Test"
+   :remediation       "Upgrade"
+   :affected_versions gdgt-3584-ranges
+   :match_status      match-status
+   :published_at      #t "2026-03-24T00:00:00Z"
+   :updated_at        #t "2026-03-24T00:00:00Z"})
+
+(deftest list-advisories-reads-status-for-running-version-test
+  (testing (str "GET /api/ee/security-center/advisories decides the version part of a stored status "
+                "for the serving node (GDGT-3584)")
+    (mt/with-premium-features #{:admin-security-center}
+      (mt/with-temp [:model/SecurityAdvisory _ (stored-advisory "SC-3584-ACTIVE" "active")
+                     :model/SecurityAdvisory _ (stored-advisory "SC-3584-ERROR" "error")
+                     :model/SecurityAdvisory _ (stored-advisory "SC-3584-UNKNOWN" "unknown")
+                     :model/SecurityAdvisory _ (stored-advisory "SC-3584-NOT-AFFECTED" "not_affected")]
+        (let [statuses (fn [tag]
+                         (with-redefs [config/mb-version-info {:tag tag}]
+                           (into {}
+                                 (keep (fn [{:keys [advisory_id match_status]}]
+                                         (when (str/starts-with? advisory_id "SC-3584-")
+                                           [advisory_id match_status])))
+                                 (:advisories (mt/user-http-request :crowberto :get 200
+                                                                    "ee/security-center/advisories")))))]
+          (testing "1.65.8 is outside every range: no stored status reads as impacting"
+            (is (= {"SC-3584-ACTIVE"       "resolved"
+                    "SC-3584-ERROR"        "not_affected"
+                    "SC-3584-UNKNOWN"      "not_affected"
+                    "SC-3584-NOT-AFFECTED" "not_affected"}
+                   (statuses "v1.65.8"))))
+          (testing "1.65.5 is in range: the stored status reads as stored"
+            (is (= {"SC-3584-ACTIVE"       "active"
+                    "SC-3584-ERROR"        "error"
+                    "SC-3584-UNKNOWN"      "unknown"
+                    "SC-3584-NOT-AFFECTED" "not_affected"}
+                   (statuses "v1.65.5"))))
+          (testing "reads write nothing"
+            (is (= #{:active :error :unknown :not_affected}
+                   (t2/select-fn-set :match_status :model/SecurityAdvisory
+                                     :advisory_id [:like "SC-3584-%"])))))))))
+
+(deftest list-advisories-survives-one-malformed-advisory-test
+  (testing (str "GET /api/ee/security-center/advisories still lists the other advisories when one stored advisory's "
+                "affected_versions fail the version check")
+    (mt/with-premium-features #{:admin-security-center}
+      ;; response validation is off in prod, so a malformed row only reaches the per-row version check there
+      (with-redefs [config/mb-version-info                 {:tag "v1.65.5"}
+                    api.macros/enable-response-validation false]
+        (mt/with-temp [:model/SecurityAdvisory _ (stored-advisory "SC-MALFORMED-GOOD" "active")]
+          (let [good-status (fn []
+                              (some (fn [{:keys [advisory_id match_status]}]
+                                      (when (= "SC-MALFORMED-GOOD" advisory_id)
+                                        match_status))
+                                    (:advisories (mt/user-http-request :crowberto :get 200
+                                                                       "ee/security-center/advisories"))))]
+            (testing "without the malformed advisory, the in-range advisory reads active"
+              (is (= "active" (good-status))))
+            (mt/with-temp [:model/SecurityAdvisory _ (assoc (stored-advisory "SC-MALFORMED-BAD" "active")
+                                                            :affected_versions [{"min" 165 "fixed" "1.65.6"}])]
+              (testing "with a malformed advisory beside it, the in-range advisory still reads active"
+                (is (= "active" (good-status)))))))))))
+
+(deftest acknowledge-reads-status-for-running-version-test
+  (testing (str "acknowledging an out-of-range advisory with a stored active status responds and audits it "
+                "as resolved (GDGT-3584)")
+    (mt/with-premium-features #{:admin-security-center :audit-app}
+      (with-redefs [config/mb-version-info {:tag "v1.65.8"}]
+        (testing "POST /advisories/:id/acknowledge"
+          (mt/with-temp [:model/SecurityAdvisory _ (stored-advisory "SC-3584-ACK-ONE" "active")]
+            (is (=? {:advisory_id "SC-3584-ACK-ONE" :match_status "resolved"}
+                    (mt/user-http-request :crowberto :post 200
+                                          "ee/security-center/advisories/SC-3584-ACK-ONE/acknowledge")))
+            (is (=? {:details {:advisory_id "SC-3584-ACK-ONE" :match_status "resolved"}}
+                    (mt/latest-audit-log-entry :security-advisory-acknowledge)))))
+        (testing "POST /advisories/acknowledge"
+          (mt/with-temp [:model/SecurityAdvisory _ (stored-advisory "SC-3584-ACK-BULK" "error")]
+            (is (=? [{:advisory_id "SC-3584-ACK-BULK" :match_status "not_affected"}]
+                    (mt/user-http-request :crowberto :post 200 "ee/security-center/advisories/acknowledge"
+                                          {:advisory_ids ["SC-3584-ACK-BULK"]})))
+            (is (=? {:details {:advisory_id "SC-3584-ACK-BULK" :match_status "not_affected"}}
+                    (mt/latest-audit-log-entry :security-advisory-acknowledge)))))))))
 
 (deftest list-advisories-returns-download-jar-urls-test
   (testing "GET /api/ee/security-center/advisories returns download_jar_urls"

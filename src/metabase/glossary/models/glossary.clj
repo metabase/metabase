@@ -37,7 +37,7 @@
   "Whether the current user can write glossary entries: a superuser or an entitled data analyst, unless synced
   content is read-only here."
   []
-  (boolean (and (api/entitled-data-analyst?) (not (remote-sync/current-worktree-read-only?)))))
+  (boolean (and (api/entitled-data-analyst?) (not (and (remote-sync/current-worktree-read-only?) (remote-sync/library-synced?))))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Glossary :can_read]
   "Whether the current user can read each of `entries`, which every user can."
@@ -125,8 +125,9 @@
 
 (defmethod remote-sync/spec :model/Glossary
   [_model]
-  {:name         :term
-   :synced-items glossary.db/synced-glossary-items})
+  {:name                 :term
+   :synced-items         glossary.db/synced-glossary-items
+   :synced-filter-clause glossary.db/synced-glossary-clause})
 
 (defmethod eid-translation/spec :model/Glossary [_model]
   {:names [:glossary]})
