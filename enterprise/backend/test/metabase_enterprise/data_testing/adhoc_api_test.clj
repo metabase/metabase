@@ -9,6 +9,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.compress :as u.compress]
+   [metabase.util.json :as json]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
 
@@ -17,15 +18,25 @@
 ;; The tests count app DB rows before their first request.
 (use-fixtures :once (fixtures/initialize :db :test-users))
 
-(defn- post-archive
-  "The response of `user` sending `entities`, a map from a path to an entity, to the ad hoc run endpoint, as an
-  archive of YAML files."
-  [user status entities]
+(defn- archive-bytes
+  "`entities`, a map from a path to an entity, as an archive of YAML files."
+  ^bytes [entities]
+  (u.compress/tgz-bytes
+   (update-vals (update-keys entities #(str "export/" %))
+                #(.getBytes ^String (yaml/generate-string %) "UTF-8"))))
+
+(defn- post-parts
+  "The response of `user` sending `parts`, `[name value]` pairs, to the ad hoc run endpoint as a multipart request."
+  [user status parts]
   (mt/user-http-request user :post status "ee/data-test-run/adhoc"
                         {:request-options {:headers {"content-type" "multipart/form-data"}}}
-                        {:file (u.compress/tgz-bytes
-                                (update-vals (update-keys entities #(str "export/" %))
-                                             #(.getBytes ^String (yaml/generate-string %) "UTF-8")))}))
+                        parts))
+
+(defn- post-archive
+  "The response of `user` sending `entities`, a map from a path to an entity, to the ad hoc run endpoint, as an
+  archive of YAML files, with no `tests` field."
+  [user status entities]
+  (post-parts user status [[:file (archive-bytes entities)]]))
 
 (def ^:private transform-eid "adhocPeopleSummary001")
 
@@ -145,10 +156,14 @@
                         card-test-entity
                         "data_test_fixtures/people.yaml"
                         fixture}
+            selecting  (fn [eids]
+                         (post-parts :crowberto 200 [[:file (archive-bytes archive)] [:tests (json/encode eids)]]))
             before     (row-counts)
-            [response events]
+            [response selected passing events]
             (snowplow-test/with-fake-snowplow-collector
               [(post-archive :crowberto 200 archive)
+               (selecting ["adhocTestFails0000001" "adhocNoSuchTest000001"])
+               (selecting ["adhocTestPasses000001"])
                (snowplow-test/pop-event-data-and-user-id!)])]
         (testing "each test of the archive runs against the archive's transform, in file order"
           (is (=? {:status  "failed"
@@ -173,6 +188,19 @@
                               :status    "missing"}
                              card-test-result]}
                   response)))
+        (testing "with `tests`, only those tests run, against the whole archive's transforms and fixtures"
+          (is (=? {:status  "failed"
+                   :results [{:entity_id "adhocTestFails0000001"
+                              :subject   {:entity_id transform-eid :from "archive"}
+                              :status    "failed"
+                              :result    {:expectations [{:name "only Ann" :extra-rows [{:id 2 :name "Bob"}]}]}}
+                             {:entity_id "adhocNoSuchTest000001"
+                              :status    "missing"
+                              :error     {:message "The archive has no test with entity id adhocNoSuchTest000001."}}]}
+                  selected))
+          (is (=? {:status  "passed"
+                   :results [{:entity_id "adhocTestPasses000001" :status "passed"}]}
+                  passing)))
         (testing "saves nothing and sends no event"
           (is (= before (row-counts)))
           (is (empty? events)))))))
@@ -210,7 +238,21 @@
       (testing "superusers only"
         (post-archive :rasta 403 archive))
       (testing "an entity that does not match its model's schema is a 422"
-        (post-archive :crowberto 422 (update-vals archive #(dissoc % :expectations)))))))
+        (post-archive :crowberto 422 (update-vals archive #(dissoc % :expectations))))
+      (testing "`tests` that is an empty array, or not a JSON array of entity ids, is a 400"
+        (doseq [tests ["[]" "adhocTestPasses000001" "[\"\"]" "{\"a\": 1}"]]
+          (testing tests
+            (post-parts :crowberto 400 [[:file (archive-bytes archive)] [:tests tests]])))))))
+
+(deftest adhoc-run-selection-test
+  (testing "`tests` naming only an entity id the archive lacks runs none of its tests and reports that id missing"
+    (mt/with-premium-features #{:transforms-testing}
+      (is (=? {:status  "failed"
+               :results [{:entity_id "adhocNoSuchTest000001"
+                          :status    "missing"}]}
+              (post-parts :crowberto 200
+                          [[:file (archive-bytes {"collections/cards/a_card/a_card_test.yaml" card-test-entity})]
+                           [:tests (json/encode ["adhocNoSuchTest000001"])]]))))))
 
 (deftest adhoc-run-other-test-types-test
   (testing "an archive whose only tests are of a type ad hoc runs do not run yet fails, rather than passing empty"

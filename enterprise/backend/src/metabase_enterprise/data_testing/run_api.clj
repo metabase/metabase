@@ -16,6 +16,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.util.date-2 :as u.date]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -134,6 +135,15 @@
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))
 
+(defn- json-array-or-value
+  "`x` as the vector it holds when it is a string holding a JSON array, else `x`, which the schema then refuses."
+  [x]
+  (or (when (string? x)
+        (let [decoded (try (json/decode x) (catch Exception _ nil))]
+          (when (sequential? decoded)
+            (vec decoded))))
+      x))
+
 (api.macros/defendpoint :post "/adhoc" :- ::data-testing.schema/adhoc-run
   "Run every transform test in a serialization archive, as `POST /api/ee/transform-test/:id/run` runs a saved one, and
   save nothing: no test, no run, no event. Superusers only.
@@ -151,15 +161,24 @@
   or does not match the schema of its model.
 
   Parameters:
-  - `file`: archive encoded as `multipart/form-data` (required)."
+  - `file`: archive encoded as `multipart/form-data` (required).
+  - `tests`: a JSON array of the entity ids of the tests to run, such as `[\"abc\",\"def\"]` (optional). Without it,
+    every test of the archive runs. With it, only those tests run, and an entity id that no test of the archive has
+    is `missing`. Their subjects and fixtures still resolve against the whole archive. An empty array, or a value that
+    is not a JSON array of strings, is a 400."
   {:multipart true}
   [_route-params
    _query-params
-   {:keys [file]} :- [:map {:closed true}
-                      [:file (mu/with ms/File {:description ".tgz with serialization data"})]]]
+   {:keys [file tests]} :- [:map {:closed true}
+                            [:file  (mu/with ms/File {:description ".tgz with serialization data"})]
+                            [:tests {:optional true} [:vector {:min           1
+                                                               :decode/string json-array-or-value
+                                                               :description   "JSON array of the entity ids of the tests to run"}
+                                                      ms/NonBlankString]]]]
   (api/check-superuser)
   (try
-    (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)))
+    (ee.serialization/do-with-unpacked file #(data-testing.adhoc/run-archive! (ee.serialization/ingest-yaml %)
+                                                                              (or tests :all)))
     (catch Exception e
       (throw (if (or (serialization/read-error? e) (serialization/schema-error? e))
                (ex-info (ex-message e) {:status-code 422} e)

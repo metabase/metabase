@@ -135,27 +135,45 @@
                  (map (fn [{:keys [entity_id columns rows]}] [entity_id {:columns columns :rows rows}]))
                  archived))))
 
+(defn- saved-test-key?
+  "Whether `[model entity-id]` names a saved test. Every saved-test model derives from `::saved-test`, so a test type
+  added later is refused until ad hoc runs run it, rather than left out of the results."
+  [[model]]
+  (isa? model ::data-testing.models/saved-test))
+
+(defn- unknown-test-result
+  "The [[::data-testing.schema/adhoc-run.unknown-test]] of `eid`, which the run was asked for and the archive lacks."
+  [eid]
+  {:entity_id eid
+   :status    :missing
+   :error     {:message (tru "The archive has no test with entity id {0}." eid)}})
+
 (mu/defn run-archive! :- ::data-testing.schema/adhoc-run
-  "Run every TransformTest in `ingestion`, the ingested serialization archive, and return each test's result, by file.
-  Each saved test of another type is refused. Records nothing.
+  "Run the TransformTests in `ingestion`, the ingested serialization archive, that `selection` names: `:all`, or a list
+  of entity ids. Return each test's result, by file, then a `missing` result for each entity id of `selection` that no
+  test of the archive has. Each saved test of another type is refused. Records nothing. The subjects and fixtures of
+  the tests resolve against the whole archive.
 
   Assumes a valid archive, as serialization lint reports one: an entity that a run reads and that does not match its
   model's schema throws."
   [ingestion :- [:fn {:error/message "an ingested serialization archive"}
-                 #(satisfies? ee.serialization/Ingestable %)]]
-  (let [tests    (entities ingestion (fn [[model]] (= :model/TransformTest model)))
-        ;; Every other saved-test model derives from `::saved-test`, so a test type added later is refused here until
-        ;; ad hoc runs run it, rather than left out of the results.
-        others   (entities ingestion (fn [[model]] (and (not= :model/TransformTest model)
-                                                        (isa? model ::data-testing.models/saved-test))))
+                 #(satisfies? ee.serialization/Ingestable %)]
+   selection :- ::data-testing.schema/adhoc-run.selection]
+  (let [selected (if (= :all selection) (constantly true) (set selection))
+        wanted?  (fn [[_model eid :as k]] (and (saved-test-key? k) (selected eid)))
+        tests    (entities ingestion (fn [[model :as k]] (and (= :model/TransformTest model) (wanted? k))))
+        others   (entities ingestion (fn [[model :as k]] (and (not= :model/TransformTest model) (wanted? k))))
+        held     (into #{} (comp (filter saved-test-key?) (map second)) (ee.serialization/ingest-list ingestion))
+        unknown  (if (= :all selection) [] (into [] (comp (remove held) (distinct)) selection))
         archived (into {}
                        (map (juxt :entity_id identity))
                        (entities ingestion (of-model :model/Transform (into #{} (map :transform_id) tests))))
         fixtures (fixtures-by-entity-id ingestion tests)
         verdicts (atom {})
-        results  (->> (concat (mapv #(test-result % archived fixtures verdicts) tests)
-                              (map unsupported-result others))
-                      (sort-by :file)
-                      vec)]
+        results  (-> (->> (concat (mapv #(test-result % archived fixtures verdicts) tests)
+                                  (map unsupported-result others))
+                          (sort-by :file)
+                          vec)
+                     (into (map unknown-test-result) unknown))]
     {:status  (if (every? #(= :passed (:status %)) results) :passed :failed)
      :results results}))

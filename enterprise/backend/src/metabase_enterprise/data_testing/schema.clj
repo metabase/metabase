@@ -910,13 +910,18 @@
    [:status   [:enum :passed :failed :timeout]]
    [:members  [:sequential ::test-suite-run.member]]])
 
+(mr/def ::adhoc-run.selection
+  "Which tests of an archive an ad hoc run runs: `:all`, or those with the entity ids given."
+  [:or [:= :all] [:sequential ms/NonBlankString]])
+
 (mr/def ::adhoc-run.status
   "The outcome of one test of an ad hoc run. `:passed`, `:failed`: the run happened. `:refused`: the test's own run
   endpoint would have refused the run, before or after it started. `:missing`: neither the archive nor the instance
-  has the subject the test names. `:error`: importing the subject, or the run, failed for any other reason."
+  has the subject the test names, or the archive has no test with an entity id the run was asked for. `:error`:
+  importing the subject, or the run, failed for any other reason."
   [:enum :passed :failed :refused :missing :error])
 
-(mr/def ::adhoc-run.result
+(mr/def ::adhoc-run.test-result
   "The outcome of one test file of an ad hoc run: the test, its file in the archive, the subject it ran against and
   whether that came from the archive or the instance, its status, and the run's result or why there is none."
   [:map {:closed true}
@@ -931,8 +936,20 @@
    [:result    {:optional true} ::run-result]
    [:error     {:optional true} ::test-suite-run.error]])
 
+(mr/def ::adhoc-run.unknown-test
+  "The outcome of an entity id an ad hoc run was asked to run and the archive has no test with: missing."
+  [:map {:closed true}
+   [:entity_id :string]
+   [:status    [:= :missing]]
+   [:error     ::test-suite-run.error]])
+
+(mr/def ::adhoc-run.result
+  "The outcome of one test an ad hoc run was asked for: a test file of the archive, or an entity id it lacks."
+  [:or ::adhoc-run.test-result ::adhoc-run.unknown-test])
+
 (mr/def ::adhoc-run
-  "The outcome of an ad hoc run: `:passed` when every test passed, and each test's result, by file."
+  "The outcome of an ad hoc run: `:passed` when every test passed, and each test's result: the test files by file,
+  then the entity ids the archive lacks."
   [:map {:closed true}
    [:status  [:enum :passed :failed]]
    [:results [:sequential ::adhoc-run.result]]])
