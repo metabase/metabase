@@ -276,6 +276,7 @@ export const DocumentPage = () => {
                     onTitleChange={setDocumentTitle}
                     onTitleSubmit={focusEditorBody}
                     onAddChart={canAddCharts ? handleAddChart : undefined}
+                    hasCompactHeader={prototypeVersion === "vd"}
                     onSave={() => {
                       if (isNewDocument) {
                         setCollectionPickerMode("save");
