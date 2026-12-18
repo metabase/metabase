@@ -89,6 +89,7 @@
                               :workspace                              true
                               :table-privileges                       true
                               :stage-ctes                             true
+                              :table-statistics                       true
                               :metadata/table-row-count-estimates     true}]
   (defmethod driver/database-supports? [:sqlserver feature] [_driver _feature _db] supported?))
 
@@ -1117,11 +1118,6 @@
     (apply (get-method sql-jdbc.sync/active-tables :sql-jdbc) driver conn args)))
 
 ;;; ------------------------------------------------ Table statistics -----------------------------------------------
-
-;; Only for `:sqlserver` itself, so that a child driver keeps its own catalog.
-(defmethod driver/database-supports? [:sqlserver :table-statistics]
-  [driver _feature _db]
-  (= driver :sqlserver))
 
 (def ^:private table-statistics-timeout-seconds
   "The time limit of the catalog query for the statistics of a table."
