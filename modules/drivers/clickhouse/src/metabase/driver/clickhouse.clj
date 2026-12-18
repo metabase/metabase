@@ -119,6 +119,14 @@
                               :metadata/table-row-count-estimates true}]
   (defmethod driver/database-supports? [:clickhouse feature] [_driver _feature _db] supported?))
 
+(defmethod driver/qualified-name-components :clickhouse
+  [_driver]
+  ;; ClickHouse emits 2-part `db.table`. Its "database" sits at the schema AST position
+  ;; (one level above the table) — same position SQLGlot stores in `Table.db`. Per
+  ;; [[driver/qualified-name-components]] this is `:schema`, NOT `:db` (which is reserved
+  ;; for catalog-level / 3-part identifiers like BigQuery's project).
+  [:schema])
+
 (def ^:private default-connection-details
   {:user "default" :password "" :dbname "default" :host "localhost" :port 8123})
 
@@ -930,7 +938,8 @@
     (when-not read-user-name
       (throw (ex-info (tru "Cannot grant workspace read access. Workspace details have no read user — initialization may have failed. Re-run workspace initialization and retry.")
                       {:workspace-id (:id workspace) :step :grant})))
-    ;; Each entry in `schemas` is a ClickHouse database. Grant `*` covers all tables in the
+    ;; ClickHouse `qualified-name-components` is `[:schema]` — each entry in
+    ;; `schemas` is a database-as-schema. Grant `*` covers all tables in the
     ;; database; ClickHouse re-resolves `*` so future tables get coverage too.
     (let [sqls (for [schema schemas
                      :let [_ (when (str/blank? schema)

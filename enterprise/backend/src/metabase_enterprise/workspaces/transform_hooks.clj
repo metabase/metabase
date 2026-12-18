@@ -10,6 +10,11 @@
 
 (set! *warn-on-reflection* true)
 
+(defn- retarget
+  "Point `target` at the workspace to-spec: its schema and name replace the target's."
+  [target {to-schema :schema to-name :name}]
+  (assoc target :schema to-schema :name to-name))
+
 (defenterprise workspace-transform-target
   "Enterprise impl of the read-only transform-target hook.
 
@@ -37,7 +42,7 @@
   (let [workspace-ns (ws/db-workspace-namespace db-id)]
     (cond
       (some? workspace-ns)
-      (merge target (ws.table-remapping/transform-target-remapping db-id target))
+      (retarget target (ws.table-remapping/transform-target-remapping db-id target))
 
       (ws/workspace-mode?)
       (throw (ex-info (tru "Database {0} has no workspace schema (`database-workspace-schema`), and this instance is a workspace, so its transforms have no safe target."
