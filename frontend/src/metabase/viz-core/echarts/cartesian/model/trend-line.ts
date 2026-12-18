@@ -2,14 +2,21 @@ import Color from "color";
 
 import { deriveChartShadeColor } from "metabase/ui/colors/accents";
 import { checkNumber, isNotNull } from "metabase/utils/types";
-import type { RawSeries } from "metabase-types/api";
+import type { RawSeries, RowValue } from "metabase-types/api";
 
-import { getTrendLineFunction } from "../../../lib/trends";
+import type { CartesianChartColumns } from "../../../lib/graph/columns";
+import {
+  fitTrendLineFunction,
+  getTrendLineFunction,
+} from "../../../lib/trends";
 import type {
   ComputedVisualizationSettings,
   RenderingContext,
 } from "../../../types";
-import { X_AXIS_DATA_KEY } from "../constants/dataset";
+import {
+  X_AXIS_DATA_KEY,
+  X_AXIS_RAW_VALUE_DATA_KEY,
+} from "../constants/dataset";
 import { msToDays, tryGetDate } from "../utils/timeseries";
 
 import { getScaledMinAndMax } from "./axis";
@@ -63,10 +70,74 @@ const getTrendLineCustomization = (
   };
 };
 
+const hasDuplicateDimensionValues = (
+  rows: RowValue[][],
+  dimensionIndex: number,
+): boolean => {
+  if (dimensionIndex < 0) {
+    return false;
+  }
+
+  const seen = new Set<RowValue>();
+  for (const row of rows) {
+    const value = row[dimensionIndex];
+    if (value == null) {
+      continue;
+    }
+    if (seen.has(value)) {
+      return true;
+    }
+    seen.add(value);
+  }
+
+  return false;
+};
+
+const getDimensionColumnIndex = (
+  cardIndex: number,
+  rawSeries: RawSeries,
+  settings: ComputedVisualizationSettings,
+  cardsColumns?: CartesianChartColumns[],
+): number => {
+  if (cardsColumns?.[cardIndex]) {
+    return cardsColumns[cardIndex].dimension.index;
+  }
+
+  const cols = rawSeries[cardIndex]?.data.cols ?? [];
+  const dimensionName = settings["graph.dimensions"]?.[0];
+  if (dimensionName != null) {
+    const idx = cols.findIndex((col) => col.name === dimensionName);
+    if (idx !== -1) {
+      return idx;
+    }
+  }
+
+  return cols.length > 0 ? 0 : -1;
+};
+
+const getClientFittedTrendFunction = (
+  dataset: ChartDataset,
+  dataKey: DataKey,
+): TrendFn | null => {
+  const points: [number, number][] = [];
+
+  for (const datum of dataset) {
+    const date = tryGetDate(datum[X_AXIS_DATA_KEY]);
+    const value = datum[dataKey];
+    if (date != null && typeof value === "number" && Number.isFinite(value)) {
+      points.push([msToDays(date.valueOf()), value]);
+    }
+  }
+
+  return fitTrendLineFunction(points);
+};
+
 const getSeriesModelsWithTrends = (
   rawSeries: RawSeries,
   seriesModels: SeriesModel[],
   settings: ComputedVisualizationSettings,
+  sourceDataset: ChartDataset,
+  cardsColumns?: CartesianChartColumns[],
 ): [SeriesModel, TrendFn][] => {
   return seriesModels
     .map((seriesModel) => {
@@ -81,21 +152,39 @@ const getSeriesModelsWithTrends = (
         return null;
       }
 
-      const seriesDataset = rawSeries.find(
+      const cardIndex = rawSeries.findIndex(
         (series) =>
           series.card.id === seriesModel.cardId ||
           (series.card.id == null && seriesModel.cardId == null),
-      )?.data;
+      );
+      const seriesDataset = cardIndex >= 0 ? rawSeries[cardIndex].data : null;
 
       const insight = seriesDataset?.insights?.find(
         (insight) => insight.col === seriesModel.column.name,
       );
 
-      if (!insight) {
+      if (!insight || !seriesDataset) {
         return null;
       }
 
-      const trendFunction = getTrendLineFunction(insight);
+      const dimensionIndex = getDimensionColumnIndex(
+        cardIndex,
+        rawSeries,
+        settings,
+        cardsColumns,
+      );
+      const isClientAggregated = hasDuplicateDimensionValues(
+        seriesDataset.rows,
+        dimensionIndex,
+      );
+
+      const trendFunction = isClientAggregated
+        ? getClientFittedTrendFunction(sourceDataset, seriesModel.dataKey)
+        : getTrendLineFunction(insight);
+
+      if (!trendFunction) {
+        return null;
+      }
 
       const resultTuple: [SeriesModel, TrendFn] = [seriesModel, trendFunction];
       return resultTuple;
@@ -159,6 +248,8 @@ export const getTrendLines = (
   settings: ComputedVisualizationSettings,
   stackModels: StackModel[],
   renderingContext: RenderingContext,
+  cardsColumns?: CartesianChartColumns[],
+  unscaledDataset?: ChartDataset,
 ): TrendLinesModel | undefined => {
   if (!settings["graph.show_trendline"]) {
     return;
@@ -172,6 +263,8 @@ export const getTrendLines = (
     rawSeries,
     visibleSeriesModels,
     settings,
+    unscaledDataset ?? chartDataset,
+    cardsColumns,
   );
 
   if (seriesModelsWithTrends.length === 0) {
@@ -186,7 +279,9 @@ export const getTrendLines = (
     seriesModelsWithTrends.forEach(([seriesModel, trendFn]) => {
       const trendLineDataKey = getTrendKeyForSeries(seriesModel.dataKey);
 
-      const date = tryGetDate(datum[X_AXIS_DATA_KEY]);
+      const date = tryGetDate(
+        datum[X_AXIS_RAW_VALUE_DATA_KEY] ?? datum[X_AXIS_DATA_KEY],
+      );
       if (date != null) {
         trendDatum[trendLineDataKey] = trendFn(msToDays(date.valueOf()));
       }

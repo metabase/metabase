@@ -137,6 +137,8 @@ export function getScatterPlotModel(
     settings,
     [],
     renderingContext,
+    cardsColumns,
+    dataset,
   );
 
   return {
