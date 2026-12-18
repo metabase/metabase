@@ -885,6 +885,69 @@ describe("getSaveRequest", () => {
         MetabaseSettings.set("subscription-allowed-domains", null);
       }
     });
+
+    it("sends back a handler with an address outside the allowed domains with its other recipients", () => {
+      MetabaseSettings.set("subscription-allowed-domains", "metabase.test");
+      const emailHandler = createMockNotificationDashboardHandlerEmail({
+        id: 12,
+        active: false,
+        details: createMockNotificationHandlerDetails({ subject: "Hi" }),
+        recipients: [
+          createMockNotificationRecipientUser({ id: 20, user_id: 7 }),
+          {
+            id: 22,
+            type: "notification-recipient/raw-value",
+            details: { value: "ok@metabase.test" },
+          },
+          {
+            id: 23,
+            type: "notification-recipient/raw-value",
+            details: { value: "bad@example.com" },
+          },
+          createMockNotificationRecipientUser({
+            id: 21,
+            user_id: 2,
+            user: null,
+          }),
+        ],
+      });
+      const draft = getSubscriptionDraft(
+        createMockDashboardNotification({
+          id: 5,
+          handlers: [emailHandler, slackHandler],
+        }),
+      );
+
+      try {
+        expect(getSaveRequest(draft, SAVE_OPTS).handlers).toEqual([
+          expect.objectContaining({ id: 13, channel_type: "channel/slack" }),
+          {
+            ...keptEmailHandler,
+            recipients: [
+              {
+                id: 20,
+                type: "notification-recipient/user",
+                user_id: 7,
+                details: null,
+              },
+              {
+                id: 22,
+                type: "notification-recipient/raw-value",
+                details: { value: "ok@metabase.test" },
+              },
+              {
+                id: 21,
+                type: "notification-recipient/user",
+                user_id: 2,
+                details: null,
+              },
+            ],
+          },
+        ]);
+      } finally {
+        MetabaseSettings.set("subscription-allowed-domains", null);
+      }
+    });
   });
 });
 

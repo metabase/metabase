@@ -307,6 +307,15 @@ export function getHandlerDetails(
   };
 }
 
+function isValidEmailRecipient(
+  recipient: DashboardNotificationRecipient,
+): boolean {
+  return (
+    recipient.type === "notification-recipient/user" ||
+    recipientIsValid({ email: recipient.details.value })
+  );
+}
+
 /** Whether the sidebar can send to a handler: a Slack channel, or at least one valid email recipient shown. */
 export function isHandlerTargetValid(
   handler: DashboardNotificationHandler,
@@ -320,12 +329,7 @@ export function isHandlerTargetValid(
   }
   const shownRecipients = (handler.recipients ?? []).filter(isShownRecipient);
   return (
-    shownRecipients.length > 0 &&
-    shownRecipients.every(
-      (recipient) =>
-        recipient.type === "notification-recipient/user" ||
-        recipientIsValid({ email: recipient.details.value }),
-    )
+    shownRecipients.length > 0 && shownRecipients.every(isValidEmailRecipient)
   );
 }
 
@@ -534,8 +538,8 @@ function getRequestHandler(
 /**
  * The handlers a save sends. A handler the sidebar can't send to is left out,
  * except a saved email handler: it may hold recipients only the server sees,
- * so it is sent back by id, last, with only the recipients the sidebar
- * doesn't show, and the server keeps it and restores its hidden recipients.
+ * so it is sent back by id, last, without the addresses that aren't valid,
+ * and the server keeps it and restores its hidden recipients.
  */
 function getSavedHandlers(
   handlers: DashboardNotificationHandler[],
@@ -556,7 +560,8 @@ function getSavedHandlers(
       getRequestHandler(
         handler,
         true,
-        (recipient) => !isShownRecipient(recipient),
+        (recipient) =>
+          !isShownRecipient(recipient) || isValidEmailRecipient(recipient),
       ),
     ),
   ];
