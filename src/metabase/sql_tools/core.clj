@@ -306,7 +306,7 @@
                             [:name-case {:optional true} [:enum :lower :exact :insensitive]]]]
    (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql
                             {:tables    (vec tables)
-                             :name_case (name (or name-case (sqlglot/driver->name-case driver)))})))
+                             :name_case (some-> (or name-case (sqlglot/driver->name-case driver)) name)})))
 
 (mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
   "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.
