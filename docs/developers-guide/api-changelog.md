@@ -150,8 +150,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Where remote sync keeps synced content read-only, `POST /api/collection` returns `403 Forbidden` for a new
   collection at the root of the `transforms`, `snippets`, `data-actions` or `data-apps` namespace, and the root of
   these namespaces has `can_write` `false` in every response that includes it, such as `GET /api/collection/root`.
-- Actions have a new type, `http_action`, for HTTP actions, which send a request to a third-party service. Running
-  and testing them needs the Data Apps premium feature; without it, those endpoints answer `402 Payment Required`.
+- Actions have a new type, `http_action`, for HTTP actions, which send a request to a third-party service and which
+  data apps run. Running and testing them needs the Data Apps premium feature; without it, those endpoints answer
+  `402 Payment Required`.
   - Every action that the `/api/action` endpoints return, but for `GET /api/action/public`, has the field
     `http_action`. It is `null` except on an HTTP action, where it holds its definition: the entity id of the service
     it calls as `service`, its `parameters`, its `request` (`method`, the `path` after the service's URL, and maybe
@@ -172,6 +173,19 @@ summary: Breaking changes to the Metabase API, listed by release.
     feature. Only superusers read HTTP actions, there, with `GET /api/action/:id`, and among the items of
     `GET /api/collection/:id/items` for a `data-actions` collection or its root. A data app never reads them:
     `GET /api/action/:id` answers `403`.
+  - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
+    called by a user who can open the app and read the action's collection. It answers `403` with the `error-code`
+    `not-allowed` to an app that doesn't list it or a request that isn't an app's, `404` with the `error-code`
+    `action-missing` for an archived action the app lists, `403` with the `error-code` `no-access` to a user who can't
+    read the action's collection, a plain `403` to a user who can't open the app, and `404` for a missing app, a
+    disabled one to a non-superuser, or an id that names no action. Success is a `200` whose body holds only the
+    result fields the action declares. An error's
+    body is `{message, error-code, upstream-status?, errors?}`. The codes are
+    `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
+    `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
+    `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with a
+    `Retry-After` of at least 1 second) for a user who runs HTTP actions more than 60 times a minute, counted on each
+    Metabase node on its own.
   - `POST /api/action/execute` answers an ad-hoc HTTP action with `400` and the `error-code` `invalid-parameters`, and
     `POST /api/action/:id/public_link` answers an HTTP action with `400`.
   - The new `POST /api/ee/http-action/test` runs an HTTP action for a superuser, with `parameters`: the saved one with
@@ -187,6 +201,9 @@ summary: Breaking changes to the Metabase API, listed by release.
     uses, and of the `X-Metabase-Identity` header, are `***`
     everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
     is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+  - `GET /api/ee/apps/:slug/bundle` answers, on a `200` and a `304`, with `X-Metabase-Data-App-Runnable-Actions`, a
+    JSON array of the entity ids of the live actions the app lists that the user runs through it, and
+    `Cache-Control: private, no-cache`.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it.
   - The new `/api/ee/http-service` endpoints read, for superusers only, the services that HTTP actions call: `GET`
